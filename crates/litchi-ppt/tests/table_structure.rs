@@ -131,3 +131,34 @@ fn a_new_shape_cluster_does_not_block_row_removal() {
     assert_ne!(shapes[2].id() as usize / 1024, cluster);
     assert_eq!(shapes[2].id() + 1, shapes[3].id());
 }
+
+#[test]
+fn appending_across_drawing_clusters_preserves_native_grid_units() {
+    let package = source();
+    let mut edit = package.edit().unwrap();
+    let slide = Position::new(0);
+    let mut cells = vec![String::new(); 32 * 32];
+    cells[1023] = "End".into();
+    edit.append_table(slide, (-3, 7), &[69; 32], &[71; 32], cells)
+        .unwrap();
+    edit.append_table(slide, (0, 0), &[500], &[300], vec!["Next".into()])
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let next = Package::from_bytes(commit.patch().after()).unwrap();
+    let reader = next.presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let shapes = page.shapes().unwrap();
+    let table = shapes[2].as_table().unwrap();
+    assert_eq!((table.left(), table.top()), (-3, 7));
+    assert_eq!(table.column_widths(), [69; 32]);
+    assert_eq!(table.row_heights(), [71; 32]);
+    assert_eq!(table.cell(31, 31), Some("End"));
+    assert!(shapes[3].as_table().unwrap().id() > table.cell_shape_id(31, 31).unwrap());
+    assert_eq!(
+        next.apply(&commit.patch().inverse())
+            .unwrap()
+            .patch()
+            .after(),
+        package.to_bytes().unwrap()
+    );
+}
