@@ -142,13 +142,16 @@ impl Checks {
         let marked = self.check("bookmark", &two, P, &["name=Start"], "name=Changed");
         if fmt != Doc {
             self.check("picture", &two, P, &[PNG], "alt=Updated");
-            self.check(
-                "comment",
-                &two,
-                P,
-                &["text=Review", "author=Ada"],
-                "text=Updated",
-            );
+        }
+        let annotated = self.check(
+            "comment",
+            &two,
+            P,
+            &["text=Review", "author=Ada"],
+            "text=Updated",
+        );
+        if fmt == Doc {
+            self.check("comments", &annotated, "/comments", &[], "");
         }
         if fmt == Rtf {
             let with_style = add(&two, P, "footnote", &["text=Note", "size=9pt"]);

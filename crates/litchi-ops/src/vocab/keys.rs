@@ -681,13 +681,13 @@ pub const EMPTY: PropKey<bool> = PropKey::new("empty");
 /// `enabled` (bool, read only): formfield in docx.
 pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 
-/// `end` (int, read only): formfield, revision in doc.
+/// `end` (int): comment, formfield, revision in doc.
 pub const END: PropKey<i64> = PropKey::new("end");
 
 /// `endIdx` (int, read only): connector in odp, ppt, pptx.
 pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
 
-/// `endParagraph` (int): comment in odm, odt, oth.
+/// `endParagraph` (int): comment in doc, odm, odt, oth.
 pub const END_PARAGRAPH: PropKey<i64> = PropKey::new("endParagraph");
 
 /// `endShape` (int | string, read only): connector in odp, ppt, pptx.
@@ -1599,7 +1599,7 @@ pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 /// `radarStyle` (string): chart in docx, pptx, xlsb, xlsx.
 pub const RADAR_STYLE: PropKey<Text> = PropKey::new("radarStyle");
 
-/// `range` (bool | string): autofilter, comment in docx, odm, ods, odt, oth, xls, xlsb, xlsx.
+/// `range` (bool | string): autofilter, comment in doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
 pub const RANGE: PropKey<bool> = PropKey::new("range");
 
 /// `rank` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -1722,10 +1722,10 @@ pub const RTL: PropKey<bool> = PropKey::new("rtl");
 /// `rtlGutter` (bool): section in doc, docx.
 pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 
-/// `runEnd` (int): comment in odm, odt, oth.
+/// `runEnd` (int): comment in doc, odm, odt, oth.
 pub const RUN_END: PropKey<i64> = PropKey::new("runEnd");
 
-/// `runStart` (int): comment in docx, odm, odt, oth.
+/// `runStart` (int): comment in doc, docx, odm, odt, oth.
 pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
 /// `runs` (string): cell, comment, range in xls, xlsb, xlsx.
@@ -2004,7 +2004,7 @@ pub const STARMATH: PropKey<Text> = PropKey::new("starmath");
 /// `starmathVersion` (string, read only): math in odf.
 pub const STARMATH_VERSION: PropKey<Text> = PropKey::new("starmathVersion");
 
-/// `start` (int): abstractNum, formfield, heading, level, num, paragraph, picture, revision in doc, docx, odm, odt, oth, rtf.
+/// `start` (int): abstractNum, comment, formfield, heading, level, num, paragraph, picture, revision in doc, docx, odm, odt, oth, rtf.
 pub const START: PropKey<i64> = PropKey::new("start");
 
 /// `startDate` (string, read only): modernComment in pptx.
@@ -4070,8 +4070,12 @@ pub mod comment {
     /// Declared by docx, odm, odt, oth.
     pub const DONE: PropKey<bool> = PropKey::new("done");
 
+    /// `end` (int), scoped to the `comment` element.
+    /// Declared by doc.
+    pub const END: PropKey<i64> = PropKey::new("end");
+
     /// `endParagraph` (int), scoped to the `comment` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by doc, odm, odt, oth.
     pub const END_PARAGRAPH: PropKey<i64> = PropKey::new("endParagraph");
 
     /// `id` (int, read only), scoped to the `comment` element.
@@ -4091,7 +4095,7 @@ pub mod comment {
     pub const PARENT_ID: PropKey<i64> = PropKey::new("parentId");
 
     /// `range` (bool), scoped to the `comment` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const RANGE: PropKey<bool> = PropKey::new("range");
 
     /// `ref` (string), scoped to the `comment` element.
@@ -4099,16 +4103,20 @@ pub mod comment {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `runEnd` (int), scoped to the `comment` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by doc, odm, odt, oth.
     pub const RUN_END: PropKey<i64> = PropKey::new("runEnd");
 
     /// `runStart` (int), scoped to the `comment` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
     /// `runs` (string), scoped to the `comment` element.
     /// Declared by xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
+
+    /// `start` (int), scoped to the `comment` element.
+    /// Declared by doc.
+    pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `text` (string), scoped to the `comment` element.
     /// Declared by doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
