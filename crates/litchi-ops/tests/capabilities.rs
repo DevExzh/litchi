@@ -1018,9 +1018,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         }
         for property in element.properties() {
             // The display key reads the formatted cell and can set a hyperlink label.
-            let link_write = (element.name() == "cell"
-                && matches!(property.name(), "link" | "tooltip" | "display"))
-                || (element.name() == "sheet" && property.name() == "autoFilter");
+            let link_write = element.name() == "cell"
+                && matches!(property.name(), "link" | "tooltip" | "display");
             // Sheet view, protection and print settings read and write.
             let sheet_setting = element.name() == "sheet"
                 && matches!(
@@ -1028,6 +1027,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     "freeze"
                         | "zoom"
                         | "tabColor"
+                        | "autoFilter"
                         | "protect"
                         | "printArea"
                         | "header"

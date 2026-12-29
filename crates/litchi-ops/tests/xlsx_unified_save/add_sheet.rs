@@ -161,3 +161,63 @@ fn invalid_and_conflicting_options_cannot_be_skipped() {
     ]));
     assert_eq!(file.apply(bad).unwrap_err().code(), Code::InvalidValue);
 }
+
+#[test]
+fn blocked_print_settings_name_the_key_and_keep_the_new_tab_in_warning_mode() {
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (file, name, key, value) in [
+        (
+            create(FileFormat::Xlsx).unwrap(),
+            "A_x0041_",
+            "PrintTitleRows",
+            "1:2",
+        ),
+        (
+            litchi_ops::open(
+                "../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/queryTableExport.xlsx",
+            )
+            .unwrap(),
+            "Sales",
+            "PrIntArea",
+            "A1:B5",
+        ),
+    ] {
+        let item = sheet(Props::from_wire([
+            ("name", name),
+            (key, value),
+            ("zoom", "125"),
+        ]));
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+        let out = file.apply_with(item, &options).unwrap();
+        assert_eq!(out.value().warnings[0].property_wire(), Some(key));
+        assert!(out.value().changed);
+        assert_eq!(out.file().query("sheet[zoom=125]").unwrap().count(), 1);
+        assert_eq!(
+            out.patch()
+                .inverse()
+                .apply(out.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn skipping_a_duplicate_still_checks_placement() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let mut add = sheet(Props::from_wire([("name", "sheet1"), ("ifExists", "skip")]));
+    add.index = Some(2);
+    assert_eq!(file.apply(&add).unwrap_err().code(), Code::OutOfRange);
+    add.index = None;
+    add.after = Some("/missing".into());
+    assert_eq!(file.apply(&add).unwrap_err().code(), Code::PathNotFound);
+    let error = sheet(Props::from_wire([
+        ("name", "sheet1"),
+        ("ifExists", "error"),
+    ]));
+    assert_eq!(file.apply(error).unwrap_err().code(), Code::DuplicateName);
+}

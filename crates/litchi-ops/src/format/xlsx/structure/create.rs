@@ -119,3 +119,61 @@ pub(super) fn spelled(props: &Props<'_>, error: Error) -> Error {
     }
     error
 }
+
+// A print area edits workbook names. A layout edit also checks their XML
+// owners. Identify a blocked property on the staged tab, never on the source.
+#[cold]
+pub(super) fn settings_error(
+    file: &super::Xlsx,
+    target: &super::TargetArg<'_>,
+    props: &Props<'_>,
+    limits: &super::SemanticLimits,
+    error: Error,
+) -> Error {
+    if error.property_wire().is_some()
+        || !matches!(
+            error.code(),
+            Code::UnsupportedCapability | Code::CorruptFile
+        )
+    {
+        return spelled(props, error);
+    }
+    let blocked = |error: Error, key: &str| {
+        error
+            .caused_by_argument(Code::UnsupportedProperty)
+            .with_property_wire(key)
+            .with_suggestion("omit this setting or simplify the workbook in Excel")
+    };
+    let mut layout = props
+        .iter()
+        .filter(|(key, _)| super::super::layout::TABLE.lookup(key.as_str()).is_some());
+    // Titles need a sheet-local name even when the other layout options work.
+    if let Some((key, value)) = layout
+        .clone()
+        .find(|(k, _)| {
+            k.eq_ignore_ascii_case("printTitleRows") || k.eq_ignore_ascii_case("printTitleCols")
+        })
+        .or_else(|| layout.next())
+    {
+        let one = Props::new().with(key.reborrow(), value.reborrow());
+        if props.len() == 1 {
+            return blocked(error, key.as_str());
+        }
+        if let Err(e) = file.try_set_sheet(target, &one, limits)
+            && matches!(e.code(), Code::UnsupportedCapability | Code::CorruptFile)
+        {
+            return blocked(e, key.as_str());
+        }
+    }
+    if let Some((key, _)) = props
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("printArea"))
+    {
+        let mut rest = props.clone();
+        rest.retain(&mut |k, _| !k.eq_ignore_ascii_case("printArea"));
+        if rest.is_empty() || file.try_set_sheet(target, &rest, limits).is_ok() {
+            return blocked(error, key.as_str());
+        }
+    }
+    error
+}
