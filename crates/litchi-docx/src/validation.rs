@@ -702,13 +702,13 @@ fn relationship_target_content_type_matches(reltype: &str, content_type: &str) -
         return content_type == ct::OFC_THEME_OVERRIDE;
     }
     if is_office_relationship(reltype, rt::OLE_OBJECT, "oleObject") {
-        return content_type == ct::OFC_OLE_OBJECT;
+        return content_type == ct::OFC_OLE_OBJECT || is_office_file_type(content_type);
     }
     if is_office_relationship(reltype, rt::PACKAGE, "package") {
         // An embedded package names its own format: Word types a chart's
         // embedded workbook `spreadsheetml.sheet`, not the generic package
         // type.
-        return content_type == ct::OFC_PACKAGE || is_embedded_package_content_type(content_type);
+        return content_type == ct::OFC_PACKAGE || is_office_file_type(content_type);
     }
     if reltype == rt::VBA_PROJECT {
         return content_type == ct::OFC_VBA_PROJECT;
@@ -752,17 +752,10 @@ fn is_known_active_x_relationship(reltype: &str) -> bool {
         })
 }
 
-fn is_embedded_package_content_type(value: &str) -> bool {
-    matches!(
-        value,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-excel.sheet.macroEnabled.12"
-            | "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
-            | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            | "application/vnd.ms-word.document.macroEnabled.12"
-            | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            | "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
-    )
+fn is_office_file_type(value: &str) -> bool {
+    litchi_ooxml_common::embedded::OFFICE
+        .iter()
+        .any(|office| office.3.eq_ignore_ascii_case(value))
 }
 
 fn is_image_content_type(value: &str) -> bool {
