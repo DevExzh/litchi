@@ -97,15 +97,6 @@ impl Node<'_> {
         };
         let eager = OnceCell::new();
         let mut omitted = false;
-        let mut resource = |part: &Part, image: bool| {
-            let size = usize::try_from(part.size).ok()?;
-            if size.saturating_add(*bytes) > 4 * 1024 * 1024 || !media.insert(part.name.to_string())
-            {
-                return None;
-            }
-            *bytes += size;
-            self.part_uri(part.name.as_str(), &eager, Some((part, image)))
-        };
         for (position, item) in objects.into_iter().enumerate() {
             shapes.insert(item.object.shape_id);
             let props = (|| {
@@ -117,17 +108,40 @@ impl Node<'_> {
                 }
                 let image = item.preview.as_ref()?;
                 let kind = ole::value(&item, 3)?.to_string();
-                let props = Props::new()
+                // Excel may collapse equal preview images into a single part.
+                // Keep each distinct file, emitting a shared preview only once.
+                let shared = media.contains(image.name.as_str());
+                let size = content
+                    .size
+                    .checked_add(if shared { 0 } else { image.size })?;
+                let size = usize::try_from(size).ok()?;
+                if size.saturating_add(*bytes) > 4 * 1024 * 1024
+                    || media.contains(content.name.as_str())
+                {
+                    return None;
+                }
+                let resource = |part: &Part, image: bool| {
+                    self.part_uri(part.name.as_str(), &eager, Some((part, image)))
+                };
+                let mut props = Props::new()
                     .with(Key::wire("anchor"), anchor.a1())
                     .with(Key::wire("progId"), program.to_owned())
                     .with(Key::wire("src"), resource(content, false)?)
                     .with(Key::wire("oleKind"), kind)
-                    .with(Key::wire("embedExt"), content.name.ext().to_owned())
-                    .with(Key::wire("preview"), resource(image, true)?);
-                Some(props)
+                    .with(Key::wire("embedExt"), content.name.ext().to_owned());
+                let mut skipped = omitted_properties(&item.object);
+                if shared {
+                    skipped.push("shared preview");
+                } else {
+                    props.push(Key::wire("preview"), resource(image, true)?);
+                    media.insert(image.name.to_string());
+                }
+                *bytes += size;
+                media.insert(content.name.to_string());
+                Some((props, skipped))
             })();
-            if let Some(props) = props {
-                add(position + 1, props, omitted_properties(&item.object));
+            if let Some((props, skipped)) = props {
+                add(position + 1, props, skipped);
             } else {
                 omitted = true;
             }

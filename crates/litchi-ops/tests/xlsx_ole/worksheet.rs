@@ -190,3 +190,44 @@ fn add_and_replace_leave_dangling_targets_unresolved() {
         );
     }
 }
+
+#[test]
+fn shared_preview_keeps_both_payloads() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/bug64512_embed.xlsx")
+            .to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.message().contains("shared preview")
+                && warning.message().contains("/sheet[1]/ole[2]"))
+    );
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter_map(|i| i.props.as_ref()?.get(Key::wire("preview")))
+            .count(),
+        1
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank().batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            replay.file().query("ole").unwrap().count(),
+            2,
+            "{:?}",
+            dump.warnings()
+        );
+        for path in [PATH, "/Sheet1/ole[2]"] {
+            let payload = |file: &File| {
+                file.raw_wire(&prop(file, path, "partName"))
+                    .unwrap()
+                    .bytes()
+                    .to_vec()
+            };
+            assert_eq!(payload(replay.file()), payload(&file));
+        }
+    }
+}

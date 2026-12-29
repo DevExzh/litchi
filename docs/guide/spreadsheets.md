@@ -804,8 +804,10 @@ Use an inclusive cell range for `anchor` (alias `ref`), or give zero-based
 `x` and `y` and positive `width` and `height` in cells. The default is four
 columns and two rows at A1. A range reports all covered cells, including
 partial cells. A dump carries the file and preview as data URIs with
-`oleKind` and `embedExt`. It reports skipped content, including shared
-parts that would have to be repeated and parts beyond the replay budget.
+`oleKind` and `embedExt`. When several objects share an image, replay uses
+that preview once and the default icon for the other files. The dump warns
+about omitted previews, settings such as icon display or alternative text,
+and parts beyond the replay budget.
 
 Remove each `ole` node before deleting its worksheet to remove the stored
 files as well. Shifting cells on a sheet with attachments is unsupported.
