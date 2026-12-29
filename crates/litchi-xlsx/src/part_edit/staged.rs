@@ -13,6 +13,7 @@ pub(crate) struct Staged {
     source: Package,
     staged: litchi_opc::patch::Staged,
     max_retained_bytes: Option<usize>,
+    recount_strings: bool,
 }
 
 impl Staged {
@@ -32,6 +33,7 @@ impl Staged {
             operation,
             source: package.clone(),
             staged: Default::default(),
+            recount_strings: false,
             max_retained_bytes: options.max_retained_bytes_value(),
         })
     }
@@ -92,6 +94,11 @@ impl Staged {
     /// Discard every staged change.
     pub(crate) fn reset(&mut self) {
         self.staged = Default::default();
+        self.recount_strings = false;
+    }
+
+    pub(crate) fn request_string_census(&mut self) {
+        self.recount_strings = true;
     }
 
     /// The part name of the worksheet at catalog position `sheet`; refuses a
@@ -149,7 +156,10 @@ impl Staged {
     /// Capture the patch and publish the staged package; an unchanged
     /// staging returns the source package. A changed staging of a signed
     /// package is refused with [`Error::Signed`].
-    pub(crate) fn commit(self) -> Result<(Package, PartPatch)> {
+    pub(crate) fn commit(mut self) -> Result<(Package, PartPatch)> {
+        if self.recount_strings {
+            self.source.workbook().reconcile_staged_strings(&mut self)?;
+        }
         let Some((staged, names)) = self.staged.finish() else {
             return Ok((self.source, PartPatch::default()));
         };

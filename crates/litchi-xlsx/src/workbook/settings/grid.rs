@@ -258,8 +258,20 @@ impl Package {
         markup::check_parts(self.opc(), sheets, sheet, shift, &parts)?;
         let mut changed =
             band.is_some() && shift.related(self, &mut staged, owner, name, &mut parts)?;
-        let mut strings = raw::strings::edit::References::default();
-        let sst = book.inner.shared_strings_uri.as_ref().filter(|_| !insert);
+        // Remove stale results at their source coordinates. The shift may
+        // move the whole array and put unrelated cells in its old place.
+        let invalidated = if let Some(area) = band {
+            let (top, left) = (area.start().row().get(), area.start().column().get());
+            let (bottom, right) = area.end();
+            let moved = if rows {
+                Rect::at(at, left, ROWS, right)?
+            } else {
+                Rect::at(top, at, bottom, COLUMNS)?
+            };
+            crate::workbook::edit::arrays::invalidate_region(book, &mut staged, sheet, &[moved])?
+        } else {
+            false
+        };
         for ws in sheets {
             if ws.kind != crate::workbook::WorksheetKind::Worksheet {
                 return Err(unsupported("cannot shift a non-worksheet tab"));
@@ -292,35 +304,20 @@ impl Package {
                     changed |= staged.replace_blob(uri, bytes)?;
                 }
             }
-            if sst.is_some() {
-                strings.include(raw::strings::edit::scan_references(
-                    staged.blob(uri)?,
-                    usize::MAX,
-                )?)?;
-            }
         }
         let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)
             .map_err(|e| shift.dependency(main.partname(), e))?;
         if changed || workbook.is_some() {
-            if let Some(uri) = sst {
-                let items = book.inner.shared_strings()?.ok_or_else(invalid)?;
-                let original = staged.blob(uri)?;
-                if !raw::strings::edit::counts_match(original, strings.count, items.len())? {
-                    let bytes = raw::strings::edit::rewrite(
-                        original,
-                        strings.count,
-                        items,
-                        items.len(),
-                        &self.opc().read_limits(),
-                    )?;
-                    staged.replace_blob(uri, bytes)?;
-                }
+            if !insert {
+                staged.request_string_census();
             }
             staged.replace_blob(
                 main.partname(),
                 raw::recalc::invalidate(workbook.as_deref().unwrap_or(main.blob()))?,
             )?;
             crate::workbook::edit::drop_chain(book, &mut staged)?;
+        } else if invalidated {
+            staged.reset();
         }
         Ok(crate::opc::Commit::new(staged.commit()?))
     }
