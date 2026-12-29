@@ -41,17 +41,7 @@ impl Transaction {
             PictureSource::File(bytes) => {
                 let (kind, payload) =
                     blip::picture_payload(&bytes).map_err(super::Error::Refused)?;
-                let geometry = kind.is_meta().then(|| {
-                    geometry(
-                        kind,
-                        if kind == image::Kind::Pict {
-                            payload
-                        } else {
-                            &bytes
-                        },
-                        anchor,
-                    )
-                });
+                let geometry = kind.is_meta().then(|| geometry(kind, &bytes, anchor));
                 FillStore::register_payloads(
                     &reader,
                     &[Some((kind, Cow::Borrowed(payload)))],
@@ -73,6 +63,8 @@ impl Transaction {
             width: emu(anchor.width()),
             height: emu(anchor.height()),
             picture_index: Some(store.slots[0]),
+            // PowerPoint drops filename-like descriptions on unnamed frames.
+            name: Some(format!("Picture {id}")),
             ..Default::default()
         };
         let mut added = Vec::new();
@@ -141,15 +133,6 @@ fn geometry(kind: image::Kind, data: &[u8], anchor: Anchor) -> (image::Rect, ima
                 top: word(8),
                 right: word(10),
                 bottom: word(12),
-            }
-        },
-        Kind::Pict => {
-            let word = |i| i32::from(i16::from_be_bytes([data[i], data[i + 1]]));
-            Rect {
-                top: word(2),
-                left: word(4),
-                bottom: word(6),
-                right: word(8),
             }
         },
         _ => Rect::default(),

@@ -4,7 +4,7 @@ use super::{Edit, NewSlide, Position, Result};
 /// The image of a new embedded picture frame.
 #[derive(Debug)]
 pub enum PictureSource {
-    /// A complete PNG, JPEG, BMP, TIFF, EMF, WMF or PICT file.
+    /// A complete PNG, JPEG, BMP, TIFF, EMF or WMF file.
     File(Vec<u8>),
     /// A picture already embedded in the same presentation.
     Stored(crate::writer::PictureId),

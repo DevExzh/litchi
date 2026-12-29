@@ -296,3 +296,32 @@ fn line_breaks_preserve_the_surrounding_link_on_an_office_paragraph() {
         );
     });
 }
+
+#[cfg(feature = "images")]
+#[test]
+fn quickdraw_picture_has_a_renderable_png_and_keeps_filename_alt_text() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/metafiles/pict/govdocs1-217637-pps-5f48f116bf.pict"
+    );
+    let file = blank()
+        .add(
+            SLIDE,
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), path)
+                .prop(Key::wire("alt"), "diagram.pict"),
+        )
+        .unwrap()
+        .file;
+    let bytes = file.to_bytes().unwrap();
+    let reader = litchi_ppt::Package::from_bytes(&bytes)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    assert_eq!(
+        reader.image_at(1).unwrap().unwrap().kind(),
+        litchi_ppt::writer::PictureKind::Png
+    );
+    assert_eq!(property(&file, FRAME, "alt"), "diagram.pict");
+    assert!(!property(&file, FRAME, "name").is_empty());
+}

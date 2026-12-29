@@ -65,26 +65,19 @@ impl Pictures {
                     losses.add(Loss::Shapes);
                     continue;
                 };
-                let bitmap;
-                let bytes = if image.kind() == PictureKind::Dib {
-                    let Some(bmp) = crate::format::bitmap::bmp(&data) else {
-                        losses.add(Loss::Shapes);
-                        continue;
-                    };
-                    bitmap = bmp;
-                    &bitmap[..]
-                } else {
-                    &data[..]
+                let Some((extension, bytes)) = standalone(image.kind(), data) else {
+                    losses.add(Loss::Shapes);
+                    continue;
                 };
-                if blip::picture_payload(bytes).is_err()
+                if blip::picture_payload(&bytes).is_err()
                     || bytes.len().div_ceil(3) * 4 + 65536
                         > SemanticLimits::default().max_staged_bytes()
                 {
                     losses.add(Loss::Shapes);
                     continue;
                 }
-                let mut src = format!("data:image/{};base64,", image.extension());
-                base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut src);
+                let mut src = format!("data:image/{extension};base64,");
+                base64::engine::general_purpose::STANDARD.encode_string(&bytes, &mut src);
                 (src, bytes.len())
             };
             let extra = 512 + 2 * super::placeholder::text_bytes(&props);
@@ -113,6 +106,25 @@ impl Pictures {
             &mut |_, _, _| losses.add(Loss::Shapes),
         );
     }
+}
+
+fn standalone(
+    kind: PictureKind,
+    data: std::borrow::Cow<'_, [u8]>,
+) -> Option<(&'static str, std::borrow::Cow<'_, [u8]>)> {
+    Some(match kind {
+        PictureKind::Dib => ("bmp", crate::format::bitmap::bmp(&data)?.into()),
+        PictureKind::Pict => (
+            "png",
+            crate::format::ppt::write::picture::render_pict(
+                &data,
+                SemanticLimits::default().max_staged_bytes(),
+            )
+            .ok()?
+            .into(),
+        ),
+        _ => (kind.extension(), data),
+    })
 }
 
 fn frame(

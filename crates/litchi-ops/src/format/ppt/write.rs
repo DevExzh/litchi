@@ -24,7 +24,7 @@ pub(crate) mod find;
 pub(crate) mod fonts;
 mod notes;
 mod paragraph;
-pub(super) mod picture;
+pub(crate) mod picture;
 use text::native_edit_error;
 mod table;
 mod text;

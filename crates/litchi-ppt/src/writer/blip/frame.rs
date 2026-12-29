@@ -57,23 +57,9 @@ pub fn picture_payload(data: &[u8]) -> Result<(Kind, &[u8]), Refusal> {
             }
             Ok((Kind::Wmf, body))
         },
-        // PICT files have a 512-byte application header before the frame
-        // rectangle and version opcode. OfficeArt starts at the size word.
-        None if data
-            .get(522..)
-            .is_some_and(|b| matches!(b, [0x11, 1, ..] | [0, 0x11, 2, 0xff, ..])) =>
-        {
-            Ok((Kind::Pict, &data[512..]))
-        },
-        None if data
-            .get(10..)
-            .is_some_and(|b| matches!(b, [0x11, 1, ..] | [0, 0x11, 2, 0xff, ..])) =>
-        {
-            Ok((Kind::Pict, data))
-        },
         None => Err(Refusal::UnsupportedElement {
             element: "src",
-            reason: "use a PNG, JPEG, BMP, TIFF, EMF, WMF or PICT file for a PPT picture",
+            reason: "use a PNG, JPEG, BMP, TIFF, EMF or WMF file for a PPT picture",
         }),
         _ => Ok((replacement_kind(data)?, super::bitmap_payload(data))),
     }

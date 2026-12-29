@@ -91,5 +91,38 @@ pub(super) fn source(
             })?;
         return Ok(PictureSource::Stored(id));
     }
-    read(src, limits.max_staged_bytes()).map(PictureSource::File)
+    let maximum = limits.max_staged_bytes();
+    let bytes = read(src, maximum)?;
+    // A PICT frame begins with a size word and rectangle before the version
+    // opcode. Standalone files can have a 512-byte application header.
+    if [10, 522].into_iter().any(|at| {
+        bytes
+            .get(at..)
+            .is_some_and(|b| matches!(b, [0x11, 1, ..] | [0, 0x11, 2, 0xff, ..]))
+    }) && litchi_ppt::writer::blip::picture_payload(&bytes).is_err()
+    {
+        return render_pict(&bytes, maximum).map(PictureSource::File);
+    }
+    Ok(PictureSource::File(bytes))
+}
+
+/// PowerPoint for Windows opens native QuickDraw frames as empty boxes.
+pub(crate) fn render_pict(data: &[u8], maximum: usize) -> Result<Vec<u8>> {
+    #[cfg(feature = "images")]
+    {
+        use litchi_imgconv::{InputFormat, Options, OutputFormat, convert_metafile};
+        let mut options = Options::default();
+        options.limits.max_output_bytes = maximum.min(options.limits.max_output_bytes);
+        if let Ok(image) = convert_metafile(data, InputFormat::Pict, OutputFormat::Png, options) {
+            return Ok(image.bytes);
+        }
+    }
+    #[cfg(not(feature = "images"))]
+    let _ = (data, maximum);
+    Err(Error::new(
+        Code::UnsupportedProperty,
+        "this PICT cannot be rendered for PowerPoint. Supply a PNG or enable the images feature",
+    )
+    .with_format(FileFormat::Ppt)
+    .with_property_wire("src"))
 }

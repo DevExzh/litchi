@@ -113,7 +113,8 @@ the default one. The dump's warnings name the kinds of content that a replay
 leaves out, such as charts and groups.
 
 To add a `picture` to a binary PPT slide, give `src` a local file path or
-a base64 data URI. PNG, JPEG, BMP, TIFF, EMF, WMF and PICT are supported.
+a base64 data URI. PNG, JPEG, BMP, TIFF, EMF and WMF are supported. The CLI and Rust builds
+with the `images` feature render QuickDraw PICT pictures as PNG for Windows.
 Set `x`, `y`, `width` and `height` with units, such as `width=2in`. Each
 side defaults to one inch and the default position is the top left.
 Use `alt` for a description and `cropLeft=12.5` to crop 12.5 percent from
