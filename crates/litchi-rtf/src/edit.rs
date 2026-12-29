@@ -327,6 +327,7 @@ pub struct RunTextReplacement {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunTextInsertion {
+    adjacent: bool,
     plain: bool,
     paragraph: Position,
     run: Position,
@@ -344,6 +345,7 @@ impl RunTextInsertion {
             text: text.into(),
             format: None,
             plain: false,
+            adjacent: false,
         }
     }
 
@@ -1012,6 +1014,7 @@ enum Operation {
         text_after: Option<String>,
     },
     RunInsert {
+        adjacent: bool,
         plain: bool,
         paragraph: usize,
         run: usize,
@@ -3440,11 +3443,21 @@ impl Edit {
                 }
                 patch.apply_to(&mut after);
             }
+            let body_offset = if !insertion.adjacent && run_index == runs.len() {
+                paragraphs
+                    .get(paragraph_index)
+                    .ok_or(Error::PatchConflict)?
+                    .text_range()
+                    .end
+            } else {
+                body_offset
+            };
             let span = TextSpan {
                 start: body_offset,
                 end: body_offset,
             };
             staged.push(Operation::RunInsert {
+                adjacent: insertion.adjacent,
                 plain: insertion.plain,
                 paragraph: paragraph_index,
                 run: run_index,
@@ -5813,7 +5826,7 @@ fn commit_body_run_formats(
         matches!(op,
         Operation::RunFormat { after, .. } if after.has_script_controls())
     });
-    let source_runs = run_fields::sources(&edit.source, scripts)?;
+    let source_runs = run_fields::sources(&edit.source, scripts, None)?;
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len().saturating_mul(2))
@@ -5906,7 +5919,7 @@ fn commit_body_run_formats(
 fn ordinary_run_insertion_source_offsets(
     source: &Package,
     operations: &[Operation],
-) -> Result<Vec<usize>, Error> {
+) -> Result<Vec<(usize, bool)>, Error> {
     let paragraph_run_counts = source
         .body()
         .paragraphs()
@@ -5920,7 +5933,13 @@ fn ordinary_run_insertion_source_offsets(
         .map_err(|_error| Error::Write("could not reserve run-insertion offsets".to_string()))?;
     let mut source_run_cursor = 0usize;
     for operation in operations {
-        let Operation::RunInsert { paragraph, run, .. } = operation else {
+        let Operation::RunInsert {
+            paragraph,
+            run,
+            adjacent,
+            ..
+        } = operation
+        else {
             return Err(Error::unsupported_operation(
                 "paragraph-structure and property changes cannot compose safely",
             ));
@@ -5932,47 +5951,37 @@ fn ordinary_run_insertion_source_offsets(
                     position: *paragraph,
                     count: paragraph_run_counts.len(),
                 })?;
-        let source_offset = if *run < run_count {
+        let mark = || {
+            paragraph_boundaries
+                .get(*paragraph)
+                .copied()
+                .ok_or(Error::PatchConflict)
+        };
+        let source_offset = if run_count == 0 {
+            (mark()?, false)
+        } else {
+            let index = (*run).min(run_count - 1);
             while source_runs
                 .get(source_run_cursor)
-                .is_some_and(|candidate| (candidate.paragraph, candidate.run) < (*paragraph, *run))
+                .is_some_and(|r| (r.paragraph, r.run) < (*paragraph, index))
             {
-                source_run_cursor = source_run_cursor.saturating_add(1);
+                source_run_cursor += 1;
             }
             let candidate = source_runs
                 .get(source_run_cursor)
-                .filter(|candidate| candidate.paragraph == *paragraph && candidate.run == *run)
+                .filter(|r| (r.paragraph, r.run) == (*paragraph, index))
                 .ok_or(Error::RunInsertionOutOfRange {
                     paragraph: *paragraph,
                     run: *run,
                     count: run_count,
                 })?;
-            candidate.source.start
-        } else if *run != 0 {
-            let target_run = run.saturating_sub(1);
-            while source_runs.get(source_run_cursor).is_some_and(|candidate| {
-                (candidate.paragraph, candidate.run) < (*paragraph, target_run)
-            }) {
-                source_run_cursor = source_run_cursor.saturating_add(1);
+            if *run < run_count {
+                (candidate.source.start, false)
+            } else if !adjacent && candidate.trailing {
+                (mark()?, true)
+            } else {
+                (candidate.source.end, false)
             }
-            let candidate = source_runs
-                .get(source_run_cursor)
-                .filter(|candidate| {
-                    candidate.paragraph == *paragraph && candidate.run == target_run
-                })
-                .ok_or(Error::RunInsertionOutOfRange {
-                    paragraph: *paragraph,
-                    run: *run,
-                    count: run_count,
-                })?;
-            candidate.source.end
-        } else {
-            *paragraph_boundaries
-                .get(*paragraph)
-                .ok_or(Error::ParagraphOutOfRange {
-                    position: *paragraph,
-                    count: paragraph_boundaries.len(),
-                })?
         };
         offsets.push(source_offset);
     }
@@ -6030,12 +6039,13 @@ fn commit_body_run_insertions(
                 } => marks
                     .get(*paragraph)
                     .copied()
+                    .map(|at| (at, false))
                     .ok_or(Error::Internal("missing RTF paragraph mark")),
                 _ => Err(Error::Internal("unexpected RTF replay insertion")),
             })
             .collect::<Result<Vec<_>, _>>()?
     } else if let Some((offset, _)) = &replay_end {
-        vec![*offset]
+        vec![(*offset, false)]
     } else {
         ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?
     };
@@ -6045,7 +6055,7 @@ fn commit_body_run_insertions(
         .map_err(|_error| {
             Error::Write("could not reserve run-insertion replacements".to_string())
         })?;
-    for (operation, source_offset) in edit.operations.iter().zip(&source_offsets) {
+    for (operation, (source_offset, at_mark)) in edit.operations.iter().zip(&source_offsets) {
         let Operation::RunInsert {
             paragraph,
             plain,
@@ -6066,7 +6076,9 @@ fn commit_body_run_insertions(
                     position: *paragraph,
                     count: paragraph_run_counts.len(),
                 })?;
-        let encoding_format = if paragraph_run_count == 0 || replay_end.is_some() {
+        let encoding_format = if *at_mark {
+            RunFormatPatch::from_plain(&edit.source, after)
+        } else if paragraph_run_count == 0 || replay_end.is_some() {
             RunFormatPatch::all_from_format(after, *format)
         } else {
             format.unwrap_or_default()
@@ -6074,7 +6086,7 @@ fn commit_body_run_insertions(
         let encoded = encoded_run_insertion(
             text,
             encoding_format,
-            *plain && replay_end.is_none(),
+            *at_mark || (*plain && replay_end.is_none()),
             edit.source.limits(),
         )?;
         replacements.push((*source_offset..*source_offset, encoded));
@@ -6113,7 +6125,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_runs = run_fields::sources(&edit.source, false)?;
+    let source_runs = run_fields::sources(&edit.source, false, None)?;
     let preserve_terminal_empty = terminal_paragraph_becomes_empty(&edit.source, &edit.operations);
     let terminal_run = edit
         .source
@@ -8123,6 +8135,7 @@ fn ordinary_paragraph_source_map_inner(
 
 #[derive(Debug, Clone)]
 struct OrdinaryRunSource {
+    trailing: bool,
     detached_result: bool,
     ambiguous_anchor: bool,
     paragraph: usize,
@@ -8743,6 +8756,9 @@ fn scan_run_sources(
                     Some(end)
                 };
                 result.push(OrdinaryRunSource {
+                    trailing: boundaries.is_some()
+                        && run + 1 == selected_paragraph.len()
+                        && run_boundary::has_trailing_content(&tokens, token_index + 1),
                     detached_result: detached.take(),
                     ambiguous_anchor: anchor.is_none(),
                     paragraph,
@@ -12013,7 +12029,7 @@ struct RunInsertionPositionChange {
 
 fn run_insertion_position_changes(
     operations: &[Operation],
-    source_offsets: &[usize],
+    source_offsets: &[(usize, bool)],
 ) -> Result<Vec<RunInsertionPositionChange>, Error> {
     if operations.len() != source_offsets.len() {
         return Err(Error::unsupported_source(
@@ -12024,7 +12040,7 @@ fn run_insertion_position_changes(
     changes
         .try_reserve_exact(operations.len())
         .map_err(|_error| Error::Write("could not reserve opaque insertion changes".to_string()))?;
-    for (operation, source_offset) in operations.iter().zip(source_offsets) {
+    for (operation, (source_offset, _)) in operations.iter().zip(source_offsets) {
         let Operation::RunInsert { span, text, .. } = operation else {
             return Err(Error::unsupported_operation(
                 "paragraph-structure and property changes cannot compose safely",

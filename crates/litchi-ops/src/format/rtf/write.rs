@@ -363,6 +363,9 @@ fn add_run_with_limits<'n>(
     let mut insertion =
         litchi_rtf::edit::RunTextInsertion::new(paragraph, Position::new(run), text)
             .with_format(patch);
+    if matches!(node.placement(), Some(Placement::After(_))) {
+        insertion = insertion.beside_last_run();
+    }
     if replay {
         insertion = insertion.with_plain_defaults();
     }

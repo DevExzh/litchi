@@ -201,3 +201,53 @@ fn destination_text_can_straddle_character_groups_on_an_eight_bit_source() {
         );
     }
 }
+
+fn add_run() -> litchi_ops::NewNode<'static> {
+    litchi_ops::NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "X")
+}
+
+#[test]
+fn paragraph_end_follows_objects_and_breaks_but_after_run_stays_beside_text() {
+    use litchi_ops::Placement;
+    let p = "/body/p[1]";
+    let first = "/body/p[1]/r[1]";
+    for tail in [
+        r"{\field{\*\fldinst PAGE}{\fldrslt 1}}",
+        r"{\pict\pngblip 89504e47}",
+        r"{\super\chftn{\footnote Note}}",
+        r"\line ",
+        r"\page ",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\pard {{\b Page}}{tail}\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let appended = file.add(p, add_run()).unwrap();
+        let bytes = String::from_utf8(appended.file.to_bytes().unwrap()).unwrap();
+        assert!(
+            bytes.starts_with(input.strip_suffix(r"\par}").unwrap()),
+            "{bytes}"
+        );
+        assert_eq!(text(&appended.file, "/body/p[1]/r[2]"), "X");
+        let adjacent = file
+            .add(p, add_run().at(Placement::after(first).unwrap()))
+            .unwrap();
+        let bytes = String::from_utf8(adjacent.file.to_bytes().unwrap()).unwrap();
+        assert!(bytes.ends_with(&format!(r"{tail}\par}}")), "{bytes}");
+        let input = format!(r"{{\rtf1\ansi\pard A{{\b Page}}{tail}\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let moved = file.move_to(first, Placement::End).unwrap();
+        let bytes = String::from_utf8(moved.to_bytes().unwrap()).unwrap();
+        assert!(
+            bytes.split_once(tail).unwrap().1.contains(r"\u65 "),
+            "{bytes}"
+        );
+    }
+}
+
+#[test]
+fn moving_the_last_run_to_the_end_can_cross_a_line_break() {
+    let file = open_bytes(br"{\rtf1\ansi A\line\par}".as_slice()).unwrap();
+    let moved = file
+        .move_to("/body/p[1]/r[1]", litchi_ops::Placement::End)
+        .unwrap();
+    assert_eq!(text(&moved, "/body/p[1]"), "\nA");
+}

@@ -598,6 +598,10 @@ impl RunFormatPatch {
         self.resolved(format)
     }
 
+    pub(super) fn from_plain(source: &Package, formatting: &crate::Formatting) -> Self {
+        Self::changed_from(Self::capture(&plain(source)), Self::capture(formatting))
+    }
+
     fn capture(formatting: &crate::types::Formatting) -> Self {
         Self {
             scripts: super::scripts::Scripts::capture(formatting),
@@ -830,6 +834,14 @@ fn map_offsets(view: &str, offsets: &mut dyn Iterator<Item = &mut usize>) -> Res
 }
 
 impl super::RunTextInsertion {
+    /// Place an insertion after the last run directly beside its text,
+    /// before trailing objects or line breaks.
+    #[must_use]
+    pub const fn beside_last_run(mut self) -> Self {
+        self.adjacent = true;
+        self
+    }
+
     /// Start the new run with scoped `\plain` defaults before applying its patch.
     #[must_use]
     pub const fn with_plain_defaults(mut self) -> Self {

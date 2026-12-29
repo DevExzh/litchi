@@ -74,6 +74,39 @@ fn close(tokens: &[Token<'_>], mut i: usize) -> Option<usize> {
     }
 }
 
+/// Look only in the gap after the final text run. A field or picture
+/// can be wrapped in formatting groups or an optional destination.
+pub(super) fn has_trailing_content(tokens: &[Token<'_>], mut i: usize) -> bool {
+    while let Some(token) = tokens.get(i) {
+        match token {
+            Token::Control(C::Par | C::TableRowDefaults | C::InTable | C::SectionBreak) => break,
+            Token::OpenBrace if super::ordinary_run_group_is_destination(tokens, i) => {
+                let mut head = next(tokens, i + 1);
+                if matches!(
+                    tokens.get(head),
+                    Some(Token::Control(C::IgnorableDestination))
+                ) {
+                    head = next(tokens, head + 1);
+                }
+                if tokens.get(head).is_some_and(|first| {
+                    matches!(classify(first), Step::Stop)
+                        || matches!(first, Token::Control(C::Annotation))
+                }) {
+                    return true;
+                }
+                let Some(end) = close(tokens, head) else {
+                    break;
+                };
+                i = end;
+            },
+            _ if matches!(classify(token), Step::Stop) => return true,
+            _ => {},
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(super) struct RangeEnd {
     position: usize,
     bookmark: bool,

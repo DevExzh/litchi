@@ -6,13 +6,14 @@ use super::{Error, OrdinaryRunSource, Package, mapped_run_sources};
 pub(super) fn sources(
     source: &Package,
     script_edit: bool,
+    boundaries: Option<&mut Vec<usize>>,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
     if !script_edit && !source.revisions().is_empty() {
         return Err(Error::unsupported_source(
             "resolve tracked changes before editing RTF runs",
         ));
     }
-    mapped_run_sources(source, None)
+    mapped_run_sources(source, boundaries)
 }
 
 /// Table membership is inherited by formatting groups. Row definitions

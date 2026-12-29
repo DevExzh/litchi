@@ -23,6 +23,10 @@ pub(super) fn reorder(
     let first = from.get();
     let mut bytes = left.native_run().map_or(0, |r| r.text().len());
     let edit = native_edit(file, limits)?;
+    let end = matches!(
+        dest,
+        Destination::Move(Placement::End | Placement::Into(_, None))
+    );
     let (to, swap) = match dest {
         Destination::Swap(right) => {
             bytes += right.native_run().map_or(0, |r| r.text().len());
@@ -61,6 +65,8 @@ pub(super) fn reorder(
     bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
     let native = if swap {
         edit.commit_run_swap(paragraph, from, Position::new(to))
+    } else if end {
+        edit.commit_run_move_to_end(paragraph, from)
     } else {
         edit.commit_run_move(paragraph, from, Position::new(to))
     }?;

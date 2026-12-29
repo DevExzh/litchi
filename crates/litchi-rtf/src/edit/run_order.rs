@@ -18,7 +18,19 @@ impl Edit {
         from: Position,
         to: Position,
     ) -> Result<Commit, Error> {
-        self.reorder(paragraph.get(), from.get(), to.get(), false)
+        self.reorder(paragraph.get(), from.get(), Some(to.get()), false)
+    }
+
+    /// Move a run to the end of its paragraph, after any inline objects.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::commit_run_move`].
+    pub fn commit_run_move_to_end(
+        self,
+        paragraph: Position,
+        from: Position,
+    ) -> Result<Commit, Error> {
+        self.reorder(paragraph.get(), from.get(), None, false)
     }
 
     /// Exchange two runs of one body paragraph, including their formatting.
@@ -31,14 +43,14 @@ impl Edit {
         left: Position,
         right: Position,
     ) -> Result<Commit, Error> {
-        self.reorder(paragraph.get(), left.get(), right.get(), true)
+        self.reorder(paragraph.get(), left.get(), Some(right.get()), true)
     }
 
     fn reorder(
         self,
         paragraph: usize,
         from: usize,
-        to: usize,
+        to: Option<usize>,
         swap: bool,
     ) -> Result<Commit, Error> {
         if self.framed() {
@@ -75,8 +87,18 @@ impl Edit {
                 })
         };
         let (i, first) = at(from)?;
+        let end = to.is_none();
+        let to = to.unwrap_or_else(|| p.runs().count().saturating_sub(1));
         let (j, second) = at(to)?;
-        if i == j || (swap && first.text() == second.text() && first.same_format(second)) {
+        if (!end && i == j) || (swap && first.text() == second.text() && first.same_format(second))
+        {
+            return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
+        }
+        let mut marks = Vec::new();
+        let map = run_fields::sources(source, false, end.then_some(&mut marks))?;
+        let offset = map.partition_point(|r| r.paragraph < paragraph);
+        let at_mark = end && map.get(offset + to).is_some_and(|r| r.trailing);
+        if i == j && !at_mark {
             return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
         }
         ensure_changed_publication_allowed(source)?;
@@ -88,7 +110,14 @@ impl Edit {
                 .map(|v| v.0)
                 .ok_or(Error::PatchConflict)
         };
-        let (a, b) = (start(from)?, start(to)?);
+        let (a, b) = (
+            start(from)?,
+            if at_mark {
+                p.text_range().end
+            } else {
+                start(to)?
+            },
+        );
         let crosses = |range: std::ops::Range<usize>| range.contains(&a) != range.contains(&b);
         if source
             .model()
@@ -106,8 +135,6 @@ impl Edit {
             ));
         }
         self.admit_replacement(first.text().len() + if swap { second.text().len() } else { 0 })?;
-        let map = run_fields::sources(source, false)?;
-        let offset = map.partition_point(|r| r.paragraph < paragraph);
         let range = |run: usize| {
             map.get(offset + run)
                 .filter(|r| r.paragraph == paragraph && r.run == run && !r.detached_result)
@@ -131,6 +158,13 @@ impl Edit {
                 (left, encode(second, first)?),
                 (right, encode(first, second)?),
             ]
+        } else if at_mark {
+            let dest = *marks.get(paragraph).ok_or(Error::PatchConflict)?;
+            let moved = expected.remove(i);
+            expected.push(moved);
+            let patch = RunFormatPatch::from_plain(source, first.format().raw());
+            let data = super::encoded_run_insertion(first.text(), patch, true, source.limits())?;
+            [(left, b"{}".to_vec()), (dest..dest, data)]
         } else {
             // The insertion restores the adjacent run's state. An empty
             // group keeps the old neighbors separate.
