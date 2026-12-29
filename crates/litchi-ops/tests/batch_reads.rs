@@ -146,3 +146,45 @@ fn bounded_outputs_and_strict_fields() {
         .unwrap_err();
     assert_eq!((error.code(), error.item()), (Code::LimitExceeded, Some(1)));
 }
+
+#[test]
+fn history_exhaustion_names_the_write_after_reads() {
+    let file = execute(
+        &create(FileFormat::Docx).unwrap(),
+        &json!([{"op":"add","parent":"/body","type":"paragraph","props":{"text":"original"}}]),
+        BatchMode::Atomic,
+    )
+    .unwrap()
+    .into_file();
+    let original = file.to_bytes().unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    for write in [
+        json!({"op":"set","path":"/body/p[1]","props":{"text":"changed"}}),
+        json!({"op":"set","path":"/body/p[1]","props":{"bold":true}}),
+        json!({"op":"add","parent":"/body","type":"paragraph","props":{"text":"more"}}),
+    ] {
+        let commands = json!([
+            {"op":"get","path":"/body/p[1]","depth":0},
+            {"op":"meta","dumpVersion":2},
+            write,
+            {"op":"get","path":"/body/p[1]","depth":0}
+        ])
+        .to_string();
+        let items = batch::from_bytes(commands.as_bytes(), &Default::default()).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let error = file
+                .batch_with_options(&items, mode, EditOptions::new().semantic_limits(limits))
+                .unwrap_err();
+            assert_eq!(
+                (error.code(), error.item()),
+                (Code::LimitExceeded, Some(2)),
+                "{commands} {mode:?} {error}"
+            );
+        }
+    }
+    assert_eq!(file.to_bytes().unwrap(), original);
+}

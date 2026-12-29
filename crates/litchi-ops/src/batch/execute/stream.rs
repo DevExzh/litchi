@@ -103,6 +103,9 @@ impl File {
                     );
                     continue;
                 }
+                // A first stage can fail before its run records any item.
+                // Keep its wire position for a failure publishing that run.
+                edit.wire_item = Some(index);
                 #[cfg(feature = "odp")]
                 if matches!(self, File::Odp(_))
                     && edit.supports_coalesced_add()
@@ -176,7 +179,6 @@ impl File {
                         && let File::Docx(doc) = self
                     {
                         edit.flush_pending()?;
-                        edit.wire_item = Some(index);
                         let result = docx::stories(doc, edit, &item, lists)
                             .map_err(|error| error.with_item(index));
                         results.push(match result {
@@ -503,10 +505,6 @@ impl File {
                     continue;
                 }
                 edit.flush_pending()?;
-                #[cfg(feature = "docx")]
-                {
-                    edit.wire_item = Some(index);
-                }
                 #[cfg(all(feature = "xlsx", feature = "eval"))]
                 if matches!(self, File::Xlsx(_))
                     && let Some(formula) = item
