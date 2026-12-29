@@ -1,8 +1,13 @@
 """Ordered writes with a property reset through Python and the JSON command channel."""
 
 import io
+import json
+import os
+import subprocess
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 from _support import L, fixture
 from litchi_py import BatchMode, File
@@ -64,3 +69,35 @@ class PropertyReset(unittest.TestCase):
         cleared = titled.set("/", {"title": None})
         self.assertNotIn("title", cleared.get("/", 0)["format"])
         self.assertEqual(cleared.to_bytes(), cleared.set("/", {"title": None}).to_bytes())
+
+    def test_pptx_outline_parts_follow_wire_order(self) -> None:
+        deck = L.open(fixture("ooxml/pptx/shapes.pptx"))
+        path = "/slide[1]/shape[1]"
+        pairs: tuple[BatchProps, ...] = (
+            {"textOutline.width": None, "textOutline": "00FF00"},
+            {"textOutline.color": None, "textOutline": "1pt"},
+        )
+        for pair in pairs:
+            for props in (pair, dict(reversed(list(pair.items())))):
+                item: SetItem = {"command": "set", "path": path, "props": props}
+                written = deck.set(path, props)
+                for mode in (BatchMode.Atomic, BatchMode.BestEffort):
+                    self.assertEqual(deck.batch([item], mode=mode).file.to_bytes(), written.to_bytes())
+
+            # A full outline that also specifies the cleared component is a
+            # conflict. Warning mode keeps the first assignment and names the second.
+            cli = os.environ.get("LITCHI_CLI")
+            if cli:
+                pair["textOutline"] = "1pt:00FF00"
+                for props in (pair, dict(reversed(list(pair.items())))):
+                    first, last = props
+                    with tempfile.TemporaryDirectory() as tmp:
+                        file = Path(tmp) / "outline.pptx"
+                        file.write_bytes(deck.to_bytes())
+                        args = [cli, "set", str(file), path, "--unsupported", "warn", "--json"]
+                        for name, value in props.items():
+                            args.extend(["--clear", name] if value is None else ["--prop", f"{name}={value}"])
+                        result = subprocess.run(args, capture_output=True)
+                        self.assertEqual(result.returncode, 9, result.stderr)
+                        self.assertEqual(json.loads(result.stdout)["results"][0]["warnings"][0]["property"], last)
+                        self.assertEqual(file.read_bytes(), deck.set(path, {first: props[first]}).to_bytes())
