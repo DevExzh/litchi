@@ -680,3 +680,7 @@ fn sparse_import_refuses_array_payloads_before_pruning_equal_followers() {
         }
     }
 }
+
+#[cfg(feature = "eval")]
+#[path = "xlsx_arrays/updates.rs"]
+mod updates;
