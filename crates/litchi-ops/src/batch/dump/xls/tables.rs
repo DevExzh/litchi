@@ -177,34 +177,34 @@ pub(in crate::batch::dump) fn emit(
     // A table must claim an empty totals row. Insert the optional add
     // before the first write to that row. Dropping it during settlement
     // restores the original cell commands in their exact order.
-    let mut positions = Vec::with_capacity(count);
-    let mut placed = vec![false; count];
-    if !totals.is_empty() {
+    let mut ranks = vec![0; out.items.len()];
+    let mut first = before;
+    if totals.is_empty() {
+        out.items[before..].rotate_right(count);
+        for (i, rank) in ranks[before..before + count].iter_mut().enumerate() {
+            *rank = i as u32 + 1;
+        }
+    } else {
+        let mut positions = vec![before; count];
         for (slot, item) in out.items[..before].iter().enumerate() {
-            if let Some(&id) = item.path.as_deref().and_then(|p| totals.get(p))
-                && !std::mem::replace(&mut placed[id], true)
-            {
-                positions.push((slot, id));
+            if let Some(&id) = item.path.as_deref().and_then(|p| totals.get(p)) {
+                positions[id] = positions[id].min(slot);
             }
         }
-    }
-    for (id, done) in placed.into_iter().enumerate() {
-        if !done {
-            positions.push((before, id));
+        // Keep earlier tables ahead of later ones even if only the
+        // latter have totals. Each existing command moves at most once.
+        let mut additions = out.items.split_off(start);
+        out.items.resize_with(start + count, Default::default);
+        let mut end = start;
+        for (i, position) in positions.into_iter().enumerate().rev() {
+            first = first.min(position);
+            for old in (first..end).rev() {
+                out.items.swap(old, old + i + 1);
+            }
+            out.items[first + i] = std::mem::take(&mut additions[i]);
+            ranks[first + i] = i as u32 + 1;
+            end = first;
         }
-    }
-    let first = positions[0].0;
-    let mut ranks = vec![0; out.items.len()];
-    let mut additions = out.items.split_off(start);
-    out.items.resize_with(start + count, Default::default);
-    let mut end = start;
-    for (i, &(at, id)) in positions.iter().enumerate().rev() {
-        for old in (at..end).rev() {
-            out.items.swap(old, old + i + 1);
-        }
-        out.items[at + i] = std::mem::take(&mut additions[id]);
-        ranks[at + i] = id as u32 + 1;
-        end = at;
     }
     let near = 2 * (count + start - before + 2 * totals.len()) * (growth + size)
         + 2 * (before - first) * growth

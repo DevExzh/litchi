@@ -425,3 +425,28 @@ fn table_and_defined_name_collisions_use_the_same_case_folding_in_both_orders() 
         .unwrap_err();
     assert_eq!(error.property_wire(), Some("name"));
 }
+
+#[test]
+fn replay_keeps_table_positions_when_only_the_second_has_totals() {
+    let file = book()
+        .add(
+            "/Sheet1",
+            NewNode::wire("table")
+                .prop(Key::wire("name"), "Second")
+                .prop(Key::wire("ref"), "E1:F3")
+                .prop(Key::wire("totalRow"), true),
+        )
+        .unwrap();
+    let file = file
+        .set("/Sheet1/E4", Props::from_wire([("value", "Total")]))
+        .unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(read(replay.file(), TABLE, "name"), "Sales");
+        assert_eq!(read(replay.file(), "/Sheet1/table[2]", "name"), "Second");
+    }
+}
