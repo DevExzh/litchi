@@ -1436,6 +1436,7 @@
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
