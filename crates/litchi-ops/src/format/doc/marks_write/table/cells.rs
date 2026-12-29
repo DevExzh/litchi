@@ -18,9 +18,20 @@ pub(in crate::format::doc) fn add(
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, Path<'static>)> {
     let doc = parent.doc;
-    let (rows, segment) = match (kind, parent.item()) {
-        (Kind::Cell, Item::Row(row)) => (std::slice::from_ref(row.as_ref()), "tc"),
-        (Kind::Column, Item::Table(table)) => (table.iter_rows().as_slice(), "col"),
+    let owner;
+    let (table, selected, rows, segment) = match (kind, parent.item()) {
+        (Kind::Cell, Item::Row(row)) => {
+            owner = parent
+                .row_owner()?
+                .ok_or_else(|| unsupported("DOC row has no table"))?;
+            let i = parent
+                .own_position()
+                .ok_or_else(|| unsupported("DOC row has no position"))?;
+            (&owner, Some(i), std::slice::from_ref(row.as_ref()), "tc")
+        },
+        (Kind::Column, Item::Table(table)) => {
+            (table.as_ref(), None, table.iter_rows().as_slice(), "col")
+        },
         _ => {
             return Err(unsupported(
                 "add a DOC cell under a row or a column under a table",
@@ -118,16 +129,22 @@ pub(in crate::format::doc) fn add(
             .with_suggestion("narrow the existing cells before inserting another"));
     }
     let (key, w) = width.unwrap_or(("width", i16::try_from(available.min(1440)).unwrap_or(1440)));
-    edit.insert_table_cells(rows, Position::new(at), value.unwrap_or_default(), w)
-        .map_err(|e| match e {
-            NativeError::Body(BodyError::Refused(Refusal::InvalidProperty)) if width.is_some() => {
-                edit::unsupported_property(key, "DOC row edges must stay within 31680 twips")
-            },
-            _ => rows::failure(e),
-        })?;
+    edit.insert_table_cells(
+        table,
+        selected,
+        Position::new(at),
+        value.unwrap_or_default(),
+        w,
+    )
+    .map_err(|e| match e {
+        NativeError::Body(BodyError::Refused(Refusal::InvalidProperty)) if width.is_some() => {
+            edit::unsupported_property(key, "DOC row edges must stay within 31680 twips")
+        },
+        _ => rows::failure(e),
+    })?;
     let commit = doc.publish(edit, 1, limits)?;
     path.push(Step::new(segment).with(Predicate::Index(Position::new(at))))
-        .map_err(|_| unsupported("invalid DOC cell path"))?;
+        .map_err(|_error| unsupported("invalid DOC cell path"))?;
     Ok((commit, path))
 }
 

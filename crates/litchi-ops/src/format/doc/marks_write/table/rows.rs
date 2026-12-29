@@ -31,6 +31,12 @@ pub(super) fn failure(error: NativeError) -> Error {
             .with_format(FileFormat::Doc)
             .with_suggestion("resolve it in Word before editing this row");
         },
+        Refusal::ParagraphLayoutDependency => {
+            "the DOC row has shared or oversized paragraph formatting"
+        },
+        Refusal::ExternalTableProperties => {
+            "the DOC row has inconsistent external formatting records"
+        },
         Refusal::ComplexField => "the DOC row boundary crosses a field",
         Refusal::ComplexTableCell => "the DOC row has incomplete cell or row marks",
         _ => return error.into(),
@@ -52,8 +58,11 @@ pub(in crate::format::doc) fn remove(
         Item::Cell(..) => {
             let missing = || unsupported("DOC cell has no owning row");
             let (table, row, at) = node.cell_owner()?.ok_or_else(missing)?;
-            let row = table.iter_rows().nth(row).ok_or_else(missing)?;
-            edit.remove_table_cells(std::slice::from_ref(row), Position::new(usize::from(at)))
+            edit.remove_table_cells(
+                &table,
+                Some(Position::new(row)),
+                Position::new(usize::from(at)),
+            )
         },
         Item::Column(table, at) => {
             let rows = table.iter_rows().as_slice();
@@ -63,7 +72,7 @@ pub(in crate::format::doc) fn remove(
                 rows.len(),
                 limits.max_expanded_targets(),
             )?;
-            edit.remove_table_cells(rows, Position::new(*at))
+            edit.remove_table_cells(table, None, Position::new(*at))
         },
         _ => return Err(unsupported("select a DOC table or row")),
     }

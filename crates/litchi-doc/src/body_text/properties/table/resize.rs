@@ -100,7 +100,7 @@ impl Resize {
                     } else {
                         out.truncate(start + 4);
                         self.definition(bytes, &mut out)?;
-                        let len = u16::try_from(out.len() - start - 3).map_err(|_| COMPLEX)?;
+                        let len = u16::try_from(out.len() - start - 3).map_err(|_error| COMPLEX)?;
                         out[start + 2..start + 4].copy_from_slice(&len.to_le_bytes());
                     }
                 },
@@ -120,7 +120,7 @@ impl Resize {
                     if len == 0 {
                         out.truncate(start);
                     } else {
-                        out[start + 2] = u8::try_from(len).map_err(|_| COMPLEX)?;
+                        out[start + 2] = u8::try_from(len).map_err(|_error| COMPLEX)?;
                     }
                 },
                 // The old sprmTSetBrc80 (0xd620) uses the same cell range.
@@ -150,6 +150,11 @@ impl Resize {
                         out[pos..pos + 2].copy_from_slice(&range);
                     }
                 },
+                SPRM_T_DEF_TABLE10 => {
+                    return Err(Error::Refused(Refusal::TransferDependency {
+                        dependency: "legacy Word 6 table definition",
+                    }));
+                },
                 SPRM_T_PROP_RMARK | SPRM_T_WALL | SPRM_P_WALL => {
                     return Err(Error::Refused(Refusal::TrackedText));
                 },
@@ -157,9 +162,46 @@ impl Resize {
                 // operand, even on rows with many cells. They and the other
                 // row-wide properties do not follow cell indices.
                 _ if (code >> 10) & 7 != 5 => {},
-                _ if matches!(code & 0x1ff, 0x00..=0x05 | 0x07 | 0x0a | 0x0b | 0x0d..=0x11 | 0x13..=0x15
-                    | 0x17..=0x19 | 0x1e..=0x1f | 0x33..=0x34 | 0x3a | 0x3e | 0x60..=0x61
-                    | 0x64..=0x66 | 0x69..=0x6a | 0x79 | 0x7c..=0x7d | 0x87..=0x8a) => {},
+                SPRM_T_JC
+                | SPRM_T_JC90
+                | SPRM_T_ISTD
+                | SPRM_T_DXA_LEFT
+                | SPRM_T_DXA_GAP_HALF
+                | SPRM_T_F_CANT_SPLIT90
+                | SPRM_T_F_CANT_SPLIT
+                | SPRM_T_TABLE_HEADER
+                | SPRM_T_DYA_ROW_HEIGHT
+                | SPRM_T_TLP
+                | SPRM_T_F_BI_DI
+                | SPRM_T_F_BI_DI90
+                | SPRM_T_PC
+                | SPRM_T_DXA_ABS
+                | SPRM_T_DYA_ABS
+                | SPRM_T_DXA_FROM_TEXT
+                | SPRM_T_DYA_FROM_TEXT
+                | SPRM_T_DXA_FROM_TEXT_RIGHT
+                | SPRM_T_DYA_FROM_TEXT_BOTTOM
+                | SPRM_T_TABLE_WIDTH
+                | SPRM_T_TABLE_BORDERS
+                | 0xd605
+                | SPRM_T_F_AUTOFIT
+                | SPRM_T_WIDTH_BEFORE
+                | SPRM_T_WIDTH_AFTER
+                | SPRM_T_WIDTH_INDENT
+                | SPRM_T_CELL_SPACING_DEFAULT
+                | SPRM_T_CELL_PADDING_DEFAULT
+                | SPRM_T_CELL_PADDING_STYLE
+                | SPRM_T_F_KEEP_FOLLOW
+                | SPRM_T_F_NO_ALLOW_OVERLAP
+                | SPRM_T_IPGP
+                | SPRM_T_CNF
+                | SPRM_T_SET_SHD_TABLE
+                | SPRM_T_RSID
+                | SPRM_T_CELL_VERT_ALIGN_STYLE
+                | SPRM_T_CELL_NO_WRAP_STYLE
+                | SPRM_T_CELL_SHD_STYLE
+                | SPRM_T_C_HORZ_BANDS
+                | SPRM_T_C_VERT_BANDS => {},
                 _ => {
                     return Err(Error::Refused(Refusal::TransferDependency {
                         dependency: "table property whose cell positions cannot be shifted",
@@ -174,7 +216,7 @@ impl Resize {
         }
         let tap = TapParser::new(&bumpalo::Bump::new())
             .parse_tap(&out)
-            .map_err(|_| COMPLEX)?;
+            .map_err(|_error| COMPLEX)?;
         if tap.cell_count != usize::from(self.boundary(self.count)) {
             return Err(COMPLEX);
         }

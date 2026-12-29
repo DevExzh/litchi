@@ -543,7 +543,10 @@ bookmark, note, comment, drawing or tracked change fail before the file is saved
 A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
 
 Add a `cell` to a DOC row or a `column` to a table. The optional `text`
-goes into each new cell. The default width is 1440 twips (one inch).
+goes into each new cell. The default width is one inch (1440 twips), or
+the space left before the row reaches the DOC width limit. For a fixed
+layout, an explicit table width in twips follows the widest row so Word
+preserves cell widths. AutoFit keeps its preferred table width.
 The new cell inherits the layout of the next cell, or the last cell when
 appending. `--index` starts at zero. Cell and column paths start at one.
 

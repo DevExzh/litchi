@@ -1,21 +1,67 @@
 //! Change one cell or the same column in every row of a table.
 
 use super::{COMPLEX, Edit, Error, INVALID, Refusal, Result, external, resize::Resize};
+use super::{TableValue, WidthType};
 use crate::body_text::{has_structural_content, stories};
 use crate::tracked_revision::{Splices, StorySlot, StoryText};
-use crate::{CpRange, Row};
+use crate::{CpRange, Row, Table};
+use litchi_core::Position;
+
+// Word scales even fixed cells to fit an explicit table width. All rows
+// carry the same total, including rows that end before the rightmost edge.
+fn fixed_width(
+    table: &Table,
+    selected: Option<Position>,
+    at: usize,
+    width: Option<i16>,
+) -> Result<Option<i16>> {
+    let Some(preferred) = table
+        .properties()
+        .filter(|p| !p.auto_fit)
+        .and_then(|p| p.preferred_width)
+        .filter(|w| w.width_type == WidthType::Twips)
+    else {
+        return Ok(None);
+    };
+    let mut widest = 0;
+    for (i, row) in table.iter_rows().enumerate() {
+        let edges = &row.properties().ok_or(COMPLEX)?.cell_boundaries;
+        let mut span =
+            i32::from(*edges.last().ok_or(COMPLEX)?) - i32::from(*edges.first().ok_or(COMPLEX)?);
+        if selected.is_none_or(|p| p.get() == i) {
+            span += match width {
+                Some(w) => i32::from(w),
+                None => {
+                    i32::from(*edges.get(at).ok_or(COMPLEX)?)
+                        - i32::from(*edges.get(at + 1).ok_or(COMPLEX)?)
+                },
+            };
+        }
+        widest = widest.max(span);
+    }
+    if !(1..=31680).contains(&widest) {
+        return Err(INVALID);
+    }
+    Ok((widest != i32::from(preferred.value))
+        .then_some(i16::try_from(widest).map_err(|_error| INVALID)?))
+}
 
 impl Edit {
     pub(crate) fn change_cells(
         &mut self,
-        rows: &[Row],
+        table: &Table,
+        selected: Option<Position>,
         at: usize,
         insert: Option<(&str, i16)>,
     ) -> Result<()> {
-        self.ensure_structural_capacity()?;
-        let at = u8::try_from(at).map_err(|_| INVALID)?;
-        let count =
-            u8::try_from(rows.first().ok_or(INVALID)?.cells_slice().len()).map_err(|_| INVALID)?;
+        let all = table.iter_rows().as_slice();
+        let rows = match selected {
+            Some(p) => std::slice::from_ref(all.get(p.get()).ok_or(INVALID)?),
+            None => all,
+        };
+        let at = u8::try_from(at).map_err(|_error| INVALID)?;
+        let count = u8::try_from(rows.first().ok_or(INVALID)?.cells_slice().len())
+            .map_err(|_error| INVALID)?;
         if !(1..=63).contains(&count)
             || at > count
             || (insert.is_none() && at == count)
@@ -36,20 +82,40 @@ impl Edit {
             0
         };
         self.ensure_replacement_capacity(added)?;
+        if insert.is_none() && count == 1 {
+            for row in rows {
+                super::rows::check_template(row)?;
+            }
+            return self.remove_table_rows(rows);
+        }
+        if let Some(w) = fixed_width(table, selected, usize::from(at), width)? {
+            let mut candidate = self.clone();
+            candidate.set_rows(all, None, &[TableValue::Width(w)])?;
+            candidate.splice_cells(rows, resize, insert.map(|(text, _)| text), added)?;
+            *self = candidate;
+            return Ok(());
+        }
+        self.splice_cells(rows, resize, insert.map(|(text, _)| text), added)
+    }
+
+    fn splice_cells(
+        &mut self,
+        rows: &[Row],
+        resize: Resize,
+        insert: Option<&str>,
+        added: usize,
+    ) -> Result<()> {
+        self.ensure_structural_capacity()?;
+        let Resize { at, count, width } = resize;
         let mut layouts = Vec::with_capacity(rows.len());
         let mut data = external::Data {
             source: self.editor.data(),
             appended: Vec::new(),
         };
         let mut edits = Vec::with_capacity(rows.len());
-        let mut next = None;
         for row in rows {
             super::rows::check_template(row)?;
             let range = self.row_range(row)?;
-            if next.is_some_and(|cp| cp != range.start) {
-                return Err(COMPLEX);
-            }
-            next = Some(range.end);
             if let Some(w) = width {
                 let grid = &row.properties().ok_or(COMPLEX)?.cell_boundaries;
                 let first = *grid.first().ok_or(COMPLEX)?;
@@ -83,7 +149,7 @@ impl Edit {
                 .cp_range()
                 .ok_or(COMPLEX)?;
             let mut text = StoryText::default();
-            let change = if let Some((value, _)) = insert {
+            let change = if let Some(value) = insert {
                 let point = if at == count { mark } else { source.start };
                 let chpx = self
                     .editor
@@ -101,20 +167,14 @@ impl Edit {
             };
             self.check_row_boundaries(change)?;
             edits.push((change, text));
-            if count == 1 && insert.is_none() {
-                continue;
-            }
             let before = external::row_mark(&self.editor, mark)?;
             let copies = external::RowProperties::read(before, data.source)?;
             let mut after = before[..2].to_vec();
-            after.extend(copies.resize(&mut data, &resize)?);
+            after.extend(copies.resize(&mut data, &resize, before[..2] == [0, 0])?);
             if after.len() > super::super::MAX_PAPX_BYTES {
                 return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
             }
             layouts.push((mark, after));
-        }
-        if layouts.is_empty() {
-            return self.remove_table_rows(rows);
         }
         let first = self.row_range(rows.first().ok_or(COMPLEX)?)?;
         let last = self.row_range(rows.last().ok_or(COMPLEX)?)?;

@@ -15,6 +15,17 @@ impl Node<'_> {
         grid(table, true)
     }
 
+    pub(in super::super) fn row_owner(&self) -> Result<Option<litchi_doc::Table>> {
+        let [_, table, _] = self.steps.positions[..self.steps.len()] else {
+            return Ok(None);
+        };
+        Ok(self
+            .doc
+            .reader()?
+            .body_blocks()?
+            .table(Position::new(table))?)
+    }
+
     /// Recover the owning table and coordinates without cloning its rows.
     pub(in super::super) fn cell_owner(&self) -> Result<Option<(litchi_doc::Table, usize, u8)>> {
         let [_, table, row, cell] = self.steps.positions[..self.steps.len()] else {

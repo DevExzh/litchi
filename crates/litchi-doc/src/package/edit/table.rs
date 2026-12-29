@@ -86,8 +86,8 @@ impl<S: DeferredOpenState> Edit<'_, S> {
         self.inner_mut()?.remove_table_row(row).map_err(Error::from)
     }
 
-    /// Insert a plain cell at the zero-based position in a current row or
-    /// every row of a table. The width is in twips. The following cell
+    /// Insert a plain cell at the zero-based position in the selected row
+    /// or every row when `row` is absent. The width is in twips. The following cell
     /// supplies the layout, or the last one when appending.
     ///
     /// # Errors
@@ -96,18 +96,19 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     /// changes and dependencies that would be split by insertion.
     pub fn insert_table_cells(
         &mut self,
-        rows: &[crate::Row],
+        table: &crate::Table,
+        row: Option<litchi_core::Position>,
         position: litchi_core::Position,
         text: &str,
         width: i16,
     ) -> Result<()> {
         self.inner_mut()?
-            .change_cells(rows, position.get(), Some((text, width)))
+            .change_cells(table, row, position.get(), Some((text, width)))
             .map_err(Error::from)
     }
 
-    /// Remove a cell from one current row or the same column from every
-    /// row. Removing the only cell removes the row.
+    /// Remove a cell from one row or the same column from every row
+    /// when `row` is absent. Removing the only cell removes the row.
     ///
     /// # Errors
     ///
@@ -115,11 +116,12 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     /// remove anchored content without its records.
     pub fn remove_table_cells(
         &mut self,
-        rows: &[crate::Row],
+        table: &crate::Table,
+        row: Option<litchi_core::Position>,
         position: litchi_core::Position,
     ) -> Result<()> {
         self.inner_mut()?
-            .change_cells(rows, position.get(), None)
+            .change_cells(table, row, position.get(), None)
             .map_err(Error::from)
     }
 

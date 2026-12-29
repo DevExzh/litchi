@@ -18,6 +18,7 @@ fn new_table() -> File {
                 .with_props(Props::from_wire([
                     ("data", "Item,Qty;Apples,3;Pears,5"),
                     ("colWidths", "2400,3600"),
+                    ("width", "6000"),
                 ]))
                 .unwrap(),
         )
@@ -53,6 +54,16 @@ fn middle_insertion_shifts_text_and_width_and_undo_restores_bytes() {
                 let saved = open_bytes(result.file().to_bytes().unwrap()).unwrap();
                 assert_eq!(cell(&saved, 2, 2), ("茶🍵".into(), "720dxa".into()));
                 assert_eq!(cell(&saved, 2, 3), cell(&file, 2, 2));
+                if original == WORD {
+                    let table = saved.get(TABLE).unwrap();
+                    let width = table
+                        .view()
+                        .format()
+                        .unwrap()
+                        .find(|v| v.key() == "width")
+                        .unwrap();
+                    assert_eq!(width.to_string(), "13174dxa", "AutoFit preferred width");
+                }
                 if kind == "column" {
                     assert_eq!(cell(&saved, 1, 2), cell(&saved, 2, 2));
                 } else {
@@ -235,4 +246,64 @@ fn warnings_drop_only_the_unsupported_key() {
             }
         }
     }
+}
+
+#[test]
+fn word_uses_the_total_width_for_every_row() {
+    let file = new_table();
+    let inserted = file
+        .add(
+            ROW,
+            NewNode::wire("cell")
+                .with_props(Props::from_wire([("width", "900")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let width = |f: &File| {
+        f.get(TABLE)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|v| v.key() == "width")
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(width(&inserted), "6900dxa");
+    let restored = inserted.remove("/body/tbl[1]/tr[2]/tc[3]").unwrap();
+    assert_eq!(width(&restored), "6000dxa");
+    assert_eq!(
+        width(&restored.remove("/body/tbl[1]/col[1]").unwrap()),
+        "3600dxa"
+    );
+}
+
+#[test]
+fn wide_rows_move_to_the_data_stream_before_the_inline_limit() {
+    let mut file = create(FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([("rows", "1"), ("cols", "16")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    for _ in 16..22 {
+        file = file
+            .add(
+                TABLE,
+                NewNode::wire("column")
+                    .with_props(Props::from_wire([("text", "Tea"), ("width", "700")]))
+                    .unwrap(),
+            )
+            .unwrap()
+            .file;
+    }
+    let file = open_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(cell(&file, 1, 22), ("Tea".into(), "700dxa".into()));
+    let deleted = file.remove("/body/tbl[1]/col[1]").unwrap();
+    assert_eq!(cell(&deleted, 1, 21), cell(&file, 1, 22));
 }

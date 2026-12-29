@@ -173,6 +173,7 @@ impl RowProperties {
         self,
         data: &mut Data<'_>,
         change: &super::resize::Resize,
+        normal_style: bool,
     ) -> Result<Vec<u8>> {
         let mut body = change.apply(&self.primary)?;
         if let Some((old, at)) = self.compatibility {
@@ -180,7 +181,9 @@ impl RowProperties {
             inline[at..at + 4].copy_from_slice(&data.append(&body)?);
             body = inline;
         }
-        Self::store(self.huge, data, body)
+        // sprmPHugePapx needs a zero style index on the inline mark.
+        let overflow = normal_style && body.len() + 2 > super::super::MAX_PAPX_BYTES;
+        Self::store(self.huge || overflow, data, body)
     }
 
     pub(super) fn uses_style(&self) -> Result<bool> {
