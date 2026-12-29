@@ -742,6 +742,12 @@ partial cells. A dump carries the file and preview as data URIs with
 `oleKind` and `embedExt`. It reports skipped content, including shared
 parts that would have to be repeated and parts beyond the replay budget.
 
+Excel can open a workbook containing password-protected Office attachments
+and still refuse to save it again. Avoid those attachments if the workbook
+must remain editable in Excel. Remove each `ole` node before deleting its
+worksheet to remove the stored files as well. Shifting cells on a sheet
+with attachments is unsupported.
+
 ## XLS, XLSX and XLSB pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
