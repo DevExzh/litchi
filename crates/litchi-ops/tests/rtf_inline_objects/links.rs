@@ -299,3 +299,6 @@ mod admission;
 
 #[path = "links/cache.rs"]
 mod cache;
+
+#[path = "links/budget.rs"]
+mod budget;

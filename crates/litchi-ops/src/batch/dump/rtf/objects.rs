@@ -384,7 +384,13 @@ fn link_style(package: &Package, i: usize, props: &mut Props<'static>, budget: &
             use crate::props::PropValue;
             let (cost, value) = match value {
                 Value::Text(name) if litchi_rtf::edit::RunTables::can_append_font(&name) => {
-                    (name.len() * 8 + 48, PropValue::from(name.into_owned()))
+                    // ASCII never needs a Unicode escape. Even a brace or
+                    // backslash costs only two bytes in the font table.
+                    let expansion = if name.is_ascii() { 2 } else { 8 };
+                    (
+                        name.len() * expansion + 48,
+                        PropValue::from(name.into_owned()),
+                    )
                 },
                 Value::Bool(flag) => (4, PropValue::Bool(flag)),
                 Value::Length(size) => (10, PropValue::Length(size)),
