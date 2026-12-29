@@ -713,3 +713,50 @@ pub(in crate::slide_order) fn discard(
         after: pictures.into(),
     }))
 }
+
+#[test]
+fn deleting_a_named_blip_preserves_the_next_slots_name_and_bytes() {
+    use crate::slide_order::Snapshot;
+    let mut builder = crate::writer::Builder::new();
+    let slide = builder.add_slide().unwrap();
+    for data in [b"first".as_slice(), b"second"] {
+        builder
+            .add_picture_as(slide, 1, 1, 10, 10, data.to_vec(), image::Kind::Png)
+            .unwrap();
+    }
+    let source = Snapshot::from_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.stage_records(None, true, |view| {
+        let doc = view.document.unwrap();
+        let mut entries = Vec::new();
+        for (n, entry) in wire::children(find_nested(doc, STORE)?.unwrap())?.enumerate() {
+            let entry = entry?;
+            let mut data = wire::payload(entry)?.to_vec();
+            data[33] = 4;
+            data.extend_from_slice(&[b'A' + n as u8, 0, 0, 0]);
+            entries.extend(wire::rebuild(entry, &data)?);
+        }
+        Ok(crate::slide_order::records::Replacement {
+            document: Some(replace_nested(doc, STORE, &entries)?),
+            slide: None,
+        })
+    })
+    .unwrap();
+    let before = tx.commit().unwrap();
+    let mut tx = before.snapshot().edit().unwrap();
+    let reader = tx.working_presentation().unwrap();
+    let id = reader.slide_at(0).unwrap().unwrap().shapes().unwrap()[0].id();
+    tx.remove_drawing(litchi_core::Position::new(0), id)
+        .unwrap();
+    let reader = tx.working_presentation().unwrap();
+    let image = reader.image_at(2).unwrap().unwrap();
+    assert_eq!(image.name(), Some("B"));
+    assert_eq!(image.data().unwrap(), b"second");
+    let removed = tx.commit().unwrap();
+    let prior = removed.patch().inverse().apply(removed.snapshot()).unwrap();
+    assert_eq!(prior.bytes(), before.snapshot().bytes());
+    assert_eq!(
+        before.patch().inverse().apply(&prior).unwrap().bytes(),
+        source.bytes()
+    );
+}
