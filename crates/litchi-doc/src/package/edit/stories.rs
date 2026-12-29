@@ -230,6 +230,26 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Insert a picture before a document character position of the body,
+    /// a cell, a header, a footer or a note. Crop edges are signed 16.16
+    /// fractions of the source in left, top, right, bottom order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal when the insertion would split a field or an
+    /// anchored range, or when the picture cannot be encoded.
+    pub fn insert_inline_picture(
+        &mut self,
+        at: u32,
+        picture: &crate::writer::Picture,
+        alt: &str,
+        crop: [i32; 4],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_inline_picture(at, picture, alt, crop)
+            .map_err(Error::from)
+    }
+
     /// Insert a manual break before the document character position `at` of
     /// the main story, a note, a header or a footer.
     ///

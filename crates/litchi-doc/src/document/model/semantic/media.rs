@@ -61,7 +61,7 @@ impl Document {
         let data_stream = self.get_data_stream(image.pic_offset()).ok_or(
             crate::image::ImageError::InvalidPicOffset(image.pic_offset()),
         )?;
-        image.inline_description(data_stream)
+        image.inline_attributes(data_stream).map(|(alt, _)| alt)
     }
 
     pub(super) fn floating_image_at(

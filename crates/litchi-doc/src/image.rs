@@ -304,13 +304,16 @@ impl Image {
         self.pic_offset
     }
 
-    /// The alternative text of an inline PICF's picture, from the OfficeArt
-    /// shape after the PICF; `None` when the shape has none or the PICF
-    /// holds a raw metafile instead of OfficeArt data.
-    pub(crate) fn inline_description(
+    /// Read the alternative text and the four signed 16.16 crop fractions
+    /// (left, top, right, bottom) of an inline picture in a Data stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a floating shape or a malformed picture block.
+    pub fn inline_attributes(
         &self,
         data_stream: &[u8],
-    ) -> Result<Option<String>, ImageError> {
+    ) -> Result<(Option<String>, [i32; 4]), ImageError> {
         if let Some((_, shape_id)) = self.drawing {
             return Err(ImageError::DrawingStoreRequired(shape_id));
         }
@@ -328,7 +331,7 @@ impl Image {
             .filter(|offset| *offset <= block_end)
             .ok_or(ImageError::InvalidPictureLength(pic_fields.lcb))?;
         if metafile::payload(&pic_fields, &data_stream[offset..block_end]).is_some() {
-            return Ok(None);
+            return Ok((None, [0; 4]));
         }
         if pic_fields.mm == 0x66 {
             let name_len = data_stream
@@ -347,11 +350,22 @@ impl Image {
         )
         .map_err(ImageError::DecodeOfficeArtRecord)?;
         if record.kind() != litchi_odraw::RecordKind::SpContainer {
-            return Ok(None);
+            return Ok((None, [0; 4]));
         }
         let shape =
             litchi_odraw::Container::try_new(record).map_err(ImageError::DecodeOfficeArtRecord)?;
-        shape_description(&shape)
+        use litchi_odraw::prop::Id;
+        let props =
+            litchi_odraw::prop::Props::from_container(&shape, litchi_odraw::Limits::default())
+                .map_err(ImageError::DecodeOfficeArtRecord)?;
+        let crop = [
+            Id::BlipCropFromLeft,
+            Id::BlipCropFromTop,
+            Id::BlipCropFromRight,
+            Id::BlipCropFromBottom,
+        ]
+        .map(|id| props.get_int(id).unwrap_or(0));
+        Ok((description(&props)?, crop))
     }
 
     /// Get raw image data from the document buffer (zero-copy when possible).
@@ -465,6 +479,10 @@ pub(crate) fn shape_description(
 ) -> Result<Option<String>, ImageError> {
     let props = litchi_odraw::prop::Props::from_container(shape, litchi_odraw::Limits::default())
         .map_err(ImageError::DecodeOfficeArtRecord)?;
+    description(&props)
+}
+
+fn description(props: &litchi_odraw::prop::Props<'_>) -> Result<Option<String>, ImageError> {
     let Some(data) = props.get_binary(litchi_odraw::prop::Id::GroupDescription) else {
         return Ok(None);
     };
