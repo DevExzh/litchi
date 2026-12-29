@@ -8,6 +8,25 @@ use crate::create::{CreateOptions, Flavor};
 use crate::options::OpenOptions;
 
 impl Xlsx {
+    pub(crate) fn template_has_vba(&self) -> Result<bool> {
+        if self.template_extension() != Some("xltm") {
+            return Ok(false);
+        }
+        self.0.owner.finish(|| {
+            Ok(match &self.0.owner {
+                super::XlsxOwner::Source(book) => book
+                    .source_backed_package()?
+                    .main_document_part()?
+                    .rels()
+                    .iter()
+                    .any(|rel| {
+                        rel.reltype() == litchi_opc::constants::relationship_type::VBA_PROJECT
+                    }),
+                super::XlsxOwner::Eager(package) => package.has_vba_project()?,
+            })
+        })
+    }
+
     pub(crate) fn template_extension(&self) -> Option<&'static str> {
         let flavor = match &self.0.owner {
             super::XlsxOwner::Source(book) => book.flavor(),

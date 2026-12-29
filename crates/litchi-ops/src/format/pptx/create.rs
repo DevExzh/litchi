@@ -8,16 +8,18 @@ use crate::create::{CreateOptions, Flavor};
 use crate::options::OpenOptions;
 
 impl Pptx {
-    pub(crate) fn template_extension(&self) -> Result<Option<&'static str>> {
+    pub(crate) fn template_info(&self) -> Result<(Option<&'static str>, bool)> {
         self.finish(|| {
-            let content_type = match &self.0.owner {
-                super::PptxOwner::Source(deck) => deck
-                    .source_backed_package()
-                    .main_document_part()?
-                    .content_type(),
-                super::PptxOwner::Eager(deck) => deck.opc()?.main_document_part()?.content_type(),
-            };
-            Ok(crate::create::ooxml::extension(content_type))
+            Ok(match &self.0.owner {
+                super::PptxOwner::Source(deck) => {
+                    let main = deck.source_backed_package().main_document_part()?;
+                    crate::create::ooxml::template_info(main.content_type(), main.rels())
+                },
+                super::PptxOwner::Eager(deck) => {
+                    let main = deck.opc()?.main_document_part()?;
+                    crate::create::ooxml::template_info(main.content_type(), main.rels())
+                },
+            })
         })
     }
 }

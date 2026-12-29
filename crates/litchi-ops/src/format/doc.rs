@@ -176,6 +176,11 @@ impl Doc {
         self.0.origin()
     }
 
+    pub(crate) fn template_has_vba(&self) -> bool {
+        self.parsed().fib().is_template()
+            && matches!(&self.0.source,DocSource::Retained(package) if package.shared_source().exists(&["Macros"]))
+    }
+
     /// Whether this handle retains an edit source, without reading any payload.
     pub(crate) fn retains_source(&self) -> bool {
         !matches!(self.0.source, DocSource::Released)

@@ -205,10 +205,16 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
-        let dump = self.dump_with(true, Some(usize::MAX))?;
+        let mut dump = self.dump_with(true, Some(usize::MAX))?;
         #[cfg(feature = "doc")]
         if self.format() == Some(FileFormat::Doc) {
-            return doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)));
+            dump = doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)))?;
+        }
+        if crate::create::template::has_vba(self)? {
+            dump.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skips the template's VBA project. Edit a copy of the template to preserve it",
+            ));
         }
         Ok(dump)
     }

@@ -41,11 +41,11 @@ pub(crate) fn check_destination(file: &super::File, extension: &str) -> super::R
         super::File::Xls(xls) => xls.owner().is_template()?.then_some("xlt"),
 
         #[cfg(feature = "docx")]
-        super::File::Docx(doc) => doc.template_extension()?,
+        super::File::Docx(doc) => doc.template_info()?.0,
         #[cfg(feature = "xlsx")]
         super::File::Xlsx(book) => book.template_extension(),
         #[cfg(feature = "pptx")]
-        super::File::Pptx(deck) => deck.template_extension()?,
+        super::File::Pptx(deck) => deck.template_info()?.0,
         // PowerPoint 97–2003 distinguishes templates by filename alone.
         _ => None,
     };
@@ -66,4 +66,27 @@ pub(crate) fn check_destination(file: &super::File, extension: &str) -> super::R
         .with_suggestion("use create to make a new template"));
     }
     Ok(())
+}
+
+pub(crate) fn has_vba(source: &super::File) -> super::Result<bool> {
+    use super::File;
+    // Inspect only the template's storage or main relationships. VBA
+    // payloads are opaque and never part of a replay script.
+    let file = match source {
+        File::Signed(signed) => signed.file(),
+        file => file,
+    };
+    Ok(match file {
+        #[cfg(feature = "doc")]
+        File::Doc(doc) => doc.template_has_vba(),
+        #[cfg(feature = "xls")]
+        File::Xls(book) => book.owner().is_template()? && book.owner().has_vba_project()?,
+        #[cfg(feature = "docx")]
+        File::Docx(doc) => doc.template_info()?.1,
+        #[cfg(feature = "xlsx")]
+        File::Xlsx(book) => book.template_has_vba()?,
+        #[cfg(feature = "pptx")]
+        File::Pptx(deck) => deck.template_info()?.1,
+        _ => false,
+    })
 }

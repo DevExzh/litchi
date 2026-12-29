@@ -170,8 +170,7 @@ pub(super) fn plan(
         presentation_uri,
         &root,
         &relationship_id,
-    )
-    .map_err(map_error)?;
+    )?;
 
     let key = stable_slide_key(part_uri, slide_id, relationship_id.clone());
     let mut order = Vec::new();

@@ -75,11 +75,19 @@ static KINDS: &[Kind] = &[
 ];
 
 #[cfg(any(feature = "docx", feature = "pptx"))]
-pub(crate) fn extension(content_type: &str) -> Option<&'static str> {
-    KINDS
+pub(crate) fn template_info(
+    content_type: &str,
+    rels: &litchi_opc::Relationships,
+) -> (Option<&'static str>, bool) {
+    let ext = KINDS
         .iter()
         .find(|kind| kind.template_type == content_type)
-        .map(|kind| kind.template)
+        .map(|kind| kind.template);
+    let vba = ext.is_some_and(|name| name.ends_with('m'))
+        && rels
+            .iter()
+            .any(|rel| rel.reltype() == litchi_opc::constants::relationship_type::VBA_PROJECT);
+    (ext, vba)
 }
 
 pub(crate) fn blank(

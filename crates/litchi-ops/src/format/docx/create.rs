@@ -8,16 +8,17 @@ use crate::create::{self, CreateOptions, Flavor};
 use crate::options::OpenOptions;
 
 impl Docx {
-    pub(crate) fn template_extension(&self) -> Result<Option<&'static str>> {
-        let content_type = match self.owner() {
-            super::DocxOwner::Source(doc) => doc
-                .source_backed_package()?
-                .main_document_part()?
-                .content_type(),
-            super::DocxOwner::Eager(doc) => doc.opc_package().main_document_part()?.content_type(),
-        };
-        self.owner()
-            .finish(Ok(create::ooxml::extension(content_type)))
+    pub(crate) fn template_info(&self) -> Result<(Option<&'static str>, bool)> {
+        self.owner().finish(Ok(match self.owner() {
+            super::DocxOwner::Source(doc) => {
+                let main = doc.source_backed_package()?.main_document_part()?;
+                create::ooxml::template_info(main.content_type(), main.rels())
+            },
+            super::DocxOwner::Eager(doc) => {
+                let main = doc.opc_package().main_document_part()?;
+                create::ooxml::template_info(main.content_type(), main.rels())
+            },
+        }))
     }
 }
 
