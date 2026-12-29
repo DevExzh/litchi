@@ -22,7 +22,7 @@ const SETUP_RECORD_TYPE: u16 = 0x00a1;
 mod header_footer;
 use header_footer::HEADER_FOOTER_FIXED_LEN;
 pub use header_footer::HeaderFooter;
-const HEADER_FOOTER_RECORD_TYPE: u16 = 0x089c;
+pub(crate) const HEADER_FOOTER_RECORD_TYPE: u16 = 0x089c;
 use super::custom_view::{
     USER_S_VIEW_BEGIN_RECORD_TYPE as USER_SVIEW_BEGIN_RECORD_TYPE,
     USER_S_VIEW_END_RECORD_TYPE as USER_SVIEW_END_RECORD_TYPE,
