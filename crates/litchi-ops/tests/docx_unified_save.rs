@@ -364,13 +364,17 @@ fn cross_family_extensions_are_refused_without_creating_files() {
         assert!(!destination.exists(), "{extension} destination was created");
     }
 
-    for name in [
-        "same.docx",
-        "same.DOCM",
-        "same.dotx",
-        "same.bin",
-        "no_extension",
-    ] {
+    for extension in ["dotx", "DOTM"] {
+        let destination = directory.path().join(format!("wrong.{extension}"));
+        let error = file
+            .save_as(&destination)
+            .expect_err("document bytes under a template name");
+        assert!(error.to_string().contains(extension));
+        assert_code(error, Code::InvalidArgument);
+        assert!(!destination.exists());
+    }
+
+    for name in ["same.docx", "same.DOCM", "same.bin", "no_extension"] {
         let destination = directory.path().join(name);
         file.save_as(&destination)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
