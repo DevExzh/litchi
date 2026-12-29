@@ -2348,7 +2348,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 16] = [
+static XLSX_WRITE_GAPS: [GapSpec; 15] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2390,16 +2390,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
         code: Code::UnsupportedProperty,
         follow_up: "XLSX row/column payload and table write admission",
         reason: "Row and column layout targets cannot accept cell values, so set the values on a cell range.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Batch,
-            element: ElementKind::Workbook,
-            context: "structural-and-coalesced-commands",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX structure and native transaction coalescing",
-        reason: "Read commands have no batch results, so run get, query or view separately.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2496,11 +2486,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 5] = [
-    batch_gap(
-        "read-and-extended-commands",
-        "Read commands have no batch results, so run get, query or view separately.",
-    ),
+static DOCX_BATCH_GAPS: [GapSpec; 4] = [
     batch_gap(
         "non-v2-dump-metadata",
         "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item.",
