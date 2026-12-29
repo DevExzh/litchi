@@ -3830,7 +3830,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph removal requires the native editor to prove an ordinary literal body and retain every unselected source boundary"
+      "reason": "removing a paragraph needs a complete source segment and cannot split a bookmark or comment range or discard unknown controls"
     },
     {
       "subject": "operation",
@@ -3839,7 +3839,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph insertion requires the native editor to prove the ordinary literal body and preserve every unselected source boundary"
+      "reason": "paragraph insertion beside tables and sections needs an unambiguous paragraph boundary and must preserve inherited formatting"
     },
     {
       "subject": "operation",
@@ -3848,7 +3848,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph swapping requires the native editor to prove an ordinary plain body and preserve paragraph order and boundaries"
+      "reason": "swapping paragraphs needs complete source segments with independent or restorable formatting and paragraph marks"
     },
     {
       "subject": "operation",
