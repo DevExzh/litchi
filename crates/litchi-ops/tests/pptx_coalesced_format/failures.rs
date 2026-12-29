@@ -1,5 +1,5 @@
 //! Wire-order errors when a pending edit fails only at publication.
-use super::{item, open, prop, run};
+use super::{ItemResult, item, open, prop, run};
 use litchi_ops::{BatchItem, BatchMode, Code, File, Key, Props};
 
 fn deck() -> Vec<u8> {
@@ -153,19 +153,39 @@ fn failing_remove_group_keeps_the_first_missing_ordinal() {
 }
 
 #[test]
-fn a_later_removal_cannot_erase_an_earlier_refusal() {
+fn removing_a_connector_after_its_target_preserves_the_detachment_warning() {
     let bytes = include_bytes!("../../../../test-data/ooxml/pptx/connectorConnection.pptx");
     for eager in [false, true] {
         let file = open(bytes, eager);
         let shape = remove("/slide[1]/shape[1]");
         let connector = remove("/slide[1]/connector[1]");
-        let error = first_error(&file, &[shape.clone(), connector.clone()], 0);
-        assert_eq!(error.code(), Code::UnsupportedType);
-        file.batch([connector, shape], BatchMode::Atomic).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let removed = file
+                .batch([shape.clone(), connector.clone()], mode)
+                .unwrap();
+            let [ItemResult::Applied(first), ItemResult::Applied(last)] = removed.value() else {
+                panic!("both removals must succeed");
+            };
+            assert_eq!(first.warnings.len(), 1);
+            assert_eq!(first.warnings[0].item(), Some(0));
+            assert!(first.warnings[0].message().contains("Elbow 6"));
+            assert!(last.warnings.is_empty());
+            let reverse = file
+                .batch([connector.clone(), shape.clone()], mode)
+                .unwrap();
+            assert!(
+                reverse
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, ItemResult::Applied(a) if a.warnings.is_empty()))
+            );
+        }
     }
+}
 
-    // Structural edits must also publish a pending formatting run before
-    // removing the shape that carries the unpublishable formatting.
+#[test]
+fn a_later_removal_cannot_erase_an_earlier_refusal() {
+    // Publish a pending formatting run before removing its target.
     let file = open(&deck(), false);
     let bold = item(
         "/slide[1]/shape[1]".into(),
