@@ -525,7 +525,7 @@ pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 /// `d` (string): animation in pptx.
 pub const D: PropKey<Text> = PropKey::new("d");
 
-/// `data` (string): chart, table in doc, docx, keynote, ods, pages, ppt, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, row, table in doc, docx, keynote, ods, pages, ppt, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -612,7 +612,7 @@ pub const DK2: PropKey<Color> = PropKey::new("dk2");
 /// `doNotDisplayPageBoundaries` (bool, read only): document in docx.
 pub const DO_NOT_DISPLAY_PAGE_BOUNDARIES: PropKey<bool> = PropKey::new("doNotDisplayPageBoundaries");
 
-/// `docLocation` (string, read only): hyperlink in docx.
+/// `docLocation` (string): hyperlink in docx, rtf.
 pub const DOC_LOCATION: PropKey<Text> = PropKey::new("docLocation");
 
 /// `done` (bool): comment in docx, odm, odt, oth.
@@ -2756,7 +2756,7 @@ pub mod bookmark {
     use super::*;
 
     /// `id` (string, read only), scoped to the `bookmark` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ID: PropKey<Text> = PropKey::new("id");
 
     /// `name` (string), scoped to the `bookmark` element.
@@ -2764,7 +2764,7 @@ pub mod bookmark {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `text` (string), scoped to the `bookmark` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 }
 
@@ -6482,23 +6482,23 @@ pub mod hyperlink {
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `bold` (bool), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `color` (color), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `display` (string), scoped to the `hyperlink` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 
-    /// `docLocation` (string, read only), scoped to the `hyperlink` element.
-    /// Declared by docx.
+    /// `docLocation` (string), scoped to the `hyperlink` element.
+    /// Declared by docx, rtf.
     pub const DOC_LOCATION: PropKey<Text> = PropKey::new("docLocation");
 
     /// `font` (string), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `highlight` (enum, read only), scoped to the `hyperlink` element.
@@ -6506,7 +6506,7 @@ pub mod hyperlink {
     pub const HIGHLIGHT: PropKey<tokens::hyperlink::Highlight> = PropKey::new("highlight");
 
     /// `italic` (bool), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `link` (string), scoped to the `hyperlink` element.
@@ -6526,7 +6526,7 @@ pub mod hyperlink {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `size` (font-size), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `strike` (bool, read only), scoped to the `hyperlink` element.
@@ -6546,7 +6546,7 @@ pub mod hyperlink {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `underline` (enum), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const UNDERLINE: PropKey<tokens::hyperlink::Underline> = PropKey::new("underline");
 
     /// `url` (string), scoped to the `hyperlink` element.
@@ -8418,6 +8418,22 @@ pub mod paragraph {
     /// Declared by odm, odt, oth.
     pub const PADDING_TOP: PropKey<Length> = PropKey::new("padding.top");
 
+    /// `revision.author` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
+    /// `revision.date` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("revision.id");
+
+    /// `revision.type` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::paragraph::RevisionType> = PropKey::new("revision.type");
+
     /// `shading.foreground` (color), scoped to the `paragraph` element.
     /// Declared by doc, docx.
     pub const FOREGROUND: PropKey<Color> = PropKey::new("shading.foreground");
@@ -10175,8 +10191,17 @@ pub mod reply {
 pub mod revision {
     use super::*;
 
+    /// `revision.author` (string): paragraph, run in docx.
+    pub const REVISION_AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
     /// `revision.beforeLost` (bool, read only): revision in docx.
     pub const BEFORE_LOST: PropKey<bool> = PropKey::new("revision.beforeLost");
+
+    /// `revision.date` (string): paragraph, run in docx.
+    pub const REVISION_DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int): paragraph, run in docx.
+    pub const REVISION_ID: PropKey<i64> = PropKey::new("revision.id");
 
     /// `action` (enum), scoped to the `revision` element.
     /// Declared by doc, docx.
@@ -10254,6 +10279,10 @@ pub mod row {
     /// `customHeight` (bool, read only), scoped to the `row` element.
     /// Declared by xls, xlsb, xlsx.
     pub const CUSTOM_HEIGHT: PropKey<bool> = PropKey::new("customHeight");
+
+    /// `data` (string), scoped to the `row` element.
+    /// Declared by doc.
+    pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `gridAfter` (string), scoped to the `row` element.
     /// Declared by docx.
@@ -10749,6 +10778,22 @@ pub mod run {
     /// `font.latin` (string), scoped to the `run` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `revision.author` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
+    /// `revision.date` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int), scoped to the `run` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("revision.id");
+
+    /// `revision.type` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::run::RevisionType> = PropKey::new("revision.type");
 
     /// `shading.val` (string, read only), scoped to the `run` element.
     /// Declared by doc, docx.

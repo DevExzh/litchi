@@ -1203,6 +1203,13 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `revision.type`.
+    RevisionType {
+        /// `ins`
+        Ins => "ins",
+    }
+}
+token_enum! {
     /// The values of `rowAlign`.
     RowAlign {
         /// `center`
@@ -2018,6 +2025,7 @@ pub mod paragraph {
     pub use super::Hint;
     pub use super::LineRule;
     pub use super::ListStyle;
+    pub use super::RevisionType;
     pub use super::Strike;
     pub use super::TextAlignment;
     pub use super::TextDirection;
@@ -2112,6 +2120,7 @@ pub mod run {
     pub use super::Em;
     pub use super::Highlight;
     pub use super::Hint;
+    pub use super::RevisionType;
     pub use super::Strike;
     pub use super::ThemeFont;
     pub use super::Underline;

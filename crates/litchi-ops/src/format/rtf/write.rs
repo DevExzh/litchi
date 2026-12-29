@@ -30,6 +30,7 @@ mod comments;
 mod destination;
 mod find;
 mod formatting;
+mod links;
 use formatting::{
     ParagraphProperties, Resources, paragraph_fields, paragraph_properties, run_format_patch,
     run_property, run_text,
@@ -1259,6 +1260,9 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     file.admit_edit()?;
     let nav = Nav::new(file);
     let selected = resolve_exact(file, &path)?;
+    if let Some(marks::Target::Bookmark(index)) = marks::Target::of(&selected) {
+        return marks::move_bookmark(file, index, placement, limits);
+    }
     let from = paragraph_position(selected)?;
     let count = file.0.package.paragraph_count();
     if count == 0 {
