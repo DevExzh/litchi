@@ -705,3 +705,10 @@ pub const END_PCD_KPI: Kind = Kind(272);
 pub const PCD_H14: Kind = Kind(1037);
 pub const PCD_FIELD14: Kind = Kind(1141);
 pub const PCD_SFCI_ENTRY: Kind = Kind(659);
+
+/// Workbook metadata with no sheet ordinals or grid addresses. Excel writes
+/// WbFactoid, FileRecover, WbProp14, WorkBookPr15, Uid, RevisionPtr and
+/// the calculation feature directory alongside the sheet catalog.
+pub(crate) fn workbook_metadata(k: Kind) -> bool {
+    matches!(k.get(), 154 | 155 | 1117 | 2091 | 3072 | 3073 | 5095..=5097)
+}

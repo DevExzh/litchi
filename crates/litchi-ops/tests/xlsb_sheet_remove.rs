@@ -469,3 +469,50 @@ fn created_workbook_can_add_remove_save_and_reopen() {
             .is_some()
     );
 }
+
+#[test]
+fn excel_calculation_order_is_discarded_for_each_catalog_edit_and_formula_deletion() {
+    use litchi_ops::batch;
+    use litchi_xlsb::cell_values::Reference;
+
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsb/sample.xlsb");
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"add","parent":"/","type":"sheet","props":{"name":"Added"}},
+        {"command":"move","path":"/sheet[1]","after":"/sheet[3]"},
+        {"command":"swap","path":"/sheet[1]","path2":"/sheet[3]"},
+        {"command":"remove","path":"/sheet[3]"},
+        {"command":"remove","path":"Sheet1!B10"}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    let orders = [
+        &["Sheet1", "rich test", "Sheet3", "Added"][..],
+        &["rich test", "Sheet3", "Sheet1"],
+        &["Sheet3", "rich test", "Sheet1"],
+        &["Sheet1", "rich test"],
+        &["Sheet1", "rich test", "Sheet3"],
+    ];
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        let before = file.to_bytes().unwrap();
+        for (item, expected) in items.iter().zip(orders) {
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch([item], mode).unwrap();
+                let after = commit.file().to_bytes().unwrap();
+                assert_eq!(sheet_names(&open_owner(&after, eager)), expected);
+                let package = litchi_xlsb::Package::from_bytes(&after).unwrap();
+                assert!(!package.calculation_chain().unwrap().is_present());
+                let sheet = expected.iter().position(|name| *name == "Sheet1").unwrap();
+                let cells = package.workbook().unwrap().cell_values(sheet).unwrap();
+                assert_eq!(
+                    cells.cell(Reference::new(9, 1).unwrap()).unwrap().is_none(),
+                    item.path.as_deref() == Some("Sheet1!B10")
+                );
+                let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+                assert_eq!(undo.to_bytes().unwrap(), before);
+            }
+        }
+    }
+}

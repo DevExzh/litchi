@@ -3466,26 +3466,7 @@ fn rewrite_workbook_insert(
                     "sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
-            kind::BEGIN_BOOK
-            | kind::END_BOOK
-            | kind::FILE_VERSION
-            | kind::WORKBOOK_PROP
-            | kind::BEGIN_BOOK_VIEWS
-            | kind::END_BOOK_VIEWS
-            | kind::BOOK_VIEW
-            | kind::BEGIN_PIVOT_CACHE_IDS
-            | kind::END_PIVOT_CACHE_IDS
-            | kind::BEGIN_PIVOT_CACHE_ID
-            | kind::END_PIVOT_CACHE_ID
-            | kind::BEGIN_EXTERNALS
-            | kind::END_EXTERNALS
-            | kind::SUP_SELF
-            | kind::SUP_SAME
-            | kind::SUP_ADDIN
-            | kind::SUP_BOOK_SRC
-            | kind::EXTERN_SHEET
-            | kind::NAME
-            | kind::CALC_PROP => {
+            k if catalog::supported(k) => {
                 let rewritten = rewrite_workbook_record_insert(
                     raw,
                     position,
@@ -4582,26 +4563,7 @@ fn rewrite_workbook_remove(
                     "sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
-            kind::BEGIN_BOOK
-            | kind::END_BOOK
-            | kind::FILE_VERSION
-            | kind::WORKBOOK_PROP
-            | kind::BEGIN_BOOK_VIEWS
-            | kind::END_BOOK_VIEWS
-            | kind::BOOK_VIEW
-            | kind::BEGIN_PIVOT_CACHE_IDS
-            | kind::END_PIVOT_CACHE_IDS
-            | kind::BEGIN_PIVOT_CACHE_ID
-            | kind::END_PIVOT_CACHE_ID
-            | kind::BEGIN_EXTERNALS
-            | kind::END_EXTERNALS
-            | kind::SUP_SELF
-            | kind::SUP_SAME
-            | kind::SUP_ADDIN
-            | kind::SUP_BOOK_SRC
-            | kind::EXTERN_SHEET
-            | kind::NAME
-            | kind::CALC_PROP => {},
+            k if catalog::supported(k) => {},
             _other => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -5554,26 +5516,7 @@ fn rewrite_workbook_order(
                     "sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
-            kind::BEGIN_BOOK
-            | kind::END_BOOK
-            | kind::FILE_VERSION
-            | kind::WORKBOOK_PROP
-            | kind::BEGIN_BOOK_VIEWS
-            | kind::END_BOOK_VIEWS
-            | kind::BOOK_VIEW
-            | kind::BEGIN_PIVOT_CACHE_IDS
-            | kind::END_PIVOT_CACHE_IDS
-            | kind::BEGIN_PIVOT_CACHE_ID
-            | kind::END_PIVOT_CACHE_ID
-            | kind::BEGIN_EXTERNALS
-            | kind::END_EXTERNALS
-            | kind::SUP_SELF
-            | kind::SUP_SAME
-            | kind::SUP_ADDIN
-            | kind::SUP_BOOK_SRC
-            | kind::EXTERN_SHEET
-            | kind::NAME
-            | kind::CALC_PROP => {},
+            k if catalog::supported(k) => {},
             _other => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
