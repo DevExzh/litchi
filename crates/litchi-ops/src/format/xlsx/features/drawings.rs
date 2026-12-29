@@ -31,6 +31,8 @@ impl Node<'_> {
                 ElementKind::Picture => true,
                 ElementKind::Shape => false,
                 ElementKind::Frame => continue,
+                // Slicer omissions are reported by the pivot planner.
+                ElementKind::Other if e.slicer_frame && self.has_slicers() => continue,
                 _ => {
                     shapes = true;
                     continue;

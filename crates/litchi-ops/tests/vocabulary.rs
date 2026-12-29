@@ -413,7 +413,8 @@ fn base(ty: &str) -> &str {
 fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
     // Keep the shared padding and exact-height keys source compatible.
     // RTF uses integer table padding and a length for exact row height.
-    if name == "padding" && property.types.contains("length") {
+    // Slicer row heights use integer EMUs. Keep the shared table length key.
+    if matches!(name, "padding" | "rowHeight") && property.types.contains("length") {
         return KeyType::Plain("Length");
     }
     // The shared effective strike key was published for presentation text.
