@@ -224,7 +224,77 @@ pub(super) fn prepare(change: &mut Changes, chart: Option<&Chart>) -> Result<()>
             chart.and_then(|c| c.legend.as_ref()?.layout.as_ref()),
         );
     }
+    for (next, reset, old) in [
+        (
+            &mut layouts.plot,
+            &mut change.reset.plot,
+            chart.and_then(|c| c.plot_area.layout.as_ref()),
+        ),
+        (
+            &mut layouts.title,
+            &mut change.reset.title,
+            chart.and_then(|c| c.title_layout.as_ref()),
+        ),
+        (
+            &mut layouts.legend,
+            &mut change.reset.legend,
+            chart.and_then(|c| c.legend.as_ref()?.layout.as_ref()),
+        ),
+    ] {
+        if next.as_ref().and_then(|l| l.x).is_some() {
+            continue;
+        }
+        let y = next.as_ref().and_then(|l| l.y);
+        // Office reads y as zero without an x value, even with both modes
+        // present. A zero factor is an offset from the automatic position.
+        if reset[1] {
+            if old.is_some_and(|l| {
+                l.y.is_some() && l.x == Some(0.) && l.x_mode == Some(LayoutMode::Factor)
+            }) {
+                reset[0] = true;
+            }
+        } else if (reset[0] && y.or_else(|| old?.y).is_some())
+            || (y.is_some() && old.is_none_or(|l| l.x.is_none()))
+        {
+            reset[0] = false;
+            let layout = next.get_or_insert_default();
+            layout.x_mode = Some(LayoutMode::Factor);
+            layout.x = Some(0.);
+        }
+    }
     Ok(())
+}
+
+// An older dump could restore a y-only position. Permit exactly the
+// zero-offset spelling that keeps that y position in Office.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) fn replays(kind: super::Kind, source: &[u8], rebuilt: &[u8]) -> bool {
+    const OLD: &str = r#"<c:yMode val="edge"/><c:y "#;
+    const NEW: &str = r#"<c:xMode val="factor"/><c:yMode val="edge"/><c:x val="0"/><c:y "#;
+    if kind.matches_rebuild(source, rebuilt) {
+        return true;
+    }
+    if kind.is_extended()
+        || source.len() >= rebuilt.len()
+        || rebuilt.len() - source.len() > 3 * (NEW.len() - OLD.len())
+    {
+        return false;
+    }
+    let (Ok(mut old), Ok(mut new)) = (std::str::from_utf8(source), std::str::from_utf8(rebuilt))
+    else {
+        return false;
+    };
+    while let Some((prefix, tail)) = old.split_once(OLD) {
+        let prefix = prefix
+            .strip_suffix(r#"<c:xMode val="edge"/>"#)
+            .unwrap_or(prefix);
+        let Some(rest) = new.strip_prefix(prefix).and_then(|s| s.strip_prefix(NEW)) else {
+            return false;
+        };
+        old = tail;
+        new = rest;
+    }
+    old == new
 }
 
 fn size_modes(next: &mut Layout, old: Option<&Layout>) {

@@ -69,7 +69,7 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
     let mut built = build(&props)?;
     let variant = chart.summary().ok()?.variant;
     let matches = |rebuilt: &[u8]| match variant {
-        Some(v) => v.kind.matches_rebuild(xml, rebuilt),
+        Some(v) => crate::format::chart::layout::replays(v.kind, xml, rebuilt),
         None => xml == rebuilt,
     };
     if !matches(&built.xml) {

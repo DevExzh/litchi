@@ -112,7 +112,7 @@ fn rebuild(
     // Never replay stale cell caches as literals or discard unknown elements.
     let notices = Notices::begin();
     let built = new_chart(host, &CHART_WRITE_TABLE, &props, limits).ok()?;
-    (spec.variant().kind.matches_rebuild(xml, &built.xml)
+    (chart::layout::replays(spec.variant().kind, xml, &built.xml)
         && built.anchor == anchor
         && notices.collect(Some(&props), 0).is_empty())
     .then_some(props)

@@ -402,3 +402,88 @@ fn inline_layout_after_an_automatic_chart_keeps_its_own_frame() {
         }
     }
 }
+
+#[test]
+fn automatic_x_preserves_y_in_office_and_replays_older_positions() {
+    use std::io::{Cursor, Read, Write};
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let file = blank
+        .add(
+            "/Sheet1",
+            chart().with_props(Props::from_wire(LAYOUT)).unwrap(),
+        )
+        .unwrap()
+        .file;
+    let reset = set(Props::from_wire([
+        ("plotArea.x", "auto"),
+        ("title.x", "auto"),
+        ("legend.x", "auto"),
+    ]));
+    let moved = file.apply(&reset).unwrap();
+    let bytes = moved.file().to_bytes().unwrap();
+    assert_eq!(
+        moved
+            .file()
+            .apply(&reset)
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut older = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..source.len() {
+        let mut part = source.by_index(i).unwrap();
+        if part.name().unwrap() != "xl/charts/chart1.xml" {
+            older.raw_copy_file(part).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        part.read_to_string(&mut xml).unwrap();
+        let offset = r#"<c:xMode val="factor"/><c:yMode val="edge"/><c:x val="0"/>"#;
+        assert_eq!(xml.matches(offset).count(), 3);
+        older
+            .start_file(
+                part.name().unwrap(),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        let xml = xml.replacen(offset, r#"<c:xMode val="edge"/><c:yMode val="edge"/>"#, 1);
+        older
+            .write_all(xml.replace(offset, r#"<c:yMode val="edge"/>"#).as_bytes())
+            .unwrap();
+    }
+    let old = open_bytes(older.finish().unwrap().into_inner()).unwrap();
+    let same_y = set(Props::from_wire([
+        ("plotArea.y", "0.18"),
+        ("title.y", "0.02"),
+        ("legend.y", "0.82"),
+    ]));
+    let repaired = old.apply(&same_y).unwrap();
+    assert!(repaired.value().changed);
+    assert!(!repaired.file().apply(&same_y).unwrap().value().changed);
+    assert!(!repaired.file().apply(&reset).unwrap().value().changed);
+    for src in [moved.file(), &old] {
+        let dump = src.dump().unwrap();
+        assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            for (key, value) in [
+                ("plotArea.y", "0.18"),
+                ("title.y", "0.02"),
+                ("legend.y", "0.82"),
+            ] {
+                assert_eq!(
+                    replay
+                        .file()
+                        .query(format!("chart[{key}={value}]").as_str())
+                        .unwrap()
+                        .count(),
+                    1
+                );
+            }
+            assert!(!replay.file().apply(&reset).unwrap().value().changed);
+        }
+    }
+}
