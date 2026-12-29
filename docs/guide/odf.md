@@ -79,6 +79,8 @@ label is one-based. The formats are `decimal`, `upperRoman`, `lowerRoman`,
 `upperLetter` and `lowerLetter`. Explicit labels and section-specific
 settings stay in place. Writer needs document-wide numbering to start above
 one. An explicit page or chapter restart prevents that change.
+Word 2024 can reset ODT note numbering to its defaults on import. Check
+the first label of each note class before saving a copy in Word.
 
 ## Embedded spreadsheet charts
 
