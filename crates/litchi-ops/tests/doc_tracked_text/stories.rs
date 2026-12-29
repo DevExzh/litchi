@@ -1,0 +1,307 @@
+//! Tracked deletions in the other DOC stories.
+use super::{BatchMode, Props, set, text};
+use litchi_cfb::{OleFile, OleFileLimits};
+use litchi_doc::parts::fkp::ChpxFkp;
+use litchi_doc::writer::{
+    ChpxFkpBuilder, CommentEntry, FloatingPosition, FootnoteEntry, Kind, Shape, TextRevision,
+};
+use litchi_doc::{Builder, CharacterFormatting, DateTime, Package};
+use litchi_ops::open_bytes;
+use std::io::Cursor;
+
+const HIDDEN: &str = "del😀";
+const STORIES: [&str; 4] = ["/header[1]", "/footer[1]", "/footnote[1]", "/endnote[1]"];
+
+fn source(left: &str, right: &str) -> Vec<u8> {
+    let body = format!("{left}{HIDDEN}{right}");
+    let mut writer = Builder::new();
+    let change = TextRevision::new("Ada").with_timestamp(DateTime {
+        year: 2025,
+        month: 3,
+        day: 7,
+        hour: 11,
+        minute: 23,
+        weekday: 5,
+    });
+    writer
+        .add_paragraph_runs(
+            vec![
+                (
+                    "seed".into(),
+                    CharacterFormatting {
+                        deletion_revision: Some(change),
+                        ..Default::default()
+                    },
+                ),
+                (" plain".into(), Default::default()),
+            ],
+            Default::default(),
+        )
+        .unwrap();
+    writer.set_odd_header(&body);
+    writer.set_odd_footer(&body);
+    writer.add_footnote(FootnoteEntry::new(5, &body, 1));
+    writer.add_endnote(FootnoteEntry::new(6, &body, 1));
+    writer.add_comment(CommentEntry::new(7, &body, "Amy", "A"));
+    writer
+        .insert_floating_text_box(
+            Shape::new(Kind::Rectangle, 2000, 1000).unwrap(),
+            FloatingPosition::new(1440, 1440),
+            &body,
+        )
+        .unwrap();
+    let mut bytes = writer.build().unwrap().to_bytes().unwrap();
+    // The builder writes revision properties in the body only. Copy the
+    // seed's CHPX to the marked text in the other stories on the same page.
+    let mut ole = OleFile::open(Cursor::new(&bytes), OleFileLimits::default()).unwrap();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let table = ole.open_stream(&["1Table"]).unwrap();
+    let number = |s: &[u8], i| u32::from_le_bytes(s[i..i + 4].try_into().unwrap()) as usize;
+    let bte = number(&word, 154 + 12 * 8);
+    let at = number(&table, bte + 8) * 512;
+    let page = &word[at..at + 512];
+    let original = ChpxFkp::parse(page, &word).unwrap();
+    let mark = &original.entries()[0].grpprl;
+    let needle: Vec<_> = HIDDEN.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut chpx = ChpxFkpBuilder::new();
+    for entry in original.entries() {
+        let mut start = entry.fc;
+        let span = &word[start as usize..entry.end_fc as usize];
+        if let Some(offset) = span.windows(needle.len()).position(|w| w == needle) {
+            let from = start + offset as u32;
+            if start < from {
+                chpx.add_entry(start, from, entry.grpprl.clone());
+            }
+            start = from + needle.len() as u32;
+            chpx.add_entry(from, start, mark.clone());
+        }
+        if start < entry.end_fc {
+            chpx.add_entry(start, entry.end_fc, entry.grpprl.clone());
+        }
+    }
+    let pages = chpx.generate_pages().unwrap();
+    assert_eq!(pages.pages.len(), 1);
+    bytes
+        .chunks_exact_mut(512)
+        .find(|p| *p == page)
+        .unwrap()
+        .copy_from_slice(&pages.pages[0]);
+    bytes
+}
+
+fn check_hidden(bytes: &[u8]) {
+    let doc = Package::from_bytes(bytes).unwrap().document();
+    let paragraphs = doc.paragraphs().unwrap();
+    let marks: Vec<_> = paragraphs
+        .iter()
+        .flat_map(|p| p.iter_runs())
+        .filter_map(|run| run.deletion_revision())
+        .collect();
+    assert_eq!(marks.len(), 7);
+    assert!(marks.iter().all(|m| {
+        m.author == "Ada"
+            && m.timestamp
+                .is_some_and(|d| d.year == 2025 && d.minute == 23)
+    }));
+    let deleted: Vec<_> = doc
+        .deleted_ranges()
+        .iter()
+        .map(|r| doc.text_in_range(*r))
+        .collect();
+    assert_eq!(
+        deleted,
+        ["seed", HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN]
+    );
+}
+
+#[test]
+fn story_assignments_preserve_deletions() {
+    for (left, right) in [
+        ("", "right😀"),
+        ("😀left", "right😀"),
+        ("left😀", ""),
+        ("", ""),
+    ] {
+        let original = source(left, right);
+        check_hidden(&original);
+        let file = open_bytes(original.clone()).unwrap();
+        for story in STORIES {
+            for path in [story.to_string(), format!("{story}/p[1]")] {
+                let old = text(&file, &path);
+                assert_eq!(old, format!("{left}{right}"), "{path}");
+                assert_eq!(
+                    file.set(path.as_str(), Props::from_wire([("text", old.as_str())]))
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    original
+                );
+                let beside = format!("{left}X{right}");
+                for value in ["changed😀", "", beside.as_str()] {
+                    let item = set(&path, Props::from_wire([("text", value.to_owned())]));
+                    let single = file
+                        .apply(&item)
+                        .unwrap_or_else(|err| panic!("{path} {old} -> {value}: {err}"));
+                    let saved = single.file().to_bytes().unwrap();
+                    assert_eq!(text(single.file(), &path), value, "{path}");
+                    check_hidden(&saved);
+                    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                        let result = file.batch(std::slice::from_ref(&item), mode).unwrap();
+                        assert_eq!(result.file().to_bytes().unwrap(), saved);
+                        assert_eq!(
+                            result
+                                .patch()
+                                .inverse()
+                                .apply(result.file())
+                                .unwrap()
+                                .to_bytes()
+                                .unwrap(),
+                            original
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn destructive_story_removal_names_the_deletion() {
+    let file = open_bytes(source("a", "b")).unwrap();
+    for path in STORIES {
+        let err = file.remove(path).expect_err("a tracked story was removed");
+        assert!(err.message().contains("tracked"), "{path}: {err}");
+        assert_eq!(err.property_wire(), Some("text"));
+        let p = format!("{path}/p[1]");
+        let err = file.remove(p.as_str()).unwrap_err();
+        assert!(err.message().contains("tracked"), "{p}: {err}");
+    }
+}
+
+#[test]
+fn native_story_ranges_cannot_erase_a_deletion() {
+    let original = source("a", "b");
+    let package = Package::from_bytes(&original).unwrap();
+    let doc = package.document();
+    for &range in &doc.deleted_ranges()[1..] {
+        let mut edit = package.edit().unwrap();
+        assert!(
+            edit.replace_story_text(range, "erase").is_err(),
+            "{range:?}"
+        );
+    }
+}
+
+#[test]
+fn read_only_stories_name_the_key() {
+    for (left, right) in [("", "tail"), ("left😀", "right"), ("head", ""), ("", "")] {
+        let original = source(left, right);
+        let file = open_bytes(original.clone()).unwrap();
+        for path in [
+            "/comments/comment[1]",
+            "/comments/comment[1]/p[1]",
+            "/body/textbox[1]",
+        ] {
+            assert_eq!(text(&file, path), format!("{left}{right}"), "{path}");
+            let err = file
+                .set(path, Props::from_wire([("TeXt", "X")]))
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some("TeXt"), "{path}: {err}");
+            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                use litchi_ops::{
+                    ItemResult,
+                    batch::{Options, Unsupported},
+                };
+                let items = [
+                    set(path, Props::from_wire([("TeXt", "X")])),
+                    set("/header[1]", Props::from_wire([("text", "changed")])),
+                ];
+                let result = file
+                    .batch_with(
+                        &items,
+                        &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                    )
+                    .unwrap();
+                let ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("expected a warning")
+                };
+                assert_eq!(applied.warnings[0].property_wire(), Some("TeXt"));
+                assert_eq!(text(result.file(), "/header[1]"), "changed");
+                check_hidden(&result.file().to_bytes().unwrap());
+            }
+        }
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn run_insertions_and_removals_beside_deletions_preserve_the_mark() {
+    use litchi_ops::{Key, NewNode, Placement};
+    for (left, right) in [("", "tail"), ("left😀", "right"), ("head", ""), ("", "")] {
+        let file = open_bytes(source(left, right)).unwrap();
+        for path in STORIES {
+            let p = format!("{path}/p[1]");
+            for at in [Placement::Start, Placement::End] {
+                let added = file
+                    .add(
+                        p.as_str(),
+                        NewNode::wire("run")
+                            .prop(Key::wire("text"), "Z")
+                            .prop(Key::wire("bold"), true)
+                            .at(at),
+                    )
+                    .unwrap();
+                check_hidden(&added.file.to_bytes().unwrap());
+                let removed = added.file.remove(added.path.to_string().as_str()).unwrap();
+                let removed = open_bytes(removed.to_bytes().unwrap()).unwrap();
+                assert_eq!(text(&removed, path), format!("{left}{right}"));
+                check_hidden(&removed.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "conversion")]
+fn dropped_text_box_deletion_is_named() {
+    use litchi_convert::{Category, Location, Story};
+    let file = open_bytes(source("start", "end")).unwrap();
+    let converted = file.convert_to(litchi_core::FileFormat::Docx).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::TrackedChanges)
+            .any(|finding| matches!(
+                finding.location,
+                Location::Paragraph {
+                    story: Story::TextBox,
+                    ..
+                }
+            )),
+        "{:?}",
+        converted.report.findings()
+    );
+}
+
+#[test]
+fn each_story_revision_has_a_readable_path() {
+    let file = open_bytes(source("start", "end")).unwrap();
+    let paths = file
+        .query("revision[@type=del][@author=Ada]")
+        .unwrap()
+        .map(|item| item.unwrap().positional_path().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(paths.len(), 7);
+    for (index, path) in paths.iter().enumerate() {
+        assert_eq!(path, &format!("/revision[{}]", index + 1));
+        if index > 0 {
+            assert_eq!(text(&file, path), HIDDEN);
+            let err = file
+                .set(path.as_str(), Props::from_wire([("AcTion", "accept")]))
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some("AcTion"));
+            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+        }
+    }
+}
