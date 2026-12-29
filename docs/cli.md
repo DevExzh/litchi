@@ -87,20 +87,30 @@ The `converted` object uses the same category names for its counts.
 
 Use `--password-env NAME` to unlock an input. Supply the name of an
 environment variable containing the password. Keep the value out of command
-arguments and batch JSON. DOCX, XLSX, XLSB and PPTX edits keep the password
-and encryption settings, including when you use `--out`.
+arguments and batch JSON. A literal password typed in an `export` command
+can remain in shell history. In Bash, read each password without echoing it
+and export only the variable name. Unset both variables when finished.
 
-```sh
+```bash
+printf 'Current password? '
+IFS= read -rs INPUT_KEY
+printf '\nNew password? '
+IFS= read -rs OUTPUT_KEY
+printf '\n'
+export INPUT_KEY
+export OUTPUT_KEY
 litchi --password-env INPUT_KEY set budget.xlsx /Sheet1/A1 --prop value=Updated
 litchi --password-env INPUT_KEY save budget.xlsx --new-password-env OUTPUT_KEY --out revised.xlsx
 litchi --password-env INPUT_KEY save budget.xlsx --remove-password --out clear.xlsx
+unset INPUT_KEY OUTPUT_KEY
 ```
 
+DOCX, XLSX, XLSB and PPTX edits keep the password and encryption settings,
+including when you use `--out`.
 Without `--out`, `save` replaces the input. Only `--remove-password` saves
 an unencrypted copy. That copy contains only the inner package and omits
 all outer compound-file streams and storages. A dump contains readable
-document content and omits
-the password. Protect it as you would a plaintext copy.
+document content and omits the password. Protect it as you would a plaintext copy.
 
 ## iWork packages
 

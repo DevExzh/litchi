@@ -134,3 +134,13 @@ fn unrepresentable_outer_entry_leaves_the_destination_alone() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("!ordDocument"));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
+
+#[test]
+fn password_examples_read_secrets_without_shell_history() {
+    let text = include_str!("../../../docs/cli.md");
+    for key in ["INPUT_KEY", "OUTPUT_KEY"] {
+        assert!(text.contains(&format!("read -rs {key}")));
+        assert!(text.contains(&format!("export {key}")));
+        assert!(!text.contains(&format!("export {key}=")));
+    }
+}
