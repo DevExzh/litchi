@@ -401,8 +401,22 @@ impl Edit {
     ) -> Result<()> {
         let book = self.staged.opc().main_document_part()?;
         let uri = book.partname().clone();
-        let data = book.blob();
-        let limits = self.staged.raw_limits();
+        let result = Self::workbook_settings_bytes(
+            book.blob(),
+            self.staged.raw_limits(),
+            date_1904,
+            calculation,
+        )?;
+        self.staged.replace_blob(&uri, result)?;
+        Ok(())
+    }
+
+    pub(crate) fn workbook_settings_bytes(
+        data: &[u8],
+        limits: Limits,
+        date_1904: Option<bool>,
+        calculation: Option<&crate::calc::Props>,
+    ) -> Result<Vec<u8>> {
         let mut result = data.to_vec();
         let mut date_at = None;
         let mut calc_at = None;
@@ -469,8 +483,7 @@ impl Edit {
                 record_with_limits(kind::WORKBOOK_PROP, &payload, limits)?,
             );
         }
-        self.staged.replace_blob(&uri, result)?;
-        Ok(())
+        Ok(result)
     }
 
     /// Publish the settings and the reversible change.

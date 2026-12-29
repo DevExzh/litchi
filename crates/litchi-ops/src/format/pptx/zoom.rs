@@ -336,6 +336,7 @@ impl Pptx {
             }
             .map_err(|e| {
                 if let Some(r) = e.refusal()
+                    && r.operation() != "add_shape"
                     && props.is_some()
                 {
                     error(Code::UnsupportedProperty, r.reason())

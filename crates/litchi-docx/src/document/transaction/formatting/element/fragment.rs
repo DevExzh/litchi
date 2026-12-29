@@ -1,0 +1,210 @@
+//! Source positions for structural edits inside paragraphs. The visible
+//! ordinal is resolved by the same parser that builds the run selection,
+//! over the exact XML that will be spliced.
+
+use super::super::{RunAnchor, refused};
+use super::{
+    ElementPath, ElementStep, NewRun, Position, Refusal, Removal, Result, Snapshot, bindings_at,
+    container_children, inside_complex_field, invalid, not_found, paragraph_dependencies,
+    run_dependencies, run_markup, spliced,
+};
+use std::ops::Range;
+
+impl Snapshot {
+    /// The exact source range of a movable paragraph, or of one addressable
+    /// run in it. The run position counts visible runs across inline wrappers.
+    ///
+    /// # Errors
+    /// Refuses unproven owners, field interiors and fragments with dependencies
+    /// that cannot travel with them. The caller must preserve inherited namespaces.
+    pub fn movable_range(
+        &self,
+        paragraph: &ElementPath,
+        run: Option<Position>,
+    ) -> Result<Range<usize>> {
+        let Some(&ElementStep::Paragraph(position)) = paragraph.steps().last() else {
+            return Err(not_found());
+        };
+        let refusal = refused(position);
+        let xml = self.xml_bytes();
+        let Some(ordinal) = run else {
+            let range = self.element_range(paragraph)?;
+            self.check_field_boundary(position, range.start)?;
+            let inherited = bindings_at(xml, range.start)?;
+            paragraph_dependencies(&xml[range.clone()], &inherited)
+                .refuse(Removal::Move)
+                .map_err(refusal)?;
+            return Ok(range);
+        };
+        let (start, view) = self.raw_paragraph(paragraph)?;
+        let (run, _) = view
+            .structural_run(ordinal, false)
+            .map_err(super::Error::Document)?
+            .ok_or_else(|| refusal(Refusal::ComplexContent))?;
+        let span = start + run.start..start + run.end;
+        self.check_field_boundary(position, span.start)?;
+        run_dependencies(&xml[span.clone()], &bindings_at(xml, span.start)?).map_err(refusal)?;
+        Ok(span)
+    }
+
+    fn raw_paragraph(&self, path: &ElementPath) -> Result<(usize, crate::Paragraph)> {
+        let range = self.element_range(path)?;
+        let inherited = bindings_at(self.xml_bytes(), range.start)?;
+        let view = crate::Paragraph::from_arc_range_with_context(
+            self.shared_xml()?,
+            u32::try_from(range.start).map_err(|_| invalid("paragraph offset overflow"))?,
+            u32::try_from(range.len()).map_err(|_| invalid("paragraph length overflow"))?,
+            inherited.into(),
+        );
+        Ok((range.start, view))
+    }
+
+    fn check_field_boundary(&self, position: Position, at: usize) -> Result<()> {
+        let xml = self.xml_bytes();
+        if xml.windows(b"fldChar".len()).any(|part| part == b"fldChar")
+            && inside_complex_field(xml, at, &[]).map_err(refused(position))?
+        {
+            return Err(refused(position)(Refusal::FieldInterior));
+        }
+        Ok(())
+    }
+
+    /// Resolve a hyperlink insertion to a direct child slot and its paragraph
+    /// run ordinal. A wrapper counts as one child and retains all its runs.
+    ///
+    /// # Errors
+    /// Refuses an unknown hyperlink, an out-of-range slot or a field interior.
+    pub fn hyperlink_run_slot(
+        &self,
+        hyperlink: &ElementPath,
+        index: Option<Position>,
+    ) -> Result<(Option<Position>, Position)> {
+        let Some((paragraph, ElementStep::Hyperlink(_))) = hyperlink.split_last() else {
+            return Err(not_found());
+        };
+        let Some(&ElementStep::Paragraph(position)) = paragraph.steps().last() else {
+            return Err(not_found());
+        };
+        let link = self.element_range(hyperlink)?;
+        let (start, view) = self.raw_paragraph(&paragraph)?;
+        let mut runs = view
+            .addressable_run_starts()
+            .map_err(super::Error::Document)?
+            .map(|at| start + at)
+            .take_while(|&at| at < link.end)
+            .peekable();
+        let mut ordinal = 0;
+        if let Some(index) = index {
+            let mut remaining = index.get();
+            while runs.next_if(|&at| at < link.start).is_some() {
+                ordinal += 1;
+            }
+            if runs.peek().is_some() {
+                let (layout, _) = container_children(self, hyperlink)?;
+                for (child, (at, end, _)) in layout.children.iter().enumerate() {
+                    // Skip markers and unaddressable comment references.
+                    if runs.peek().is_none_or(|&offset| offset >= *end) {
+                        continue;
+                    }
+                    if remaining == 0 {
+                        self.check_field_boundary(position, *at)?;
+                        return Ok((Some(Position::new(child)), Position::new(ordinal)));
+                    }
+                    while runs.next_if(|&offset| offset < *end).is_some() {
+                        ordinal += 1;
+                    }
+                    remaining -= 1;
+                }
+            }
+            if remaining != 0 {
+                return Err(refused(position)(Refusal::RunNotFound));
+            }
+        }
+        self.check_field_boundary(position, link.end)?;
+        Ok((None, Position::new(ordinal + runs.count())))
+    }
+
+    /// The insertion offset and visible position on either side of an
+    /// addressable run, leaving the anchor itself in place.
+    ///
+    /// # Errors
+    /// Refuses ambiguous wrappers or an insertion that cuts a complex field.
+    pub fn adjacent_run_slot(
+        &self,
+        paragraph: &ElementPath,
+        anchor: RunAnchor,
+    ) -> Result<(usize, Position)> {
+        self.relative_slot(paragraph, anchor, false)
+    }
+
+    /// Locate an insertion under a paragraph after a visible run. The last
+    /// run of a hyperlink anchors the insertion outside the link.
+    ///
+    /// # Errors
+    /// As for [`Self::adjacent_run_slot`].
+    pub fn after_paragraph_run(
+        &self,
+        paragraph: &ElementPath,
+        run: Position,
+    ) -> Result<(usize, Position)> {
+        self.relative_slot(paragraph, RunAnchor::After(run), true)
+    }
+
+    fn relative_slot(
+        &self,
+        paragraph: &ElementPath,
+        anchor: RunAnchor,
+        paragraph_after: bool,
+    ) -> Result<(usize, Position)> {
+        let Some(&ElementStep::Paragraph(owner)) = paragraph.steps().last() else {
+            return Err(not_found());
+        };
+        let (start, view) = self.raw_paragraph(paragraph)?;
+        let (RunAnchor::Before(ordinal) | RunAnchor::After(ordinal)) = anchor else {
+            return Err(not_found());
+        };
+        let (span, after) = view
+            .structural_run(ordinal, paragraph_after)
+            .map_err(super::Error::Document)?
+            .ok_or_else(|| refused(owner)(Refusal::ComplexContent))?;
+        let (at, position) = if matches!(anchor, RunAnchor::After(_)) {
+            (start + span.end, after)
+        } else {
+            (start + span.start, ordinal)
+        };
+        self.check_field_boundary(owner, at)?;
+        Ok((at, position))
+    }
+
+    /// Encode a run with its own Word namespace for insertion in any inline scope.
+    ///
+    /// # Errors
+    /// Returns the same text and formatting errors as a direct run insertion.
+    pub fn standalone_run(&self, run: &NewRun) -> Result<Vec<u8>> {
+        run_markup(&[], self.conformance, run).map_err(spliced(Position::new(0)))
+    }
+}
+
+impl<P: Clone> crate::document::Edit<P> {
+    /// Insert a run at a hyperlink child boundary, returning its position
+    /// among the paragraph's addressable runs.
+    ///
+    /// # Errors
+    /// Returns an invalid position, field boundary, markup or resource error.
+    pub fn insert_hyperlink_run(
+        &mut self,
+        hyperlink: &ElementPath,
+        index: Option<Position>,
+        run: &NewRun,
+    ) -> Result<Position> {
+        let edit = self.inner_mut()?;
+        let (at, ordinal) = edit.projected.hyperlink_run_slot(hyperlink, index)?;
+        if let Some(child) = at {
+            let xml = edit.projected.standalone_run(run)?;
+            edit.insert_element(hyperlink, child, &std::sync::Arc::new(xml))?;
+        } else {
+            edit.insert_run_at(hyperlink, None, run)?;
+        }
+        Ok(ordinal)
+    }
+}
