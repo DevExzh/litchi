@@ -770,7 +770,7 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         "set",
         "run",
@@ -826,13 +826,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "referenced-object",
         "ODP reference rewriting",
         "an object whose draw:id or xml:id animations or other markup reference is refused; notes-page objects are not removed",
-    ),
-    operation_gap(
-        "get",
-        "metadata",
-        "path-read",
-        "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        "`set(\"/metadata\", ..)` writes meta.xml; the path is set-only, and reads go through File::metadata() and the root node's properties",
     ),
     operation_gap(
         "set",

@@ -1661,15 +1661,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 22] = [
-    operation_gap(
-        crate::Code::InvalidPath,
-        "get",
-        "metadata",
-        "path-read",
-        "File::metadata()",
-        "Read document properties with File::metadata() because /metadata is a write-only path.",
-    ),
+pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
     operation_gap(
         crate::Code::UnsupportedCapability,
         "set",
