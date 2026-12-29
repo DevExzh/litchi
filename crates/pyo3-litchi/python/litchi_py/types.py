@@ -1045,6 +1045,15 @@ class SetItem(TypedDict):
 
 
 @final
+class MetadataSetItem(TypedDict):
+    """Document property names include the file's own ``custom.<name>`` keys."""
+
+    command: Literal["set"]
+    path: Literal["/metadata"]
+    props: Dict[str, BatchPropValue]
+
+
+@final
 class AddItem(TypedDict):
     """Adds an element of ``type`` under ``parent``."""
 
@@ -1113,6 +1122,7 @@ class ImportCellsItem(TypedDict):
 BatchItem: TypeAlias = Union[
     MetaItem,
     SetItem,
+    MetadataSetItem,
     AddItem,
     CopyItem,
     RemoveItem,
