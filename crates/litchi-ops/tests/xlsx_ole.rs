@@ -280,6 +280,11 @@ fn dump_skips_unresolved_or_misdirected_parts() {
                 .iter()
                 .any(|w| w.message().contains("embedded object"))
         );
+        if target.starts_with("media/") {
+            assert!(dump.warnings().iter().any(|w| {
+                w.message().contains("/sheet[1]/ole[1]") && w.message().contains("preview")
+            }));
+        }
         if target.contains("oleObject") {
             assert_eq!(
                 damaged

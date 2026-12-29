@@ -101,6 +101,9 @@ fn excel_files_with_shared_previews_and_legacy_pictures() {
         let vml = xml(&shifted, "/xl/drawings/vmlDrawing1.vml");
         if name == "WithEmbeded" {
             assert!(vml.contains("1, 0, 5, 0, 6, 1, 11, 1"));
+            assert!(shifted.dump().unwrap().warnings().iter().any(|w| {
+                w.message().contains("/sheet[1]/ole[1]") && w.message().contains("anchor offsets")
+            }));
         } else {
             assert_eq!(prop(&shifted, "/Sheet1/ole[2]", "anchor"), "C7:F9");
             assert!(
