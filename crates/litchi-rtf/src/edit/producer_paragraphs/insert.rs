@@ -89,6 +89,11 @@ impl edit::Edit {
         run: edit::RunFormatPatch,
         rest: &[(String, appearance::ParagraphAppearance)],
     ) -> Result<Commit, Error> {
+        if self.framed() {
+            return self.edit_frame(&mut |edit| {
+                edit.commit_sequence(position, text, properties, run, rest)
+            });
+        }
         let alignment = properties.alignment;
         let layout = properties.layout;
         if !self.marks.is_empty() {

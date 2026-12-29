@@ -42,6 +42,7 @@ pub(crate) mod metadata;
 mod objects;
 mod picture;
 pub(crate) mod removal;
+mod run_order;
 mod scripts;
 mod sections;
 mod story;
@@ -363,6 +364,9 @@ fn add_run_with_limits<'n>(
     let mut insertion =
         litchi_rtf::edit::RunTextInsertion::new(paragraph, Position::new(run), text)
             .with_format(patch);
+    if matches!(node.placement(), Some(Placement::After(_))) {
+        insertion = insertion.beside_last_run();
+    }
     if replay {
         insertion = insertion.with_plain_defaults();
     }
@@ -518,6 +522,10 @@ pub(crate) fn set_with_limits<'p, 'v>(
     set_properties(file, target, Props::from_props(props)?, limits)
 }
 
+fn refused_run_text(error: &Error) -> bool {
+    matches!(error.leaf(), crate::error::Source::RtfEdit(litchi_rtf::edit::Error::Refused(r)) if r.operation() == "text")
+}
+
 fn set_properties(
     file: &Rtf,
     target: TargetArg<'_>,
@@ -665,6 +673,9 @@ fn set_properties(
                 limits,
             )
             .map_err(|e| {
+                if refused_run_text(&e) {
+                    return scripts::named_refusal(formatting::text_key(&props), e);
+                }
                 scripts::named_refusal(scripts::key(&props, current.unwrap_or_default().active), e)
             });
         },
@@ -800,7 +811,13 @@ fn set_properties(
         edit.patch_body_paragraph_layouts(layouts.as_slice())
             .map_err(Error::from)?;
     }
-    let native = edit.commit().map_err(Error::from)?;
+    let native = edit.commit().map_err(|e| {
+        let error = Error::from(e);
+        if error.code() == Code::UnsupportedProperty && text.is_some() {
+            return scripts::named_refusal(formatting::text_key(&props), error);
+        }
+        error
+    })?;
 
     publish_format(file, native, limits)
 }
@@ -1260,6 +1277,15 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     file.admit_edit()?;
     let nav = Nav::new(file);
     let selected = resolve_exact(file, &path)?;
+    if let Some(run) = selected.run_position() {
+        return run_order::reorder(
+            file,
+            selected,
+            run,
+            run_order::Destination::Move(&placement),
+            limits,
+        );
+    }
     if let Some(marks::Target::Bookmark(index)) = marks::Target::of(&selected) {
         return marks::move_bookmark(file, index, placement, limits);
     }
@@ -1318,6 +1344,9 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     file.admit_edit()?;
     let left = resolve_exact(file, &left)?;
     let right = resolve_exact(file, &right)?;
+    if let Some(run) = left.run_position() {
+        return run_order::reorder(file, left, run, run_order::Destination::Swap(right), limits);
+    }
     let left_bytes = left.body_paragraph().map_or(0, |paragraph| paragraph.len());
     let right_bytes = right
         .body_paragraph()

@@ -161,6 +161,24 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
+cell, a field result and a line break do not take run numbers. You can
+change text or formatting, insert or remove a run, and move or swap runs
+within a paragraph. A move must preserve the run's formatting and stay
+within the same bookmark and comment ranges.
+
+```sh
+litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
+litchi move report.rtf '/body/p[2]/r[2]' --index 0
+```
+
+Setting paragraph text keeps inline objects at the start or end of the
+paragraph. If a field, picture or note sits between the words you want
+to replace, set the runs on each side separately. Body edits preserve
+the transport of compressed RTF documents. Cell, header and note text
+can span several character formatting groups. Replacement text takes
+the first group's formatting.
+
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
@@ -191,6 +209,34 @@ the role’s base font. A dump uses concrete names because the new file has its 
 font table. Near the RTF event limit, a dump keeps the primary font and
 warns when it omits script settings to allow replay.
 
+DOCX accepts OfficeCLI spellings on add and set. For example, use
+`font.size=14pt`, `font.color=224488`, `font.eastAsia=SimSun` or
+`letterSpacing=1pt` on a run. Readable settings use their usual names
+in the result, such as `size`, `color`, `font.ea` and `charSpacing`.
+Use one spelling per setting. For example, specifying both `align` and
+`alignment` fails by default. With `--unsupported warn`, the command applies
+`align` and warns about `alignment` in either order. If you supply only
+`alignment` and `halign` together, it skips both and warns for each.
+
+Bare numbers for `charSpacing`, `letterSpacing`,
+run `spacing`, `spaceBefore`, `spaceAfter` and paragraph indents such as
+`hanging` are EMUs (635 per twip), so use `2pt` for two points.
+
+Paragraphs, including those at `/body/textbox[1]/p[1]`, accept
+`leftIndent`, `indentRight`, `hanging`, `keepTogether` and `halign`.
+On a paragraph, `break=newPage` sets `pageBreakBefore=true`.
+Paragraphs and cells accept `bidi=true` for right-to-left text and
+`bidi=false` for left-to-right text. With `--unsupported warn`, an
+unsupported value for a new spelling is skipped and the other settings
+still apply. Use `border=single;8;FF0000` to set all four outside edges together.
+Each edge reads back separately, for example as `border.top`.
+Tables accept `tableStyleId`, `border.insideH` and `border.insideV`.
+On a cell, `gridspan` has the same merge restrictions as `colspan`.
+Use `numFmt`, `text` and `jc` for a list level's format, label and
+justification, or `level0.numFmt`, `level0.lvlText` and `level0.jc`
+when creating a list. On sections, `width`, `height`, `columns.count`
+and `columns.space` set page dimensions and column layout.
+
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
 replace the direct tab stops. It accepts comma-separated positions in twips
@@ -215,7 +261,11 @@ Word creates no frame from `framePr.hSpace`, `framePr.lines` or
 For a dropped initial, put the letter in its own paragraph before the
 remaining text. Set `framePr.dropCap` to `drop` or `margin` and
 `framePr.lines` to the number of lines (1 through 10). A new drop cap
-defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
+defaults to `framePr.wrap=around` when no wrapping is specified. Word
+drops the initial's drop-cap formatting when it cannot wrap the text,
+for example with automatic wrapping and no frame width. A dump warns
+when replay will supply `around` for a drop cap without stored wrapping.
+Use JSON
 `null` to clear an attribute. Clear a drop cap before or alongside its
 wrapping. Clearing the last setting removes the frame unless that would
 discard unrecognized XML. A dump warns when it leaves out unsupported
@@ -1013,6 +1063,10 @@ contents tables. A warning names what a dump leaves out. If the commands for
 them would exceed the limits of one replay, the dump omits them and says so.
 
 ## RTF document properties
+
+When a document property exceeds the RTF decoder's text limit or would
+bring the retained information text above 1 MiB, the reader skips that
+property and records its offset in the tolerance report.
 
 Read or edit the properties at `/`. To select a document by author, use
 `document[author=Ada]`. Use JSON `null` in a batch to clear a property.

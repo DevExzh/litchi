@@ -2472,17 +2472,18 @@ fn patch_dependencies(
                 )?;
             },
             DCON_REF if position >= globals => {},
-            kind @ (SX_VIEW | DCON_REF | pivots::TABLE_11 | pivots::TABLE_12) => {
+            pivots::TABLE_11 | pivots::TABLE_12 if target.contains(&record.start) => {
+                band::axis::Scan::axis(shift).move_list(
+                    &mut workbook[payload_start..record.end],
+                    &records[position..],
+                    &target_name,
+                    Some(&names),
+                )?;
+            },
+            kind @ (SX_VIEW | DCON_REF) => {
                 let on_tab = target.contains(&record.start);
                 let payload = &mut workbook[payload_start..record.end];
-                pivots::shift_record(
-                    kind,
-                    payload,
-                    &target_name,
-                    on_tab,
-                    !names.is_empty(),
-                    shift,
-                )?;
+                pivots::shift_record(kind, payload, &target_name, on_tab, shift)?;
             },
             // Shared, array, conditional-format and validation formulas of
             // any worksheet keep their 3-D references into the shifted one;
