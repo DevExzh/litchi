@@ -1,6 +1,9 @@
 //! XLSX table, column and picture details and DOCX document defaults.
 #![cfg(all(feature = "docx", feature = "xlsx"))]
 
+#[path = "ooxml_details/totals.rs"]
+mod totals;
+
 use litchi_core::FileFormat;
 use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{

@@ -1,8 +1,7 @@
 //! Keep each totals cell and its ListObject declaration in one edit.
 
 use super::{
-    Commit, EditOptions, Function, Package, Result, editable, holds_total, invalid, subtotal,
-    total_refused,
+    Commit, EditOptions, Function, Package, Result, editable, invalid, subtotal, total_refused,
 };
 use crate::{Address, Cell, Content, Formula, Rect, Value};
 
@@ -114,22 +113,16 @@ impl Package {
                     .map_err(|_| function_refused("a totals function requires data rows"))?;
                 let formula = format!("SUBTOTAL({},{})", subtotal(f), range.a1());
                 if let Some(Cell::Formula(source)) = stored
-                    && holds_total(stored, f)
+                    && matches_subtotal(
+                        source.text(),
+                        f,
+                        range,
+                        grid.name(),
+                        &table.display_name,
+                        &column.heading(),
+                    )
                 {
-                    // Excel also saves a structured reference to the data column.
-                    let arg = source
-                        .text()
-                        .split_once(',')
-                        .and_then(|(_, tail)| tail.trim().strip_suffix(')'));
-                    if arg.is_some_and(|arg| {
-                        let name = column.heading();
-                        let local = arg.strip_prefix(&table.display_name).unwrap_or(arg);
-                        local.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-                            == Some(name.as_str())
-                            || arg.replace('$', "").eq_ignore_ascii_case(&range.a1())
-                    }) {
-                        continue;
-                    }
+                    continue;
                 }
                 ws.set(at, Content::Formula(Formula::new(formula)?))?;
             } else if let Some(text) = label {
@@ -160,5 +153,64 @@ impl Package {
             edit.staged.replace_blob(&uri, output)?;
         }
         edit.commit()
+    }
+}
+
+/// Only the column's data cells, spelled as A1 coordinates or a structured
+/// reference, can identify the generated total.
+fn matches_subtotal(
+    text: &str,
+    function: Function,
+    range: Rect,
+    sheet: &str,
+    table: &str,
+    heading: &str,
+) -> bool {
+    use litchi_sheet::formula::{Expr, Function::Named, SheetScope, Target, text};
+    let Ok(Expr::Call(Named(name), args)) = &text::parse(text) else {
+        return false;
+    };
+    let [Expr::Number(code), arg] = args.as_slice() else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case("SUBTOTAL") || *code != f64::from(subtotal(function)) {
+        return false;
+    }
+    match arg {
+        Expr::Structured(reference) => {
+            let Some((owner, field)) = reference.split_once('[') else {
+                return false;
+            };
+            if !owner.is_empty() && !owner.eq_ignore_ascii_case(table) {
+                return false;
+            }
+            let mut escaped = String::new();
+            for c in heading.chars() {
+                if matches!(c, '[' | ']' | '#' | '\'') {
+                    escaped.push('\'');
+                }
+                escaped.push(c);
+            }
+            escaped.push(']');
+            field.eq_ignore_ascii_case(&escaped)
+        },
+        Expr::Reference(r) => {
+            if !matches!(&r.scope, SheetScope::Local)
+                && !matches!(&r.scope, SheetScope::Sheet(name) if name.eq_ignore_ascii_case(sheet))
+            {
+                return false;
+            }
+            let (a, b) = match r.target {
+                Target::Cell(a) => (a, a),
+                Target::Area(a, b) => (a, b),
+                _ => return false,
+            };
+            let first = range.start();
+            a.column == first.column().get()
+                && b.column == a.column
+                && a.row.min(b.row) == first.row().get()
+                && a.row.max(b.row) + 1 == range.end().0
+        },
+        _ => false,
     }
 }
