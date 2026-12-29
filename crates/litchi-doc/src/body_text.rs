@@ -36,6 +36,7 @@ pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
 pub use notes::BreakKind;
 mod properties;
+mod review;
 mod section_start;
 mod segments;
 mod stories;
@@ -3311,6 +3312,17 @@ impl Edit {
         expected: &Revision,
         action: RevisionDisposition,
     ) -> Result<()> {
+        if expected.end_cp > self.editor.main_story_cp_len()
+            || self.editor.referenced_note(expected.start_cp).is_some()
+            || matches!(
+                expected.kind,
+                RevisionKind::CharacterFormatting
+                    | RevisionKind::ParagraphFormatting
+                    | RevisionKind::TableRowFormatting
+            )
+        {
+            return self.dispose_revision_ranges(std::slice::from_ref(expected), action);
+        }
         let revisions = self.editor.revisions().map_err(Error::Invalid)?;
         let index = revisions
             .iter()
@@ -3678,11 +3690,15 @@ impl Edit {
     }
 
     fn ensure_operation_capacity(&self) -> Result<()> {
+        self.ensure_operations(1)
+    }
+
+    fn ensure_operations(&self, count: usize) -> Result<()> {
         let observed = self
             .changes
             .len()
             .saturating_add(self.auxiliary_operations)
-            .saturating_add(1);
+            .saturating_add(count);
         let limit = self.source.transaction_limits.operations;
         if observed > limit {
             Err(Error::Refused(Refusal::OperationLimit { observed, limit }))

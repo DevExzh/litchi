@@ -163,16 +163,19 @@ impl Edit {
         let Some(at) = self.editor.note_reference(slot, index) else {
             return Err(missing);
         };
-        let bounds = self.editor.story_bounds(slot).map_err(Error::Invalid)?;
-        let (Some(from), Some(to)) = (bounds.get(index), bounds.get(index + 1)) else {
+        // The entire definition goes with its reference, even if Word
+        // has marked the reference itself as deleted.
+        if at >= self.editor.main_story_cp_len() {
             return Err(missing);
-        };
-        let (origin, _) = self
+        }
+        if self
             .editor
-            .story_range(slot as usize)
-            .map_err(Error::Invalid)?;
-        self.refuse_tracked(at, at + 1)?;
-        self.refuse_erasure(origin + from, origin + to)?;
+            .decode_text_range(at, at + 1)
+            .map_err(Error::Invalid)?
+            != "\u{2}"
+        {
+            self.refuse_tracked(at, at + 1)?;
+        }
         self.ensure_operation_capacity()?;
         let mut candidate = self.editor.clone();
         let mut work = Splices::default();
