@@ -547,3 +547,19 @@ fn paragraph_text_cannot_replace_an_entry_after_formatting_controls() {
         );
     }
 }
+
+#[test]
+fn append_between_a_tracked_run_and_its_tracked_mark() {
+    let list = r"{\*\listtable{\list\listtemplateid1{\listlevel\levelnfc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}}\listid7}}{\*\listoverridetable{\listoverride\listid7\listoverridecount0\ls1}}";
+    let run = r"{\revised\revauth1 ins}";
+    let mark = r"{\revised\revauth1 \par}";
+    for header in ["", list] {
+        let input = format!(r"{{\rtf1\ansi{header}\pard A{run}{mark}\pard End\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let added = file.add("/body/p[1]", add_run()).unwrap();
+        let bytes = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+        assert!(bytes.contains(run) && bytes.contains(mark), "{bytes}");
+        assert_eq!(text(&added.file, "/body/p[1]"), "AinsX");
+        assert_eq!(text(&added.file, "/body/p[2]"), "End");
+    }
+}

@@ -8640,7 +8640,12 @@ fn scan_run_sources(
                     return Err(Error::unsupported_source(run_fields::UNMAPPED));
                 }
                 if let Some(marks) = &mut boundaries {
-                    marks.push(absolute_span.start);
+                    let mark = if revised {
+                        run_boundary::revised_mark(&tokens, token_index)
+                    } else {
+                        token_index
+                    };
+                    marks.push(spans.get(mark).ok_or(Error::PatchConflict)?.start);
                 }
                 paragraph = paragraph.saturating_add(1);
                 position = paragraphs

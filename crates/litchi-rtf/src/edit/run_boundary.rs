@@ -74,6 +74,23 @@ fn close(tokens: &[Token<'_>], mut i: usize) -> Option<usize> {
     }
 }
 
+/// A separately revised paragraph mark owns its revision controls. Append
+/// before the group, so rejecting that revision cannot remove the new run.
+pub(super) fn revised_mark(tokens: &[Token<'_>], mark: usize) -> usize {
+    let mut i = mark;
+    while let Some(previous) = i.checked_sub(1) {
+        match tokens.get(previous) {
+            Some(Token::Control(
+                C::Revised(true) | C::RevisionAuthor(_) | C::RevisionDate(_) | C::InsertRsid(_),
+            )) => i = previous,
+            Some(Token::Text(t)) if t.is_empty() => i = previous,
+            Some(Token::OpenBrace) => return previous,
+            _ => break,
+        }
+    }
+    mark
+}
+
 /// Look only in the gap after the final text run. A field or picture
 /// can be wrapped in formatting groups or an optional destination.
 pub(super) fn has_trailing_content(tokens: &[Token<'_>], mut i: usize) -> bool {
