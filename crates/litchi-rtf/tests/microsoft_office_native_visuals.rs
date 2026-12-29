@@ -148,9 +148,7 @@ fn native_rtf_vector_picture_payloads_remain_distinct_from_declared_types() {
 }
 
 #[test]
-fn native_rtf_visual_snapshots_preserve_bytes_and_refuse_ordinary_run_edits() {
-    // The ordinary-run mapper explicitly excludes picture/object/field owners;
-    // it does not yet prove their positional dependencies after a run edit.
+fn native_rtf_visual_snapshots_keep_pictures_across_ordinary_run_edits() {
     for name in ["word-visual-objects.rtf", "word-vector-diagram.rtf"] {
         let source = native(name);
         let before = source.to_bytes().unwrap();
@@ -189,16 +187,18 @@ fn native_rtf_visual_snapshots_preserve_bytes_and_refuse_ordinary_run_edits() {
             "LEGACY_VISUALS_REVIEWED",
         )])
         .unwrap();
-        let Err(litchi_rtf::edit::Error::Refused(refusal)) = edit.commit() else {
-            panic!("ordinary-run source requires a typed refusal")
-        };
+        let commit = edit.commit().unwrap();
+        let changed = Package::from_bytes(&commit.package().to_bytes().unwrap()).unwrap();
+        assert!(changed.text().starts_with("LEGACY_VISUALS_REVIEWED"));
+        assert_eq!(changed.raw().pictures(), source.raw().pictures());
         assert_eq!(
-            refusal.kind(),
-            litchi_core::edit::RefusalKind::UnsupportedContent
-        );
-        assert_eq!(
-            refusal.reason(),
-            "run-format editing refuses dependent body destinations or review content"
+            changed
+                .apply(&commit.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            before
         );
         assert!(source.to_bytes().unwrap() == before);
     }

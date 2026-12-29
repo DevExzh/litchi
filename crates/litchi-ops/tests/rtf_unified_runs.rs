@@ -155,7 +155,7 @@ fn compiled_run_queries_are_reusable_and_bound_to_current_immutable_owner() {
 }
 
 #[test]
-fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
+fn run_capabilities_admit_edits_and_ordering_within_the_paragraph() {
     let file = open_bytes(br"{\rtf1\ansi First\par Second}").unwrap();
     let before = file.to_bytes().unwrap();
     let run = file.capabilities().element_named("r").unwrap();
@@ -231,7 +231,8 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
         .is_err()
     );
     assert!(file.remove(Query::parse("r").unwrap()).is_err()); // unscoped mutation
-    assert!(file.move_to("/body/p[1]/r[1]", Placement::End).is_err());
+    let unchanged = file.move_to("/body/p[1]/r[1]", Placement::End).unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), before);
     assert!(file.swap("/body/p[1]/r[1]", "/body/p[2]").is_err());
     let added = file
         .add(
