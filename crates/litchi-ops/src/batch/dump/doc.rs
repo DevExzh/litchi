@@ -5,6 +5,7 @@ use crate::format::doc;
 use crate::transaction::SemanticLimits;
 use litchi_doc::body_text::CharacterEffect;
 
+mod comments;
 pub(super) mod limits;
 pub(super) mod lists;
 pub(super) mod marks;

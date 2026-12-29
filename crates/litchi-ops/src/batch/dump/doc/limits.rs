@@ -21,6 +21,59 @@ pub(in crate::batch::dump) fn settle(
     if certainly_fits(&dump.items) {
         return Ok(dump);
     }
+    if dump.items.last().is_some_and(comment) {
+        // Comments are last and can depend on earlier reference marks.
+        let at = dump
+            .items
+            .iter()
+            .position(comment)
+            .unwrap_or(dump.items.len());
+        // Best effort retains the first and last edits of each group of
+        // up to 256 plain appends. These short commands fit its MiB buffer.
+        let limits = SemanticLimits::default();
+        if within_limits(&dump.items, limits)
+            && dump.items[1..at].iter().all(|item| {
+                item.kind.as_deref() == Some("paragraph")
+                    && item.parent.as_deref() == Some("/body")
+                    && item
+                        .props
+                        .as_ref()
+                        .is_none_or(|p| p.iter().all(|(k, _)| k.as_str() == "text"))
+                    && text(item) <= 2048
+            })
+        {
+            let h = history(&mut dump.items.iter());
+            let groups = at.div_ceil(256);
+            if h.atomic.saturating_add(h.file.saturating_mul(groups * 4))
+                <= limits.max_snapshot_bytes()
+            {
+                return Ok(dump);
+            }
+        }
+        let mut ranks = vec![0; at];
+        ranks.extend((1..).take(dump.items.len() - at));
+        let mut skipped = false;
+        trial::settle(
+            FileFormat::Doc,
+            &mut dump.items,
+            &mut ranks,
+            true,
+            &|items, _| retained(items),
+            &mut |_, _, _| skipped = true,
+        );
+        if skipped {
+            dump.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "dump skipped DOC comments to keep the replay within its limits",
+                )
+                .with_format(FileFormat::Doc),
+            );
+        }
+        if dump.items.last().is_some_and(comment) || certainly_fits(&dump.items) {
+            return Ok(dump);
+        }
+    }
     let sections = breaks(&dump.items);
     if sections == 0 {
         fit(&mut dump, false);
@@ -66,6 +119,10 @@ fn replays_in_both_modes(mut items: Vec<BatchItem<'static>>) -> bool {
         &mut |_, _, _| (),
     );
     items.len() == count
+}
+
+fn comment(item: &BatchItem<'_>) -> bool {
+    item.kind.as_deref() == Some("comment")
 }
 
 fn is_break(item: &BatchItem<'_>) -> bool {
@@ -161,6 +218,7 @@ struct History {
     total: usize,
     atomic: usize,
     required_min: usize,
+    file: usize,
 }
 
 /// Both endpoints of every edit. Atomic replay can share more of them.
@@ -179,6 +237,7 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
     let mut h = History::default();
     // A blank file takes 15 KiB. Leave space for directory and stream rounding.
     let mut file = 24 * 1024_usize;
+    let mut annotations = 0;
     let (mut pieces, mut chpx, mut rows) = (1, 12, 0);
     let (mut last, mut appending, mut added) = (None, false, false);
     let mut direct = 0_usize;
@@ -235,6 +294,18 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
                 // pages, the piece table and the remaining position tables.
                 640 + pages(chpx) + pages(22 * pieces) + rows + 13 * pieces
             },
+            None if comment(item) => {
+                // Two references, one paragraph per line, two split pieces,
+                // character and paragraph pages, and all annotation tables.
+                let lines = 1 + get("text")
+                    .and_then(PropValue::as_text)
+                    .map_or(0, |s| s.matches('\n').count());
+                annotations += 240;
+                pieces += 5;
+                chpx += 64;
+                rows += 40 * lines;
+                BODY_EDIT_BYTES + 48 * pieces + rows + pages(chpx) + annotations
+            },
             None if run => {
                 // Split off the paragraph mark. A run edit only rewrites CHPX.
                 chpx += 8;
@@ -283,6 +354,7 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
                 .is_some_and(|s| !s.is_empty());
         last = shared;
     }
+    h.file = file;
     // Sum the 4 * 60 bytes over triples of pairs in document order.
     h.required_min = 40_usize
         .saturating_mul(direct)

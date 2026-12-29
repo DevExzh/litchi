@@ -34,10 +34,7 @@ const LOST: [(u8, &str); 6] = [
         LOOK,
         "dump skipped formatting of DOC fields that differs from the text before them",
     ),
-    (
-        OBJECT,
-        "dump skipped DOC pictures, drawings and comments in the text",
-    ),
+    (OBJECT, "dump skipped DOC pictures and drawings in the text"),
     (
         NOTE,
         "dump skipped DOC notes with a mark of their own or outside the body paragraphs",
@@ -78,6 +75,7 @@ pub(in crate::batch::dump) struct Marks {
     pub(in crate::batch::dump) lead: Option<Lead>,
     items: Vec<BatchItem<'static>>,
     paragraphs: super::paragraphs::Paragraphs,
+    anchors: super::comments::Anchors,
     /// Whether the source stores headers or footers for first and for even
     /// pages and does not show them.
     unused: [bool; 2],
@@ -107,7 +105,7 @@ pub(in crate::batch::dump) struct Lead {
     fonts: Fonts,
 }
 
-fn add(
+pub(super) fn add(
     items: &mut Vec<BatchItem<'static>>,
     parent: &str,
     kind: &'static str,
@@ -198,6 +196,13 @@ pub(in crate::batch::dump) fn covers(
     };
     let content = native.text()?;
     let until = out.doc_marks.until;
+    if paragraph.doc().parsed().comment_count() != 0
+        && (until == 0 || native.cp_range().is_some_and(|r| r.start() > until))
+    {
+        out.doc_marks
+            .anchors
+            .record(paragraph.doc(), content, native.content_cp_range(), index);
+    }
     if until == 0 && !content.contains(MARKS) {
         return Ok(false);
     }
@@ -417,7 +422,8 @@ fn pieces(
                         pieces.push(Piece::Note(index));
                     }
                 },
-                '\u{1}' | '\u{5}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
+                '\u{5}' => {},
+                '\u{1}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
                 _ => {
                     let Some(c) = plain(c) else { continue };
                     let same = pieces.len() == own_text;
@@ -730,9 +736,15 @@ pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
 
 /// Add the commands to the dump. Without sections, return whether they fit in
 /// its replay. One with sections is tried by [`super::limits`] instead.
-pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
+pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Doc) -> bool {
     let marks = std::mem::take(&mut out.doc_marks);
     if marks.skip {
+        if doc.parsed().comment_count() != 0 {
+            warn(
+                out,
+                "dump skipped DOC comments because the body could not be restored",
+            );
+        }
         warn(
             out,
             "dump skipped DOC fields, links, notes, paragraph marks, breaks, headers and footers, which cannot replay with this body",
@@ -761,6 +773,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         );
     }
     // The last first, so that none moves a paragraph that is named later.
+    let has_contents = !marks.contents.is_empty();
     for (index, instruction) in marks.contents.into_iter().rev() {
         let props = Props::new()
             .with(Key::wire("instruction"), instruction.trim().to_owned())
@@ -782,6 +795,17 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
     }
     marks.paragraphs.emit(out, start, appended);
     marks.tables.finish(out);
+    if doc.parsed().comment_count() != 0 {
+        if has_contents || appended != 0 || marks.breaks + 1 != doc.parsed().sections().len().max(1)
+        {
+            warn(
+                out,
+                "dump skipped DOC comments because the body paragraph positions changed",
+            );
+        } else {
+            marks.anchors.emit(doc, out);
+        }
+    }
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {
             warn(out, message);

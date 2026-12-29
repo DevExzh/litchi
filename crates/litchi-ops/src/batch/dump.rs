@@ -316,7 +316,7 @@ impl File {
                 result => result?,
             }
             doc::settings(&mut out, doc);
-            if !doc::marks::finish(&mut out) {
+            if !doc::marks::finish(&mut out, doc) {
                 return self.dump_with(doc_styles, None);
             }
             if let Some(key) = out.doc_border_effect {
