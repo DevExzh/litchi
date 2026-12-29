@@ -8,7 +8,8 @@
 mod dom;
 mod props;
 mod table_look;
-mod theme;
+mod text_boxes;
+pub(crate) mod theme;
 mod unread;
 
 use std::collections::HashMap;
@@ -1227,6 +1228,11 @@ impl<'p> Reader<'p, '_> {
                 },
                 "footnoteReference" | "endnoteReference" => {
                     if let Some((kind, index)) = self.note_reference(child) {
+                        if matches!(child.attr("customMarkFollows"), Some("1" | "true" | "on")) {
+                            self.ids
+                                .unread
+                                .note(Aspect::CharacterFormatting, "custom note mark");
+                        }
                         inlines.push(Inline::NoteReference { kind, index, props });
                     }
                 },
@@ -1311,6 +1317,7 @@ impl<'p> Reader<'p, '_> {
             };
             let data = frame.find("graphicData");
             if let Some(textbox) = frame.find("txbxContent") {
+                self.box_references(frame, location)?;
                 inlines.push(Inline::TextBox {
                     text: textbox.text(),
                     floating: anchored.then(|| anchor(frame)),
@@ -1381,6 +1388,9 @@ impl<'p> Reader<'p, '_> {
         location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
+        if node.find("txbxContent").is_some() {
+            self.box_references(node, location)?;
+        }
         if node.name() == "object" {
             self.recorder
                 .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;

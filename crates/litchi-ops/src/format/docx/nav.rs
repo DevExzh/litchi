@@ -800,6 +800,27 @@ impl<'f> Inspect<'f> for Nav<'f> {
         props::format(node)
     }
 
+    fn prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+    ) -> Result<Option<crate::node::Value<'n>>> {
+        props::property(node, index)
+    }
+
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+        cache: &mut crate::query::inspect::Properties<'n>,
+    ) -> Result<Option<crate::node::Value<'n>>> {
+        if super::effective::start(node.kind).is_some_and(|start| index >= start) {
+            self.prop(node, index)
+        } else {
+            cache.get(index, || self.format(node))
+        }
+    }
+
     fn write_step(
         &self,
         node: &Node<'f>,

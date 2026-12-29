@@ -23,6 +23,7 @@ use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens,
 use litchi_docx::run_effects::EffectKind;
 
 use super::setters::character::{self, Character as C};
+use super::setters::frame::{self, Field as Frame};
 use super::setters::{LayoutKey, ParagraphEdge, Setter};
 
 /// The element kinds of a DOCX document.
@@ -768,7 +769,7 @@ const fn paragraph_registry<const N: usize>(
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
     paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
@@ -884,6 +885,17 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     mark!("lang.latin"),
     mark!("lang.ea"),
     mark!("lang.cs"),
+    writable("framePr.w", ValueType::Int, Setter::ParagraphFrame(Frame::Width), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.h", ValueType::Int, Setter::ParagraphFrame(Frame::Height), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.x", ValueType::Int, Setter::ParagraphFrame(Frame::X), Constraint::Int { min: -31_680, max: 31_680 }, true),
+    writable("framePr.y", ValueType::Int, Setter::ParagraphFrame(Frame::Y), Constraint::Int { min: -31_680, max: 31_680 }, true),
+    writable("framePr.hSpace", ValueType::Int, Setter::ParagraphFrame(Frame::HSpace), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.vSpace", ValueType::Int, Setter::ParagraphFrame(Frame::VSpace), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.hAnchor", ValueType::Token(&frame::ANCHOR), Setter::ParagraphFrame(Frame::HAnchor), Constraint::None, true),
+    writable("framePr.vAnchor", ValueType::Token(&frame::ANCHOR), Setter::ParagraphFrame(Frame::VAnchor), Constraint::None, true),
+    writable("framePr.wrap", ValueType::Token(&frame::WRAP), Setter::ParagraphFrame(Frame::Wrap), Constraint::None, true),
+    writable("framePr.dropCap", ValueType::Token(&frame::DROP_CAP), Setter::ParagraphFrame(Frame::DropCap), Constraint::None, true),
+    writable("framePr.lines", ValueType::Int, Setter::ParagraphFrame(Frame::Lines), Constraint::Int { min: 1, max: 10 }, true),
     write_only("text", ValueType::Text, Setter::ParagraphText),
     // Character properties seed the initial run on add. The settable
     // subset formats all runs without changing the paragraph read view.
@@ -923,11 +935,21 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     ]);
 
-pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
+// Keep the empty mark alias outside the write registry. Paragraph add
+// already accepts kern through the initial run's registry.
+pub(super) const PARAGRAPH_LOCAL: &[PropSpec] =
+    &super::effective::keys::append::<{ PARAGRAPH_REGISTRY.readable().len() + 1 }>(
+        &PARAGRAPH_REGISTRY.readable(),
+        &[PropSpec::new("kern", ValueType::Int)],
+    );
+pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = super::effective::keys::PARAGRAPH
+    .split_at(PARAGRAPH_LOCAL.len())
+    .0;
+pub(crate) const RUN_PROPS: &[PropSpec] = super::effective::keys::RUN.split_at(RUN_LOCAL.len()).0;
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
 crate::registry::registry! {
-    pub(crate) RUN_PROPS, RUN_REGISTRY: Setter {
+    pub(crate) RUN_LOCAL, RUN_REGISTRY: Setter {
     writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
     writable("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty, true),
     writable("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty, true),
@@ -982,6 +1004,9 @@ crate::registry::registry! {
     writable("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty, true),
     writable("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty, true),
     writable("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty, true),
+    crate::registry::Entry::read(PropSpec::new("shading.val", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
+    crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
     } aliases { "shd" => "shading" }
 }
@@ -1608,7 +1633,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         "/header[N]/p[M]",
                         "/footnote[N]/p[M]",
                     ],
-                    PARAGRAPH_PROPS,
+                    super::effective::keys::PARAGRAPH,
                 ),
                 &["paraId", "textId"],
             ),
@@ -1619,7 +1644,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Paragraph],
                 &[],
                 &["/body/p[N]/r[M]"],
-                RUN_PROPS,
+                super::effective::keys::RUN,
             ),
             element(
                 K::Hyperlink,
@@ -1808,7 +1833,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Styles],
                 &[],
                 &["/styles/<id or name>"],
-                super::parts::STYLE_PROPS,
+                super::effective::keys::STYLES,
             ),
             element(
                 K::Numbering,

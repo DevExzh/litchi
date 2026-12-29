@@ -3,4 +3,4 @@
 
 pub mod edit;
 
-pub use litchi_spreadsheet_drawing::chart::{read, write};
+pub use litchi_spreadsheet_drawing::chart::{read, replay::MAX_MARKUP, write};

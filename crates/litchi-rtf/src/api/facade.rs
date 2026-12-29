@@ -413,6 +413,13 @@ impl Package {
     /// within text represented by a single format in the read model.
     #[must_use]
     pub fn has_mixed_story_formatting(&self) -> bool {
+        self.has_flattened_story_formatting()
+            || !self.inner.model.text_provenance().note_fonts.is_empty()
+    }
+
+    /// Whether a story mixes character properties beyond the retained note font changes.
+    #[must_use]
+    pub fn has_flattened_story_formatting(&self) -> bool {
         self.inner.model.text_provenance().mixed_story_formatting
     }
 

@@ -51,3 +51,43 @@ fn a_batch_indexes_the_table_equally_often_for_two_cells_and_for_six() {
         assert!(scans[1].iter().all(|scans| *scans <= 2), "{step} {scans:?}");
     }
 }
+
+#[test]
+fn a_plain_table_dump_does_not_parse_rich_cell_bodies() {
+    use super::node::body_reads;
+    use crate::NewNode;
+    let blank = crate::create(litchi_core::FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file;
+    let data = vec!["a,b,c"; 100].join(";");
+    let file = blank
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), data.clone()),
+        )
+        .unwrap()
+        .file;
+    body_reads::take();
+    let dump = file.dump().unwrap();
+    let table = dump
+        .items()
+        .iter()
+        .find(|i| i.kind.as_deref() == Some("table"))
+        .unwrap();
+    assert_eq!(
+        table
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("data"))
+            .unwrap()
+            .as_text(),
+        Some(data.as_str())
+    );
+    assert_eq!(body_reads::take(), 0);
+}

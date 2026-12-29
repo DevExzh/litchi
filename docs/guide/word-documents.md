@@ -109,6 +109,28 @@ when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
 
+To see where DOCX text gets its formatting, use `get` or `find` on the
+paragraph or run at the default depth. Child listings and depth-zero views
+show local formatting only. For example, `effective.size` might be `14pt`
+and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
+A paragraph uses its first run or, if empty, its mark. Direct formatting
+appears under the ordinary key on the run. Only `effective.rtl` also
+reports a direct value and its path.
+
+The read-only `effective.*` keys cover size, bold, italic, color, underline,
+rtl and the font slots `font.ascii`, `font.hAnsi`, `font.eastAsia` and
+`font.cs`. Theme references resolve to typefaces and colors when available.
+On a style, read `effective.alignment`, `effective.direction`,
+`effective.highlight`, `effective.lineSpacing`, `effective.spaceBefore`,
+`effective.spaceAfter` and `effective.strike`. Append `.src` to any of
+these keys to identify the layer that supplied it. A selector such as
+`r[effective.bold=true]` finds runs that inherit bold.
+
+Runs with patterned shading also expose `shading.val`, `shading.fill`
+and `shading.color`. On an empty paragraph, `kern` reads the mark's
+kerning threshold in half-points. Use `markRPr.kern` to address the mark
+on any paragraph.
+
 A DOCX path can also name an element by the identifier stored in the file:
 `/body/p[@paraId=X]`, `/comments/comment[@commentId=N]`,
 `/footnote[@footnoteId=N]`, `/endnote[@endnoteId=N]`, `/bookmarkEnd[@id=N]`,
@@ -162,6 +184,26 @@ use `start` alignment. Stops are written in ascending position order. Duplicate
 positions are rejected. An empty list clears the direct stops. Set a property
 to `null` to remove the direct setting. The `markRPr.kern` threshold accepts
 0 through 1638 half-points.
+
+To float a DOCX paragraph, add or set `framePr.w=4320` and
+`framePr.wrap=around` for a three-inch frame. Width (`w`), height (`h`),
+offsets (`x`, `y`) and clearance (`hSpace`, `vSpace`) accept integer twips or
+lengths such as `3in`, `2cm` and `9pt`. They read back as integer twips.
+Only offsets can be negative. Set `framePr.hAnchor` and `framePr.vAnchor`
+to `page`, `margin` or `text`. A numeric offset replaces alignment on that axis.
+Word groups adjacent paragraphs with the same frame settings into one frame,
+so apply a change to every paragraph in the frame to keep them together.
+Word creates no frame from `framePr.hSpace`, `framePr.lines` or
+`framePr.dropCap=none` alone.
+
+For a dropped initial, put the letter in its own paragraph before the
+remaining text. Set `framePr.dropCap` to `drop` or `margin` and
+`framePr.lines` to the number of lines (1 through 10). A new drop cap
+defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
+`null` to clear an attribute. Clear a drop cap before or alongside its
+wrapping. Clearing the last setting removes the frame unless that would
+discard unrecognized XML. A dump warns when it leaves out unsupported
+attributes or omits frames to stay within replay limits.
 
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
@@ -549,6 +591,52 @@ A dump keeps one paragraph per note with the formatting that all its text
 shares, and warns when a note or link has more. A note or link with more
 than 1 MiB of text is left out with a warning.
 
+### Page and column breaks
+
+Add a `pagebreak` under a paragraph or heading. A break goes after the
+paragraph by default. Index zero places it before the paragraph. Choose
+`page` or `column` with `type` or `breakType`. Query `break` or set
+`breakType` on a path such as `/body/p[1]/break[1]`. Writer stores a single
+hard break on a paragraph, so a second break is refused.
+
+For a paragraph edit, use `breakBefore` and `breakAfter` with the same two
+values. The existing boolean `pageBreakBefore` also works. Paragraph edits keep
+the master page of the selected style. Dumps warn when the page style or
+page number restart cannot be preserved. ODT cannot put a hard break in
+the middle of a run.
+
+When an element rebinds a namespace prefix or introduces a local alias
+for a break or comment namespace, use the existing `pageBreakBefore` flag.
+The extended break commands are unavailable in these documents.
+
+### Comments
+
+Add a `comment` under a paragraph and edit it at a path such as
+`/body/p[1]/comment[1]`. You can set `text`, `author`, `initials`, `date`
+(an ISO date or date and time) and `done` (also accepted as `resolved`).
+To reply, pass the original comment's numeric `id` as `parentId` on add.
+`anchoredTo` reports the path containing the start marker.
+
+By default a comment marks a point at the end of its paragraph. Pass
+`range=true` to cover the paragraph. `runStart` and `runEnd` count the runs
+before each marker, with zero at the paragraph start. For example, adding
+a comment under `/body/p[1]` with `runStart=1`, `endParagraph=2` and
+`runEnd=3` covers the rest of the first paragraph after its first run and
+the first three runs of the second. Removing the comment removes both
+markers and keeps the text they enclose. A dump keeps one unformatted
+paragraph per comment. When a range cannot be represented exactly, replay
+keeps a point comment and the dump warns. Dumps omit headings, including
+their comments and breaks, with a warning.
+
+If an element changes a namespace prefix or uses a local alias for a
+comment namespace, you can still add a plain comment and edit its text.
+Extended comment fields and ranges are unavailable. Removing a paragraph
+leaves any comment marker in a different paragraph in place. This can leave
+an end marker without its start.
+
+LibreOffice keeps reply threads and the resolved state. Word 2024 imports
+ODT replies as separate comments and discards the resolved state on save.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`
@@ -792,6 +880,31 @@ is refused.
 DOC dumps recreate headers, footers, fields, links, notes, breaks and
 contents tables. A warning names what a dump leaves out. If the commands for
 them would exceed the limits of one replay, the dump omits them and says so.
+
+## RTF document properties
+
+Read or edit the properties at `/`. To select a document by author, use
+`document[author=Ada]`. Use JSON `null` in a batch to clear a property.
+
+```sh
+litchi set report.rtf / --prop author=Ada --prop 'title=Annual report' --prop 'keywords=sales, annual'
+litchi get report.rtf / --depth 0
+```
+
+| Property | Values |
+|---|---|
+| `title`, `subject`, `author`, `category`, `lastModifiedBy` | Single-line text |
+| `description` | The comment shown in Word's document properties |
+| `extended.manager`, `extended.company` | Single-line text, also settable as `manager` and `company` |
+| `keywords` | A list or text separated by commas or semicolons |
+| `revisionNumber` | A whole number from 1 to 31681, returned as text |
+| `created`, `modified` | RFC 3339 or zone-less ISO 8601 dates and times from 1900 through 2411, to the minute |
+
+Word keeps 255 UTF-16 units per text property, including the separators
+between keywords, and 256 for `description`. RTF carries no time zone.
+Litchi converts offsets to UTC, treats zone-less times as UTC and returns
+times with a `Z` suffix. Changing a property leaves `modified` alone unless
+you set it. Dumps warn when a value cannot be replayed.
 
 ## Headers and footers in RTF documents
 

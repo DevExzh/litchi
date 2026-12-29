@@ -1841,12 +1841,25 @@ fn admit_table<'a, const N: usize, const A: usize>(
 ) -> Result<Few<Assignment<'a>>> {
     let mut assignments = Few::with_capacity(props.len());
     for (key, value) in props.iter() {
-        let (_, entry) = table
-            .resolve(key.as_str())
-            .map_err(|error| property_error(error, key))?;
+        let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
+            let error = match kind {
+                TargetKind::Run => super::effective::refusal(Kind::Run, key.as_str(), error),
+                TargetKind::Paragraph => {
+                    super::effective::refusal(Kind::Paragraph, key.as_str(), error)
+                },
+                _ => error,
+            };
+            property_error(error, key)
+        })?;
         let mut entry = *entry;
         let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row) {
             super::setters::table::input(&mut entry, value)
+        } else if let crate::registry::Access::SetAndAdd(Setter::ParagraphFrame(field)) =
+            entry.access
+        {
+            field
+                .input(value)
+                .map_err(|error| property_error(error, key))?
         } else {
             value.reborrow()
         };
