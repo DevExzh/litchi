@@ -131,3 +131,24 @@ pub(super) fn settle(
     }
     exact
 }
+
+// The shared replay counter is compiled with the DOCX adapter.
+#[cfg(all(test, feature = "docx"))]
+#[test]
+fn one_bookmark_after_formatted_paragraphs_needs_no_trial_replay() {
+    use crate::batch::dump::trial::REPLAYS;
+
+    let body = r"\pard {\b Hello}\par ".repeat(700);
+    let input = format!(
+        r"{{\rtf1\ansi\pard {body}\pard Read {{\*\bkmkstart Mark}}Word{{\*\bkmkend Mark}}\par}}"
+    );
+    let file = crate::open_bytes(input.into_bytes()).unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("bookmark"))
+    );
+}
