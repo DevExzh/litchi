@@ -5683,6 +5683,13 @@
           "set": false,
           "get": true
         }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {

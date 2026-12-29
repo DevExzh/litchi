@@ -466,6 +466,14 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // Worksheet attachment positions count cells. The existing OLE keys
+    // for word processors and presentations continue to take lengths.
+    if element == "ole"
+        && matches!(name, "x" | "y" | "width" | "height")
+        && property.types.contains("length")
+    {
+        return KeyType::Plain("Length");
+    }
     // Keep the published integer key while the wire format accepts fractions.
     if (element, name) == ("watermark", "rotation") {
         return KeyType::Plain("i64");
