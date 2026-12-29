@@ -147,7 +147,11 @@ impl<'a> Targets<'a> {
             return Err(refused(operation));
         };
         let raw = source.scene.at(*index)?;
-        if std::mem::discriminant(&shape) != std::mem::discriminant(&raw) {
+        if std::mem::discriminant(&shape) != std::mem::discriminant(&raw)
+            && !(operation == "remove_shape"
+                && matches!(shape, Shape::Ole(_))
+                && matches!(raw, Shape::Frame(_)))
+        {
             // An embedded object's frame can be direct while the object
             // itself exists only inside the compatibility branches.
             return Err(Error::refused(
@@ -172,6 +176,18 @@ pub(super) fn refused(operation: &'static str) -> Error {
     )
 }
 
+pub(super) fn exhausted() -> Error {
+    Error::refused(
+        RefusalKind::UnsupportedContent,
+        "add_shape",
+        "the slide already uses the highest drawing ID. Renumber the drawings before adding another",
+    )
+}
+
+pub(super) fn ambiguous(reason: &'static str) -> Error {
+    Error::refused(RefusalKind::UnsupportedContent, "remove_shape", reason)
+}
+
 pub(super) fn removal(
     scene: &Scene<'_>,
     xml: &[u8],
@@ -184,9 +200,24 @@ pub(super) fn removal(
     let (_, removed, count) = super::xml::shape_removal_plan_in(scene, scene.xml(), key)?;
     let targets = Targets::new(scene, xml)?;
     let selected = scene.shape(key)?;
-    let span = targets
-        .direct(selected, "remove_shape")?
-        .span()?
-        .range(xml.len())?;
+    let span = match targets.direct(selected, "remove_shape") {
+        Ok(raw) => raw.span()?.range(xml.len())?,
+        #[cfg(feature = "equation")]
+        Err(error) if matches!(selected, Shape::Auto(_)) => {
+            // A shape with a single equation representation and a matching
+            // fallback is one drawing. Never drop a shared branch.
+            let span = crate::tag::shape::selected_raw_span_for_shape(xml, scene, selected)?;
+            let block = super::xml::drawing_span(xml, span.clone())?;
+            if block == span || !crate::shape::math::sites::scan(xml)?.1.iter().any(|b|
+                b.range == block && !b.shared && !b.nested && b.choices == 1
+                    && matches!(b.choice_shapes.as_slice(), [drawing] if drawing.equations > 0 && drawing.id == selected.id())
+                    && matches!(b.fallback_shapes.as_slice(), [fallback] if fallback.id == selected.id() && fallback.range == span)
+            ) {
+                return Err(error);
+            }
+            block
+        },
+        Err(error) => return Err(error),
+    };
     Ok((span, removed, count))
 }
