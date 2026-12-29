@@ -1,8 +1,8 @@
 //! Replay a sparse worksheet block in one native edit. The keys are
 //! ordinary cell properties qualified with the cell's A1 address.
 use super::super::{
-    CellOperation, CellTarget, Commit, Xlsx, admit_properties_with_limits, apply_operation,
-    edit_with_snapshot_limit, expanded_target_limit, import, native_error, per_target_charge,
+    CellOperation, CellTarget, Commit, Xlsx, apply_operation, edit_with_snapshot_limit,
+    expanded_target_limit, for_workbook, import, native_error, per_target_charge,
     prepare_border_change, prepare_fill_changes, staged_bytes_limit,
 };
 use crate::{
@@ -124,8 +124,7 @@ fn write(
             let (_, key) = k.as_str().split_once('.').expect("address checked");
             fields.push(Key::wire(key), v.reborrow());
         }
-        let op =
-            admit_properties_with_limits(&fields, limits).map_err(|e| qualify(e, group, props))?;
+        let op = for_workbook(file, &fields, limits).map_err(|e| qualify(e, group, props))?;
         staged = staged.saturating_add(per_target_charge(&op, limits)?);
         if staged > limits.max_staged_bytes() {
             return Err(staged_bytes_limit(staged, limits.max_staged_bytes()));
@@ -146,7 +145,7 @@ fn write(
             };
             qualify(e, group, props)
         })?;
-        apply_operation(&mut edit, &target, &op, &fill, &border).map_err(|mut e| {
+        apply_operation(file, &mut edit, &target, &op, &fill, &border).map_err(|mut e| {
             // Admission already checked the type and any supplied value.
             // Only the stored content can refuse this conversion now.
             if matches!(op.payload, Some(CellOperation::Retype(_)))

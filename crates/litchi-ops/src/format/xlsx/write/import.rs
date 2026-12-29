@@ -112,14 +112,17 @@ pub(crate) fn import(
                             worksheet
                                 .set(address, xlsx::cell::Value::from(number))
                                 .map_err(native_error)?;
-                            let code = if *time {
-                                "yyyy-mm-dd hh:mm:ss"
-                            } else {
-                                "yyyy-mm-dd"
-                            };
-                            worksheet
-                                .number_format(address, Some(code))
-                                .map_err(native_error)?;
+                            let kind = super::DateFormat::excel_calendar(table.text(text), *time);
+                            if let Some(code) = super::date::format_for(
+                                file,
+                                super::CellTarget { sheet, address },
+                                kind,
+                                false,
+                            )? {
+                                worksheet
+                                    .default_date_format(address, code)
+                                    .map_err(native_error)?;
+                            }
                             Written::Date
                         },
                         None => {

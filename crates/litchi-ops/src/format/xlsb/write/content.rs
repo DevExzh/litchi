@@ -113,6 +113,10 @@ pub(super) fn combine(
                 .with_format(FileFormat::Xlsb));
         },
         None => assignments.retype = Some(cell_type),
+        Some(value) if cell_type == CellType::Date && !matches!(value, NativeScalar::Blank) => {
+            assignments.value = Some(value);
+            assignments.retype = Some(cell_type);
+        },
         Some(NativeScalar::Blank) => return Err(conflict(rules::NOT_CLEAR)),
         Some(value) => assignments.value = Some(typed(value, cell_type)?),
     }
@@ -124,9 +128,14 @@ pub(super) fn retype(
     edit: &mut NativeCellEdit,
     reference: Reference,
     cell_type: CellType,
+    file: &super::Xlsb,
+    date: &mut Option<super::DateFormat>,
 ) -> Result<Option<NativeScalar>> {
     match edit.scalar(reference).map_err(native_error)? {
         Some(NativeScalar::Blank) => Ok(None),
+        Some(value) if cell_type == CellType::Date => {
+            super::date::convert(file, value, date).map(Some)
+        },
         Some(value) => typed(value, cell_type).map(Some),
         None => Err(Error::new(Code::InvalidArgument, rules::STORED_FORMULA)
             .with_property_wire("type")
@@ -169,23 +178,7 @@ fn typed(value: NativeScalar, cell_type: CellType) -> Result<NativeScalar> {
             }
             .ok_or_else(|| refused(rules::BOOLEAN))?,
         ),
-        // A date is a number that a number format shows as one.
-        CellType::Date => match value {
-            Number(_) => value,
-            Text(text) => match number(&text) {
-                Some(serial) => Number(serial),
-                None => {
-                    return Err(Error::new(
-                        Code::UnsupportedProperty,
-                        "XLSB stores a date as its serial number, not as ISO 8601 text",
-                    )
-                    .with_property_wire("type")
-                    .with_format(FileFormat::Xlsb)
-                    .with_suggestion("set the serial number and a date `numberformat`"));
-                },
-            },
-            _ => return Err(refused(rules::DATE)),
-        },
+        CellType::Date => unreachable!("dates need the workbook calendar"),
         CellType::Error => match value {
             Fault(_) => value,
             Text(text) => {
@@ -203,7 +196,7 @@ fn typed(value: NativeScalar, cell_type: CellType) -> Result<NativeScalar> {
 }
 
 /// The number a text spells in decimal or scientific notation.
-fn number(text: &str) -> Option<f64> {
+pub(super) fn number(text: &str) -> Option<f64> {
     let text = text.trim();
     if !crate::import::number_syntax(text) {
         return None;

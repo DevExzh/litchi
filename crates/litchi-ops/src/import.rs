@@ -53,11 +53,10 @@
 //!    finite values only;
 //! 2. an ISO 8601 date (`2026-10-13`) or date-time (`2026-10-13T08:30:00`,
 //!    with an optional fraction and `Z`, or a space for `T`), stored as a
-//!    serial number in the workbook's date system with a `yyyy-mm-dd` or
-//!    `yyyy-mm-dd hh:mm:ss` number format. Dates before the date system's
-//!    epoch stay text. XLS has no unified number-format write yet, so XLS
-//!    keeps dates as text ([`Summary::dates_as_text`]); ODS stores them as
-//!    native `date` cells;
+//!    serial number in XLSX and XLSB. Cells with General formatting get
+//!    `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. Dates before the workbook's
+//!    epoch stay text. XLS imports dates as text ([`Summary::dates_as_text`]).
+//!    ODS stores them as native `date` cells;
 //! 3. `TRUE` or `FALSE`, in any case;
 //! 4. text.
 //!
@@ -580,36 +579,8 @@ impl Table {
     }
 }
 
-/// Serial number of a date in the 1900 (`false`) or 1904 (`true`) date
-/// system, or `None` before the system's epoch.
-#[cfg_attr(
-    not(any(feature = "xlsx", feature = "xlsb")),
-    allow(dead_code, reason = "XLS keeps imported dates as text")
-)]
-pub(crate) fn serial(days: i64, seconds: f64, date1904: bool) -> Option<f64> {
-    // 1899-12-30 and 1904-01-01 as days from 1970-01-01.
-    const EXCEL_1900_BASE: i64 = -25_569;
-    const EXCEL_1904_BASE: i64 = -24_107;
-    // 1900-01-01 and 1900-03-01 as days from 1970-01-01.
-    const FIRST_1900: i64 = -25_567;
-    const LEAP_BUG: i64 = -25_508;
-    let whole = if date1904 {
-        let serial = days - EXCEL_1904_BASE;
-        if serial < 0 {
-            return None;
-        }
-        serial
-    } else if days < FIRST_1900 {
-        return None;
-    } else if days < LEAP_BUG {
-        // Excel counts the non-existent 1900-02-29, so January and
-        // February 1900 are one day lower than the true day count.
-        days - EXCEL_1900_BASE - 1
-    } else {
-        days - EXCEL_1900_BASE
-    };
-    Some(whole as f64 + seconds / 86_400.0)
-}
+#[cfg(any(feature = "xlsx", feature = "xls", feature = "xlsb"))]
+pub(crate) use litchi_sheet::number_format::serial;
 
 /// Decode, parse and infer `source` under `options`, charging `limits`.
 pub(crate) fn parse(source: &[u8], options: &Options, limits: &SemanticLimits) -> Result<Table> {
@@ -829,7 +800,7 @@ fn infer(
         }
     }
     if options.dates
-        && let Some((days, seconds, time)) = date(field)
+        && let Some((days, seconds, time)) = calendar::inferred_date(field)
     {
         return Ok(Value::Date {
             days,
@@ -950,81 +921,8 @@ pub(crate) fn canonical_number(field: &str) -> bool {
     !(field.starts_with('-') && zero)
 }
 
-/// Parse an ISO 8601 date or date-time: days from 1970-01-01, seconds of
-/// the day, and whether a time was present.
-pub(crate) fn date(field: &str) -> Option<(i64, f64, bool)> {
-    let bytes = field.as_bytes();
-    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let year = number_at(bytes, 0, 4)?;
-    let month = number_at(bytes, 5, 2)?;
-    let day = number_at(bytes, 8, 2)?;
-    if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
-        return None;
-    }
-    let days = days_from_civil(i64::from(year), month, day);
-    if bytes.len() == 10 {
-        return Some((days, 0.0, false));
-    }
-    let mut rest = &bytes[10..];
-    if !matches!(rest.first(), Some(b'T' | b' ')) {
-        return None;
-    }
-    rest = &rest[1..];
-    if rest.last() == Some(&b'Z') {
-        rest = &rest[..rest.len() - 1];
-    }
-    if rest.len() < 8 || rest[2] != b':' || rest[5] != b':' {
-        return None;
-    }
-    let hour = number_at(rest, 0, 2)?;
-    let minute = number_at(rest, 3, 2)?;
-    let second = number_at(rest, 6, 2)?;
-    if hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    let mut seconds = f64::from(hour * 3600 + minute * 60 + second);
-    let fraction = &rest[8..];
-    if !fraction.is_empty() {
-        let digits = fraction.strip_prefix(b".")?;
-        if digits.is_empty() || digits.len() > 9 || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let text = std::str::from_utf8(digits).ok()?;
-        let value: f64 = text.parse().ok()?;
-        let scale = 10f64.powi(digits.len() as i32);
-        seconds += value / scale;
-    }
-    Some((days, seconds, true))
-}
-
-fn number_at(bytes: &[u8], start: usize, len: usize) -> Option<u32> {
-    let slice = bytes.get(start..start + len)?;
-    slice.iter().try_fold(0u32, |value, byte| {
-        byte.is_ascii_digit()
-            .then(|| value * 10 + u32::from(byte - b'0'))
-    })
-}
-
-const fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-/// Days from 1970-01-01 in the proleptic Gregorian calendar (Howard
-/// Hinnant's `days_from_civil`).
-const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month = month as i64;
-    let shifted = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * shifted + 2) / 5 + day as i64 - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
+mod calendar;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+pub(crate) use calendar::clock_seconds;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+pub(crate) use calendar::date;

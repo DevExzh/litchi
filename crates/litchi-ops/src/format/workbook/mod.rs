@@ -7,6 +7,8 @@ pub(crate) mod cell_add;
 pub(crate) mod cell_type;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod chart;
+#[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx", feature = "ods"))]
+pub(crate) mod date;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod detected;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
