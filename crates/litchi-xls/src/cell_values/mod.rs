@@ -455,6 +455,7 @@ struct SheetData {
     entries: Arc<Vec<Entry>>,
     cell_index: Arc<CellIndex>,
     default_styles: Arc<DefaultStyles>,
+    observes_formulas: bool,
 }
 
 /// Explicit row and column XFs for coordinates without a cell record.
@@ -1339,6 +1340,7 @@ impl Snapshot {
             empty_layout_rows: None,
             source_strings: OnceLock::new(),
             formula_links: None,
+            restore_results: None,
         }
     }
 
@@ -1967,6 +1969,7 @@ pub(crate) struct Edit {
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
     formula_links: Option<Box<crate::sheet_features::edit::CellLinks>>,
+    restore_results: Option<Box<PatchOperation>>,
 }
 
 /// Hash index of one immutable source SST, for exact text membership.
@@ -4393,7 +4396,23 @@ impl Edit {
         kind: tabs::TabChangeKind,
         template: Option<&tabs::Template>,
     ) -> Result<()> {
-        let mut workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        let caches = structural::Caches::for_writes(self, Some(&kind))?;
+        let cleared;
+        let mut stream = self.source.inner.workbook_stream.as_ref();
+        if !caches.is_empty() {
+            cleared = structural::apply(
+                stream.to_vec(),
+                &self.source,
+                &mut [],
+                &[],
+                &[],
+                &[],
+                &[],
+                &caches,
+            )?;
+            stream = &cleared;
+        }
+        let mut workbook = tabs::rewrite(stream, &kind, template)?;
         if let tabs::TabChangeKind::Remove { name, .. } = &kind {
             crate::sheet_features::edit::sheet_links(
                 &mut workbook,
@@ -4410,6 +4429,7 @@ impl Edit {
             .collect();
         self.tab_change = Some(Box::new(tabs::TabChange {
             kind,
+            caches,
             source_names,
             target_names,
             workbook,
@@ -4752,6 +4772,7 @@ impl Edit {
         if let Some(change) = self.tab_change {
             return commit_tab_change(self.source, *change);
         }
+        let caches = structural::Caches::for_writes(&self, None)?;
         let fixed_cells = self
             .changes
             .iter()
@@ -4784,6 +4805,7 @@ impl Edit {
                 &self.resource_changes,
                 &layout,
                 links,
+                Some(&caches),
             )
         };
         let semantic = if self.structural_index.renames.is_empty() && self.formula_links.is_none() {
@@ -4833,6 +4855,7 @@ impl Edit {
         // change the number fields. Other edits can relocate the SST now
         // that the fixed fields have been written at their source offsets.
         let fixed_numeric = fixed_cells != 0
+            && caches.is_empty()
             && self.structural_changes.is_empty()
             && self.resource_changes.is_empty()
             && layout.is_empty()
@@ -4862,6 +4885,7 @@ impl Edit {
         if !self.structural_changes.is_empty()
             || !self.resource_changes.is_empty()
             || !layout.is_empty()
+            || !caches.is_empty()
             || fixed_sst_change
         {
             workbook_bytes = structural::apply(
@@ -4872,6 +4896,7 @@ impl Edit {
                 &self.resource_changes,
                 &layout,
                 &shared_strings,
+                &caches,
             )?;
         }
 
@@ -4903,9 +4928,11 @@ impl Edit {
                 &self.source,
                 &self.structural_changes,
                 &self.resource_changes,
+                &caches,
             )?;
             verify_layout_readback(&self.source, &layout)?;
-            let semantic = SemanticPatch::from_transaction(&self.source, &[], &[], &[], &[], None)?;
+            let semantic =
+                SemanticPatch::from_transaction(&self.source, &[], &[], &[], &[], None, None)?;
             let changed_number_fields = self
                 .changes
                 .iter()
@@ -4967,6 +4994,7 @@ impl Edit {
             &self.source,
             &self.structural_changes,
             &self.resource_changes,
+            &caches,
         )?;
         verify_resource_readback(&snapshot, &self.resource_changes)?;
         verify_layout_readback(&snapshot, &layout)?;
@@ -5971,6 +5999,7 @@ impl SemanticPatch {
         resource_changes: &[ResourceChange],
         layout_changes: &[&layout::LayoutChange],
         links: Option<ReversibleOperation>,
+        caches: Option<&structural::Caches>,
     ) -> Result<Self> {
         patch_size::check_texts(snapshot, changes, structural_changes, resource_changes)?;
         let limits = semantic_patch_limits();
@@ -6052,6 +6081,17 @@ impl SemanticPatch {
             append_layout_semantic(snapshot, change, limits, &mut operations)?;
         }
         operations.extend(links);
+        if let Some(caches) = caches
+            && !caches.is_empty()
+            && let Some(pair) = operations.iter_mut().find(|pair| {
+                !matches!(
+                    pair.forward().op.as_str(),
+                    "rows.insert" | "rows.delete" | "columns.insert" | "columns.delete"
+                )
+            })
+        {
+            caches.attach(pair);
+        }
         operations.sort_by(|left, right| {
             semantic_operation_order(left.forward())
                 .cmp(&semantic_operation_order(right.forward()))
@@ -6160,10 +6200,10 @@ impl SemanticPatch {
                 )
             },
         };
-        let operations = vec![ReversibleOperation::new(
-            forward.map_err(patch_error)?,
-            inverse.map_err(patch_error)?,
-        )];
+        let mut pair =
+            ReversibleOperation::new(forward.map_err(patch_error)?, inverse.map_err(patch_error)?);
+        change.caches.attach(&mut pair);
+        let operations = vec![pair];
         let inner = CorePatch::<Reversible>::new(
             limits,
             "litchi-xls.cell-values",
@@ -7183,6 +7223,13 @@ fn apply_semantic_operation(
     operation: &PatchOperation,
     sheet_names: &mut [String],
 ) -> Result<()> {
+    if !matches!(
+        operation.op.as_str(),
+        "rows.insert" | "rows.delete" | "columns.insert" | "columns.delete"
+    ) && operation.preconditions.contains_key("formula_results")
+    {
+        transaction.restore_results = Some(Box::new(operation.clone()));
+    }
     match operation.op.as_str() {
         "sst.intern" | "sst.remove" => apply_sst_semantic(transaction, operation),
         "sst.intern-rich" | "sst.remove-rich" => apply_rich_sst_semantic(transaction, operation),
@@ -8371,7 +8418,7 @@ fn commit_source_backed_numeric(transaction: Edit) -> Result<SourceBackedCommit>
         ));
     }
 
-    let semantic = SemanticPatch::from_transaction(&source, &changes, &[], &[], &[], None)?;
+    let semantic = SemanticPatch::from_transaction(&source, &changes, &[], &[], &[], None, None)?;
     // The complete source Workbook validation already ran when this immutable
     // snapshot was opened, over the same sealed bytes under the same limits,
     // and `SourcePolicyFacts` recorded its three verdicts with their exact
@@ -8798,9 +8845,11 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
     let mut found_sst = false;
     let mut xf_records = Vec::new();
     let mut globals_eof = false;
+    let mut observes_formulas = false;
     for record_result in records.by_ref() {
         let record = record_result?;
         match record.kind().get() {
+            0x0018 => observes_formulas |= structural::formula_observer(record.payload()).is_some(),
             CODE_PAGE if record.payload().len() == 2 => {
                 // The same Windows-1252 fallback the reader applies (and records
                 // in its tolerance report) for a page without an exact codec.
@@ -8879,7 +8928,7 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
             message: "BoundSheet8 points outside the Workbook stream".into(),
         })?;
         let mut default_styles = DefaultStyles::default();
-        let entries = parse_worksheet(data, start, &mut default_styles)?;
+        let entries = parse_worksheet(data, start, &mut default_styles, &mut observes_formulas)?;
         let cell_index = CellIndex::from_entries(&entries)?;
         sheets
             .try_reserve(1)
@@ -8890,6 +8939,7 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
             entries: Arc::new(entries),
             cell_index: Arc::new(cell_index),
             default_styles: Arc::new(default_styles),
+            observes_formulas,
         });
     }
     if xf_records.is_empty() {
@@ -8920,6 +8970,7 @@ fn parse_worksheet(
     data: &[u8],
     base_offset: usize,
     default_styles: &mut DefaultStyles,
+    observes_formulas: &mut bool,
 ) -> Result<Vec<Entry>> {
     let mut records = Records::new(data, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("worksheet BOF"))??;
@@ -9000,6 +9051,7 @@ fn parse_worksheet(
             .checked_add(record.offset())
             .ok_or_else(|| Error::InvalidData("cell record offset overflow".into()))?;
         match kind {
+            0x0236 => *observes_formulas = true,
             0x0208 => {
                 // Row.fGhostDirty and ixfe ([MS-XLS] 2.4.221).
                 let data = record.payload();
@@ -10624,8 +10676,9 @@ fn verify_structural_readback(
     source: &Snapshot,
     changes: &[StructuralChange],
     resources: &[ResourceChange],
+    caches: &structural::Caches,
 ) -> Result<()> {
-    let updates = structural::result_updates(changes);
+    let updates = structural::result_updates(changes, Some(caches));
     for change in changes {
         match change {
             StructuralChange::Cell {

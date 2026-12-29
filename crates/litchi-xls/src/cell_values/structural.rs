@@ -87,6 +87,7 @@ pub(super) fn apply(
     resources: &[super::ResourceChange],
     layout: &[&super::layout::LayoutChange],
     shared_strings: &[String],
+    caches: &Caches,
 ) -> Result<Vec<u8>> {
     let rebuild_sst = needs_sst_rebuild(source, changes, fixed_changes, resources);
     let mut inserted_resources: Vec<_> = resources
@@ -114,7 +115,7 @@ pub(super) fn apply(
         }
     }
 
-    let updates = result_updates(changes);
+    let updates = result_updates(changes, Some(caches));
     let mut by_sheet: BTreeMap<usize, Vec<&StructuralChange>> = BTreeMap::new();
     for &sheet in updates.keys() {
         by_sheet.entry(sheet).or_default();
@@ -250,6 +251,7 @@ pub(super) fn update_shared_strings(
 
 mod band;
 pub(super) use band::axis::updates as result_updates;
+pub(super) use band::axis::{Caches, formula_observer};
 pub(crate) use band::{Band, shift_cells};
 mod edge_history;
 #[cfg(test)]
@@ -1156,7 +1158,8 @@ pub(super) fn certify_shift(
         Some(&mut scan),
     )?;
     book.finish()?;
-    history.caches = band::axis::Caches::prepare(source, scan, sheet, restore, &records, &bounds)?;
+    history.caches =
+        Caches::prepare(source, scan, Some(sheet), restore, &records, &bounds)?;
     let bound = bounds
         .get(workbook_index)
         .ok_or(Error::Internal("worksheet dependency owner disappeared"))?;
@@ -2073,6 +2076,7 @@ struct ExternSheets {
     self_book: Option<u16>,
     entries: Vec<(u16, i16, i16)>,
     average_if_names: Vec<u32>,
+    observers: Vec<(u32, bool)>,
 }
 
 const SUP_BOOK: u16 = 0x01ae;
@@ -2087,6 +2091,7 @@ fn extern_sheets(workbook: &[u8], records: &[RawRecord]) -> Result<ExternSheets>
         self_book: None,
         entries: Vec::new(),
         average_if_names: Vec::new(),
+        observers: Vec::new(),
     };
     let mut books = 0_u16;
     let mut name = 0;
@@ -2097,6 +2102,11 @@ fn extern_sheets(workbook: &[u8], records: &[RawRecord]) -> Result<ExternSheets>
                 // A defined formula can call AVERAGEIF before its hidden name appears.
                 const AVERAGE_IF: &str = "_xlfn.AVERAGEIF";
                 name += 1;
+                if let Some(p) = workbook.get(record.start + 4..record.end)
+                    && let Some(presence) = formula_observer(p)
+                {
+                    sheets.observers.push((name, presence));
+                }
                 if let Some(p) = workbook.get(record.start + 4..record.end)
                     && p.get(3) == Some(&(AVERAGE_IF.len() as u8))
                     && crate::sheet_features::edit::defined_name(p)

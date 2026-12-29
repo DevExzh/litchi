@@ -45,6 +45,7 @@ impl Results {
                 let col = u16::from(col);
                 self.links.push((Source::Cell(self.sheet, row, col), group));
                 if self.sheet == self.target && band.touches(Area::cell(row, col)) {
+                    self.changed_text(group);
                     if !band.insert && band.area.overlaps(Area::cell(row, col)) {
                         self.pending.push(group);
                     }

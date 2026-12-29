@@ -182,6 +182,7 @@ impl Band {
         let mut changed = false;
         let mut depth = 0usize;
         let mut results = results::Results::new(&bounds, tab);
+        results.track_text = !xti.observers.is_empty();
         let mut ruleset = rule::Rules::default();
         for (i, rec) in records.iter().enumerate() {
             match rec.kind {

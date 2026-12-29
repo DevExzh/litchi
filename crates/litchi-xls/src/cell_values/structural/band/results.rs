@@ -15,6 +15,10 @@ pub(super) fn empty() -> [u8; 8] {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
     Cell(usize, u16, u16),
+    Text(usize, u16, u16),
+    Presence(usize, u16, u16),
+    GroupText(usize, u16, u16),
+    AnyText,
     Name(u32),
     Address(u32),
     Shape(u32),
@@ -33,6 +37,10 @@ impl Source {
         };
         match self {
             Self::Cell(s, r, c) => cell(s, r, c),
+            Self::Text(s, r, c) => (7 << 56) | cell(s, r, c),
+            Self::Presence(s, r, c) => (8 << 56) | cell(s, r, c),
+            Self::GroupText(s, r, c) => (9 << 56) | cell(s, r, c),
+            Self::AnyText => 10 << 56,
             Self::Group(s, r, c) => (1 << 56) | cell(s, r, c),
             Self::Name(n) => (2 << 56) | u64::from(n),
             Self::Address(n) => (3 << 56) | u64::from(n),
@@ -45,6 +53,7 @@ impl Source {
 
 #[derive(Clone, Copy)]
 enum Usage {
+    Text(bool),
     Position,
     Aggregate,
     Cell,
@@ -55,6 +64,10 @@ enum Usage {
 
 #[derive(Default)]
 pub(super) struct Results {
+    pub(super) track_text: bool,
+    pub(super) renamed: Vec<usize>,
+    pub(super) tab_order: Vec<usize>,
+    pub(super) count_changed: bool,
     sheet: usize,
     whole_lines: bool,
     array: bool,
@@ -63,6 +76,7 @@ pub(super) struct Results {
     name: u32,
     owner: Option<Source>,
     cells: Vec<(usize, Source)>,
+    written: HashSet<u64>,
     pending: Vec<Source>,
     dynamic: Vec<Source>,
     offsets: HashMap<usize, Vec<Source>>,
@@ -90,6 +104,34 @@ impl Results {
         }
     }
 
+    pub(super) fn for_writes(bounds: &[BoundSheet], renamed: Vec<usize>) -> Self {
+        Self {
+            target: usize::MAX,
+            name_changed: !renamed.is_empty(),
+            renamed,
+            ..Self::for_axis(bounds, 0)
+        }
+    }
+
+    pub(super) fn write(&mut self, tab: usize, cell: Reference, formula: bool, presence: bool) {
+        let (s, r, c) = (self.positions[tab], cell.row(), u16::from(cell.column()));
+        let source = Source::Cell(s, r, c);
+        self.written.insert(source.key());
+        self.pending.push(source);
+        if formula {
+            self.pending.push(Source::Text(s, r, c));
+        }
+        if presence {
+            self.pending.push(Source::Presence(s, r, c));
+        }
+    }
+
+    pub(super) fn unknown(&mut self) {
+        if let Some(owner) = self.owner {
+            self.dynamic.push(owner);
+        }
+    }
+
     pub(super) fn begin(
         &mut self,
         index: usize,
@@ -111,7 +153,9 @@ impl Results {
                 if p.get(22) == Some(&2) {
                     self.table_member(cell, formula_tokens(p)?);
                 }
-                self.cells.push((index, cell));
+                if self.written.is_empty() || !self.written.contains(&cell.key()) {
+                    self.cells.push((index, cell));
+                }
                 self.owner = Some(cell);
             },
             TABLE => {
@@ -121,6 +165,13 @@ impl Results {
             LBL => {
                 self.name += 1;
                 self.owner = Some(Source::Name(self.name));
+                if (!self.tab_order.is_empty() || !self.renamed.is_empty())
+                    && let Some(name) = crate::sheet_features::edit::defined_name(p)
+                    && (name.eq_ignore_ascii_case("_xlfn.SHEET")
+                        || self.count_changed && name.eq_ignore_ascii_case("_xlfn.SHEETS"))
+                {
+                    self.pending.push(Source::Name(self.name));
+                }
             },
             // The group record immediately follows its anchor Formula.
             ARRAY | SHARED_FORMULA => {
@@ -137,6 +188,17 @@ impl Results {
         if let Some(owner) = self.owner {
             self.participants
                 .push((Source::Group(self.sheet, row, col), owner));
+        }
+    }
+
+    fn changed_text(&mut self, owner: Source) {
+        if !self.track_text {
+            return;
+        }
+        match owner {
+            Source::Cell(s, r, c) => self.pending.push(Source::Text(s, r, c)),
+            Source::Group(s, r, c) => self.pending.push(Source::GroupText(s, r, c)),
+            _ => {},
         }
     }
 
@@ -161,11 +223,26 @@ impl Results {
             band.vertical,
             (!ordinary).then_some((0, 0)),
             &|index, n| local_name(index) && xti.average_if_names.binary_search(&n).is_ok(),
+            &|index, n| {
+                if !local_name(index) {
+                    return None;
+                }
+                xti.observers
+                    .binary_search_by_key(&n, |v| v.0)
+                    .ok()
+                    .map(|i| xti.observers[i].1)
+            },
         )?;
         let Some(owner) = self.owner else {
             return Some(formula);
         };
+        if formula.computed_text {
+            self.links.push((Source::AnyText, owner));
+        }
         let moved = self.moved(owner, band);
+        if formula.dynamic && self.count_changed {
+            self.pending.push(owner);
+        }
         if formula.dynamic {
             self.dynamic.push(owner);
         }
@@ -258,7 +335,13 @@ impl Results {
                 crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
                 crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
             };
-            if formula.positional(at) {
+            if let Some(&(_, presence)) = formula
+                .text
+                .iter()
+                .find(|&&(start, _)| start + prefix == at)
+            {
+                Usage::Text(presence)
+            } else if formula.positional(at) {
                 Usage::Position
             } else if !array
                 && value_class(at - prefix)
@@ -303,6 +386,11 @@ impl Results {
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
+                if self.renamed.contains(&(first as usize))
+                    || self.renamed.contains(&(last as usize))
+                {
+                    self.changed_text(owner);
+                }
                 for sheet in first.min(last)..=first.max(last) {
                     self.input(
                         band,
@@ -340,6 +428,14 @@ impl Results {
     ) {
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
+        if let Usage::Text(presence) = usage {
+            let key = if presence {
+                Source::Presence(sheet, area.first_row, area.first_column)
+            } else {
+                Source::Text(sheet, area.first_row, area.first_column)
+            };
+            self.links.push((key, owner));
+        }
         let [first, last, x, y] = band.axes(area);
         // A value-class area selects by the caller's row or column.
         // Translating both together preserves the selected cell. A name
@@ -360,6 +456,9 @@ impl Results {
             }
         }
         if sheet == self.target && band.touches(area) {
+            if self.track_text && band.moved(area).ok().flatten() != Some(area) {
+                self.changed_text(owner);
+            }
             // A name can move or grow entirely beyond the stored cells.
             // INDIRECT may read it by spelling rather than a name token.
             if matches!(owner, Source::Name(_)) && band.moved(area).ok().flatten() != Some(area) {
@@ -387,7 +486,9 @@ impl Results {
                 self.pending.push(Source::Address(n));
             }
         }
-        self.link(sheet, area, owner);
+        if !matches!(usage, Usage::Text(_)) {
+            self.link(sheet, area, owner);
+        }
     }
 
     fn link(&mut self, sheet: usize, area: Area, owner: Source) {
@@ -405,6 +506,12 @@ impl Results {
         let templates = std::mem::take(&mut self.templates);
         for (anchor, member) in std::mem::take(&mut self.participants) {
             self.links.push((anchor, member));
+            if self.track_text
+                && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (anchor, member)
+            {
+                self.links
+                    .push((Source::GroupText(s, r, c), Source::Text(s, row, col)));
+            }
             let Some(offsets) = templates.get(&anchor) else {
                 continue;
             };
@@ -476,6 +583,9 @@ impl Results {
             let id = key.key();
             if !affected.insert(id) {
                 continue;
+            }
+            if matches!(key, Source::Text(..)) {
+                pending.push(Source::AnyText);
             }
             let first = links.partition_point(|&(input, _)| input < id);
             for &(input, reader) in &links[first..] {
