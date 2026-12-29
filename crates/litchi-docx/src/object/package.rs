@@ -40,13 +40,14 @@ pub fn package_compound_file(
     // directory can identify an existing Package or a protected .bin.
     let file = OleFile::open_slice(bytes, Default::default()).ok();
     if office.is_none()
+        && !prog_id.eq_ignore_ascii_case("Package")
         && !file
             .as_ref()
             .is_some_and(|f| f.exists(&["EncryptedPackage"]))
     {
         return Ok(None);
     }
-    let payload = if file.is_some_and(|f| f.exists(&["\u{1}Ole10Native"])) {
+    let payload = if file.is_some_and(is_package) {
         bytes.to_vec()
     } else {
         let fallback;
@@ -66,6 +67,27 @@ pub fn package_compound_file(
         OFC_OLE_OBJECT,
         "bin",
     )))
+}
+
+// Other OLE classes also use Ole10Native. Require the Package class and
+// the named stream header before reusing the storage without wrapping.
+fn is_package(mut file: OleFile<std::io::Cursor<&[u8]>>) -> bool {
+    const STREAM: &[&str] = &["\u{1}Ole10Native"];
+    if !file.root_entry().is_some_and(|root| {
+        root.clsid
+            .eq_ignore_ascii_case("0003000C-0000-0000-C000-000000000046")
+    }) {
+        return false;
+    }
+    let mut prefix = [0; 7];
+    file.read_stream_range(STREAM, 0, &mut prefix).is_ok()
+        && prefix[4..6] == [2, 0]
+        && prefix[6] != 0
+        && file.stream_len(STREAM).is_ok_and(|len| {
+            len == 4 + u64::from(u32::from_le_bytes([
+                prefix[0], prefix[1], prefix[2], prefix[3],
+            ]))
+        })
 }
 
 pub(crate) fn prepare(content: &ObjectContent, prog_id: &str) -> Result<Option<ObjectContent>> {

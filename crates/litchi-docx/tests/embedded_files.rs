@@ -111,3 +111,25 @@ fn changing_only_the_program_cannot_leave_bare_compound_data() {
     );
     assert_package(&edit.commit().unwrap().into_package(), XLS);
 }
+
+#[test]
+fn a_native_stream_name_alone_does_not_identify_a_package() {
+    let mut storage = litchi_cfb::OleWriter::new();
+    storage
+        .create_stream(&["\u{1}Ole10Native"], b"another program")
+        .unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    storage.write_to(&mut out).unwrap();
+    let bytes = out.into_inner();
+    assert_package(&build(&bytes), &bytes);
+}
+
+#[test]
+fn generic_package_builds_a_native_stream_for_bare_compound_files() {
+    let object = OleObject::new("Package", XLS.to_vec()).unwrap();
+    let mut ole = litchi_cfb::OleFile::open_slice(object.payload(), Default::default()).unwrap();
+    let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+    assert!(stream[6..].starts_with(b"embedded.bin\0"));
+    let start = 18 + 3 * b"embedded.bin\0".len();
+    assert_eq!(&stream[start..start + XLS.len()], XLS);
+}
