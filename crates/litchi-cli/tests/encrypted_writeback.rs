@@ -180,3 +180,25 @@ fn missing_data_spaces_explains_compatibility() {
     let message = String::from_utf8_lossy(&result.stderr);
     assert!(message.contains("LibreOffice") && message.contains("DataSpaces"));
 }
+
+#[test]
+fn plain_workbook_keeps_column_width_at_the_history_boundary() {
+    let output = Command::new(env!("CARGO_BIN_EXE_litchi"))
+        .args([
+            "dump",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/ooxml/xlsx/ConditionalFormattingSamples.xlsx"
+            ),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let items: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        items.iter().any(|item| {
+            item["path"] == "/sheet[13]/col[E]" && item["props"]["width"].as_f64() == Some(8.0)
+        }),
+        "dump stopped before the last replayable column"
+    );
+}
