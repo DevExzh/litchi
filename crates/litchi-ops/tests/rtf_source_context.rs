@@ -279,3 +279,42 @@ fn removing_the_final_run_keeps_trailing_objects_in_the_paragraph() {
         }
     }
 }
+
+#[test]
+fn replacement_uses_the_first_visible_text_in_each_story() {
+    for (path, source) in [
+        (
+            "/footnote[1]",
+            r"{\rtf1\ansi A{\footnote\pard\plain\chftn {\v h}visible}B}",
+        ),
+        (
+            "/header[1]",
+            r"{\rtf1\ansi{\header\pard {\v h}visible\par}Body}",
+        ),
+        (
+            "/body/tbl[1]/tr[1]/tc[1]",
+            r"{\rtf1\ansi\trowd\cellx1000\pard\intbl {\v h}visible\cell\row}",
+        ),
+    ] {
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let changed = file.set(path, wire_props! {"text"=>"New"}).unwrap();
+        let raw = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+        assert!(raw.contains(r"{\v }New"), "{path} {raw}");
+    }
+}
+
+#[test]
+fn hidden_prefixes_respect_nested_groups_and_local_resets() {
+    for (runs, expected) in [
+        (r"{\v h}{\b visible}", r"{\v }{\b New}"),
+        (r"{\v h{\i h}\v0 visible}", r"{\v {\i }\v0 New}"),
+        (r"\v hidden\plain visible", r"\v \plain New"),
+        (r"{\v hidden}", r"{\v {\v0 New}}"),
+    ] {
+        let input = format!(r"{{\rtf1\ansi{{\footer {runs}\par}}Body}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let changed = file.set("/footer[1]", wire_props! {"text"=>"New"}).unwrap();
+        let bytes = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+        assert!(bytes.contains(expected), "{bytes}");
+    }
+}
