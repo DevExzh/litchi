@@ -426,6 +426,39 @@ fn rejected_formatting_from_word_leaves_no_revision() {
 }
 
 #[test]
+fn a_protected_document_refuses_reviews_for_its_protection() {
+    use litchi_doc::parts::document_properties::ProtectionSettings;
+    let deleted = CharacterFormatting {
+        deletion_revision: Some(TextRevision::new("Ada")),
+        ..Default::default()
+    };
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(
+            vec![
+                ("gone".into(), deleted),
+                ("kept".into(), Default::default()),
+            ],
+            Default::default(),
+        )
+        .unwrap();
+    writer
+        .set_protection(ProtectionSettings {
+            comments_or_read_only: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let file = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    for path in ["/revision[1]", "/revision"] {
+        let error = file
+            .set(path, Props::from_wire([("action", "accept")]))
+            .unwrap_err();
+        assert!(error.message().contains("protected"), "{}", error.message());
+        assert!(error.suggestion().is_some());
+    }
+}
+
+#[test]
 fn mixed_changes_in_one_footnote() {
     let original = NOTE;
     for (filter, action, deleted, inserted, count) in [

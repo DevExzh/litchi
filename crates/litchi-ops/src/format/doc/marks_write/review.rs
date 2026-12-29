@@ -87,14 +87,17 @@ pub(super) fn set(
         many => edit.dispose_revision_ranges(many, action),
     }
     .map_err(|e| {
-        let error = section::state_error(e.into(), key);
-        if error.code() != Code::UnsupportedProperty {
-            return error;
+        let error: Error = e.into();
+        if !matches!(
+            error.code(),
+            Code::UnsupportedCapability | Code::UnsupportedProperty
+        ) {
+            return section::state_error(error, key);
         }
         let message = if selected.len() == 1 {
-            "a DOC revision cannot be reviewed when it removes a paragraph mark, holds a field or moved text, or crosses a text box boundary"
+            "a DOC revision cannot be reviewed when it removes a paragraph mark, holds a field, moved text or a line break, overlaps another change, or crosses a text box boundary"
         } else {
-            "DOC revisions cannot be reviewed together when one removes a paragraph mark, holds a field or moved text, or crosses a text box boundary; review the others one by one"
+            "DOC revisions cannot be reviewed together when one removes a paragraph mark, holds a field, moved text or a line break, overlaps another change, or crosses a text box boundary; review the others one by one"
         };
         unsupported_property(key, message)
     })?;
