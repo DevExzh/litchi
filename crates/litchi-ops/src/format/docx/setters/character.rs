@@ -240,6 +240,7 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
         }
     }
     let names = super::super::aliases::character_names(props, kind)?;
+    let original = props;
     let props = names.as_ref().unwrap_or(props);
     let has = |name| props.get(crate::Key::wire(name)).is_some();
     let overlaps = |name| match name {
@@ -285,10 +286,24 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
         let name = field.name;
         let mut keys = props.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
         if keys.next().is_some() && (keys.next().is_some() || overlaps(name)) {
-            return Err(
-                invalid("repeated or conflicting DOCX formatting properties")
-                    .with_property_wire(name),
-            );
+            let error = invalid("repeated or conflicting DOCX formatting properties")
+                .with_property_wire(name);
+            let related: &[&str] = match name {
+                "font" => &["font", "font.ea", "font.eaTheme"],
+                "rtl" => &["direction"],
+                _ => return Err(error),
+            };
+            if names.is_some() {
+                let aliases = if kind == Run {
+                    super::super::RUN_ALIASES
+                } else {
+                    super::super::PARAGRAPH_ALIASES
+                };
+                return Err(super::super::aliases::conflicting_aliases(
+                    original, aliases, related, error,
+                ));
+            }
+            return Err(error);
         }
     }
     Ok(())

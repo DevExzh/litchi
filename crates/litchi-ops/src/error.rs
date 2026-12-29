@@ -649,8 +649,8 @@ pub struct Error(Box<Inner>);
 #[derive(Clone)]
 struct Inner {
     code: Code,
-    // A recognized compatibility spelling can reject a value that ordinary
-    // warning-mode dispatch would previously have skipped with the key.
+    // Some marks a key that warning-mode dispatch can omit. The slice
+    // names any other spellings to omit in the same retry.
     #[cfg(feature = "docx")]
     optional_value: Option<Box<[String]>>,
     message: Cow<'static, str>,

@@ -83,6 +83,16 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             continue;
         }
         if claimed & (mask | overlaps) != 0 {
+            // A span cannot displace an explicit width or merge. Retry
+            // without the shorthand even when it came first.
+            if kind == Kind::Cell
+                && matches!(entry.spec.name, "width" | "colspan" | "vmerge" | "hmerge")
+                && let Some((span, _)) = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("gridspan"))
+            {
+                return Err(unsupported(span.as_str(), "conflicting table properties"));
+            }
             // A syntactically invalid value must fail even when it also
             // overlaps another assignment in a warning-mode command.
             let mut entry = *entry;

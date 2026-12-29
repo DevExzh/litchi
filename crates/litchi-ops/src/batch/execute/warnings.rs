@@ -146,19 +146,17 @@ pub(super) fn box_text_refusal(format: Option<litchi_core::FileFormat>, error: &
 // A retry must remove all the conflicting spellings at once. Otherwise
 // removing the first could make the second an unreported assignment.
 fn record_skip(warnings: &mut Vec<Error>, error: Error, index: usize, _rest: &mut Props<'_>) {
+    #[cfg(feature = "docx")]
+    let first = warnings.len();
     warnings.push(error.with_item(index));
     #[cfg(feature = "docx")]
-    if let Some(first) = warnings.last_mut() {
-        let extra = first.take_extra_spellings();
+    {
+        let extra = warnings[first].take_extra_spellings();
         if !extra.is_empty() {
             _rest.retain(&mut |key, _| !extra.iter().any(|s| key.eq_ignore_ascii_case(s)));
-            let first = first.clone();
-            warnings.extend(
-                extra
-                    .into_vec()
-                    .into_iter()
-                    .map(|s| first.clone().with_property_wire(s)),
-            );
+            for name in extra {
+                warnings.push(warnings[first].clone().with_property_wire(name));
+            }
         }
     }
 }

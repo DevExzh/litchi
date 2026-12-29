@@ -176,14 +176,24 @@ pub(super) fn duplicate(props: &crate::Props<'_>, aliases: &[PropAlias], name: &
         Code::InvalidValue,
         "use only one spelling of each DOCX formatting property",
     );
+    conflicting_aliases(props, aliases, &[name], error.with_property_wire(name))
+}
+
+#[cold]
+pub(super) fn conflicting_aliases(
+    props: &crate::Props<'_>,
+    aliases: &[PropAlias],
+    names: &[&str],
+    error: Error,
+) -> Error {
     let mut keys = props.iter().filter_map(|(k, _)| {
         aliases
             .iter()
-            .any(|a| a.name == name && k.eq_ignore_ascii_case(a.alias))
+            .any(|a| names.contains(&a.name) && k.eq_ignore_ascii_case(a.alias))
             .then_some(k.as_str())
     });
     let Some(first) = keys.next() else {
-        return error.with_property_wire(name);
+        return error;
     };
     let mut extra: Vec<String> = Vec::new();
     for key in keys {
@@ -207,7 +217,7 @@ pub(super) fn character_names<'a>(
     }
     let mut names = None;
     let mut assigned = Assigned::default();
-    let mut border = false;
+    let mut border = None;
     let mut edge = false;
     for (i, (key, _)) in props.iter().enumerate() {
         let wire = key.as_str();
@@ -228,16 +238,18 @@ pub(super) fn character_names<'a>(
                 return Err(duplicate(props, aliases, name));
             }
             if kind == Paragraph {
-                let repeated = border && name == "border";
-                border |= name == "border";
+                let repeated = name == "border" && border.replace(wire).is_some();
                 edge |= matches!(
                     entry.access,
                     Access::SetAndAdd(Setter::ParagraphBorder(Top | Bottom | Left | Right))
                 );
-                if border && edge || repeated {
+                if let Some(key) = border
+                    && (edge || repeated)
+                {
                     return Err(
                         Error::new(Code::InvalidValue, "conflicting paragraph borders")
-                            .with_property_wire(wire),
+                            .with_property_wire(key)
+                            .optional_value(),
                     );
                 }
             }

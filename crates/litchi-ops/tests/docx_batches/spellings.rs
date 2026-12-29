@@ -535,7 +535,12 @@ fn check_skip(doc: &litchi_ops::File, json: &str, expected: &litchi_ops::File, n
     use litchi_ops::batch::{Options, Unsupported};
     let commands = items(json);
     let err = doc.apply(&commands[0]).unwrap_err();
-    assert_eq!(err.code(), Code::InvalidValue, "{json}");
+    let strict = if names == ["gridSpan"] {
+        Code::UnsupportedProperty
+    } else {
+        Code::InvalidValue
+    };
+    assert_eq!(err.code(), strict, "{json}");
     assert!(names.contains(&err.property_wire().unwrap()), "{json}");
     let expected = expected.to_bytes().unwrap();
     let check = |file: &litchi_ops::File, warnings: &[litchi_ops::Error]| {
@@ -650,4 +655,33 @@ fn repeated_tabstops_still_take_the_last_assignment() {
         .unwrap();
     let last = doc.set(path, props! {Key::wire("tabs")=>"1440"}).unwrap();
     assert_eq!(both.to_bytes().unwrap(), last.to_bytes().unwrap());
+}
+
+#[test]
+fn warning_mode_keeps_existing_edits_when_a_shorthand_overlaps() {
+    let doc = duplicate_source();
+    for (path, main, value, alias, other) in [
+        ("/body/p[1]", "pbdr.top", "single", "border", "double"),
+        ("/body/p[1]", "font.ea", "SimSun", "fontName", "Arial"),
+        (
+            "/body/p[1]/r[1]",
+            "font",
+            "Arial",
+            "font.eastAsia",
+            "SimSun",
+        ),
+        ("/body/p[1]/r[1]", "rtl", "true", "dir", "ltr"),
+        ("/body/tbl[1]/tr[1]/tc[1]", "width", "1200", "gridSpan", "2"),
+    ] {
+        let expected = doc.set(path, props! {Key::wire(main)=>value}).unwrap();
+        for ((a, x), (b, y)) in [
+            ((alias, other), (main, value)),
+            ((main, value), (alias, other)),
+        ] {
+            let json = format!(
+                r#"[{{"command":"set","path":"{path}","props":{{"{a}":"{x}","{b}":"{y}"}}}}]"#
+            );
+            check_skip(&doc, &json, &expected, &[alias]);
+        }
+    }
 }
