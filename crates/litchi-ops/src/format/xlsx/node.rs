@@ -700,7 +700,7 @@ fn no_cell_formats(xml: &[u8]) -> bool {
     }
 }
 
-fn base_format(file: &Xlsx) -> Result<Option<CellFormat>> {
+pub(super) fn base_format(file: &Xlsx) -> Result<Option<CellFormat>> {
     match &file.0.owner {
         XlsxOwner::Source(workbook) => Ok(workbook.format(None)?),
         XlsxOwner::Eager(workbook) => workbook

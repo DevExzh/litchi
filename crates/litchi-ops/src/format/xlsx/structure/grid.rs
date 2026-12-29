@@ -24,7 +24,7 @@ struct Line {
 }
 
 #[inline(never)]
-fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
+fn line(file: &Xlsx, node: &NewNode<'_>, rows: bool) -> Result<Line> {
     let mut dimensions = crate::Props::new();
     let mut result = Line::default();
     let mut seen = [false; 3];
@@ -45,18 +45,6 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "duplicate worksheet insertion property",
-            )
-            .with_property_wire(k));
-        }
-        if !rows
-            && slot == 0
-            && let Some(raw) = value.as_text()
-            && raw.trim().ends_with(|c: char| c.is_ascii_alphabetic())
-            && crate::value::Length::parse(raw).is_ok_and(|n| n.emu() >= 0)
-        {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "specify the column width in character units",
             )
             .with_property_wire(k));
         }
@@ -85,7 +73,7 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
     }
     if !dimensions.is_empty() {
         (result.row.height, result.width, result.row.hidden) =
-            super::super::dimension_write::insert_layout(&dimensions, rows)?;
+            super::super::dimension_write::insert_layout(file, &dimensions, rows)?;
     }
     Ok(result)
 }
@@ -196,7 +184,7 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let sheet = sheet_position(&resolve_path(self, parent)?)?;
-        let line = line(node, rows)?;
+        let line = line(self, node, rows)?;
         let at = position(&source, sheet, rows, node, line.column)?;
         check_grid_limits(line.row.cells.max(1) as usize, limits)?;
         let change = if rows {
@@ -335,7 +323,7 @@ pub(crate) fn insert_batch(
         {
             return None;
         }
-        let row = line(&node, true).ok()?.row;
+        let row = line(file, &node, true).ok()?.row;
         expanded += row.cells.max(1) as usize;
         check_grid_limits(expanded, limits).ok()?;
         lines.push(row);

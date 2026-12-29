@@ -2411,7 +2411,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 18] = [
+static XLSX_WRITE_GAPS: [GapSpec; 17] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2433,16 +2433,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSX dependency-aware and compatibility-aware merge edits",
         reason: "native merge edits refuse follower content, overlapping geometry, table intersections, group formulas and unmodeled or compatibility-owned payloads instead of discarding them",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Column,
-            context: "unit-qualified-width-input",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX OfficeCLI column width input conversion",
-        reason: "column width accepts native character-unit numbers; OfficeCLI unit-qualified width conversion remains pending",
     },
     GapSpec {
         subject: Subject::Operation {

@@ -108,3 +108,42 @@ fn xlsx_rule_operands_and_thresholds_use_the_native_spelling() {
         assert_eq!(err.code(), Code::InvalidValue);
     }
 }
+
+#[test]
+fn physical_columns_round_once_and_reuse_the_width_read_from_the_file() {
+    for (bytes, expected) in [
+        (
+            include_bytes!("../../../test-data/ooxml/xlsx/sample.xlsx").as_slice(),
+            "13.7109375",
+        ),
+        (
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx")
+                .as_slice(),
+            "12",
+        ),
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        for value in ["1in", "2.54cm", "25.4mm", "72pt", "96px"] {
+            let commit = file.apply(set("/Sheet1/H:I", "WiDtH", value)).unwrap();
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            let changed = commit.file().to_bytes().unwrap();
+            let reopened = open_bytes(changed.clone()).unwrap();
+            for path in ["/Sheet1/col[H]", "/Sheet1/col[I]"] {
+                assert_eq!(property(&reopened, path, "width"), expected);
+            }
+            let again = reopened
+                .apply(set("/Sheet1/H:I", "width", expected))
+                .unwrap();
+            assert_eq!(again.file().to_bytes().unwrap(), changed);
+        }
+    }
+}

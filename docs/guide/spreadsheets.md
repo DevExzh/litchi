@@ -207,6 +207,12 @@ value to clear the saved setting without rearranging the rows.
 
 ## XLSX column widths
 
+Use `width=12` for a column in character units or `height=18` for a row in
+points. Both also accept `cm`, `mm`, `in`, `pt` and `px`. A column width
+such as `width=1in` includes padding. Litchi rounds the length to whole
+pixels at 96 dpi and stores the width in character units. If the default
+font has unknown digit widths, use a number in character units.
+
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
 from the longest line of formatted text or cached formula results. Wide
 characters count twice. The estimate includes two characters of padding

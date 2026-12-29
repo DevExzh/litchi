@@ -6011,15 +6011,6 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "column",
-      "context": "unit-qualified-width-input",
-      "code": "unsupported_capability",
-      "followUp": "XLSX OfficeCLI column width input conversion",
-      "reason": "column width accepts native character-unit numbers; OfficeCLI unit-qualified width conversion remains pending"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "workbook",
       "context": "row-column-table-targets",
       "code": "unsupported_capability",

@@ -19,11 +19,11 @@ use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::dimensions::Setter;
 use crate::node::spec::PropSpec;
-use crate::props::{Key, Props};
+use crate::props::{Key, PropValue, Props};
 use crate::registry::{Access, Constraint, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
-use crate::value::{Scalar, ValueType};
+use crate::value::{Length, LengthContext, Scalar, ValueType};
 
 static AUTOFIT: Entry<()> = Entry {
     spec: super::spec::write_only("autofit", ValueType::Bool),
@@ -125,7 +125,7 @@ pub(crate) fn try_set_dimensions(
                 )
             },
             DimensionKind::Column => {
-                let assignments = admit_columns(props)?;
+                let assignments = admit_columns(file, props)?;
                 (
                     column_charge(&assignments, limits)?,
                     DimensionAssignments::Column(assignments),
@@ -464,7 +464,51 @@ fn admit_rows(props: &Props<'_>) -> Result<RowAssignments> {
     Ok(assignments)
 }
 
-fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
+// The stored width includes the padding on both sides. Excel renders it
+// in pixels at 96 dpi using the maximum digit width of the Normal font
+// (ECMA-376 Part 1 §18.3.1.13). Bare numbers already include that padding.
+fn physical_width(file: &Xlsx, value: &PropValue<'_>) -> Result<Option<PropValue<'static>>> {
+    let length = match value {
+        PropValue::Length(length) => *length,
+        PropValue::Text(text) if text.trim_end().ends_with(|c: char| c.is_ascii_alphabetic()) => {
+            Length::parse_in(text, LengthContext::Extent).map_err(|_| invalid_property("width"))?
+        },
+        _ => return Ok(None),
+    };
+    if length < Length::ZERO {
+        return Err(invalid_property("width"));
+    }
+    static METRICS: &[(&str, f64, f64)] = &[
+        ("Calibri", 11.0, 7.0),
+        ("Calibri", 12.0, 8.0),
+        ("Arial", 10.0, 7.0),
+        ("Verdana", 10.0, 8.0),
+        ("Aptos Narrow", 11.0, 7.0),
+        ("Aptos Narrow", 12.0, 8.0),
+    ];
+    let base = super::node::base_format(file)?;
+    let font = base.as_ref().and_then(|format| format.font());
+    let digit = match (font.and_then(|f| f.name()), font.and_then(|f| f.size())) {
+        (None, None) => Some(7.0),
+        (Some(name), Some(size)) => METRICS
+            .iter()
+            .find(|(face, pt, _)| name.eq_ignore_ascii_case(face) && size == *pt)
+            .map(|&(_, _, digit)| digit),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        Error::new(
+            Code::UnsupportedProperty,
+            "the default font's digit width is unknown. Specify the column width in characters",
+        )
+    })?;
+    let pixels = (length.emu() as f64 / 9_525.0).round();
+    Ok(Some(PropValue::Number(
+        (pixels * 256.0 / digit).trunc() / 256.0,
+    )))
+}
+
+fn admit_columns(file: &Xlsx, props: &Props<'_>) -> Result<ColumnAssignments> {
     let mut assignments = ColumnAssignments::default();
     for (key, value) in props.iter() {
         if key.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name) {
@@ -484,6 +528,12 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
             .resolve(key.as_str())
             .map_err(|error| property_error(error, key))?;
         let entry = *entry;
+        let width = if entry.spec.name == "width" {
+            physical_width(file, value).map_err(|e| property_error(e, key))?
+        } else {
+            None
+        };
+        let value = width.as_ref().unwrap_or(value);
         entry
             .prepare(Operation::Set, value, |setter, value| {
                 match setter {
@@ -544,6 +594,7 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
 
 /// Insertions use the same units, constraints and coercions as later sets.
 pub(super) fn insert_layout(
+    file: &Xlsx,
     props: &Props<'_>,
     rows: bool,
 ) -> Result<(Option<xlsx::Height>, Option<xlsx::Width>, bool)> {
@@ -557,7 +608,7 @@ pub(super) fn insert_layout(
             .map_err(|_| invalid_property("height"))?;
         Ok((height, None, r.hidden.flatten().unwrap_or_default()))
     } else {
-        let c = admit_columns(props)?;
+        let c = admit_columns(file, props)?;
         let width = c
             .width
             .flatten()
