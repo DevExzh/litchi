@@ -336,23 +336,12 @@ impl<'f> Node<'f> {
         self.doc.check_source()?;
         match &self.item {
             Item::BodyParagraph { position, text, .. } => {
-                if let Some(text) = text {
-                    return Ok(Some(display_text_breaks(text)));
-                }
-                Ok(Some(display_text_breaks(
-                    self.doc.body_paragraph_at(*position)?.ok_or_else(|| {
-                        crate::Error::new(
-                            crate::Code::PathNotFound,
-                            "the DOC paragraph is outside the main story",
-                        )
-                        .with_format(FileFormat::Doc)
-                    })?,
-                )))
+                self.doc.current_paragraph(*position, *text).map(Some)
             },
-            Item::Paragraph(paragraph) => Ok(Some(visible(paragraph.text()?))),
-            Item::CellParagraph(cell, index) => Ok(Some(visible(
-                cell.paragraphs_including_nested()[*index].text()?,
-            ))),
+            Item::Paragraph(p) => Ok(Some(super::tracked::paragraph_text(p)?)),
+            Item::CellParagraph(cell, index) => Ok(Some(super::tracked::paragraph_text(
+                &cell.paragraphs_including_nested()[*index],
+            )?)),
             _ => Ok(None),
         }
     }
@@ -398,14 +387,17 @@ impl<'f> Node<'f> {
                 self.paragraph_text()
             },
             Item::Run { run, .. } => Ok(Some(visible(run.text()?))),
-            Item::Cell(cell, _) => Ok(Some(visible(cell.text()?))),
+            Item::Cell(cell, _) => Ok(Some(match super::tracked::cell_text(self.doc, cell)? {
+                Cow::Borrowed(text) => visible(text),
+                text => text,
+            })),
             Item::Story { story, .. } => {
                 let mut text = String::new();
                 for (index, paragraph) in story.paragraphs().iter().enumerate() {
                     if index > 0 {
                         text.push('\n');
                     }
-                    text.push_str(&visible(paragraph.text()?));
+                    text.push_str(&super::tracked::paragraph_text(paragraph)?);
                 }
                 // A header or footer story ends with a guard paragraph mark.
                 let end = text.trim_end_matches('\n').len();
@@ -608,7 +600,12 @@ impl<'f> Node<'f> {
             Item::Bookmark(bookmark) => (spec::BOOKMARK_PROPS, NodeProps::Bookmark(bookmark)),
             Item::Picture(pic) => (spec::PICTURE_PROPS, NodeProps::Picture(pic)),
             Item::FormField(form) => (spec::FORM_PROPS, NodeProps::FormField(form)),
-            Item::Revision(rev) => (spec::REVISION_PROPS, NodeProps::Revision(rev)),
+            Item::Revision(rev) => {
+                return Ok(Format::new(
+                    spec::REVISION_PROPS,
+                    Source::Doc(NodeProps::Revision(doc, rev)),
+                ));
+            },
             Item::Field(field) => (spec::FIELD_PROPS, NodeProps::Field(field)),
             Item::Toc(field) => (spec::TOC_PROPS, NodeProps::Toc(field)),
             Item::Section(section) => (
@@ -676,7 +673,7 @@ const fn kind_step(kind: Kind) -> &'static str {
 pub(crate) enum NodeProps<'a> {
     Document(&'a Doc),
     Picture(&'a super::objects::Picture),
-    Revision(&'a litchi_doc::Revision),
+    Revision(&'a Doc, &'a litchi_doc::Revision),
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
@@ -898,7 +895,7 @@ impl<'a> NodeProps<'a> {
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
             Self::FormField(form) => super::objects::form_value(form, index),
-            Self::Revision(rev) => super::objects::revision_value(rev, index),
+            Self::Revision(doc, rev) => super::objects::revision_value(doc, rev, index),
             Self::Shape(anchor) => super::marks::shape_value(anchor, index),
             Self::Equation { doc, equation } => {
                 super::equations::equation_value(doc, equation, index)
@@ -959,7 +956,7 @@ impl<'f> Project<'f> for Node<'f> {
             },
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => self
                 .native_paragraph()?
-                .map_or(0, |paragraph| paragraph.iter_runs().len()),
+                .map_or(0, |p| super::tracked::run_count(self.doc, p)),
             Item::Run { .. } => 0,
             Item::Table(table) => table.row_count()?,
             Item::Row(row) => row.cell_count()?,
