@@ -100,8 +100,13 @@ fn execution_options_allow_ordinary_edits() {
         }
     }
     let book = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
-    let opened = open_bytes_with(book.clone(), &options).unwrap();
-    assert!(opened.to_bytes().unwrap() == book);
+    let opened = open_bytes_with(book, &options).unwrap();
+    let changed = set(&opened, "/Sheet1/A1", &["value=Example"]);
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("edited.xlsx");
+    changed.save_as(&output).unwrap();
+    assert!(open(output).unwrap().text().unwrap().contains("Example"));
+
     let bytes = fixture("poi/test-data/xmldsign/hello-world-signed.pptx")
         .to_bytes()
         .unwrap();
