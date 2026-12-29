@@ -21,7 +21,24 @@ pub(super) fn slide_limit(error: &Error) -> bool {
 
 impl Pptx {
     pub(crate) fn resumed(&self) -> bool {
-        self.0.resumed
+        self.0.resumed.is_some()
+    }
+
+    pub(super) fn preserves_slide_xml(&self) -> bool {
+        matches!(self.0.resumed, Some(super::super::Resume::LastBlockRemoved))
+    }
+
+    // A reopened file would splice a direct slide edit into the source.
+    // Keep that XML policy on the existing editor after the last block goes.
+    pub(in crate::format::pptx) fn commit_splice(
+        &self,
+        edit: litchi_pptx::opened::Edit,
+    ) -> litchi_pptx::Result<litchi_pptx::opened::Commit> {
+        if self.preserves_slide_xml() {
+            edit.commit_preserving_slide_xml()
+        } else {
+            edit.commit()
+        }
     }
 
     pub(super) fn commit_story_text_edits(
@@ -68,7 +85,7 @@ impl Pptx {
         } else {
             self.eager_base(&source)?
         };
-        Ok(self.adopt_opened(package, true))
+        Ok(self.adopt_opened(package, Some(super::super::Resume::SlideLimit)))
     }
 
     pub(super) fn set_across_slides(
