@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX cells and ranges accept `arrayformula` on add and set. Replace or clear the whole classic array at once. Litchi stores verified results when they fit and requests recalculation otherwise. Dumps keep cached values and warn when they cannot replay the formula.
+- XLSX cells and ranges accept `arrayformula` on add and set. Edits and imports respect the whole array, and automatic placement skips its cells. Litchi stores verified results when they fit and requests recalculation when inputs change. Dumps retain cached values and warn when they cannot replay a formula.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
