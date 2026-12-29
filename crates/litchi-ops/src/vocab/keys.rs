@@ -1089,6 +1089,9 @@ pub const LEGEND: PropKey<Text> = PropKey::new("legend");
 /// `legendFont` (string): chart in docx, pptx, xlsb, xlsx.
 pub const LEGEND_FONT: PropKey<Text> = PropKey::new("legendFont");
 
+/// `legendLayout` (string): chart in docx, pptx, xlsb, xlsx.
+pub const LEGEND_LAYOUT: PropKey<Text> = PropKey::new("legendLayout");
+
 /// `length` (number, read only): connector in ppt.
 pub const LENGTH: PropKey<f64> = PropKey::new("length");
 
@@ -2108,6 +2111,9 @@ pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
 /// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in doc, docx, keynote, odb, odc, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+/// `titleLayout` (string): chart in docx, pptx, xlsb, xlsx.
+pub const TITLE_LAYOUT: PropKey<Text> = PropKey::new("titleLayout");
 
 /// `titlePage` (bool): section in doc, docx, rtf.
 pub const TITLE_PAGE: PropKey<bool> = PropKey::new("titlePage");
@@ -3529,6 +3535,10 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LEGEND_FONT: PropKey<Text> = PropKey::new("legendFont");
 
+    /// `legendLayout` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LEGEND_LAYOUT: PropKey<Text> = PropKey::new("legendLayout");
+
     /// `lineDash` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const LINE_DASH: PropKey<Text> = PropKey::new("lineDash");
@@ -3789,6 +3799,10 @@ pub mod chart {
     /// Declared by docx, odc, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
+    /// `titleLayout` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_LAYOUT: PropKey<Text> = PropKey::new("titleLayout");
+
     /// `totalColor` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
@@ -3872,6 +3886,10 @@ pub mod chart {
     /// `legend.w` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const W: PropKey<f64> = PropKey::new("legend.w");
+
+    /// `plotArea.layoutTarget` (string, read only), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LAYOUT_TARGET: PropKey<Text> = PropKey::new("plotArea.layoutTarget");
 
     /// `series1.color` (string), scoped to the `chart` element.
     /// Declared by docx, ods, pptx, xlsb, xlsx.
@@ -9528,6 +9546,9 @@ pub mod plot_area {
 
     /// `plotArea.h` (number): chart in docx, pptx, xlsb, xlsx.
     pub const H: PropKey<f64> = PropKey::new("plotArea.h");
+
+    /// `plotArea.layoutTarget` (string, read only): chart in docx, pptx, xlsb, xlsx.
+    pub const LAYOUT_TARGET: PropKey<Text> = PropKey::new("plotArea.layoutTarget");
 
     /// `plotArea.w` (number): chart in docx, pptx, xlsb, xlsx.
     pub const W: PropKey<f64> = PropKey::new("plotArea.w");

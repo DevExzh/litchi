@@ -65,6 +65,7 @@ pub(super) fn admit_cell_properties(
     let mut assignments = CellAssignments {
         value: None,
         retype: None,
+        date: None,
         formula: None,
         format: NativeFormat::default(),
         staged_bytes: WRITE_ENTRY_OVERHEAD,
