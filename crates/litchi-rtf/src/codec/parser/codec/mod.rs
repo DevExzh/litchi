@@ -819,6 +819,8 @@ struct State {
     font_selector: Option<CharacterType>,
     /// A zero foreground index can mean either automatic or explicit cf0.
     explicit_zero: bool,
+    /// Distinguish an explicit \v0 from style inheritance.
+    explicit_visibility: bool,
     /// Whether generic border controls currently belong to `chbrdr`.
     character_border_active: bool,
     /// Components already supplied for the current character border.
@@ -1278,6 +1280,9 @@ const MAX_LOGICAL_TABLE_ROWS: usize = 65_536;
 
 #[derive(Default)]
 struct DrawingStoryCapture<'a> {
+    link_hidden: Option<bool>,
+    link_deletion: Option<usize>,
+    link_insertion: Option<usize>,
     pictures: Vec<crate::CellStoryReference>,
     shapes: Vec<crate::Shape<'a>>,
     shape_groups: Vec<crate::ShapeGroup<'a>>,
@@ -1674,6 +1679,7 @@ impl Default for State {
             formatting: Formatting::default(),
             font_selector: None,
             explicit_zero: false,
+            explicit_visibility: false,
             character_border_active: false,
             character_border_seen: 0,
             paragraph: Paragraph::default(),
@@ -2052,6 +2058,7 @@ pub(crate) struct Parser<'a> {
     /// Stylesheet
     stylesheet: super::super::stylesheet::StyleSheet<'a>,
     style_declarations: crate::stylesheet::DeclarationTable,
+    link_styles: std::cell::OnceCell<crate::model::provenance::visibility::Styles>,
     /// Document information
     info: super::super::info::DocumentInfo<'a>,
     /// Annotations

@@ -39,7 +39,7 @@ impl Target {
         Some(match node.item {
             Item::Section { index, .. } => Self::Section(index),
             Item::Bookmark { index, .. } => Self::Bookmark(index),
-            Item::Hyperlink(index, _) => Self::Hyperlink(index),
+            Item::Hyperlink(index) => Self::Hyperlink(index),
             Item::Field { index, .. } if node.element_kind() == Kind::Toc => Self::Toc(index),
             Item::Field { index, .. } => Self::Field(index),
             Item::Tab { index, .. } => Self::Tab(node.paragraph_position()?.get(), index),
@@ -433,10 +433,7 @@ pub(super) fn set(
                 Ok(())
             })
         },
-        Some(Target::Hyperlink(_)) => Err(Error::new(
-            Code::UnsupportedCapability,
-            "set the instruction on the RTF field",
-        )),
+        Some(Target::Hyperlink(_)) => super::links::set(file, targets, props, limits),
         Some(Target::Field(_) | Target::Toc(_)) => {
             let mut plans = Vec::with_capacity(targets.len());
             for target in targets {
