@@ -24,6 +24,52 @@ struct Fragment {
     run: Option<Position>,
 }
 
+// A wrapper may add declarations for its own properties. Only bindings
+// that a travelling fragment could use have to agree. Prefixes may also
+// occur in attribute values (e.g. mc:Ignorable), including as references.
+fn compatible_scopes(
+    a: &InScopeNamespaces,
+    b: &InScopeNamespaces,
+    first: &[u8],
+    second: &[u8],
+) -> bool {
+    if a == b {
+        return true;
+    }
+    use quick_xml::events::Event;
+    let same = |prefix: &[u8]| a.namespace(prefix) == b.namespace(prefix);
+    if !same(b"") {
+        return false;
+    }
+    for xml in [first, second] {
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        loop {
+            let tag = match reader.read_event() {
+                Ok(Event::Start(tag) | Event::Empty(tag)) => tag,
+                Ok(Event::Eof) => break,
+                Ok(_) => continue,
+                Err(_) => return false,
+            };
+            if tag.name().prefix().is_some_and(|p| !same(p.into_inner())) {
+                return false;
+            }
+            for attr in tag.attributes() {
+                let Ok(attr) = attr else { return false };
+                if attr.key.prefix().is_some_and(|p| !same(p.into_inner()))
+                    || memchr::memmem::find(&attr.value, b"&#").is_some()
+                    || attr.value.split(u8::is_ascii_whitespace).any(|token| {
+                        let prefix = token.split(|c| *c == b':').next().unwrap_or_default();
+                        !same(prefix)
+                    })
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 impl Fragment {
     fn of(node: &Node<'_>) -> Result<Self> {
         match node.kind {
@@ -108,7 +154,12 @@ impl Docx {
                 InScopeNamespaces::at_offset(xml, at, &Default::default())
                     .map_err(litchi_docx::Error::from)
             };
-            if scope(left.start)? != scope(destination.start)? {
+            if !compatible_scopes(
+                &scope(left.start)?,
+                &scope(destination.start)?,
+                &xml[left.clone()],
+                &replacement,
+            ) {
                 return Err(refusal(
                     "the fragments inherit different namespaces. Choose positions with the same bindings",
                 ));

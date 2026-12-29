@@ -180,3 +180,13 @@ fn moving_opaque_runs_cannot_rebind_their_prefix() {
             .is_err()
     );
 }
+
+#[test]
+fn unused_wrapper_prefixes_do_not_prevent_moving_plain_text() {
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>text</w:t></w:r><w:customXml xmlns:x="urn:extra"><w:r><w:t>Two</w:t></w:r></w:customXml></w:p></w:body></w:document>"#;
+    let doc = open(false, package(xml));
+    let first = "/body/p[1]/r[1]";
+    assert_eq!(text(&doc.swap(first, LINK).unwrap(), first), "Two");
+    let moved = doc.move_to(first, Placement::after(LINK).unwrap()).unwrap();
+    assert!(document_xml(&moved).contains(">text</w:t></w:r></w:customXml>"));
+}
