@@ -11,12 +11,12 @@
 //! An embedded object is serialized as a `<w:object>` element wrapping a VML
 //! shape (`v:shape`, optionally with a `v:imagedata` preview) and an
 //! `o:OLEObject` descriptor carrying the `ProgID`, shape identity, and the
-//! relationship ID of the payload part. The part stores the bytes verbatim.
+//! relationship ID of the payload part. Word receives a Windows `Package`
+//! for a compound file with an Office Open XML ProgID.
 //! Its relationship is `package` for ZIP storage and `oleObject` for compound
 //! storage, including password-protected Office files.
 //!
-//! Everything is inert: payloads are never parsed, activated, or executed,
-//! and the optional preview is a plain image part.
+//! Payloads are never activated or executed. The preview is a plain image part.
 
 use crate::drawing::{AnchorId, append_word2010_anchor_id};
 use crate::error::{Error, Result};
@@ -37,8 +37,7 @@ const MAX_SHAPE_ID_LENGTH: usize = 255;
 ///
 /// Built with [`OleObject::new`], then embedded via
 /// [`crate::builder::Document::add_ole_object`], which assigns the
-/// VML shape identity and validates uniqueness. The payload bytes are stored
-/// verbatim and never interpreted.
+/// VML shape identity and validates uniqueness.
 ///
 /// # Examples
 ///
@@ -75,22 +74,21 @@ pub struct OleObject {
 }
 
 impl OleObject {
-    /// Create an embedded object with a `ProgID` and verbatim payload bytes.
+    /// Create an embedded object with a `ProgID` and file bytes.
     ///
     /// The shape defaults to one square inch; resize with
     /// [`Self::set_size_emu`]. The payload must not exceed
     /// [`MAX_OLE_PAYLOAD_BYTES`].
     ///
-    /// This low-level API takes a ready-to-store part. For a password-protected
-    /// Office file, supply a `Package` compound file with the original file
-    /// name and bytes in its `Ole10Native` stream. Word discards a bare
-    /// encrypted container on save.
+    /// Word discards a compound file paired with an Office Open XML
+    /// program on save. Such files get the `Package` ProgID and a neutral
+    /// name such as `embedded.xlsx`. An existing Package keeps its bytes.
     ///
     /// # Arguments
     ///
     /// * `prog_id` - COM `ProgID` (1–39 chars, letters/digits/`.`, starting
     ///   with a letter; e.g. `Package`, `Word.Document.12`)
-    /// * `payload` - Opaque payload bytes, stored verbatim and never activated
+    /// * `payload` - File bytes, never activated
     ///
     /// # Errors
     ///
@@ -103,8 +101,16 @@ impl OleObject {
                 "OLE object payload exceeds {MAX_OLE_PAYLOAD_BYTES} bytes"
             )));
         }
+        let wrapped = crate::object::package_compound_file(&payload, None, "", "", &prog_id)?;
+        let (prog_id, content) = match wrapped {
+            Some(content) => ("Package".to_owned(), content),
+            None => {
+                let content = ObjectContent::for_program(&prog_id, payload);
+                (prog_id, content)
+            },
+        };
         Ok(Self {
-            content: ObjectContent::for_program(&prog_id, payload),
+            content,
             prog_id,
             shape_id: String::new(),
             object_id: 0,
@@ -121,7 +127,7 @@ impl OleObject {
         &self.prog_id
     }
 
-    /// Get the payload bytes.
+    /// Get the stored part bytes, including any Windows Package wrapper.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
         self.content.bytes()
@@ -439,18 +445,29 @@ mod tests {
     }
 
     #[test]
-    fn office_programs_keep_their_file_type_in_either_container() {
+    fn native_office_files_keep_their_file_type() {
         let plain = include_bytes!(
             "../../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx"
         );
-        let protected =
-            include_bytes!("../../../../test-data/microsoft-office/excel/excel-encrypted.xlsx");
-        for (bytes, kind) in [
-            (plain.as_slice(), Kind::Package),
-            (protected.as_slice(), Kind::Object),
+        let legacy = include_bytes!("../../../../test-data/ole/xls/SimpleWithColours.xls");
+        for (bytes, program, kind, suffix, media_type) in [
+            (
+                plain.as_slice(),
+                "Excel.Sheet.12",
+                Kind::Package,
+                ".xlsx",
+                litchi_opc::constants::content_type::SML_SHEET,
+            ),
+            (
+                legacy.as_slice(),
+                "Excel.Sheet.8",
+                Kind::Object,
+                ".xls",
+                "application/vnd.ms-excel",
+            ),
         ] {
             let mut builder = crate::Builder::new().unwrap();
-            let object = OleObject::new("Excel.Sheet.12", bytes.to_vec()).unwrap();
+            let object = OleObject::new(program, bytes.to_vec()).unwrap();
             builder.document().unwrap().add_ole_object(object).unwrap();
             let package = builder.build().unwrap();
             let saved = package.to_bytes().unwrap();
@@ -461,15 +478,8 @@ mod tests {
             let Target::Internal(part) = entries[0].target() else {
                 panic!("expected an internal workbook");
             };
-            assert!(
-                part.part()
-                    .as_str()
-                    .ends_with("Microsoft_Excel_Worksheet1.xlsx")
-            );
-            assert_eq!(
-                part.content_type(),
-                litchi_opc::constants::content_type::SML_SHEET
-            );
+            assert!(part.part().as_str().ends_with(suffix));
+            assert_eq!(part.content_type(), media_type);
             assert!(part.bytes() == bytes);
         }
     }

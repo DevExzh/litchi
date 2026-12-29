@@ -39,7 +39,9 @@ impl ObjectContent {
         }
     }
 
-    /// An Office Open XML file, such as a workbook, stored as it is.
+    /// An Office Open XML file such as a workbook. Word writers package
+    /// compound files with an Office Open XML type in a Windows `Package`.
+    /// PowerPoint keeps the original compound storage.
     #[must_use]
     pub fn package(payload: Vec<u8>, content_type: &str, extension: &str) -> Self {
         Self {

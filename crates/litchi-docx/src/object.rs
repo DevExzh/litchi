@@ -29,7 +29,10 @@
 //! </w:object>
 //! ```
 mod equation;
+pub(crate) mod package;
 mod part;
+
+pub use package::package_compound_file;
 
 pub use equation::{EquationObject, is_equation_prog_id, is_prog_id};
 pub(crate) use equation::{EquationSpan, equation_spans, object_spans};
