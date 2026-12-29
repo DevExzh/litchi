@@ -148,6 +148,7 @@ impl Pptx {
         match BatchOp::try_from(item) {
             Ok(BatchOp::Add { node, .. }) => {
                 crate::format::pptx::animation::kind(node.kind_name())
+                    || crate::format::pptx::zoom::kind(node.kind_name())
                     || Addition::parse(&node, limits).is_ok()
             },
             Ok(BatchOp::Remove { target }) => {
@@ -179,6 +180,14 @@ impl Pptx {
         }
         if !self.supports_shape_add() || !self.supports_shape_removal() {
             return None;
+        }
+        if items
+            .first()?
+            .kind
+            .as_deref()
+            .is_some_and(crate::format::pptx::zoom::kind)
+        {
+            return self.direct_zooms(items, limits);
         }
         if crate::format::pptx::animation::candidate(items.first()?) {
             return self.direct_animations(items, limits);
