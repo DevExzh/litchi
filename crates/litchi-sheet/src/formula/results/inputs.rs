@@ -25,6 +25,7 @@ pub enum Event<'a> {
     Shift {
         sheet: usize,
         rows: bool,
+        insert: bool,
         translation: &'a dyn Fn(Rect) -> Option<i64>,
     },
 }
@@ -159,7 +160,41 @@ impl Scan<'_> {
                     },
                     SheetScope::External { .. } | SheetScope::Deleted => return false,
                 };
-                (a..=b).any(|sheet| self.reference(sheet, range, usage))
+                (a..=b).any(|sheet| {
+                    if let Event::Sort(tab, sorted, dest) = self.event {
+                        let moved = tab == self.owner.0
+                            && sorted.contains(self.owner.1)
+                            && dest(self.owner.1.row().get()) != self.owner.1.row().get();
+                        if !matches!(usage, Usage::Text | Usage::Address) {
+                            self.graph.reads(self.owner, sheet, range);
+                            if moved && !named {
+                                if let Target::Cell(c) = r.target
+                                    && !c.row_absolute
+                                {
+                                    let selected = sheet == tab && sorted.contains(range.start());
+                                    let movement = |row| i64::from(dest(row)) - i64::from(row);
+                                    return !selected
+                                        || movement(c.row) != movement(self.owner.1.row().get());
+                                }
+                                if relative_rows(r.target) {
+                                    return true;
+                                }
+                            }
+                            if sheet != tab || !overlaps(sorted, range) {
+                                return false;
+                            }
+                            if matches!(usage, Usage::Aggregate)
+                                && range.start().row() <= sorted.start().row()
+                                && range.end().0 >= sorted.end().0
+                            {
+                                return false;
+                            }
+                            return range.rows() != 1
+                                || dest(range.start().row().get()) != range.start().row().get();
+                        }
+                    }
+                    self.reference(sheet, range, usage)
+                })
             },
             Expr::Name(n) => {
                 if n.name.starts_with("_xlpm.") {
@@ -275,6 +310,13 @@ impl Scan<'_> {
         let origin = self
             .event
             .translation(self.owner.0, Rect::single(self.owner.1));
+        if matches!(usage, Usage::Aggregate)
+            && matches!(self.event, Event::Shift { insert: true, .. })
+        {
+            // Whole-line insertions add only blanks. Aggregates can
+            // still lose their result through a changed formula inside.
+            return false;
+        }
         delta.is_none()
             || matches!(self.event, Event::Sort(..)) && origin.is_none()
             || matches!(usage, Usage::Visible) && visibility_changed(self.hidden, sheet, area)
@@ -323,6 +365,14 @@ fn integer(e: &Expr) -> Option<i32> {
         Expr::Number(n) if n.fract() == 0.0 => Some(*n as i32),
         Expr::Unary(UnaryOp::Minus, x) => integer(x)?.checked_neg(),
         _ => None,
+    }
+}
+
+fn relative_rows(t: Target) -> bool {
+    match t {
+        Target::Cell(c) => !c.row_absolute,
+        Target::Area(a, b) | Target::Rows(a, b) => !a.row_absolute || !b.row_absolute,
+        _ => false,
     }
 }
 

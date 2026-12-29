@@ -304,6 +304,7 @@ impl Package {
             arrays::Event::Shift {
                 sheet,
                 rows,
+                insert,
                 translation: &|area| shift.translation(area),
             },
         )?;

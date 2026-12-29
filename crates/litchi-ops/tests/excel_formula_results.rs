@@ -168,6 +168,43 @@ fn newer_calls_and_constant_offsets_keep_independent_results() {
 }
 
 #[test]
+fn a_sort_preserves_permutation_invariant_totals_and_translated_inputs() {
+    let f = book(
+        r#"<row r="1"><c r="A1" t="str"><v>Price</v></c></row>
+        <row r="2"><c r="A2"><v>5</v></c><c r="B2"><f>A2*2</f><v>10</v></c><c r="C2"><f>A2</f><v>5</v></c></row>
+        <row r="3"><c r="A3"><v>2</v></c><c r="B3"><f>A3*2</f><v>4</v></c></row>
+        <row r="4"><c r="A4"><f>SUM(A2:A3)/COUNT(A2:A3)</f><v>3.5</v></c></row>"#,
+        "",
+        "",
+    );
+    let sorted = f
+        .set("/Sheet1/A2:B3", props! {Key::wire("sort")=>"A asc"})
+        .unwrap();
+    assert_eq!(cached(&sorted, "/Sheet1/A4").as_deref(), Some("3.5"));
+    assert_eq!(cached(&sorted, "/Sheet1/B2").as_deref(), Some("4"));
+    assert_eq!(cached(&sorted, "/Sheet1/C2"), None);
+}
+
+#[test]
+fn an_insert_preserves_nested_aggregates_but_invalidates_countblank() {
+    let f = book(
+        r#"<row r="1"><c r="A1"><v>1</v></c></row>
+        <row r="2"><c r="A2"><v>2</v></c></row>
+        <row r="3"><c r="B3"><f>SUM(A1:A2)*2</f><v>6</v></c>
+        <c r="C3"><f>COUNTBLANK(A1:A2)</f><v>0</v></c></row>"#,
+        "",
+        "",
+    );
+    let mut add = litchi_ops::BatchItem::new("add");
+    add.parent = Some("/Sheet1".into());
+    add.kind = Some("row".into());
+    add.index = Some(1);
+    let after = f.apply(add).unwrap();
+    assert_eq!(cached(after.file(), "/Sheet1/B4").as_deref(), Some("6"));
+    assert_eq!(cached(after.file(), "/Sheet1/C4"), None);
+}
+
+#[test]
 fn name_and_sheet_edits_discard_their_readers_in_xlsb() {
     let f = binary(&book(
         r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>3</v></c></row>
