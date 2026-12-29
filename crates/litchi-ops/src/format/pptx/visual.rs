@@ -545,7 +545,7 @@ impl super::TableItem {
     }
 }
 
-pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
+pub(in crate::format::pptx) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     merge_attributes(xml, false)
 }
 

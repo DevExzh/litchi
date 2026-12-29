@@ -160,8 +160,7 @@ impl<'data> Oracle<'data> {
                 let upper = self.expression(depth - 1);
                 format!(r#"<interval closure="closed-open">{lower}{upper}</interval>"#)
             },
-            5 => "<interval><bvar><ci>x</ci></bvar><condition><true/></condition></interval>"
-                .to_string(),
+            5 => "<interval><cn>0</cn><ci>x</ci></interval>".to_string(),
             6 => {
                 let body = self.expression(depth - 1);
                 format!("<lambda><bvar><ci>x</ci></bvar>{body}</lambda>")

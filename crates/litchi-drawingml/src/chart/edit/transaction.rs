@@ -115,6 +115,14 @@ impl Edit {
         self.apply(candidate)
     }
 
+    /// Set the supplied layout coordinates and modes, preserving unrelated XML.
+    ///
+    /// # Errors
+    /// Returns an error if the target is absent or the markup is invalid.
+    pub fn set_layouts(&mut self, layouts: &crate::chart::authoring::Layouts) -> Result<&mut Self> {
+        self.apply(codec::layout::set(&self.working_xml, layouts)?)
+    }
+
     /// Apply chart formatting while preserving untouched source markup.
     ///
     /// # Errors

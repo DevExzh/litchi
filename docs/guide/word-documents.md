@@ -109,6 +109,28 @@ when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
 
+To see where DOCX text gets its formatting, use `get` or `find` on the
+paragraph or run at the default depth. Child listings and depth-zero views
+show local formatting only. For example, `effective.size` might be `14pt`
+and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
+A paragraph uses its first run or, if empty, its mark. Direct formatting
+appears under the ordinary key on the run. Only `effective.rtl` also
+reports a direct value and its path.
+
+The read-only `effective.*` keys cover size, bold, italic, color, underline,
+rtl and the font slots `font.ascii`, `font.hAnsi`, `font.eastAsia` and
+`font.cs`. Theme references resolve to typefaces and colors when available.
+On a style, read `effective.alignment`, `effective.direction`,
+`effective.highlight`, `effective.lineSpacing`, `effective.spaceBefore`,
+`effective.spaceAfter` and `effective.strike`. Append `.src` to any of
+these keys to identify the layer that supplied it. A selector such as
+`r[effective.bold=true]` finds runs that inherit bold.
+
+Runs with patterned shading also expose `shading.val`, `shading.fill`
+and `shading.color`. On an empty paragraph, `kern` reads the mark's
+kerning threshold in half-points. Use `markRPr.kern` to address the mark
+on any paragraph.
+
 A DOCX path can also name an element by the identifier stored in the file:
 `/body/p[@paraId=X]`, `/comments/comment[@commentId=N]`,
 `/footnote[@footnoteId=N]`, `/endnote[@endnoteId=N]`, `/bookmarkEnd[@id=N]`,
@@ -568,6 +590,52 @@ Add a `footnote`, `endnote` or `hyperlink` under a paragraph such as
 A dump keeps one paragraph per note with the formatting that all its text
 shares, and warns when a note or link has more. A note or link with more
 than 1 MiB of text is left out with a warning.
+
+### Page and column breaks
+
+Add a `pagebreak` under a paragraph or heading. A break goes after the
+paragraph by default. Index zero places it before the paragraph. Choose
+`page` or `column` with `type` or `breakType`. Query `break` or set
+`breakType` on a path such as `/body/p[1]/break[1]`. Writer stores a single
+hard break on a paragraph, so a second break is refused.
+
+For a paragraph edit, use `breakBefore` and `breakAfter` with the same two
+values. The existing boolean `pageBreakBefore` also works. Paragraph edits keep
+the master page of the selected style. Dumps warn when the page style or
+page number restart cannot be preserved. ODT cannot put a hard break in
+the middle of a run.
+
+When an element rebinds a namespace prefix or introduces a local alias
+for a break or comment namespace, use the existing `pageBreakBefore` flag.
+The extended break commands are unavailable in these documents.
+
+### Comments
+
+Add a `comment` under a paragraph and edit it at a path such as
+`/body/p[1]/comment[1]`. You can set `text`, `author`, `initials`, `date`
+(an ISO date or date and time) and `done` (also accepted as `resolved`).
+To reply, pass the original comment's numeric `id` as `parentId` on add.
+`anchoredTo` reports the path containing the start marker.
+
+By default a comment marks a point at the end of its paragraph. Pass
+`range=true` to cover the paragraph. `runStart` and `runEnd` count the runs
+before each marker, with zero at the paragraph start. For example, adding
+a comment under `/body/p[1]` with `runStart=1`, `endParagraph=2` and
+`runEnd=3` covers the rest of the first paragraph after its first run and
+the first three runs of the second. Removing the comment removes both
+markers and keeps the text they enclose. A dump keeps one unformatted
+paragraph per comment. When a range cannot be represented exactly, replay
+keeps a point comment and the dump warns. Dumps omit headings, including
+their comments and breaks, with a warning.
+
+If an element changes a namespace prefix or uses a local alias for a
+comment namespace, you can still add a plain comment and edit its text.
+Extended comment fields and ranges are unavailable. Removing a paragraph
+leaves any comment marker in a different paragraph in place. This can leave
+an end marker without its start.
+
+LibreOffice keeps reply threads and the resolved state. Word 2024 imports
+ODT replies as separate comments and discards the resolved state on save.
 
 ## DOCX pictures
 

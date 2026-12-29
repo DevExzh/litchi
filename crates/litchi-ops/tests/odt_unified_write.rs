@@ -3,12 +3,22 @@
 
 #![cfg(feature = "odt")]
 
+#[path = "odt_unified_write/breaks.rs"]
+mod breaks;
 #[path = "odt_unified_write/character_assignments.rs"]
 mod character_assignments;
+#[path = "odt_unified_write/comment_fields.rs"]
+mod comment_fields;
+#[path = "odt_unified_write/comment_namespaces.rs"]
+mod comment_namespaces;
+#[path = "odt_unified_write/comment_structure.rs"]
+mod comment_structure;
 #[path = "odt_unified_write/definitions.rs"]
 mod definitions;
 #[path = "odt_unified_write/drawing.rs"]
 mod drawing;
+#[path = "odt_unified_write/expanded_names.rs"]
+mod expanded_names;
 #[path = "odt_unified_write/layout_warnings.rs"]
 mod layout_warnings;
 #[path = "odt_unified_write/list_groups.rs"]
