@@ -328,12 +328,15 @@ fn unsupported_story_writes_are_typed_refusals() {
         refusal(source.remove("/body/tbl[1]/tr[1]/tc[1]")),
         Code::UnsupportedCapability
     );
-    assert_eq!(
-        refusal(source.set(
+    let renamed = source
+        .set(
             "/styles/Emph",
-            props! {litchi_ops::Key::wire("name") => "x"}
-        )),
-        Code::UnsupportedCapability
+            props! {litchi_ops::Key::wire("name") => "x"},
+        )
+        .unwrap();
+    assert_eq!(
+        property(&renamed, "/body/p[2]/r[2]", "rStyle").as_deref(),
+        Some("x")
     );
     assert_eq!(
         refusal(source.set(
@@ -455,7 +458,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
     assert!(!gap("add", "table"));
     assert!(!gap("add", "picture"));
     assert!(!gap("set", "hyperlink"));
-    assert!(gap("set", "style"));
+    assert!(!gap("set", "style"));
     assert!(gap("set", "abstractNum"));
 }
 
@@ -838,9 +841,12 @@ fn style_overrides_preserve_source_and_flow_to_based_on_styles() {
         property(&emph, "/styles/Base", "bold").as_deref(),
         Some("true")
     );
-    assert!(
-        emph.set(path, props! {Key::wire("color")=>"#112233"})
-            .is_err()
+    let recolored = emph
+        .set(path, props! {Key::wire("color")=>"#112233"})
+        .unwrap();
+    assert_eq!(
+        property(&recolored, path, "color").as_deref(),
+        Some("#112233")
     );
 }
 
@@ -951,7 +957,8 @@ fn raw_style_name_bytes_are_checked_and_transport_errors_are_specific() {
     let error = file
         .set("/styles/Café", props! {Key::wire("italic")=>true})
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("italic"));
     assert!(error.message().contains("UTF-8"), "{error}");
 }
 

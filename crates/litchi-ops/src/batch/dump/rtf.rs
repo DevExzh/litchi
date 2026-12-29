@@ -1,6 +1,7 @@
 //! Build the rectangular grid in one item. Only cells containing the
 //! data delimiters need separate text assignments.
 
+pub(super) mod definitions;
 pub(super) mod objects;
 pub(super) mod stories;
 

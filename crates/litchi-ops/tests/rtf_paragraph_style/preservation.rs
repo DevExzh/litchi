@@ -150,13 +150,7 @@ fn local_controls_leave_unrelated_words_in_effect() {
 
 #[test]
 fn a_style_with_unsupported_properties_is_refused() {
-    for word in [
-        r"\outl",
-        r"\highlight1",
-        r"\ulc1",
-        r"\charscalex80",
-        r"\ls1",
-    ] {
+    for word in [r"\charscalex80", r"\ls1"] {
         let f = open_bytes(
             format!(
                 r"{{\rtf1{{\colortbl;\red255;}}{{\stylesheet{{\s2{word} Title;}}}}\pard X\par}}"
@@ -300,12 +294,7 @@ fn a_reset_does_not_drop_inherited_controls() {
 
 #[test]
 fn inherited_unsupported_properties_are_named() {
-    for (word, kind) in [
-        (r"\ulc1", "ulc"),
-        (r"\charscalex80", "charscalex"),
-        (r"\ls1", "ls"),
-        (r"\shad", "shadow"),
-    ] {
+    for (word, kind) in [(r"\charscalex80", "charscalex"), (r"\ls1", "ls")] {
         let bytes = format!(
             r"{{\rtf1{{\colortbl;\red255;}}{{\stylesheet{{\s1{word} Title;}}{{\s2\sbasedon1 Child;}}}}\pard X\par}}"
         );

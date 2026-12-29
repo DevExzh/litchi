@@ -1,0 +1,162 @@
+//! RTF stylesheet and numbering edits.
+#![cfg(feature = "rtf")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, File, Key, NewNode, Props, batch, create, open_bytes, props};
+
+fn value(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap_or_else(|| panic!("{path} has no {key}"))
+        .to_string()
+}
+
+fn replay(file: &File) -> File {
+    let dump = file.dump().unwrap();
+    let mut result = None;
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let other = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap()
+            .into_file();
+        assert_eq!(other.text().unwrap(), file.text().unwrap());
+        result = Some(other);
+    }
+    result.unwrap()
+}
+
+#[test]
+fn named_styles_and_direct_formatting() {
+    let commands=batch::from_bytes(br#"[
+        {"command":"add","parent":"/styles","type":"style","props":{"name":"Display","align":"right","indent":"8pt","size":"16pt","bold":true}},
+        {"command":"add","parent":"/styles","type":"style","props":{"name":"Emphasis","type":"character","italic":true,"color":"118833"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"style":"Display","text":"Alpha"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Beta"}},
+        {"command":"set","path":"/body/p[2]/r[1]","props":{"rStyle":"Emphasis"}},
+        {"command":"set","path":"/styles/Display","props":{"name":"New name","keepNext":true,"spaceAfter":"7pt"}}
+    ]"#,&Default::default()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let original = create(FileFormat::Rtf).unwrap();
+        let changed = original.batch(&commands, mode).unwrap().into_file();
+        let file = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        assert_eq!(value(&file, "/styles/New name", "keepNext"), "true");
+        assert_eq!(value(&file, "/styles/New name", "spaceAfter"), "7pt");
+        assert_eq!(value(&file, "/body/p[1]", "style"), "New name");
+        assert_eq!(value(&file, "/body/p[1]", "indent"), "8pt");
+        assert_eq!(value(&file, "/body/p[2]/r[1]", "rStyle"), "Emphasis");
+        assert_eq!(value(&file, "/body/p[2]/r[1]", "italic"), "true");
+        let replayed = replay(&file);
+        assert_eq!(value(&replayed, "/body/p[1]", "style"), "New name");
+        assert_eq!(value(&replayed, "/body/p[2]/r[1]", "rStyle"), "Emphasis");
+        assert_eq!(value(&replayed, "/styles/Emphasis", "italic"), "true");
+        let remove = file.edit(|edit| edit.remove("/styles/New name")).unwrap();
+        assert_eq!(
+            remove
+                .patch()
+                .inverse()
+                .apply(remove.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        assert_eq!(value(remove.file(), "/body/p[1]", "align"), "right");
+        assert_eq!(value(remove.file(), "/body/p[1]/r[1]", "bold"), "true");
+        assert!(remove.file().get("/styles/New name").is_err());
+        let plain = remove.file().remove("/styles/Emphasis").unwrap();
+        assert_eq!(value(&plain, "/body/p[2]/r[1]", "italic"), "true");
+    }
+}
+
+#[test]
+fn style_changes_are_local_and_order_independent() {
+    let input=br"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\*\cs1\additive\b\i Ink;}}{\*\vendor keep}\pard Alpha\par Beta\par}";
+    let f = open_bytes(input.as_slice()).unwrap();
+    for props in [
+        props! {Key::wire("rStyle")=>"Ink",Key::wire("bold")=>false},
+        props! {Key::wire("bold")=>false,Key::wire("rStyle")=>"Ink"},
+    ] {
+        let path = "/body/p[1]/r[1]";
+        let edited = f.set(path, props).unwrap();
+        assert_eq!(value(&edited, path, "bold"), "false");
+        assert_eq!(value(&edited, path, "italic"), "true");
+        assert_eq!(value(&edited, "/body/p[2]/r[1]", "italic"), "false");
+        let renamed = edited
+            .set("/styles/Ink", Props::from_wire([("name", "Blue Ink")]))
+            .unwrap();
+        assert_eq!(value(&renamed, path, "rStyle"), "Blue Ink");
+        let bytes = renamed.to_bytes().unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(r"{\*\vendor keep}"));
+        assert_eq!(
+            bytes,
+            renamed
+                .set(path, Props::from_wire([("rStyle", "Blue Ink")]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn add_style_to_existing_word_file() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/word/word-rtf-minimal.rtf").as_slice(),
+    )
+    .unwrap();
+    let change = file
+        .add(
+            "/styles",
+            NewNode::wire("style")
+                .prop(Key::wire("name"), "Blue Heading")
+                .prop(Key::wire("align"), "center"),
+        )
+        .unwrap();
+    assert_eq!(
+        value(&change.file, "/styles/Blue Heading", "align"),
+        "center"
+    );
+}
+
+#[test]
+fn additional_style_controls_reach_runs() {
+    let input=br"{\rtf1{\colortbl;\red255;}{\stylesheet{\s1\outl\highlight1\ulc1\shad Heading;}{\s2\sbasedon1 Child;}}\pard Test\par}";
+    let file = open_bytes(input.as_slice())
+        .unwrap()
+        .set("/body/p[1]", Props::from_wire([("style", "Child")]))
+        .unwrap();
+    for key in ["outline", "shadow", "highlight", "underline.color"] {
+        assert_eq!(
+            value(&file, "/body/p[1]/r[1]", key),
+            value(&file, "/styles/Child", key)
+        );
+    }
+}
+
+#[test]
+fn warn_retries_only_representable_properties() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let f = open_bytes(br"{\rtf1{\stylesheet{\*\cs3\additive Ink;}}\pard Text\par}".as_slice())
+        .unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (path, key, value_) in [
+        ("/styles/Ink", "aLiGn", "right"),
+        ("/body/p[1]/r[1]", "RsTyLe", "Missing"),
+    ] {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([(key, value_), ("italic", "true")]));
+        let applied = f.apply_with(&item, &options).unwrap();
+        assert_eq!(applied.value().warnings[0].property_wire(), Some(key));
+        assert_eq!(value(applied.file(), path, "italic"), "true");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = f.batch_with([&item], &options.mode(mode)).unwrap();
+            assert_eq!(value(batch.file(), path, "italic"), "true");
+        }
+    }
+}

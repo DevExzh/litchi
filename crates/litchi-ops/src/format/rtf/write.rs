@@ -31,7 +31,7 @@ mod destination;
 mod find;
 mod formatting;
 mod links;
-mod styles;
+pub(crate) mod styles;
 use formatting::{
     ParagraphProperties, Resources, paragraph_fields, paragraph_properties, run_format_patch,
     run_property, run_text,
@@ -189,6 +189,9 @@ pub(crate) fn add_command(
     replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
+    if name_eq(node.kind_name(), "style") && styles::collection(&parent, "styles") {
+        return styles::add(file, &node, limits);
+    }
     if sections::accepts(&parent, &node) {
         let mut sections = sections::Sections::default();
         let path = sections.push(file, &node, limits)?;
@@ -1089,6 +1092,13 @@ pub(crate) fn remove_with_limits<'p>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
+    let named_style = super::nav::style_path(&target)?;
+    if let Some(path) = target.path().or(named_style.as_ref())
+        && matches!(path.path().steps(), [styles, _] if styles.name().eq_ignore_ascii_case("styles"))
+        && let super::node::Item::Style(style) = resolve_exact(file, path)?.item
+    {
+        return styles::remove(file, style, limits);
+    }
     if story::removes(&target)
         && let Some(path) = target.path()
     {

@@ -913,7 +913,45 @@ impl<'a> Props<'a> {
                     23 => Some(script(character(P::Baseline)?)),
                     24 => Some(spacing(character(P::Expansion)?)),
                     25 => paint(character(P::Color)?.foreground()?),
-                    _ => super::scripts::read(doc, None, Some(position), index),
+                    26..=41 => super::scripts::read(doc, None, Some(position), index),
+                    50 if style.is_character_style() => {
+                        paint(character(P::RunFill)?.shading_background()?)
+                    },
+                    61 => Some(Value::Bool(character(P::Outline)?.outline())),
+                    62 => paint(character(P::Highlight)?.highlight()?),
+                    63 => paint(character(P::UnderlineColor)?.underline_paint()?),
+                    64 => Some(Value::Bool(character(P::Shadow)?.shadow())),
+                    65 => Some(Value::Bool(character(P::Emboss)?.emboss())),
+                    66 => Some(Value::Bool(character(P::Imprint)?.imprint())),
+                    67 => Some(Value::Bool(character(P::NoProof)?.no_proof())),
+                    68 => Some(Value::Bool(
+                        character(P::RunDirection)?.direction()?
+                            == litchi_rtf::TextDirection::RightToLeft,
+                    )),
+                    _ => {
+                        let (key, i) = match index {
+                            42 => (P::LeftIndent, 4),
+                            43 => (P::RightIndent, 5),
+                            44 => (P::FirstLineIndent, 6),
+                            45 => (P::FirstLineIndent, 15),
+                            46 => (P::AutoBefore, 16),
+                            47 => (P::AutoAfter, 17),
+                            48 => (P::Contextual, 18),
+                            49..=50 => (P::Shading, index - 30),
+                            51..=56 => (P::Borders, index - 30),
+                            57 => (P::Tabs, 27),
+                            58 => (P::Direction, 28),
+                            59..=60 => (P::LineSpacing, index - 30),
+                            71 => (P::ListOverride, 11),
+                            72 => (P::ListLevel, 12),
+                            _ => return None,
+                        };
+                        paragraph_value(
+                            doc,
+                            litchi_rtf::text::ParagraphFormat::retained(paragraph(key)?),
+                            i,
+                        )
+                    },
                 }
             },
             Self::AbstractNum(list) => match index {

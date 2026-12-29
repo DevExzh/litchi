@@ -312,7 +312,7 @@ const fn paragraph_property(name: &'static str, ty: ValueType) -> PropSpec {
 // Run and style properties have the same script indices. On a paragraph
 // these properties apply to the initial text only.
 macro_rules! with_scripts {
-    ($access:expr; $($base:expr,)*) => {&[
+    ($access:expr; $($base:expr,)* $(; $($extra:expr,)*)?) => {&[
         $($base,)*
         prop("font.latin", ValueType::Text, $access),
         prop("font.ascii", ValueType::Text, $access),
@@ -330,6 +330,7 @@ macro_rules! with_scripts {
         prop("font.hAnsiTheme", ValueType::Token(&super::scripts::THEME), $access),
         prop("font.eaTheme", ValueType::Token(&super::scripts::THEME), $access),
         prop("font.csTheme", ValueType::Token(&super::scripts::THEME), $access),
+        $($($extra,)*)?
     ]};
 }
 
@@ -642,7 +643,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = with_scripts!(READ_SET_ADD;
         raw: false,
         admission: crate::registry::Admission::NONE,
     },
-    prop("rStyle", ValueType::Text, Access::READ),
+    prop("rStyle", ValueType::Text, READ_SET_ADD),
     prop("superscript", ValueType::Bool, READ_SET_ADD),
     prop("subscript", ValueType::Bool, READ_SET_ADD),
     prop("vertAlign", ValueType::Token(&SCRIPT), READ_SET_ADD),
@@ -908,33 +909,44 @@ pub(crate) static PICTURE_PROPS: &[PropSpec] = &[
 ];
 
 /// Stylesheet entry properties; `basedOn` and `next` name other entries.
-pub(crate) static STYLE_PROPS: &[PropSpec] = with_scripts!(READ_SET;
-    prop("name", ValueType::Text, Access::READ),
-    prop("type", ValueType::Token(&STYLE_TYPE), Access::READ),
+pub(crate) static STYLE_PROPS: &[PropSpec] = with_scripts!(READ_SET_ADD;
+    prop("name", ValueType::Text, READ_SET_ADD),
+    prop("type", ValueType::Token(&STYLE_TYPE), READ_ADD),
     prop("id", ValueType::Int, Access::READ),
     prop("basedOn", ValueType::Text, Access::READ),
     prop("next", ValueType::Text, Access::READ),
-    prop("align", ValueType::Token(&ALIGNMENT), Access::READ),
-    prop("spaceBefore", ValueType::Length(SPACING), Access::READ),
-    prop("spaceAfter", ValueType::Length(SPACING), Access::READ),
-    prop("keepLines", ValueType::Bool, Access::READ),
-    prop("keepNext", ValueType::Bool, Access::READ),
-    prop("pageBreakBefore", ValueType::Bool, Access::READ),
-    prop("widowControl", ValueType::Bool, Access::READ),
-    prop("outlineLvl", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET),
-    prop("strike", ValueType::Bool, READ_SET),
-    prop("dstrike", ValueType::Bool, READ_SET),
-    prop("caps", ValueType::Bool, READ_SET),
-    prop("smallCaps", ValueType::Bool, READ_SET),
-    prop("vanish", ValueType::Bool, READ_SET),
-    prop("vertAlign", ValueType::Token(&SCRIPT), READ_SET),
-    prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
+    prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
+    prop("spaceBefore", ValueType::Length(SPACING), READ_SET_ADD),
+    prop("spaceAfter", ValueType::Length(SPACING), READ_SET_ADD),
+    prop("keepLines", ValueType::Bool, READ_SET_ADD),
+    prop("keepNext", ValueType::Bool, READ_SET_ADD),
+    prop("pageBreakBefore", ValueType::Bool, READ_SET_ADD),
+    prop("widowControl", ValueType::Bool, READ_SET_ADD),
+    prop("outlineLvl", ValueType::Int, READ_SET_ADD),
+    prop("font", ValueType::Text, READ_SET_ADD),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET_ADD),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET_ADD),
+    prop("strike", ValueType::Bool, READ_SET_ADD),
+    prop("dstrike", ValueType::Bool, READ_SET_ADD),
+    prop("caps", ValueType::Bool, READ_SET_ADD),
+    prop("smallCaps", ValueType::Bool, READ_SET_ADD),
+    prop("vanish", ValueType::Bool, READ_SET_ADD),
+    prop("vertAlign", ValueType::Token(&SCRIPT), READ_SET_ADD),
+    prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+;
+    PARAGRAPH_PROPS[4], PARAGRAPH_PROPS[5], PARAGRAPH_PROPS[6], PARAGRAPH_PROPS[15],
+    PARAGRAPH_PROPS[16], PARAGRAPH_PROPS[17], PARAGRAPH_PROPS[18],
+    PARAGRAPH_PROPS[19], PARAGRAPH_PROPS[20], PARAGRAPH_PROPS[21],
+    PARAGRAPH_PROPS[22], PARAGRAPH_PROPS[23], PARAGRAPH_PROPS[24],
+    PARAGRAPH_PROPS[25], PARAGRAPH_PROPS[26], PARAGRAPH_PROPS[27],
+    PARAGRAPH_PROPS[28], PARAGRAPH_PROPS[29], PARAGRAPH_PROPS[30],
+    RUN_PROPS[12], RUN_PROPS[18], RUN_PROPS[19], RUN_PROPS[21],
+    RUN_PROPS[22], RUN_PROPS[23], RUN_PROPS[24], RUN_PROPS[25],
+    prop("superscript",ValueType::Bool, SET_ADD),prop("subscript",ValueType::Bool,SET_ADD),
+    PARAGRAPH_PROPS[11], PARAGRAPH_PROPS[12],
 );
 
 /// List-definition (`\list`) properties.
@@ -1607,6 +1619,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified RTF writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "style",
     "p",
     "r",
     "tab",
@@ -1627,6 +1640,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "style",
     "p",
     "r",
     "picture",
@@ -1668,13 +1682,12 @@ const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
 const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
 const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
-const STYLE_EDITOR: &str = "follow-up: native RTF style application";
 const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 18] = [
     operation_gap(
         crate::Code::InvalidPath,
         "get",
@@ -1748,14 +1761,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph.",
     ),
     operation_gap(
-        crate::Code::UnsupportedProperty,
-        "set",
-        "run",
-        "style-application",
-        STYLE_EDITOR,
-        "Character styles cannot be applied by name, so set formatting directly on the run.",
-    ),
-    operation_gap(
         crate::Code::UnsupportedPath,
         "get",
         "paragraph",
@@ -1802,22 +1807,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "native-source-closure",
         PICTURE_EDITOR,
         "If tracked changes prevent picture removal, accept or reject them in Word first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "style",
-        "native-stylesheet-editor",
-        STYLE_EDITOR,
-        "Styles cannot be renamed, so change the character formatting of an existing unlocked style.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "add",
-        "style",
-        "native-stylesheet-editor",
-        STYLE_EDITOR,
-        "New styles cannot be added, so reuse an existing style or set formatting directly.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
