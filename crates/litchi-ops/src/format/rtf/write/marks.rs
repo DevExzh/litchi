@@ -351,6 +351,30 @@ fn publish(
     publish_format(file, edit.commit().map_err(Error::from)?, limits)
 }
 
+/// An exact spelling still present after the rename takes precedence
+/// over a case-insensitive match to the previous name.
+fn stale_references(package: &litchi_rtf::Package, old: &str) -> usize {
+    use crate::path::vocabulary::Case;
+    use std::collections::HashSet;
+
+    let marks = package.raw().bookmarks().bookmarks();
+    let mut remaining = None;
+    package
+        .bookmark_references()
+        .filter(|target| {
+            Case::Caseless.matches(target, old)
+                && !remaining
+                    .get_or_insert_with(|| {
+                        marks
+                            .iter()
+                            .map(|m| m.name.as_ref())
+                            .collect::<HashSet<_>>()
+                    })
+                    .contains(target.as_ref())
+        })
+        .count()
+}
+
 /// Set `props` on every selected entry in one native edit.
 pub(super) fn set(
     file: &Rtf,
@@ -402,36 +426,68 @@ pub(super) fn set(
             section::publish(file, plans, &[], limits)
         },
         Some(Target::Bookmark(_)) => {
-            admit_keys(props, spec::BOOKMARK_PROPS, false)?;
-            let name = text(props, "name")?
-                .ok_or_else(|| invalid("name", "an RTF bookmark name is text"))?;
-            if targets.len() > 1 {
+            let mut value = None;
+            for (key, field) in props.iter() {
+                let key = key.as_str();
+                if !key.eq_ignore_ascii_case("name") {
+                    return Err(super::update::unsupported(
+                        key,
+                        "only the name of an RTF bookmark is writable",
+                    ));
+                }
+                if value.replace((key, field)).is_some() {
+                    return Err(invalid(key, "repeated RTF bookmark name"));
+                }
+            }
+            let (key, field) = value.ok_or_else(|| invalid("name", "a bookmark needs its name"))?;
+            let name = field
+                .as_text()
+                .ok_or_else(|| invalid(key, "an RTF bookmark name is text"))?;
+            let [Target::Bookmark(index)] = targets else {
                 return Err(Error::new(
                     Code::InvalidArgument,
                     "RTF bookmark names are unique; rename one bookmark at a time",
                 )
                 .with_format(FileFormat::Rtf));
-            }
+            };
             let bookmarks = package.raw().bookmarks().bookmarks();
-            if targets.iter().any(|target| {
-                bookmarks
-                    .iter()
-                    .enumerate()
-                    .any(|(index, held)| *target != Target::Bookmark(index) && held.name == name)
-            }) {
-                return Err(invalid(
-                    "name",
-                    "another RTF bookmark already has this name",
-                ));
+            if bookmarks.get(*index).is_some_and(|b| b.name == name) {
+                return publish(file, 0, limits, &|_| Ok(()));
             }
-            publish(file, 1, limits, &|edit| {
-                for target in targets {
-                    if let Target::Bookmark(index) = target {
-                        edit.rename_bookmark(*index, name)?;
-                    }
-                }
+            if !litchi_rtf::edit::InlineObject::valid_bookmark_name(name) {
+                return Err(super::objects::Objects::invalid_name(key));
+            }
+            let mut commit = publish(file, 1, limits, &|edit| {
+                edit.rename_bookmark(*index, name)?;
                 Ok(())
             })
+            .map_err(|error| {
+                if error.code() == Code::DuplicateName {
+                    super::objects::Objects::duplicate(key)
+                } else {
+                    error
+                }
+            })?;
+            if let Some(mark) = bookmarks.get(*index) {
+                let old = mark.name.as_ref();
+                let count = stale_references(commit.after.package(), old);
+                if count > 0 {
+                    let usage = if count == 1 {
+                        "field still uses"
+                    } else {
+                        "fields still use"
+                    };
+                    let warning = Error::new(
+                        Code::UnsupportedCapability,
+                        format!("{count} {usage} the old bookmark name {old}."),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Rtf);
+                    std::sync::Arc::make_mut(&mut commit.after.0).bookmark_warning =
+                        Some(std::sync::Arc::new(warning));
+                }
+            }
+            Ok(commit)
         },
         Some(Target::Hyperlink(_)) => super::links::set(file, targets, props, limits),
         Some(Target::Field(_) | Target::Toc(_)) => {
@@ -571,4 +627,33 @@ pub(super) fn add_tab(
         Step::new("tab").with(Predicate::Index(litchi_core::Position::new(at))),
     ]);
     Ok((commit, path))
+}
+
+pub(super) fn move_bookmark(
+    file: &Rtf,
+    index: usize,
+    placement: super::Placement<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    use super::Placement;
+    use litchi_core::Position;
+    let paragraph =
+        |path: &super::PathArg<'_>| super::paragraph_position(super::resolve_exact(file, path)?);
+    let (p, run) = match placement {
+        Placement::Into(path, position) => (paragraph(&path)?, position.map(Position::get)),
+        Placement::Before(path) => (paragraph(&path)?, Some(0)),
+        Placement::After(path) => (paragraph(&path)?, None),
+        Placement::Start => (0, Some(0)),
+        Placement::End => (file.package().paragraph_count().saturating_sub(1), None),
+        Placement::Position(_) => {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "move a bookmark into a body paragraph",
+            )
+            .with_format(FileFormat::Rtf));
+        },
+    };
+    super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    let native = native_edit(file, limits)?.move_bookmark(index, p, run)?;
+    publish_format(file, native, limits)
 }
