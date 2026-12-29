@@ -1001,7 +1001,7 @@ impl<'a> Tree<'a> {
                 .paragraph_group_table
                 .map(crate::ParagraphGroupPropertyTable::into_owned),
             sections: Self::convert_sections_to_owned(parsed.sections),
-            bookmarks: Self::convert_bookmarks_to_owned(&parsed.bookmarks),
+            bookmarks: parsed.bookmarks.into_owned(),
             move_bookmarks: parsed
                 .move_bookmarks
                 .into_iter()
@@ -5700,24 +5700,6 @@ impl<'a> Tree<'a> {
                     .collect(),
             })
             .collect()
-    }
-
-    /// Convert bookmarks to owned
-    fn convert_bookmarks_to_owned(
-        bookmarks: &super::super::bookmark::BookmarkTable<'_>,
-    ) -> super::super::bookmark::BookmarkTable<'static> {
-        let mut owned = super::super::bookmark::BookmarkTable::new();
-        for bookmark in bookmarks.bookmarks() {
-            owned.add(super::super::bookmark::Bookmark {
-                name: Cow::Owned(bookmark.name.clone().into_owned()),
-                position: bookmark.position,
-                content: Cow::Owned(bookmark.content.clone().into_owned()),
-                first_column: bookmark.first_column,
-                last_column: bookmark.last_column,
-                is_public: bookmark.is_public,
-            });
-        }
-        owned
     }
 
     /// Convert shapes to owned

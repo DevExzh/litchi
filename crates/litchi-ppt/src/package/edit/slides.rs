@@ -1,7 +1,37 @@
-//! Slide names, color schemes and master fills.
+//! Slide content, color schemes and master fills.
 use super::{Edit, NewSlide, Position, Result};
 
 impl Edit {
+    /// Append a rectangular table to a slide. Coordinates, column widths and
+    /// row heights are in master units (1/576 inch). Supply one string per
+    /// cell in row-major order, with CR between paragraphs.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid grids, coordinates outside a compact slide anchor
+    /// and drawings without room for the group and its cell identifiers.
+    pub fn append_table(
+        &mut self,
+        slide: Position,
+        origin: (i16, i16),
+        widths: &[i32],
+        heights: &[i32],
+        cells: Vec<String>,
+    ) -> Result<super::Target> {
+        use crate::slide_order::{Error, Refusal};
+        use crate::writer::table::{PositionedTable, build_table_spgr_container};
+        self.stage(1, |tx| {
+            let invalid = || Error::Refused(Refusal::InvalidElementValue {
+                element: "table",
+                reason: "use one text per cell and positive band sizes within the compact PPT anchor",
+            });
+            let grid = PositionedTable::grid(origin, widths, heights, cells).ok_or_else(invalid)?;
+            tx.append_drawing(slide, grid.table.shape_count(), &|id| {
+                build_table_spgr_container(&grid, id).map_err(|_| invalid())
+            })
+        })
+    }
+
     /// Apply a reading direction or proofing language to all of a slide's
     /// speaker notes, including the final paragraph mark.
     ///

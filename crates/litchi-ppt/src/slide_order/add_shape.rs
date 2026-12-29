@@ -19,7 +19,11 @@ pub(super) fn unsupported() -> Error {
 
 /// Reserve the next shape ID of a drawing in the document record.
 pub(super) fn next_id(document: &[u8], drawing: u32) -> Result<(Vec<u8>, u32)> {
-    blank::resize_drawing(document, drawing, blank::Resize::AppendShape).map_err(|error| {
+    reserve(document, drawing, 1)
+}
+
+fn reserve(document: &[u8], drawing: u32, count: u32) -> Result<(Vec<u8>, u32)> {
+    blank::resize_drawing(document, drawing, blank::Resize::AppendShapes(count)).map_err(|error| {
         match error {
             Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
                 element: "drawing",
@@ -151,6 +155,23 @@ impl Transaction {
                 .extra_properties
                 .push((crate::odraw::prop::Id::ShapeConnectorStyle.raw(), style));
         }
+        self.append_drawing(slide, 1, &|next| {
+            let mut added = Vec::new();
+            escher::append_user_shape_container(&mut added, next, &shape)
+                .map_err(|_| unsupported())?;
+            Ok(added)
+        })
+    }
+
+    /// A drawing occupies one position in the slide and a contiguous range
+    /// of IDs including all its children. The first ID belongs to the root.
+    pub(crate) fn append_drawing(
+        &mut self,
+        slide: Position,
+        count: u32,
+        build: &dyn Fn(u32) -> Result<Vec<u8>>,
+    ) -> Result<Target> {
+        self.require_position(slide)?;
         let persist = self.document.slides()?[slide.get()].persist_id();
         let mut drawing = 0;
         let mut id = 0;
@@ -160,12 +181,10 @@ impl Transaction {
             let host = Host::read(source, view.snapshot.limits)?;
             drawing = host.drawing;
             blank::validate_shape(view.snapshot, persist, drawing)?;
-            let (document, next) = next_id(doc, drawing)?;
+            let (document, next) = reserve(doc, drawing, count)?;
             id = next;
-            let mut added = Vec::new();
-            escher::append_user_shape_container(&mut added, next, &shape)
-                .map_err(|_| unsupported())?;
-            let bytes = host.append(source, &added, 1, next)?;
+            let added = build(next)?;
+            let bytes = host.append(source, &added, count, next + count - 1)?;
             Ok(records::Replacement {
                 slide: Some(bytes),
                 document: Some(document),

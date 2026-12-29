@@ -70,7 +70,7 @@ use crate::error::Result;
 use crate::ole_objects::{OleObjectAnchor, parse_ole_objects};
 
 mod edit;
-mod markup;
+use crate::ole_objects::embedded::markup;
 #[cfg(test)]
 mod tests;
 
