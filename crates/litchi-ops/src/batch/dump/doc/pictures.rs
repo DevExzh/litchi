@@ -26,6 +26,9 @@ impl Pictures {
         }
         let file = doc.image_data(image).ok()?;
         let bytes = file.data().ok()?;
+        if bytes.len() > 3 * 1024 * 1024 {
+            return None;
+        }
         let mime = match file.extension() {
             "png" => "png",
             "jpg" | "jpeg" => "jpeg",
@@ -35,6 +38,13 @@ impl Pictures {
         };
         let (alt, crop) = image.inline_attributes(stream).ok()?;
         if crop[0].saturating_add(crop[2]) >= 65536 || crop[1].saturating_add(crop[3]) >= 65536 {
+            return None;
+        }
+        // The aggregate crop parser takes signed thousandths of a percent.
+        if crop
+            .iter()
+            .any(|&edge| i64::from(edge).abs() * 100_000 > i64::from(i32::MAX) * 65_536)
+        {
             return None;
         }
         let size = 4 * bytes.len().div_ceil(3) + 128 + alt.as_ref().map_or(0, String::len);

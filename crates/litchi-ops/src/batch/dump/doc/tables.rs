@@ -233,8 +233,11 @@ impl Tables {
                 }
                 self.cell_edit(edits, r, c);
                 if pictures {
-                    let para = cell.paragraphs_including_nested().first()?;
-                    self.cell_pictures(node, para, r, c);
+                    let [para] = cell.paragraphs_including_nested() else {
+                        self.omit("cell picture outside a single paragraph");
+                        return None;
+                    };
+                    self.cell_pictures(node, para, r, c)?;
                 }
             }
             // Check the inline formatting page with the actual writer if
@@ -401,7 +404,7 @@ impl Tables {
         }
         let mut runs = para
             .iter_runs()
-            .filter(|r| r.properties().is_revision_deleted != Some(true));
+            .filter(|r| !r.has_image() && r.properties().is_revision_deleted != Some(true));
         let Some(run) = runs.next() else { return };
         let ch = run.properties();
         if runs.any(|other| other.properties() != ch) {
@@ -442,7 +445,13 @@ impl Tables {
         }
     }
 
-    fn cell_pictures(&mut self, node: &Node<'_>, para: &litchi_doc::Paragraph, r: usize, c: usize) {
+    fn cell_pictures(
+        &mut self,
+        node: &Node<'_>,
+        para: &litchi_doc::Paragraph,
+        r: usize,
+        c: usize,
+    ) -> Option<()> {
         let parent = format!(
             "/body/tbl[{}]/tr[{}]/tc[{}]/p[1]",
             self.pending.len() + 1,
@@ -452,19 +461,18 @@ impl Tables {
         let start = self.formatting.len();
         let mut prefix = start;
         let mut text = false;
-        let mut remaining = para
-            .text()
-            .unwrap_or_default()
-            .trim_end_matches('\u{1}')
-            .len();
+        let mut remaining = para.text().ok()?.trim_end_matches('\u{1}').len();
         for run in para.iter_runs() {
-            let content = run.text().unwrap_or_default();
+            let content = run.text().ok()?;
             remaining = remaining.saturating_sub(content.len());
             if !content.contains('\u{1}') {
                 text |= !content.is_empty();
                 continue;
             }
-            if text && remaining != 0 || !self.room_for_cell() {
+            if run.properties().is_revision_deleted == Some(true)
+                || (text && remaining != 0)
+                || !self.room_for_cell()
+            {
                 self.omit("cell picture");
                 continue;
             }
@@ -484,6 +492,7 @@ impl Tables {
         }
         // Insertions before all text replay in reverse order.
         self.formatting[start..prefix].reverse();
+        Some(())
     }
 
     fn cell_edit(&mut self, props: Props<'static>, r: usize, c: usize) {
