@@ -123,9 +123,12 @@ impl Tables {
         };
         if near
             && out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
-            && let Some(kept) = budget::prefix(&out.items, &ranks, by_rank.len())
+            && let Some((kept, join)) = budget::prefix(&out.items, &ranks, by_rank.len())
         {
             trial::cut(&mut out.items, &mut ranks, kept, &mut omit);
+            if join {
+                budget::join_names(&mut out.items);
+            }
         } else {
             trial::settle(
                 FileFormat::Pptx,

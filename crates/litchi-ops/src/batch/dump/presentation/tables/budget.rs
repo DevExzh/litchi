@@ -5,11 +5,17 @@ use crate::value::{Length, LengthContext};
 
 /// Price both sides of the cutoff. If another table might fit, leave the
 /// decision to the ordinary trials instead of losing a replayable table.
-pub(super) fn prefix(items: &[BatchItem<'static>], ranks: &[u32], count: usize) -> Option<usize> {
+pub(super) fn prefix(
+    items: &[BatchItem<'static>],
+    ranks: &[u32],
+    count: usize,
+) -> Option<(usize, bool)> {
     let mut required = trial::Budget::history();
     let mut least = trial::Budget::history();
     let mut costs = vec![(0, 0); count];
     let mut slides = 0;
+    let mut leading = 0;
+    let mut source = true;
     let mut table = false;
     for (item, &rank) in items.iter().zip(ranks) {
         if item.dump_version.is_some() {
@@ -30,6 +36,12 @@ pub(super) fn prefix(items: &[BatchItem<'static>], ranks: &[u32], count: usize) 
                     101..=700 => (15_500 + 1120 * slides, 15_600 + 1120 * slides),
                     _ => return None,
                 };
+                // Until the first grid promotes a reopened blank to the
+                // eager editor, even a redundant name set can retain a
+                // second copy of the catalog.
+                if source {
+                    leading += high;
+                }
                 if !required.take(high) || !least.take(low) {
                     return None;
                 }
@@ -40,6 +52,7 @@ pub(super) fn prefix(items: &[BatchItem<'static>], ranks: &[u32], count: usize) 
                 && text("name")? == format!("Slide {}", slides + 255) => {},
             Some("table") if !table && rank != 0 => {
                 table = true;
+                source = false;
                 costs[rank as usize - 1] = grid(props)?;
             },
             _ => return None,
@@ -47,13 +60,30 @@ pub(super) fn prefix(items: &[BatchItem<'static>], ranks: &[u32], count: usize) 
     }
     for (kept, (low, high)) in costs.into_iter().enumerate() {
         if !least.take(low) {
-            return Some(kept);
+            // Removing a grid can move promotion to a later slide.
+            return Some((kept, true));
         }
         if !required.take(high) {
             return None;
         }
     }
-    Some(count)
+    Some((count, !required.take(leading)))
+}
+
+/// The independent plan contains only the header, blank slides, their
+/// generated names and grids. The slide add can set the name in the same
+/// native edit, avoiding any separate source-backed name patch.
+pub(super) fn join_names(items: &mut Vec<BatchItem<'static>>) {
+    for i in 1..items.len() {
+        let (before, after) = items.split_at_mut(i);
+        if after[0].kind.is_none()
+            && let Some(add) = before[i - 1].props.as_mut()
+            && let Some(name) = after[0].props.take()
+        {
+            add.extend(name);
+        }
+    }
+    items.retain(|item| item.dump_version.is_some() || item.kind.is_some());
 }
 
 fn grid(props: &Props<'_>) -> Option<(usize, usize)> {
@@ -159,6 +189,34 @@ mod tests {
     }
 
     #[test]
+    fn a_reopened_blank_retains_the_catalog_for_separate_names() {
+        let blank = create(FileFormat::Pptx).unwrap();
+        let opened = crate::open_bytes(blank.to_bytes().unwrap()).unwrap();
+        let mut out = Out::new(FileFormat::Pptx);
+        out.items.push(crate::batch::dump::meta());
+        for n in 1..=4 {
+            slide(&mut out, n);
+        }
+        table(&mut out, 4, "a,b");
+        let mode = BatchMode::Atomic;
+        let charge = |file: &crate::File, items: &[BatchItem<'static>]| {
+            file.batch(items, mode)
+                .unwrap()
+                .diagnostics()
+                .snapshot_bytes()
+        };
+        let budget = charge(&blank, &out.items);
+        assert!(charge(&opened, &out.items) > budget);
+        join_names(&mut out.items);
+        assert_eq!(out.items.len(), 6);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = opened.batch(&out.items, mode).unwrap();
+            assert!(replay.diagnostics().snapshot_bytes() <= budget);
+            assert!(replay.file().get("/slide[4]/table[1]").is_ok());
+        }
+    }
+
+    #[test]
     fn only_cut_when_the_next_grid_cannot_fit() {
         let mut out = Out::new(FileFormat::Pptx);
         let data = vec![["x"; 10].join(","); 450].join(";");
@@ -168,7 +226,7 @@ mod tests {
             table(&mut out, n, &data);
             ranks.extend([0, 0, 401 - n as u32]);
         }
-        assert_eq!(prefix(&out.items, &ranks, 400), Some(369));
+        assert_eq!(prefix(&out.items, &ranks, 400), Some((369, true)));
         out.items[1].props = Some(Props::from_wire([("name", "Renamed")]));
         assert_eq!(prefix(&out.items, &ranks, 400), None);
     }
