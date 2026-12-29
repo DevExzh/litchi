@@ -25,6 +25,17 @@ fn table(style: &str, properties: &str, body: &str) -> (compose::Table, Vec<comp
 }
 
 #[test]
+fn automatic_fill_clears_inherited_colour_without_adding_an_empty_cell_record() {
+    let clear = r#"<w:tcPr><w:shd w:val="clear" w:fill="auto"/></w:tcPr>"#;
+    let row = "<w:tr><w:tc><w:p/></w:tc></w:tr>";
+    let (plain, _) = table(clear, "", row);
+    assert_eq!(plain.rows[0].cells[0].props.shading, None);
+    let background = r#"<w:shd w:val="clear" w:fill="00FF00"/>"#;
+    let (painted, _) = table(clear, background, row);
+    assert_eq!(painted.rows[0].cells[0].props.shading.unwrap().fill, None);
+}
+
+#[test]
 fn row_bands_columns_and_corners_override_inherited_cells() {
     let mut style = String::new();
     for (i, name) in [

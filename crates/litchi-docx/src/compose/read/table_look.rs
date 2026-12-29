@@ -134,6 +134,7 @@ impl Format {
 struct Regions {
     bands: Bands,
     layers: Vec<(usize, Format)>,
+    table_fill: Option<Shading>,
     unknown: bool,
 }
 
@@ -206,6 +207,9 @@ impl Styles {
             for &i in chain.iter().rev() {
                 let own = &self.entries[i].as_ref()?.own;
                 result.bands.overlay(own.bands);
+                if let Some(fill) = styles[i].table.as_ref().and_then(|t| t.shading) {
+                    result.table_fill = Some(fill);
+                }
                 result.unknown |= own.unknown;
                 for (at, layer) in &own.layers {
                     result.add(*at, layer);
@@ -229,6 +233,7 @@ impl Reader<'_, '_> {
             return;
         };
         let look = Look::new(properties, rows, style.bands);
+        let table_fill = table.shading.or(style.table_fill);
         let (mut whole, mut conditional) = (false, style.unknown);
         let height = rows.len();
         for (r, (row, node)) in rows.iter_mut().zip(nodes).enumerate() {
@@ -265,7 +270,12 @@ impl Reader<'_, '_> {
                 direct.borders = direct.borders.over(fmt.borders);
                 direct.margins = direct.margins.over(fmt.margins);
                 direct.vertical_align = direct.vertical_align.or(fmt.align);
-                direct.shading = direct.shading.or(fmt.fill);
+                // A clear style only needs a cell record to hide a table fill.
+                if direct.shading.is_none() {
+                    direct.shading = fmt.fill.filter(|s| {
+                        s.pattern != ShadingPattern(0) || s.fill.is_some() || table_fill.is_some()
+                    });
+                }
             }
         }
         if whole {
