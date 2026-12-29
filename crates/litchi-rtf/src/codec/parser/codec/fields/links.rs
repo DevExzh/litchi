@@ -1,5 +1,7 @@
 //! Source ranges of the instruction and displayed runs of one hyperlink.
 
+mod cache;
+
 use super::super::{ControlWord, Parser, State, Token, font_size};
 use super::SmallVec;
 use crate::UnderlineStyle;
@@ -194,60 +196,19 @@ impl Capture {
         }
     }
 
-    // Word caches an HLINK in a datafield. Other opaque field payloads
-    // are not target caches and must keep their bytes.
     pub(super) fn cache(
         &mut self,
-        parser: &Parser<'_>,
-        token: usize,
-        data: Option<&[u8]>,
-        code: &[u8],
+        bytes: std::ops::Range<usize>,
+        data: &[u8],
+        code: &crate::HyperlinkCode<'_>,
     ) {
-        const HLINK: &[u8] = &[
-            0xd0, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0, 0xaa, 0, 0x4b, 0xa9,
-            0x0b,
-        ];
-        let Some(data) = data.filter(|d| d.get(1..17) == Some(HLINK)) else {
-            return;
-        };
-        let Some(bytes) = parser.token_bytes(&(token..parser.pos)) else {
-            return;
-        };
-        let Ok(code) = std::str::from_utf8(code) else {
-            return;
-        };
-        let field = crate::Field::parse_instruction(code);
-        let Some(link) = field.hyperlink() else {
-            return;
-        };
-        // The URL moniker begins after the flags, class ID and length.
-        // Word appends a slash to a bare host. The location follows the moniker.
-        let stale = link.external_target().is_some_and(|url| {
-            let Some(start) = data.get(45..) else {
-                return true;
-            };
-            let mut rest = start.iter();
-            !url.encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .all(|c| Some(&c) == rest.next())
-                || !(rest.as_slice().starts_with(&[0, 0])
-                    || rest.as_slice().starts_with(&[47, 0, 0, 0]))
-        }) || link.bookmark().is_some_and(|name| {
-            let len = (name.encode_utf16().count() + 1) * 2;
-            let tail = data
-                .get(data.len().saturating_sub(len)..)
-                .unwrap_or_default();
-            !name
-                .encode_utf16()
-                .chain([0])
-                .flat_map(u16::to_le_bytes)
-                .eq(tail.iter().copied())
-        });
-        self.spans.push(LinkSpan {
-            field: 0,
-            bytes,
-            part: LinkPart::Cache { stale },
-        });
+        if let Some(part) = cache::part(data, code) {
+            self.spans.push(LinkSpan {
+                field: 0,
+                bytes,
+                part,
+            });
+        }
     }
 
     pub(super) fn finish(mut self, index: usize, spans: &mut Vec<LinkSpan>) {

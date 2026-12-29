@@ -296,3 +296,6 @@ fn a_selection_checks_each_link_and_conflicts_are_atomic() {
 
 #[path = "links/admission.rs"]
 mod admission;
+
+#[path = "links/cache.rs"]
+mod cache;

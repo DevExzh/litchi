@@ -73,6 +73,7 @@ impl Parser<'_> {
             .push(DrawingStoryCapture::default());
         let mut form_field = None;
         let mut data_field = None;
+        let mut data_range = None;
         let mut in_instruction;
         let mut in_result;
 
@@ -369,14 +370,7 @@ impl Parser<'_> {
                                                 ));
                                             }
                                             data_field = Some(self.parse_data_field_destination()?);
-                                            if let Some(link) = &mut link {
-                                                link.cache(
-                                                    self,
-                                                    start,
-                                                    data_field.as_deref(),
-                                                    &instruction,
-                                                );
-                                            }
+                                            data_range = self.token_bytes(&(start..self.pos));
                                         },
                                         Some(ControlWord::Unknown(_, _))
                                             if matches!(
@@ -506,9 +500,12 @@ impl Parser<'_> {
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
-            if field.field_type == crate::field::FieldType::Hyperlink
-                && let Some(link) = link
+            if let crate::field::ParsedFieldCode::Hyperlink(code) = &parsed
+                && let Some(mut link) = link
             {
+                if let Some((range, data)) = data_range.zip(data_field.as_deref()) {
+                    link.cache(range, data, code);
+                }
                 link.finish(field_index, &mut self.text_provenance.links);
             }
             if field_format != Default::default() {
