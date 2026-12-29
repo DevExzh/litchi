@@ -25,6 +25,17 @@ impl Tables {
     }
 
     pub(in crate::batch::dump) fn queue(&mut self, node: &Node<'_>, at: usize) {
+        let before = self.pending.len();
+        self.queue_table(node, at);
+        if self.pending.len() == before
+            && !self.omitted.contains(&"cell picture")
+            && node.table_has_picture()
+        {
+            self.omit("cell picture");
+        }
+    }
+
+    fn queue_table(&mut self, node: &Node<'_>, at: usize) {
         // Even the table marks alone would fill the replay history. Do not
         // keep constructing commands for the tail of a long document.
         if self.bytes.saturating_mul(self.pending.len())
@@ -592,7 +603,9 @@ impl Tables {
                     true,
                     &|items, _| super::limits::retained(items),
                     &mut |_, _, item| {
-                        self.omit(if item.path.is_some() {
+                        self.omit(if item.kind.as_deref() == Some("picture") {
+                            "cell picture"
+                        } else if item.path.is_some() {
                             "cell borders or character formatting"
                         } else {
                             "tables beyond replay limits"
@@ -601,6 +614,13 @@ impl Tables {
                 );
             }
         } else if count != 0 {
+            if self
+                .formatting
+                .iter()
+                .any(|i| i.kind.as_deref() == Some("picture"))
+            {
+                self.omit("cell picture");
+            }
             self.omit("tables beyond replay limits");
         }
         if !self.omitted.is_empty() {

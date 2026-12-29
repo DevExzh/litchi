@@ -276,3 +276,28 @@ fn crop_uses_the_shortest_percentage_that_keeps_the_stored_edge() {
         assert_eq!(value(&copy, PATHS[0], "crop"), expected);
     }
 }
+
+#[test]
+fn omitted_tables_name_their_pictures_once() {
+    let mut builder = litchi_doc::Builder::new();
+    let table = builder.add_table(1, 2).unwrap();
+    builder.add_nested_table_in_cell(table, 0, 1, 1, 1).unwrap();
+    for source in [
+        builder.build().unwrap().to_bytes().unwrap(),
+        include_bytes!("../../../test-data/microsoft-office/word/word-tables-layout.doc").to_vec(),
+    ] {
+        let doc = open_bytes(source).unwrap();
+        let warnings = |file: &File| {
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .filter(|w| w.message().contains("picture"))
+                .count()
+        };
+        assert_eq!(warnings(&doc), 0);
+        let picture = add(PATHS[1], Props::from_wire([("src", PNG)]));
+        let edited = apply(&doc, &[picture.clone(), picture], BatchMode::Atomic);
+        assert_eq!(warnings(&edited), 1);
+    }
+}
