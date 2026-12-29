@@ -552,6 +552,21 @@ pub(crate) fn related_by_type<'a, 's>(
     Ok(Some((relationship, part)))
 }
 
+/// A template has the same slide graph. A VBA project or signature
+/// still requires the separate package checks before slide insertion or removal.
+pub(crate) fn validate_slide_edit_main(content_type: &str) -> Result<()> {
+    if matches!(
+        content_type,
+        ct::PML_PRESENTATION_MAIN | ct::PML_TEMPLATE_MAIN | ct::PML_TEMPLATE_MACRO_MAIN
+    ) {
+        return Ok(());
+    }
+    Err(Error::ContentType {
+        expected: "a PowerPoint presentation or template main part".to_owned(),
+        actual: content_type.to_owned(),
+    })
+}
+
 pub(crate) fn expected_main_content_type(content_type: &str) -> bool {
     matches!(
         content_type,

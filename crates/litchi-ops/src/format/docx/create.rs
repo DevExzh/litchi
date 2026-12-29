@@ -1,26 +1,49 @@
 //! DOCX's typed creator for the unified operations surface.
 
-use litchi_core::Metadata;
+use litchi_core::{FileFormat, Metadata};
 
 use super::Docx;
-use crate::create::{self, Conformance, CreateOptions, Flavor};
-use crate::error::{Error, Result};
+use crate::Result;
+use crate::create::{self, CreateOptions, Flavor};
 use crate::options::OpenOptions;
+
+impl Docx {
+    pub(crate) fn template_info(&self) -> Result<(Option<&'static str>, bool)> {
+        self.owner().finish(Ok(match self.owner() {
+            super::DocxOwner::Source(doc) => match doc.source_backed_package() {
+                Ok(package) => {
+                    let main = package.main_document_part()?;
+                    create::ooxml::template_info(main.content_type(), main.rels())
+                },
+                // An edit can leave a prepared graph. Only ask for it when
+                // present, since preparing one on an untouched file walks the catalog.
+                Err(litchi_docx::Error::Opc(
+                    litchi_opc::OpcError::SourceBackedOverlayUnavailable { .. },
+                )) => {
+                    let main = doc.document_topology()?.main_document_part()?;
+                    create::ooxml::template_info(main.content_type(), main.rels())
+                },
+                Err(error) => return Err(error.into()),
+            },
+            super::DocxOwner::Eager(doc) => {
+                let main = doc.opc_package().main_document_part()?;
+                create::ooxml::template_info(main.content_type(), main.rels())
+            },
+        }))
+    }
+}
 
 /// Build and adopt a DOCX package without a ZIP serialization round trip.
 pub(crate) fn create(options: &CreateOptions) -> Result<Docx> {
-    if options.conformance_value() == Conformance::Strict {
-        return Err(create::unsupported_docx_option(
-            "the DOCX creator does not author Strict conformance",
-            "use Conformance::Transitional; Strict authoring is not integrated",
-        ));
-    }
-
-    let mut package = match options.flavor_value() {
-        Flavor::Document => litchi_docx::Package::new().map_err(Error::from)?,
-        Flavor::Template => litchi_docx::Package::new_template().map_err(Error::from)?,
+    let mut package = match options.flavor {
+        Flavor::Document => litchi_docx::Package::new()?,
+        Flavor::Template => litchi_docx::Package::new_template()?,
+        Flavor::MacroTemplate => litchi_docx::Package::from_opc_package(create::ooxml::blank(
+            litchi_docx::Package::new()?.opc_package().clone(),
+            FileFormat::Docx,
+            options.flavor,
+        )?)?,
     };
-
     if let Some(metadata) = options.metadata_value() {
         apply_metadata(&mut package, metadata)?;
     }

@@ -769,6 +769,7 @@ impl Builder {
             })?;
 
         let mut fib = FibBuilder::new();
+        fib.set_template(self.template);
         fib.set_main_text(0, text_length);
         if let Some((_, _, ftn_cp)) = &footnote_plcfs {
             fib.set_ccp_ftn(*ftn_cp);
