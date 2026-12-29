@@ -124,6 +124,8 @@ pub mod rtf;
 pub(crate) mod signature;
 #[cfg(any(feature = "odp", feature = "pptx", feature = "ppt"))]
 mod slide_transition;
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+mod underline;
 #[cfg(any(feature = "doc", feature = "docx"))]
 pub(crate) mod word;
 #[cfg(all(feature = "odt", not(any(feature = "doc", feature = "docx"))))]
