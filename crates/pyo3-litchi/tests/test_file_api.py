@@ -92,10 +92,9 @@ FORMATS = (
     ("odf/odp/tdf169979.odp", FileFormat.Odp),
 )
 
-#: Python suggestion of a document_protected error (the bindings cannot unlock).
+#: Python suggestion of a document_protected error.
 PROTECTED_SUGGESTION = (
-    "remove the password in the application that created the file; "
-    "litchi_py cannot unlock encrypted documents yet"
+    "open the file with litchi_py.open and call File.unlock(password)"
 )
 
 
