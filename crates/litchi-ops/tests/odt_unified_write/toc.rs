@@ -686,3 +686,53 @@ fn swaps_cannot_put_body_text_in_a_generated_index() {
         }
     }
 }
+
+#[test]
+fn cached_links_and_rich_runs_count_towards_the_operation_limit() {
+    for (n, content) in [
+        (3400, "plain"),
+        (
+            3000,
+            r#"first <text:span text:style-name="Red">red</text:span> last"#,
+        ),
+    ] {
+        let xml =
+            format!(r#"<text:h text:outline-level="1">Heading</text:h><text:p>{content}</text:p>"#)
+                .repeat(n);
+        let styles = r##"<style:style style:name="Red" style:family="text"><style:text-properties fo:color="#ff0000"/></style:style>"##;
+        let mut first = add("/body", "toc", &[]);
+        first.index = Some(0);
+        let source = String::from_utf8(document("", &xml).to_bytes().unwrap()).unwrap();
+        let source = source.replace(
+            "<office:automatic-styles/>",
+            &format!("<office:automatic-styles>{styles}</office:automatic-styles>"),
+        );
+        let file = apply(
+            &litchi_ops::open_bytes(source.into_bytes()).unwrap(),
+            &[first],
+        );
+        let dump = file.dump().unwrap();
+        assert!(dump.items().len() <= 10_000, "{n}: {}", dump.items().len());
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("cached entries") && w.message().contains("/toc[1]"))
+        );
+        let expected = if n == 3400 { "plain" } else { "first red last" };
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let done = create(FileFormat::Odt)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert!(
+                done.value()
+                    .iter()
+                    .all(|item| matches!(item, ItemResult::Applied(_)))
+            );
+            assert_eq!(text(done.file(), &format!("/body/p[{n}]")), expected);
+            if n == 3000 {
+                check(done.file(), "/body/p[3000]/r[2]", &[("color", "#FF0000")]);
+            }
+        }
+    }
+}

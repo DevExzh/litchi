@@ -26,6 +26,38 @@ fn item(kind: &'static str, props: Props<'static>) -> BatchItem<'static> {
     item
 }
 
+// Count the paragraph and its inline adds before assigning replay paths.
+// The first plain run can travel with its paragraph. Keep the cache if
+// omitting optional marks alone would fit the original body commands.
+fn needs_body_room(body: litchi_odt::body::Body<'_>, limit: usize) -> bool {
+    let mut packed = 1; // dump declaration
+    let mut required = 1;
+    for p in body
+        .root()
+        .children()
+        .filter(|p| p.kind() == Kind::Paragraph)
+    {
+        packed += 1;
+        required += 1;
+        for (i, child) in p.children().enumerate() {
+            match child.kind() {
+                Kind::Hyperlink | Kind::Text | Kind::Span => {
+                    required += 1;
+                    if i != 0 || child.kind() != Kind::Text {
+                        packed += 1;
+                    }
+                },
+                Kind::Footnote | Kind::Endnote | Kind::Bookmark => packed += 1,
+                _ => {},
+            }
+        }
+        if packed > limit && required > limit {
+            return true;
+        }
+    }
+    false
+}
+
 impl Plan {
     pub(in crate::batch::dump) fn start(
         node: &Node<'_>,
@@ -35,16 +67,8 @@ impl Plan {
         if body.contents_ranges().len() == 0 {
             return None;
         }
-        // Even one add per paragraph cannot fit. Reserve the original body
-        // before spending any commands on the regenerable index results.
         let limit = crate::transaction::SemanticLimits::default().max_operations();
-        let omit_cache = body.len() >= limit
-            && body
-                .root()
-                .children()
-                .filter(|c| c.kind() == Kind::Paragraph)
-                .nth(limit - 1)
-                .is_some();
+        let omit_cache = body.len() >= limit && needs_body_room(body, limit);
         let mut plan = Self {
             omit_cache,
             ..Self::default()
