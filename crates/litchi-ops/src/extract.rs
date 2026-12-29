@@ -141,6 +141,29 @@ impl Content {
         }
     }
 
+    #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "rtf"))]
+    pub(crate) fn legacy_picture(
+        bytes: Vec<u8>,
+        name: Option<&str>,
+        kind: &'static str,
+    ) -> Result<Self> {
+        let bytes = if kind == "dib" && !bytes.starts_with(b"BM") {
+            crate::format::bitmap::bmp(&bytes).ok_or_else(|| {
+                Error::new(
+                    Code::CorruptFile,
+                    "cannot read the DIB header or color table",
+                )
+            })?
+        } else {
+            bytes
+        };
+        let mut data = Self::new(bytes, name);
+        if kind == "pict" {
+            data.kind = Some("pict");
+        }
+        Ok(data)
+    }
+
     fn filename(&self, node: &Node<'_>) -> String {
         if let Some(name) = self.name.as_deref().and_then(basename) {
             return name;
@@ -217,7 +240,7 @@ fn payload(
         #[cfg(feature = "xls")]
         Node::Xls(n) => n.content()?,
         #[cfg(feature = "rtf")]
-        Node::Rtf(n) => n.content(),
+        Node::Rtf(n) => n.content()?,
         #[cfg(feature = "ods")]
         Node::Ods(n) => n.content()?,
         #[cfg(feature = "odt")]

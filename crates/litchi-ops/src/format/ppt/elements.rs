@@ -940,9 +940,10 @@ impl Node<'_> {
         let Some(file) = ppt.image(id)? else {
             return Ok(None);
         };
-        Ok(Some(Content::new(
+        Ok(Some(Content::legacy_picture(
             file.file_data().map_err(damaged)?.into_owned(),
             file.name(),
-        )))
+            file.extension(),
+        )?))
     }
 }

@@ -267,9 +267,10 @@ impl Node<'_> {
             return Ok(None);
         };
         let file = self.doc.reader()?.image_data(&pic.image).map_err(damaged)?;
-        Ok(Some(crate::extract::Content::new(
+        Ok(Some(crate::extract::Content::legacy_picture(
             file.file_data().map_err(damaged)?.into_owned(),
             file.name(),
-        )))
+            file.extension(),
+        )?))
     }
 }

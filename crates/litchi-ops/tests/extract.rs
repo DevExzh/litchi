@@ -217,3 +217,23 @@ fn excel_object_preview_uses_the_stored_blip() {
     assert_eq!(data.len(), 33303);
     assert_eq!(&data[40..44], b" EMF");
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn packed_bitmap_gets_a_bmp_header() {
+    let rtf = br"{\rtf1\ansi a{\pict\dibitmap0\picw1\pich1\picwgoal100\pichgoal100 28000000010000000100000001001800000000000400000000000000000000000000000000000000ff000000}\par}";
+    let doc = litchi_ops::open_bytes(rtf.to_vec()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    doc.extract("picture", dir.path(), Overwrite::Refuse)
+        .unwrap();
+    let file = fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(file.extension().unwrap(), "bmp");
+    let bytes = fs::read(file).unwrap();
+    assert_eq!(&bytes[..14], b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0");
+    assert_eq!(&bytes[54..], &[255, 0, 0, 0]);
+}

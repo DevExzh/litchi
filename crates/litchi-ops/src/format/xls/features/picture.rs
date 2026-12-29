@@ -251,9 +251,10 @@ impl super::Node<'_> {
         let Some(file) = store.get(id).map_err(damaged)? else {
             return Ok(None);
         };
-        Ok(Some(crate::extract::Content::new(
+        Ok(Some(crate::extract::Content::legacy_picture(
             file.file_data().map_err(damaged)?.into_owned(),
             file.name(),
-        )))
+            file.extension(),
+        )?))
     }
 }
