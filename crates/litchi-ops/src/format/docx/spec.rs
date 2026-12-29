@@ -747,6 +747,8 @@ macro_rules! mark {
     }};
 }
 
+static INSERTION: Tokens = Tokens::new("revision type on add", &["ins"], &[]);
+
 const fn paragraph_registry<const N: usize>(
     entries: [crate::registry::Entry<Setter>; N],
 ) -> crate::registry::Table<Setter, N, 1> {
@@ -936,7 +938,7 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 158, 1> =
     add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
     add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
     add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
-    add_only("revision.type", ValueType::Text, Setter::Insertion(3), Constraint::None),
+    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
     ]);
 
 // Keep the empty mark alias outside the write registry. Paragraph add
@@ -1015,7 +1017,7 @@ crate::registry::registry! {
     add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
     add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
     add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
-    add_only("revision.type", ValueType::Text, Setter::Insertion(3), Constraint::None),
+    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
     } aliases { "shd" => "shading" }
 }
 

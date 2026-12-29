@@ -294,6 +294,7 @@ const ENUM_NAMES: &[(&str, &str)] = &[
     ("mode", "Mode"),
     ("calc.mode", "CalcMode"),
     ("docGrid.type", "GridType"),
+    ("revision.type", "RevisionType"),
     ("footnotePr.numFmt", "NoteNumFmt"),
     ("footnotePr.numRestart", "NoteNumRestart"),
     ("endnotePr.pos", "EndnotePosition"),
