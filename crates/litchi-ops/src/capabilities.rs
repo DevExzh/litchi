@@ -1730,7 +1730,7 @@ static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "CreateOptions::flavor(Flavor::Document)",
-        reason: "the DOC creator emits ordinary documents and refuses template flavor rather than silently changing the requested content type",
+        reason: "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1740,7 +1740,7 @@ static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "CreateOptions::conformance(Conformance::Transitional)",
-        reason: "legacy DOC has one canonical binary writer and does not accept an OOXML Strict conformance request",
+        reason: "Strict conformance is unavailable for this format, so use the default conformance.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1750,7 +1750,7 @@ static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "CreateOptions::metadata (OLE property sets)",
-        reason: "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped, as is metadata combined with CryptoAPI encryption",
+        reason: "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs.",
     },
 ];
 
@@ -1765,7 +1765,7 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "use Flavor::Document",
-        reason: "RTF template creation is not supported",
+        reason: "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1775,7 +1775,7 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "use Conformance::Transitional",
-        reason: "RTF does not support OOXML Strict conformance",
+        reason: "Strict conformance is unavailable for this format, so use the default conformance.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1785,7 +1785,7 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "RTF typed metadata creation",
-        reason: "initial RTF metadata authoring is not integrated",
+        reason: "Metadata cannot be supplied at creation, so set the document properties after creating the file.",
     },
 ];
 
@@ -1798,17 +1798,17 @@ static PPT_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     ppt_creation_gap(
         "template",
         "use Flavor::Document; PPT template creation",
-        "the PPT creator currently authors ordinary presentations and refuses template requests",
+        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     ),
     ppt_creation_gap(
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
-        "legacy PPT has one canonical binary writer and refuses an OOXML Strict conformance request",
+        "Strict conformance is unavailable for this format, so use the default conformance.",
     ),
     ppt_creation_gap(
         "unrepresentable-initial-metadata",
         "CreateOptions::metadata (OLE property sets)",
-        "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped",
+        "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs.",
     ),
 ];
 
@@ -1841,72 +1841,17 @@ const _: () = {
     }
 };
 
-/// DOC structural and batch contexts outside the deliberately narrow body
-/// paragraph text setter. `batch` remains supported for atomic text sets;
-/// structural commands are listed here so the report does not overclaim it.
 #[cfg(feature = "doc")]
-static DOC_WRITE_GAPS: [GapSpec; 6] = [
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Metadata,
-            context: "path-read",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        reason: "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()",
+static DOC_WRITE_GAPS: [GapSpec; 1] = [GapSpec {
+    subject: Subject::Operation {
+        verb: Verb::Get,
+        element: ElementKind::Metadata,
+        context: "path-read",
     },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not add elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not remove elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not move elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not reorder elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Batch,
-            element: ElementKind::Body,
-            context: "non-text-command",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural batch commands",
-        reason: "DOC atomic batches currently admit paragraph text sets only; structural and read commands remain refused",
-    },
-];
+    code: Code::InvalidPath,
+    follow_up: "File::metadata()",
+    reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
+}];
 
 /// DOCX creator options that are intentionally refused by the leaf creator.
 /// They are format-level operation gaps rather than element properties: the
@@ -1922,7 +1867,7 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "CreateOptions::conformance(Conformance::Transitional)",
-        reason: "the DOCX creator emits Transitional packages and refuses a Strict conformance request rather than silently downgrading it",
+        reason: "Strict conformance is unavailable for this format, so use the default conformance.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1932,7 +1877,7 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "CreateOptions::metadata (DOCX core properties)",
-        reason: "initial metadata outside the DOCX core-properties part is not representable by the creator and is refused rather than dropped",
+        reason: "Only core properties are accepted at creation, so omit other fields such as page count.",
     },
 ];
 
@@ -1940,19 +1885,22 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
 #[cfg(feature = "xlsx")]
 static XLSX_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     xlsx_creation_gap(
+        Code::UnsupportedCapability,
         "template",
         "use Flavor::Document; XLSX template creation",
-        "the XLSX creator currently authors ordinary workbooks and refuses template requests",
+        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     ),
     xlsx_creation_gap(
+        Code::UnsupportedCapability,
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
-        "the XLSX creator emits Transitional packages and refuses Strict requests",
+        "Strict conformance is unavailable for this format, so use the default conformance.",
     ),
     xlsx_creation_gap(
+        Code::UnsupportedProperty,
         "unrepresentable-initial-metadata",
         "CreateOptions::metadata (OOXML document properties)",
-        "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped",
+        "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
 ];
 
@@ -1962,17 +1910,17 @@ static XLS_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     xls_creation_gap(
         "template",
         "use Flavor::Document; XLS template creation",
-        "the XLS creator currently authors ordinary workbooks and refuses template requests",
+        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     ),
     xls_creation_gap(
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
-        "the XLS creator emits binary BIFF8 workbooks and refuses Strict requests",
+        "Strict conformance is unavailable for this format, so use the default conformance.",
     ),
     xls_creation_gap(
         "unrepresentable-initial-metadata",
         "CreateOptions::metadata (OLE property sets)",
-        "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped",
+        "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs.",
     ),
 ];
 
@@ -1980,26 +1928,25 @@ static XLS_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 #[cfg(feature = "xlsb")]
 static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     xlsb_creation_gap(
+        Code::UnsupportedCapability,
         "template",
         "use Flavor::Document; XLSB template creation",
-        "the XLSB creator currently authors ordinary workbooks and refuses template requests",
+        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     ),
     xlsb_creation_gap(
+        Code::UnsupportedCapability,
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
-        "the XLSB creator emits Transitional packages and refuses Strict requests",
+        "Strict conformance is unavailable for this format, so use the default conformance.",
     ),
     xlsb_creation_gap(
+        Code::UnsupportedProperty,
         "unrepresentable-initial-metadata",
         "CreateOptions::metadata (OOXML document properties)",
-        "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped",
+        "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
 ];
 
-/// XLSB writes keep a narrow element surface. A range is a selector accepted
-/// by the cell handler, while workbook, row, column and other nodes are not
-/// structural add/remove elements. Complete-catalog sheet insertion, removal,
-/// and ordering dependency refusals remain explicit operation gaps below.
 #[cfg(feature = "xlsb")]
 static XLSB_WRITE_GAPS: [GapSpec; 27] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
@@ -2010,9 +1957,9 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
             element: ElementKind::Metadata,
             context: "path-read",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        reason: "`set(\"/metadata\", ..)` writes the OOXML document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata() and the root node",
+        code: Code::PathNotFound,
+        follow_up: "File::metadata()",
+        reason: "Use File::metadata() to read properties because get treats /metadata as a sheet name.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2020,9 +1967,9 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
             element: ElementKind::Workbook,
             context: "non-sheet-elements",
         },
-        code: Code::UnsupportedElement,
+        code: Code::UnsupportedType,
         follow_up: "XLSB structural add handlers for non-sheet elements",
-        reason: "XLSB adds sheets and defined names at the workbook root. Cells belong under a worksheet, row or cell",
+        reason: "Cells cannot be added at the workbook root, so select a worksheet, row or cell as the parent.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2032,7 +1979,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "sheet insertion refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their dependencies have a native remapping contract",
+        reason: "Connections, revision history and other position-dependent records block insertion, so add the sheet in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2042,7 +1989,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "sheet insertion refuses workbooks with a VBA project dependency until native catalog identity remapping is available",
+        reason: "A VBA project may depend on sheet positions, so insert sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2052,7 +1999,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB calculation-chain-aware sheet insertion",
-        reason: "sheet insertion refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely",
+        reason: "A calculation chain depends on sheet positions, so insert sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2062,7 +2009,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB 3-D dependency-aware sheet insertion",
-        reason: "sheet insertion refuses a position inside an internal 3-D reference range because it would broaden the range",
+        reason: "Inserting inside a 3-D reference would expand it, so choose a position outside the referenced sheets.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2072,7 +2019,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedElement,
         follow_up: "XLSB non-cell removal handlers",
-        reason: "XLSB can remove sheet tabs, rows, columns and cells. Removing the workbook or converting a table to a range is unsupported.",
+        reason: "The workbook itself cannot be removed, so select a sheet or cell instead.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2082,7 +2029,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "sheet removal admits only the selected sheet root and exclusively owned binaryIndex parts; any other outgoing internal relationship, including chart, drawing, comments, tables or adjunct parts, is refused as unsupported until it has a typed dependency disposition, along with shared-workbook revisions, data-model parts, connections, slicers, timelines, pivot-cache and table formula dependencies, unmodeled workbook records, surviving worksheet FRT/AC records and formula groups, opaque volatile dependencies and markup-compatibility title metadata",
+        reason: "Sheets with dependent parts such as drawings or tables cannot be removed safely, so remove those dependencies first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2092,7 +2039,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware scoped-name removal",
-        reason: "sheet removal refuses workbook or sheet-scoped names that resolve into a removed tab until native name pruning and reference remapping are available",
+        reason: "A defined name still refers to this sheet, so remove or redirect the name first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2102,7 +2049,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
-        reason: "sheet removal refuses formula-like and textual dependency carriers that still reference a removed tab instead of leaving stale names or links",
+        reason: "A surviving formula or link still refers to this sheet, so update the reference first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2112,7 +2059,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware formula-group removal",
-        reason: "array, shared and data-table formula-group members require native group lifecycle support before removal",
+        reason: "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2122,7 +2069,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB calculation-chain-aware formula removal",
-        reason: "stored formulas cannot be removed while an opaque calculation chain is present",
+        reason: "A formula cannot be removed while its calculation chain cannot be updated, so remove it in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2132,7 +2079,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB additional native cell-record families",
-        reason: "semantic removal refuses worksheets containing reserved cell-record families whose coordinate layout is not modeled",
+        reason: "Unrecognized cell records make removal unsafe, so resave the workbook in Excel first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2142,7 +2089,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "bind a physical sheet before revealing an unbound tab",
-        reason: "an unbound XLSB tab has no sheet payload and must remain veryHidden",
+        reason: "A tab without worksheet data cannot be shown, so keep it very hidden.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2152,7 +2099,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB multi-window and additional tab-kind view mutation",
-        reason: "visibility changes refuse active-tab relocation across multiple workbook windows and selected-view changes on unmodeled dialog or macro tabs",
+        reason: "Hiding this tab cannot safely update all workbook views, so close extra windows or change visibility in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2162,7 +2109,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB markup-compatibility-aware sheet-name dependency rewrites",
-        reason: "sheet-name edits refuse a recognized dependency inside an OOXML markup-compatibility alternative instead of selecting or discarding a branch",
+        reason: "A sheet reference inside alternate XML content cannot be renamed safely, so rename the sheet in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2172,7 +2119,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB additional sheet-name reference carriers",
-        reason: "sheet-name edits refuse formula-like or name-like reference carriers outside the proven rewrite vocabulary so dependent names cannot be left stale",
+        reason: "An unrecognized formula or name may still refer to this sheet, so rename it in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2182,7 +2129,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their historical or ordinal dependencies have a native remapping contract",
+        reason: "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2192,7 +2139,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their historical or ordinal dependencies have a native remapping contract",
+        reason: "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2202,7 +2149,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses workbooks with a VBA project dependency until native catalog identity remapping is available",
+        reason: "A VBA project may depend on sheet positions, so reorder the sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2212,7 +2159,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses workbooks with a VBA project dependency until native catalog identity remapping is available",
+        reason: "A VBA project may depend on sheet positions, so reorder the sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2222,7 +2169,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "sheet ordering refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely",
+        reason: "A calculation chain depends on sheet positions, so reorder the sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2232,7 +2179,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "sheet ordering refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely",
+        reason: "A calculation chain depends on sheet positions, so reorder the sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2242,7 +2189,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB 3-D dependency-aware sheet ordering",
-        reason: "sheet ordering refuses a permutation that would make an internal 3-D reference noncontiguous",
+        reason: "Reordering would split a 3-D reference, so keep the referenced sheets together.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2252,24 +2199,13 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB 3-D dependency-aware sheet ordering",
-        reason: "sheet ordering refuses a permutation that would make an internal 3-D reference noncontiguous",
+        reason: "Reordering would split a 3-D reference, so keep the referenced sheets together.",
     },
 ];
 
 #[cfg(feature = "xlsx")]
-static XLSX_MANAGED_PUBLICATION_GAP: GapSpec = GapSpec {
-    subject: Subject::Operation {
-        verb: Verb::Save,
-        element: ElementKind::Workbook,
-        context: "execution-context-budgeting",
-    },
-    code: Code::UnsupportedCapability,
-    follow_up: "managed OOXML open and publication",
-    reason: "OpenOptions::execution checks open-boundary cancellation only; unified opens do not yet retain a managed owner for publication budgeting",
-};
-
-#[cfg(feature = "xlsx")]
 const fn xlsx_creation_gap(
+    code: Code,
     context: &'static str,
     follow_up: &'static str,
     reason: &'static str,
@@ -2280,7 +2216,7 @@ const fn xlsx_creation_gap(
             element: ElementKind::Workbook,
             context,
         },
-        code: Code::UnsupportedCapability,
+        code,
         follow_up,
         reason,
     }
@@ -2306,6 +2242,7 @@ const fn xls_creation_gap(
 
 #[cfg(feature = "xlsb")]
 const fn xlsb_creation_gap(
+    code: Code,
     context: &'static str,
     follow_up: &'static str,
     reason: &'static str,
@@ -2316,14 +2253,14 @@ const fn xlsb_creation_gap(
             element: ElementKind::Workbook,
             context,
         },
-        code: Code::UnsupportedCapability,
+        code,
         follow_up,
         reason,
     }
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 18] = [
+static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2332,9 +2269,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Metadata,
             context: "path-read",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        reason: "`set(\"/metadata\", ..)` writes the OOXML document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata() and the root node",
+        code: Code::PathNotFound,
+        follow_up: "File::metadata()",
+        reason: "Use File::metadata() to read properties because get treats /metadata as a sheet name.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2344,7 +2281,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX dependency-aware and compatibility-aware merge edits",
-        reason: "native merge edits refuse follower content, overlapping geometry, table intersections, group formulas and unmodeled or compatibility-owned payloads instead of discarding them",
+        reason: "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2352,9 +2289,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Column,
             context: "unit-qualified-width-input",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::InvalidValue,
         follow_up: "XLSX OfficeCLI column width input conversion",
-        reason: "column width accepts native character-unit numbers; OfficeCLI unit-qualified width conversion remains pending",
+        reason: "Column widths cannot include measurement units, so enter a number of characters.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2362,9 +2299,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Workbook,
             context: "row-column-table-targets",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "XLSX row/column payload and table write admission",
-        reason: "row and column layout properties support scoped selectors; whole-row/column cell payloads, styles, table-driven keys and table writes remain pending",
+        reason: "Row and column layout targets cannot accept cell values, so set the values on a cell range.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2374,7 +2311,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX structure and native transaction coalescing",
-        reason: "worksheet lifecycle commands and distinct direct cell payload coalescing are integrated; other structural targets, broader coalescing and read commands remain pending",
+        reason: "Read commands have no batch results, so run get, query or view separately.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2382,9 +2319,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Cell,
             context: "officecli-input-conventions",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::InvalidValue,
         follow_up: "XLSX OfficeCLI input policy",
-        reason: "cell values preserve typed scalar input; formulas use native formula text without a leading equals sign; OfficeCLI string inference and extended clear modes remain pending",
+        reason: "A cell formula cannot start with an equals sign, so supply the expression alone.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2392,9 +2329,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Cell,
             context: "number-format-input-repair",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::InvalidValue,
         follow_up: "XLSX explicit number-format compatibility input policy",
-        reason: "numberformat accepts checked native codes and OfficeCLI keyword aliases; malformed quotes are rejected under strict defaults rather than repaired by dropping trailing characters",
+        reason: "Unbalanced quotes in a number format are invalid, so close each quoted string.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2404,7 +2341,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX lossless replacement of extended fill children",
-        reason: "typed solid, pattern and gradient fills support whole-fill replacement; a changed replacement refuses opaque content inside the replaced pattern or gradient child, while exact no-ops retain it",
+        reason: "Replacing the entire fill would discard unknown formatting, so change individual colors instead.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2412,9 +2349,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Cell,
             context: "border-color-without-line",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::InvalidValue,
         follow_up: "XLSX explicit invisible-border color authoring policy",
-        reason: "border colors require a resulting visible line; strict input admission rejects colors OfficeCLI silently discards on an unstyled side; clearing a line retains existing source color markup",
+        reason: "A border color needs a visible line, so set the line style before or alongside the color.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2424,17 +2361,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX lossless replacement of extended border content",
-        reason: "granular border edits preserve unrelated markup; removing a side or color refuses opaque content that would be discarded",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Cell,
-            context: "border-color-projection",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX complete scalar border color projection",
-        reason: "ordinary border color readback follows OfficeCLI RGB projection; native theme, indexed, automatic colors and tints remain available through Node::cell_format",
+        reason: "Clearing the border color would discard unknown markup, so change the color without removing it.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2442,19 +2369,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Cell,
             context: "border-native-only-edges",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "XLSX logical and interior border property vocabulary",
-        reason: "the native border editor supports Strict start/end edges, interior edges and outline; the unified OfficeCLI vocabulary currently exposes physical left/right, top/bottom and diagonal edges only",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "style-resource-compaction",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX generated style resource lifecycle",
-        reason: "cell formatting edits reuse matching resources and retain existing stylesheet records; reverting formatting across separate commits can retain unused generated records",
+        reason: "Logical start and end borders cannot be set here, so specify the left or right edge.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2464,7 +2381,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX stylesheet creation, markup compatibility and inherited formatting",
-        reason: "supported cell formatting edits preserve proven Ignorable markup and require existing direct font and cell-format tables; alternate content, unproven directives, escaped namespace bindings and inherited formatting remain unsupported",
+        reason: "Alternate font definitions prevent safe formatting changes, so simplify the styles in Excel first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2472,9 +2389,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Sheet,
             context: "non-worksheet-tabs",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "XLSX non-worksheet tab removal",
-        reason: "worksheet removal uses native dependency guards; removal of chart, dialog and macro tabs remains pending",
+        reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2482,39 +2399,35 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             element: ElementKind::Sheet,
             context: "officecli-sheet-input-conventions",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "XLSX sheet creation property and replay conventions",
-        reason: "sheet creation supports name, hidden and explicit placement, defaulting name to Sheet plus catalog count plus one; ifExists, placeholder claiming and additional sheet properties remain pending",
+        reason: "Sheet creation cannot apply ifExists, so check existing names before adding a sheet.",
     },
 ];
 
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 6] = [
-    batch_gap(
-        "text-paragraph-and-soft-breaks",
-        "full text-output parity remains incomplete; paragraph addition splits normalized LF into paragraphs with VT inline breaks; run setters update the first literal text node and mark the owning same-paragraph cached field dirty; run addition and paragraph setters normalize controls to inline breaks",
-    ),
+static DOCX_BATCH_GAPS: [GapSpec; 5] = [
     batch_gap(
         "read-and-extended-commands",
-        "get, query, view, raw, raw-set, add-part, validate and import are not integrated into batch item results",
+        "Read commands have no batch results, so run get, query or view separately.",
     ),
     batch_gap(
         "non-v2-dump-metadata",
-        "dumpVersion other than explicit v2 is refused for the whole batch; absent metadata uses current semantics",
+        "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item.",
     ),
     batch_gap(
         "add-from",
-        "copying an add source requires typed transfer families not yet integrated into the command channel",
+        "A batch cannot copy a DOCX element with from, so add a new element with explicit properties.",
     ),
     batch_gap(
         "move-properties",
-        "move-time property assignments are not integrated and are never silently dropped",
+        "A move cannot set properties, so follow it with a separate set.",
     ),
     batch_gap(
         "move-parent-and-relative-anchor",
-        "move to a parent combined with before or after is not represented by the current placement model",
+        "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index.",
     ),
 ];
 #[cfg(feature = "docx")]
@@ -3740,39 +3653,45 @@ fn format_gap(adapter: Adapter, index: usize) -> Option<&'static GapSpec> {
 }
 
 #[cfg(feature = "pptx")]
-const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec {
+const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Create,
             element: ElementKind::Presentation,
             context,
         },
-        code: Code::UnsupportedCapability,
+        code,
         follow_up: "PPTX creation options",
         reason,
     }
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 16] = [
+static PPTX_WRITE_GAPS: [GapSpec; 14] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
             element: ElementKind::Metadata,
             context: "path-read",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        reason: "`set(\"/metadata\", ..)` writes the OOXML document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata() and the root node",
+        code: Code::InvalidPath,
+        follow_up: "File::metadata()",
+        reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
     },
     pptx_create_gap(
+        Code::UnsupportedCapability,
         "template",
-        "native PPTX template creation is not integrated",
+        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
     ),
-    pptx_create_gap("strict", "native PPTX Strict creation is not integrated"),
     pptx_create_gap(
+        Code::UnsupportedCapability,
+        "strict",
+        "Strict conformance is unavailable for this format, so use the default conformance.",
+    ),
+    pptx_create_gap(
+        Code::UnsupportedProperty,
         "unrepresentable-metadata",
-        "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped",
+        "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
     GapSpec {
         subject: Subject::Operation {
@@ -3782,7 +3701,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX non-append shape placement",
-        reason: "PPTX shape creation currently supports append placement only",
+        reason: "Shapes can only be appended, so add the shape at the end of the slide and then adjust its stacking order.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3790,9 +3709,9 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
             element: ElementKind::Shape,
             context: "non-slide-parent",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "PPTX group/master/layout shape creation",
-        reason: "text-box creation requires a top-level slide parent; group, master and layout insertion remain pending",
+        reason: "A shape cannot be inserted into a group, master or layout, so add it directly to a slide.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3802,7 +3721,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX positional-owner slide ordering",
-        reason: "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions",
+        reason: "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3812,7 +3731,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX positional-owner slide ordering",
-        reason: "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions",
+        reason: "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3822,7 +3741,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX dependency-aware slide removal",
-        reason: "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused",
+        reason: "A slide targeted by a jump cannot be removed, so redirect or remove the jump first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3832,7 +3751,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX equivalent relationship-target spellings",
-        reason: "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling",
+        reason: "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3840,9 +3759,9 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
             element: ElementKind::Shape,
             context: "dependency-topology",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "PPTX dependency-aware shape removal",
-        reason: "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure",
+        reason: "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3852,7 +3771,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX master and layout shape removal",
-        reason: "shape removal requires a slide-owned shape",
+        reason: "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3860,19 +3779,9 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
             element: ElementKind::Shape,
             context: "native-shape-text-preservation",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX master and layout text-frame editing",
-        reason: "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Table,
-            context: "merged-table-dividers",
-        },
         code: Code::UnsupportedType,
-        follow_up: "PPTX merged cell formatting",
-        reason: "A table-wide interior border requires unmerged cells on both sides of each divider.",
+        follow_up: "PPTX master and layout text-frame editing",
+        reason: "A shape without an editable text body cannot accept text formatting, so add a text box instead.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3882,17 +3791,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedType,
         follow_up: "PPTX merged cell formatting",
-        reason: "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Presentation,
-            context: "managed-signature-removal",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX managed source-preserving signature removal",
-        reason: "explicit signature removal requires native eager materialization, which managed sources refuse",
+        reason: "A covered cell cannot be formatted separately, so edit the first cell of the merged range.",
     },
 ];
 
@@ -3933,10 +3832,7 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
         if let Some(gap) = XLSX_CREATION_OPTION_GAPS.get(index) {
             return Some(Some(gap));
         }
-        if index == XLSX_CREATION_OPTION_GAPS.len() {
-            return Some(Some(&XLSX_MANAGED_PUBLICATION_GAP));
-        }
-        let index = index.saturating_sub(XLSX_CREATION_OPTION_GAPS.len() + 1);
+        let index = index.saturating_sub(XLSX_CREATION_OPTION_GAPS.len());
         if let Some(gap) = XLSX_WRITE_GAPS.get(index) {
             return Some(Some(gap));
         }
@@ -4228,10 +4124,7 @@ impl Gap {
         self.spec.subject
     }
 
-    /// The code a request that reaches the gap returns:
-    /// `unsupported_capability` when the leaf lacks a model,
-    /// `unsupported_path` when the format lacks the concept, or
-    /// `document_protected` when the option would violate file protection.
+    /// The error code returned when a request reaches this gap.
     #[must_use]
     pub const fn code(&self) -> Code {
         self.spec.code
