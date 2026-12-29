@@ -103,7 +103,7 @@ impl<'a> Insertion<'a> {
                                     "invalid revision author",
                                 ));
                             }
-                            result.author = escape_xml(text);
+                            result.author = text.into();
                         },
                         (1, Some(Scalar::Text(text))) if DateTime::new(text.to_owned()).is_ok() => {
                             let date=text.trim();
@@ -226,15 +226,15 @@ pub(in crate::format::docx) fn publish(
                 WorkEdit::Source(e) => e.projected()?,
             };
             let reader = Reader::new(limits.revisions_value());
-            let mut ids = reader
-                .main_xml(before)?
+            let revisions = reader.main_xml(before)?;
+            let mut ids = revisions
                 .iter()
                 .filter_map(|r| r.id().parse::<i64>().ok())
                 .collect::<HashSet<_>>();
             let mut next = 1;
             let mut changes = Vec::new();
             let mut wrappers = Vec::new();
-            let mut marks = mark::Cursor::new(&snapshot, inserts.len() > 1);
+            let mut marks = mark::Cursor::new(&snapshot, inserts.len() > 1, &revisions);
             for (meta, target) in inserts {
                 let mut allocate = |requested: Option<&(i64, String)>| -> Result<i64> {
                     if let Some((id, name)) = requested {
@@ -252,7 +252,7 @@ pub(in crate::format::docx) fn publish(
                 let mut attributes = format!(
                     r#"xmlns:w="{}" w:author="{}""#,
                     snapshot.word_namespace(),
-                    meta.author
+                    escape_xml(&meta.author)
                 );
                 if let Some(date) = &meta.date {
                     attributes.push_str(&format!(r#" w:date="{date}""#));
@@ -266,8 +266,11 @@ pub(in crate::format::docx) fn publish(
                             .insert(
                                 p,
                                 &attributes,
-                                id,
-                                has_run,
+                                mark::Break {
+                                    id,
+                                    has_run,
+                                    author: &meta.author,
+                                },
                                 &mut || allocate(None),
                                 &mut changes,
                             )

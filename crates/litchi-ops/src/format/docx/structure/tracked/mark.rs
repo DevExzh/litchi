@@ -206,20 +206,32 @@ fn bad_xml(e: quick_xml::Error) -> crate::Error {
     litchi_docx::Error::Xml(e.to_string()).into()
 }
 
+pub(super) struct Break<'a> {
+    pub id: i64,
+    pub author: &'a str,
+    pub has_run: bool,
+}
+
 pub(super) struct Cursor<'a> {
     doc: &'a Snapshot,
     reader: NsReader<&'a [u8]>,
     previous: Option<Properties>,
     grouped: bool,
+    revisions: &'a [litchi_docx::revision::Revision],
 }
 
 impl<'a> Cursor<'a> {
-    pub(super) fn new(doc: &'a Snapshot, grouped: bool) -> Self {
+    pub(super) fn new(
+        doc: &'a Snapshot,
+        grouped: bool,
+        revisions: &'a [litchi_docx::revision::Revision],
+    ) -> Self {
         Self {
             doc,
             reader: NsReader::from_reader(doc.xml_bytes()),
             previous: None,
             grouped,
+            revisions,
         }
     }
 
@@ -298,8 +310,7 @@ impl<'a> Cursor<'a> {
         &mut self,
         position: Position,
         attributes: &str,
-        mark_id: i64,
-        has_run: bool,
+        change: Break<'_>,
         allocate: &mut dyn FnMut() -> Result<i64>,
         edits: &mut Edits,
     ) -> Result<()> {
@@ -320,13 +331,30 @@ impl<'a> Cursor<'a> {
                     "another block or range boundary separates the last two paragraphs. Insert before the last body paragraph or after it but before the boundary",
                 ));
             }
-            self.previous = Some(Properties::read(doc, &mut self.reader, previous)?);
+            let prior = Properties::read(doc, &mut self.reader, previous)?;
+            // The append did not move the prefix. Match historical owners by
+            // their physical offsets in the original revision inventory.
+            let origin = litchi_core::xml::ReaderOrigin::of(xml);
+            for range in [&prior.history, &prior.mark_history].into_iter().flatten() {
+                if !self.revisions.iter().any(|record| {
+                    record
+                        .source_offset()
+                        .and_then(|at| origin.offset(at as u64))
+                        == Some(range.start)
+                        && record.author() == Some(change.author)
+                }) {
+                    return Err(refusal(
+                        "the preceding paragraph already has a formatting revision by another author. Review it first or insert before that paragraph",
+                    ));
+                }
+            }
+            self.previous = Some(prior);
         }
         let added = Properties::read(doc, &mut self.reader, range)?;
-        let mark_id = if has_run && !(tail && position.get() == 0) {
+        let mark_id = if change.has_run && !(tail && position.get() == 0) {
             allocate()?
         } else {
-            mark_id
+            change.id
         };
         let marker = format!(r#"<w:ins {attributes} w:id="{mark_id}"/>"#);
         let owner = if !tail {
@@ -339,7 +367,7 @@ impl<'a> Cursor<'a> {
                 doc,
                 self.previous.as_ref(),
                 attributes,
-                if !has_run && self.previous.is_none() {
+                if !change.has_run && self.previous.is_none() {
                     Some(mark_id)
                 } else {
                     None

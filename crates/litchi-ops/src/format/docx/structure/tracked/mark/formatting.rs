@@ -23,11 +23,8 @@ impl Properties {
         let mut id = || first_id.take().map_or_else(&mut *allocate, Ok);
         let mut changed = false;
         for (mark, name) in [(true, "rPr"), (false, "pPr")] {
-            let current = self.format(xml, mark, attributes)?;
-            let before = prior
-                .map(|p| p.format(xml, mark, attributes))
-                .transpose()?
-                .flatten();
+            let current = self.format(xml, mark)?;
+            let before = prior.map(|p| p.format(xml, mark)).transpose()?.flatten();
             if current == before {
                 continue;
             }
@@ -60,12 +57,7 @@ impl Properties {
         Ok(())
     }
 
-    fn format<'a>(
-        &self,
-        xml: &'a [u8],
-        mark: bool,
-        attributes: &str,
-    ) -> Result<Option<Cow<'a, str>>> {
+    fn format<'a>(&self, xml: &'a [u8], mark: bool) -> Result<Option<Cow<'a, str>>> {
         let (range, omit, prior) = if mark {
             (&self.mark, &self.inserted, &self.mark_history)
         } else {
@@ -79,16 +71,6 @@ impl Properties {
             let Event::Start(start) = reader.read_event().map_err(bad_xml)? else {
                 return Err(unsupported());
             };
-            let author = attributes
-                .split_once(" w:date=")
-                .map_or(attributes, |s| s.0);
-            let head = &xml[history.start..history.start + reader.buffer_position() as usize];
-            let name = if mark { "rPrChange" } else { "pPrChange" };
-            if !head.starts_with(format!("<w:{name} {author} ").as_bytes()) {
-                return Err(refusal(
-                    "the preceding paragraph already has a formatting revision. Review it first or insert before that paragraph",
-                ));
-            }
             let span = reader.read_to_end(start.name()).map_err(bad_xml)?;
             let raw = &xml[history.start + span.start as usize..history.start + span.end as usize];
             Cow::Borrowed(std::str::from_utf8(raw).map_err(|_| unsupported())?)

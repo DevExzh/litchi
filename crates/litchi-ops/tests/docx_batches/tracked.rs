@@ -257,3 +257,16 @@ fn warning_fallback_does_not_hide_duplicate_keys_or_invalid_dates() {
         }
     }
 }
+
+#[test]
+fn word_history_uses_the_qualified_author_regardless_of_attribute_order() {
+    let file = open(
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:pPrChange w:id="54" w:date="2026-01-01T00:00:00Z" w:author="A&#100;a"><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>old</w:t></w:r></w:p>"#,
+    );
+    let after = file.add("/body", tracked()).unwrap().file;
+    for selector in ["/revision", "/revision[@author=Ada]"] {
+        let back = reject(&after, selector);
+        let restored = xml(&back);
+        assert!(restored.contains("right") && !restored.contains("Heading1"));
+    }
+}
