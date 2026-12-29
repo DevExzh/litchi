@@ -1,4 +1,4 @@
-//! ChartEx and manual layout replay for worksheet charts with inline data.
+//! ChartEx, point and layout replay for worksheet charts with inline data.
 use super::{
     Book, CHART_WRITE_TABLE, Item, Node, Result, SemanticLimits, anchor_cells, chart_value_at,
     new_chart,
@@ -45,8 +45,10 @@ fn rebuild(
     anchor: Anchor,
     xml: &[u8],
 ) -> Option<Props<'static>> {
-    // Only parse chart parts with the manual layout or deterministic series ID we can reproduce.
-    if memchr::memmem::find(xml, b"<c:manualLayout>").is_none() {
+    // Look for a supported override before parsing the chart.
+    let points = memchr::memmem::find(xml, b"<c:dPt>").is_some();
+    let symbols = memchr::memmem::find(xml, b"<c:symbol ").is_some();
+    if !points && !symbols && memchr::memmem::find(xml, b"<c:manualLayout>").is_none() {
         memchr::memmem::find(xml, b"{4C495443-4849-4000-8000-")?;
     }
     let summary = Summary::read(xml).ok()?;
@@ -79,11 +81,18 @@ fn rebuild(
             );
         }
     }
+    // A sparse set of slice fills is not a palette starting at slice one.
+    let slices = points && summary.sparse_slices();
     let cells = Some(anchor_cells(&anchor));
     for (i, key) in CHART_WRITE_TABLE.props.iter().enumerate() {
         if key.access.get
             && key.access.add
-            && (summary.extended || classic(CHART_WRITE_TABLE.format_key(i), separate_alpha))
+            && (summary.extended
+                || classic(
+                    CHART_WRITE_TABLE.format_key(i),
+                    separate_alpha || slices,
+                    points || symbols,
+                ))
             && let Some(v) = chart_value_at(&summary, cells, i)
         {
             props.push(Key::wire(key.name), v.to_string());
@@ -121,10 +130,11 @@ fn rebuild(
 // Use the individual coordinates so the shorthand does not assign the plot twice.
 // Leave implicit formatting defaults to the author. The byte comparison checks
 // that the command carries everything this chart needs.
-fn classic(key: Option<FormatKey>, separate_alpha: bool) -> bool {
+fn classic(key: Option<FormatKey>, skip_palette: bool, details: bool) -> bool {
     use FormatKey as K;
     match key {
-        Some(K::Colors) => !separate_alpha,
+        Some(K::Colors) => !skip_palette,
+        Some(K::Detail(_)) => details,
         None | Some(K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
         Some(K::Formatting(Field::PlotLayout | Field::TitleLayout | Field::LegendLayout)) => false,
         Some(K::Formatting(

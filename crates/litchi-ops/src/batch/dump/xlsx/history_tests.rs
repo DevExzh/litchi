@@ -317,10 +317,18 @@ fn slicer_beside_formatted_cells_with_distinct_styles_uses_imports() {
 
 #[test]
 fn a_chart_on_a_formatted_grid_does_not_run_a_trial() {
-    for (cells, kind) in [(8, "funnel"), (1600, "funnel"), (1600, "column")] {
+    for (cells, kind) in [
+        (8, "funnel"),
+        (1600, "funnel"),
+        (1600, "column"),
+        (1600, "bar"),
+    ] {
         let mut chart = crate::NewNode::wire("chart")
             .prop(Key::wire("chartType"), kind)
             .prop(Key::wire("data"), "A:3,2,1");
+        if kind == "bar" {
+            chart = chart.prop(Key::wire("point2.color"), "114477");
+        }
         if kind == "column" {
             chart = chart.prop(Key::wire("plotLayout"), "0.1,0.1,0.8,0.8");
         }

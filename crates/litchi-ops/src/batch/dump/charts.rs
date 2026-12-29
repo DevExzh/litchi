@@ -68,9 +68,11 @@ impl Charts {
                         if let Some(item) = appended.next() {
                             *props = item.props.unwrap_or_default();
                         }
-                        !props
-                            .iter()
-                            .any(|(k, _)| crate::format::chart::layout::is_layout_key(k.as_str()))
+                        !props.iter().any(|(k, _)| {
+                            crate::format::chart::layout::is_layout_key(k.as_str())
+                                || k.as_str().starts_with("point")
+                                || k.as_str().ends_with(".marker")
+                        })
                     });
                 }
                 drop(appended);
