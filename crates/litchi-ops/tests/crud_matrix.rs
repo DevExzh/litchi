@@ -779,6 +779,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "doc",
+        element: "comment",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body/p[2]",
+        props: &[("author", "Ann"), ("text", "Review")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
         element: "footnote",
         fixture: "ole/doc/Lists.doc",
         parent: "/body/p[2]",
