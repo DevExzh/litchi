@@ -5,6 +5,8 @@
 
 //! Source-bound worksheet-cell snapshots and structural edits.
 
+mod defaults;
+
 use crate::formula::Range;
 use crate::leniency::{
     CachedNumber, Leniency, ReservedFieldDefect, Tolerance, ToleranceReport, ValueEncodingDefect,
@@ -838,6 +840,7 @@ impl FormulaGroupRange {
 
 #[derive(Debug, Clone)]
 struct SourceMetadata {
+    defaults: defaults::Defaults,
     source_cells: BTreeSet<Reference>,
     formula_groups: Vec<FormulaGroupRange>,
     formula_group_metadata_invalid: bool,
@@ -2070,6 +2073,7 @@ fn scan_cells(
 }
 
 fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata> {
+    let mut defaults = defaults::Defaults::default();
     let mut source_cells = BTreeSet::new();
     let mut formula_groups = Vec::new();
     let mut formula_group_metadata_invalid = false;
@@ -2080,6 +2084,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     for item in Records::new(source, limits.raw) {
         let record = item?;
         match record.kind() {
+            kind::COL_INFO if !in_sheet_data => defaults.column(record.payload())?,
             kind::BEGIN_SHEET_DATA => {
                 in_sheet_data = true;
                 current_row = None;
@@ -2104,6 +2109,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
                         "BrtRowHdr row is outside the XLSB worksheet grid",
                     ));
                 }
+                defaults.row(row, record.payload())?;
                 current_row = Some(row);
             },
             cell_kind
@@ -2191,6 +2197,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
         ));
     }
     Ok(SourceMetadata {
+        defaults,
         source_cells,
         formula_groups,
         formula_group_metadata_invalid,

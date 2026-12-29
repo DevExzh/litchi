@@ -6,7 +6,44 @@ use crate::{BatchItem, Key, PropValue, Props};
 use litchi_core::FileFormat;
 use litchi_ooxml_common::excel_key;
 use litchi_sheet::pivot::{self, Grid, Reference};
-use litchi_xlsx::{Address, Cell, Rect, cell::Value};
+use litchi_xlsx::{Address, Cell, Rect, cell::Value, style::Format};
+
+/// Only an unstyled ISO label can gain a format during replay. Numeric
+/// labels must retain the complete local format, even across style tables.
+pub(super) fn date_label(
+    saved: &Value,
+    style: Option<&Format>,
+    serial: f64,
+    rebuilt: &Format,
+    date1904: bool,
+) -> Option<()> {
+    if !rebuilt.number_format().is_date_time() {
+        return None;
+    }
+    let number = match saved {
+        Value::Number(n) => n.as_f64()?,
+        Value::Date(d) => {
+            let (day, seconds, _) = crate::import::date(d.as_str())?;
+            crate::import::serial(day, seconds, date1904)?
+        },
+        _ => return None,
+    };
+    if number != serial {
+        return None;
+    }
+    let Some(style) = style else {
+        return matches!(saved, Value::Date(_)).then_some(());
+    };
+    (style.same(rebuilt)
+        || (style.number_format().code() == rebuilt.number_format().code()
+            && style.font() == rebuilt.font()
+            && style.fill() == rebuilt.fill()
+            && style.border() == rebuilt.border()
+            && style.alignment() == rebuilt.alignment()
+            && style.protection() == rebuilt.protection()
+            && style.quote_prefix() == rebuilt.quote_prefix()))
+    .then_some(())
+}
 
 impl Node<'_> {
     pub(crate) fn pivot_growth(
@@ -86,12 +123,8 @@ impl Node<'_> {
                 return None;
             }
         }
-        let source = self
-            .file()
-            .editor_for_write()
-            .ok()?
-            .pivot_source(sheet.position, &request)
-            .ok()?;
+        let editor = self.file().editor_for_write().ok()?;
+        let source = editor.pivot_source(sheet.position, &request).ok()?;
         for field in &source.definition().cache_fields {
             text += field.name.len();
             for value in &field.shared_items {
@@ -137,13 +170,24 @@ impl Node<'_> {
         if stored != generated.cells.len() {
             return None;
         }
+        let book = editor.workbook();
+        let date1904 = book.date_system() == litchi_xlsx::DateSystem::Excel1904;
         for (at, v, style) in generated.cells {
-            if style.is_some() || actual.format(at).ok()?.is_some() {
-                return None;
-            }
             let Cell::Value(before) = actual.record(at).ok()?? else {
                 return None;
             };
+            let saved = actual.format(at).ok()?;
+            if let Some(index) = style {
+                let pivot::Value::Number(n) = v else {
+                    return None;
+                };
+                let rebuilt = book.styles().ok()?.get(index as usize)?.format().ok()?;
+                date_label(before, saved.as_ref(), n, &rebuilt, date1904)?;
+                continue;
+            }
+            if saved.is_some() {
+                return None;
+            }
             match (v, before) {
                 (pivot::Value::Text(a), Value::Text(b)) if a == b.as_str() => text += a.len(),
                 (pivot::Value::Number(a), Value::Number(b)) if b.as_f64() == Some(a) => {},

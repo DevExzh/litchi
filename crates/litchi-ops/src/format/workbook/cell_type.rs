@@ -64,7 +64,7 @@ pub(crate) const ERROR_RUNS: &str = "an error value has no runs";
 pub(crate) const ERROR_TEXT: &str = "an error value has no text form";
 pub(crate) const NUMBER: &str = "the value is not a number";
 pub(crate) const BOOLEAN: &str = "a boolean is true/false, yes/no or 1/0";
-pub(crate) const DATE: &str = "a date is an ISO 8601 date or date-time";
+pub(crate) const DATE: &str = "expected an ISO 8601 date, time or date-time";
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) const ERROR: &str = "the value is not an error value";
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
@@ -105,7 +105,7 @@ pub(crate) fn boolean(text: &str) -> Option<bool> {
 }
 
 /// Keep the spelling of a type error detected after combining all assignments.
-#[cfg(any(feature = "xls", feature = "ods"))]
+#[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
 pub(crate) fn spelled(props: &crate::Props<'_>, error: crate::Error) -> crate::Error {
     if error.property_wire() == Some("type")
         && let Some((key, _)) = props
