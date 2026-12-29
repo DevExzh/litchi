@@ -133,6 +133,7 @@ impl Formats {
     /// replay can store it as one element. Here each span costs one.
     fn too_large(&self, items: &[BatchItem<'_>], extra: usize, selected: &[Vec<bool>]) -> bool {
         const COLUMN: usize = r#"<col min="1" max="1" width="1" style="1" customWidth="1"/>"#.len();
+        const WIDTH: usize = r#"<col min="1" max="1" width="1" customWidth="1"/>"#.len();
         const CELL: usize = r#"<c r="A1"><v/></c>"#.len();
         const START: usize = 5 * 1024;
         let limit = SemanticLimits::default().max_snapshot_bytes();
@@ -145,47 +146,74 @@ impl Formats {
         let mut pages = vec![0; selected.len()];
         let mut book = START;
         let mut history = 0usize;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Group {
+            Grid,
+            Rules,
+        }
+        let mut previous = None;
         for item in items {
-            if item.kind.is_some() {
-                continue;
+            let Some(props) = &item.props else { continue };
+            // A sheet can contribute to later snapshots even when none
+            // of its own columns have a number format.
+            let path = item
+                .path
+                .as_deref()
+                .or(item.parent.as_deref())
+                .unwrap_or_default();
+            let sheet = sheet_number(path).unwrap_or_default();
+            if sheet >= pages.len() {
+                pages.resize(sheet + 1, 0);
             }
-            let Some(path) = item.path.as_deref() else {
-                continue;
-            };
-            let Some(sheet) = sheet_number(path) else {
-                continue;
-            };
-            let Some(page) = pages.get_mut(sheet) else {
-                continue;
-            };
-            let mut add = |size: usize, separate: bool| {
-                if separate {
+            let page = &mut pages[sheet];
+            // Consecutive plain cells and rows can share one edit, as
+            // can consecutive classic rules on the same sheet.
+            let mut add = |size: usize, group: Option<Group>| {
+                let current = group.map(|g| (sheet, g));
+                if current.is_none() || current != previous {
                     history = history.saturating_add(2 * (book + *page));
                 }
+                previous = current;
                 *page += size;
                 book += size;
             };
-            if let Some((_, at)) = path.rsplit_once('/')
+            // For settings and added objects, count the snapshots but
+            // leave their markup to the full estimate.
+            if let Some(kind) = item.kind.as_deref() {
+                let rule =
+                    kind == "conditionalFormatting" && props.get(Key::wire("type")).is_some();
+                add(0, rule.then_some(Group::Rules));
+            } else if let Some((_, at)) = path.rsplit_once('/')
                 && let Ok(cell) = litchi_sheet::Cell::from_a1(at)
-                && let Some(props) = item.props.as_ref()
             {
                 let payload = props
                     .as_slice()
                     .last()
                     .is_some_and(|(k, _)| matches!(k.as_str(), "value" | "formula"));
-                if payload {
+                let plain = payload
+                    && props.len() == 1
+                    && selected
+                        .get(sheet)
+                        .and_then(|mask| mask.get(cell.column().get() as usize))
+                        != Some(&true);
+                add(if payload { CELL } else { 0 }, plain.then_some(Group::Grid));
+            } else if let Some(key) = first_column(path) {
+                if let Some(parts) = self.replacements.get(&key) {
+                    for part in parts {
+                        add(if part.format.is_some() { COLUMN } else { WIDTH }, None);
+                    }
+                } else {
                     add(
-                        CELL,
-                        props.len() > 1
-                            || selected[sheet].get(cell.column().get() as usize) == Some(&true),
+                        if props.get(Key::wire("width")).is_some() {
+                            WIDTH
+                        } else {
+                            0
+                        },
+                        None,
                     );
                 }
-            } else if let Some(parts) =
-                first_column(path).and_then(|key| self.replacements.get(&key))
-            {
-                for _ in parts.iter().filter(|p| p.format.is_some()) {
-                    add(COLUMN, true);
-                }
+            } else {
+                add(0, super::row_sheet(path).map(|_| Group::Grid));
             }
             if history > limit {
                 return true;
@@ -470,4 +498,43 @@ fn collecting_column_formats_only_renders_the_first_warning_path() {
         formats.record(&layout, vec![part]);
     }
     assert_eq!(PATHS.get(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn column_budget_counts_layout_and_the_edits_between_rule_groups() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let formats = Formats::default();
+    // An early sheet has a column default. Later tabs without one still
+    // contribute to the history of the same batch.
+    let selected = [Vec::new(), vec![true]];
+    for n in 0..1300 {
+        let at = Column::new(n).unwrap().a1();
+        out.set(
+            &format!("/sheet[2]/col[{at}]"),
+            Props::new().with(Key::wire("width"), 10 + n % 2),
+        );
+    }
+    let mut rule = BatchItem::new("add");
+    rule.kind = Some("conditionalFormatting".into());
+    rule.parent = Some("/sheet[2]".into());
+    rule.props = Some(Props::from_wire([
+        ("type", "formula"),
+        ("ref", "A1"),
+        ("formula", "A1>0"),
+    ]));
+    let widths = out.items.len();
+    out.items.extend(std::iter::repeat_n(rule.clone(), 800));
+    assert!(!formats.too_large(&out.items, 0, &selected));
+    out.items.truncate(widths);
+    for row in 1..=400 {
+        let mut table = BatchItem::new("add");
+        table.kind = Some("table".into());
+        table.parent = Some("/sheet[2]".into());
+        table.props =
+            Some(Props::new().with(Key::wire("ref"), format!("B{}:C{}", 2 * row - 1, 2 * row)));
+        out.items.push(table);
+        out.items.push(rule.clone());
+    }
+    assert!(formats.too_large(&out.items, 0, &selected));
 }
