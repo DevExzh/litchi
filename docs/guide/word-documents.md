@@ -179,7 +179,9 @@ DOCX accepts OfficeCLI spellings on add and set. For example, use
 `font.size=14pt`, `font.color=224488`, `font.eastAsia=SimSun` or
 `letterSpacing=1pt` on a run. Readable settings use their usual names
 in the result, such as `size`, `color`, `font.ea` and `charSpacing`.
-Use one spelling per setting. Aliases take the same units as the main name.
+Use one spelling per setting. Bare numbers for `charSpacing`, `letterSpacing`,
+run `spacing`, `spaceBefore`, `spaceAfter` and paragraph indents such as
+`hanging` are EMUs (635 per twip), so use `2pt` for two points.
 
 Paragraphs, including those at `/body/textbox[1]/p[1]`, accept
 `leftIndent`, `indentRight`, `hanging`, `keepTogether` and `halign`.
