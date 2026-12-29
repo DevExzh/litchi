@@ -635,3 +635,53 @@ fn zoom_removals_leave_the_history_budget_for_pictures_and_slides() {
         }
     }
 }
+
+fn slide_with_highest_id(id: u32) -> Vec<u8> {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-master-motion.pptx");
+    edit_part(&bytes, SLIDE, |xml| {
+        replace(xml, r#"<p:cNvPr id="1""#, &format!(r#"<p:cNvPr id="{id}""#))
+    })
+}
+
+fn check_id_refusal(id: u32, kind: &'static str, key: &'static str, value: &'static str) {
+    let input = slide_with_highest_id(id);
+    let mut add = BatchItem::new("add");
+    add.kind = Some(kind.into());
+    add.parent = Some("/slide[1]".into());
+    add.props = Some(Props::from_wire([(key, value), ("name", "Drawing")]));
+    let warn = litchi_ops::batch::Options::new().unsupported(litchi_ops::batch::Unsupported::Warn);
+    for file in owners(&input) {
+        let error = file.apply_with(&add, &warn).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{kind} {error}");
+        assert!(error.message().contains("drawing ID"), "{kind} {error:?}");
+        assert!(error.property_wire().is_none());
+        assert!(file.to_bytes().unwrap() == input);
+    }
+}
+
+#[test]
+fn zoom_reports_exhausted_ids() {
+    check_id_refusal(u32::MAX, "zoom", "target", "2");
+}
+
+#[test]
+fn embedded_file_reports_exhausted_ids() {
+    // Both the new frame and its preview need a drawing ID.
+    for id in [u32::MAX, u32::MAX - 1] {
+        check_id_refusal(id, "embed", "path", "data:text/plain;base64,aGVsbG8=");
+    }
+}
+
+#[test]
+fn copying_a_drawing_reports_exhausted_ids() {
+    let input = slide_with_highest_id(u32::MAX);
+    for file in owners(&input) {
+        let err = file
+            .add("/slide[1]", NewNode::copy_from("/slide[2]/shape[1]"))
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), Code::UnsupportedCapability, "{err}");
+        assert!(err.message().contains("drawing ID"), "{err:?}");
+        assert!(file.to_bytes().unwrap() == input);
+    }
+}

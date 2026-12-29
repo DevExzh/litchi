@@ -3729,9 +3729,7 @@ fn plan_shape_identity_transfer(
             source,
         })?;
     for source_id in source_ids {
-        next = next.checked_add(1).ok_or_else(|| {
-            invalid("opened-presentation transferred shape identity space is exhausted")
-        })?;
+        next = next.checked_add(1).ok_or_else(super::mixed::exhausted)?;
         mapping.insert(*source_id, next);
     }
     Ok(mapping)

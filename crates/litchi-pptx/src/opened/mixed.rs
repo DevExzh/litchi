@@ -180,7 +180,7 @@ pub(super) fn exhausted() -> Error {
     Error::refused(
         RefusalKind::UnsupportedContent,
         "add_shape",
-        "the slide already uses the highest drawing ID. Renumber the drawings before adding another",
+        "too few drawing IDs remain above the highest ID on this slide. Renumber the drawings before adding another",
     )
 }
 
