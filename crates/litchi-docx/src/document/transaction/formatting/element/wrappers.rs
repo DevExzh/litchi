@@ -98,14 +98,15 @@ pub(super) fn last_in_cell(
     children: &super::Children,
     destination: Option<&super::ElementPath>,
 ) -> Result<bool> {
-    let cell = |step: &ElementStep| !matches!(step, ElementStep::CustomXml(_));
-    let Some(index) = parent.steps().iter().rposition(cell) else {
+    let outside_wrapper = |step: &ElementStep| !matches!(step, ElementStep::CustomXml(_));
+    let Some(index) = parent.steps().iter().rposition(outside_wrapper) else {
         return Ok(false);
     };
     let owner = &parent.steps()[..=index];
     if !matches!(owner.last(), Some(ElementStep::Cell(_)))
         || destination.is_some_and(|path| {
-            path.steps().starts_with(owner) && !path.steps()[owner.len()..].iter().any(cell)
+            path.steps().starts_with(owner)
+                && !path.steps()[owner.len()..].iter().any(outside_wrapper)
         })
     {
         return Ok(false);
@@ -153,6 +154,16 @@ pub(super) fn check_control(snapshot: &Snapshot, start: usize, end: usize) -> Re
             "the enclosing content control restricts its content, edit the control in Word",
         )
         .into());
+    }
+    Ok(())
+}
+
+pub(super) fn check_destination(snapshot: &Snapshot, path: &super::ElementPath) -> Result<()> {
+    for (i, step) in path.steps().iter().enumerate() {
+        if matches!(step, ElementStep::ContentControl(_)) {
+            let control = super::locate(snapshot, &path.steps()[..=i])?;
+            check_control(snapshot, control.start, control.end)?;
+        }
     }
     Ok(())
 }

@@ -70,19 +70,32 @@ struct Builder {
 }
 
 impl Builder {
-    fn link(&mut self, ordinal: u32) -> u32 {
+    fn link(&mut self, ordinal: u32) -> Result<u32> {
         // Both links and ordinals are bounded by MAX_NODES.
+        self.wrapped_steps
+            .try_reserve(1)
+            .map_err(|source| Error::Allocation {
+                resource: "block wrapper index",
+                source,
+            })?;
         let index = self.wrapped_steps.len() as u32;
         self.wrapped_steps
             .push((self.siblings.owner.unwrap_or(NO_DIRECT_POSITION), ordinal));
-        index
+        Ok(index)
     }
 
-    fn open_wrapper(&mut self) {
-        let owner = self.link(self.siblings.wrappers);
+    fn open_wrapper(&mut self) -> Result<()> {
+        self.outer
+            .try_reserve(1)
+            .map_err(|source| Error::Allocation {
+                resource: "block wrapper stack",
+                source,
+            })?;
+        let owner = self.link(self.siblings.wrappers)?;
         self.siblings.wrappers += 1;
         self.outer.push(std::mem::take(&mut self.siblings));
         self.siblings.owner = Some(owner);
+        Ok(())
     }
 
     fn push(
@@ -137,7 +150,7 @@ impl Builder {
                     .checked_add(1)
                     .filter(|next| *next != NO_DIRECT_POSITION)
                     .ok_or_else(|| Error::InvalidFormat("block position overflow".into()))?;
-                if wrapped { self.link(value) } else { value }
+                if wrapped { self.link(value)? } else { value }
             },
             None => NO_DIRECT_POSITION,
         };
@@ -356,7 +369,7 @@ impl Scan {
         };
         match self.classify(element, parent) {
             Child::Wrapper => {
-                self.builder.open_wrapper();
+                self.builder.open_wrapper()?;
                 self.parents.push(depth);
             },
             Child::Properties => {},

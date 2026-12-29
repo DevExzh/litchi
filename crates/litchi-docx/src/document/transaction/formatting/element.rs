@@ -580,11 +580,10 @@ fn locate_path(snapshot: &Snapshot, path: &[ElementStep], container_path: bool) 
     };
     let mut local: &[u8] = first.local();
     let mut wrapped = path.iter().any(|s| matches!(s, ElementStep::CustomXml(_)));
+    let mut controls = Vec::new();
     for step in rest {
         let (container_start, container_end, container) = if local == b"sdt" {
-            if wrapped {
-                wrappers::check_control(snapshot, start, end)?;
-            }
+            controls.push((start, end));
             let (content_start, content_end) =
                 select_single_control_content(snapshot, start, end, 0)?;
             (content_start, content_end, b"sdtContent".as_slice())
@@ -641,6 +640,14 @@ fn locate_path(snapshot: &Snapshot, path: &[ElementStep], container_path: bool) 
             .checked_add(relative_end)
             .ok_or_else(|| invalid("element offset overflows"))?;
         local = step.local();
+    }
+    if wrapped {
+        if container_path && local == b"sdt" {
+            controls.push((start, end));
+        }
+        for (start, end) in controls {
+            wrappers::check_control(snapshot, start, end)?;
+        }
     }
     Ok(Located {
         start,
@@ -2733,6 +2740,9 @@ impl Edit {
             _ => false,
         };
         let (target_children, target_local) = container_children(&self.projected, container)?;
+        if !target_children.wrapped && (located.wrapped || path.body_paragraph().is_some()) {
+            wrappers::check_destination(&self.projected, container)?;
+        }
         if !step.fits(target_local) {
             return Err(not_found());
         }

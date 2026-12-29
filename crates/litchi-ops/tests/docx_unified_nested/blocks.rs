@@ -194,3 +194,39 @@ fn moving_a_wrapped_block_cannot_rebind_an_inherited_namespace() {
     let after = Placement::after("/body/p[2]").unwrap();
     assert!(file.move_to("/body/p[1]", after).is_err());
 }
+
+#[test]
+fn wrapped_grid_positions_skip_inner_tables_and_keep_the_actual_target() {
+    let xml = document(
+        r#"<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid>
+        <w:customXml><w:tr><w:tc><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/></w:tc></w:tr></w:customXml>
+        <w:tr><w:tc><w:p><w:r><w:t>Actual</w:t></w:r></w:p></w:tc></w:tr>
+        </w:tbl>"#,
+    );
+    let file = open(false, xml);
+    let target = "/body/tbl[1]/tr[2]/tc[1]/p[1]";
+    let changed = file
+        .set(target, props! {Key::wire("text") => "New"})
+        .unwrap();
+    assert_eq!(
+        document_xml(&changed),
+        document_xml(&file).replace(">Actual<", ">New<")
+    );
+}
+
+#[test]
+fn a_move_into_a_locked_control_leaves_both_owners_intact() {
+    let locked = control(&paragraph("Locked")).replace(
+        "<w:sdtPr/>",
+        r#"<w:sdtPr><w:lock w:val="contentLocked"/></w:sdtPr>"#,
+    );
+    for source in [paragraph("Plain"), custom(&paragraph("Wrapped"))] {
+        let file = open(false, document(&format!("{source}{locked}")));
+        for dest in [
+            Placement::after("/body/sdt[1]/p[1]").unwrap(),
+            Placement::inside("/body/sdt[1]").unwrap(),
+        ] {
+            assert!(file.move_to("/body/p[1]", dest).is_err());
+        }
+    }
+}
