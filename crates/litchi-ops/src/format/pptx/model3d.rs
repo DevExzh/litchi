@@ -226,7 +226,8 @@ impl Node<'_> {
     pub(crate) fn replay_model(&self, pictures: &mut picture::Pictures) -> Option<Props<'static>> {
         let pair = self.shape()?.model3d()?;
         let (_, m) = pair;
-        if m.ambiguous {
+        if m.ambiguous || pair.0.name.len() > litchi_pptx::opened::Limits::DEFAULT.max_text_bytes()
+        {
             return None;
         }
         let mut props = Props::new();
@@ -255,11 +256,14 @@ impl Node<'_> {
         };
         let asset = part(m.asset.as_ref()?, true)?;
         let preview = part(m.preview.as_ref()?, false)?;
-        if m.preview != m.fallback && preview != part(m.fallback.as_ref()?, false)? {
+        let image = self.media_source(pictures, preview, None, false)?;
+        if m.preview != m.fallback
+            && self.media_source(pictures, part(m.fallback.as_ref()?, false)?, None, false)?
+                != image
+        {
             return None;
         }
         let src = self.media_source(pictures, asset, None, true)?;
-        let image = self.media_source(pictures, preview, None, false)?;
         if !pictures.fits(&src, &image, pair.0.name.len()) {
             return None;
         }
