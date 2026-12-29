@@ -193,7 +193,10 @@ fn appending_preserves_mark_formatting() {
             .unwrap();
         let body = xml(&accepted);
         let last = body.rsplit_once("<w:p>").unwrap().1;
-        assert!(!last.contains("en-US") && !last.contains("w:jc"));
+        assert!(!last.contains("w:jc"));
+        assert_eq!(last.contains("en-US"), pr.contains("en-US"));
+        assert!(!xml(&added).contains("rPrChange"));
+        assert!(!last.split_once("<w:r>").unwrap().1.contains("en-US"));
     }
 }
 

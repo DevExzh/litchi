@@ -245,7 +245,9 @@ supply only a date, ID or type, the default author is `OfficeCLI`.
 At the end of a document, the new paragraph break belongs to the
 preceding paragraph. The first paragraph in a blank document tracks
 only the text and any formatting changes. Its final mark stays in place.
-Rejection restores the previous paragraph and mark formatting.
+The final mark retains its character formatting, including its font and
+language. These settings do not apply to the newly added text. Rejection
+restores the previous paragraph formatting.
 
 Add one paragraph per command. If an intervening block, pending change
 or new list definition prevents tracking, insert before the last paragraph

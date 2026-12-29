@@ -1,7 +1,8 @@
-//! Word keeps paragraph formatting and paragraph-mark formatting in
-//! separate histories. Neither snapshot may contain live change records.
+//! Preserve the original final mark. Word can leave an rPrChange on this
+//! mark pending even after repeated rejection. Only the paragraph's
+//! formatting changes when a break is inserted immediately before it.
 
-use super::{Edits, Properties, Result, Snapshot, append, bad_xml, refusal, unsupported};
+use super::{Edits, Properties, Result, Snapshot, bad_xml, refusal, unsupported};
 use quick_xml::{Reader, events::Event};
 use std::borrow::Cow;
 
@@ -11,7 +12,7 @@ impl Properties {
         doc: &Snapshot,
         prior: Option<&Properties>,
         attributes: &str,
-        mut first_id: Option<i64>,
+        first_id: Option<i64>,
         allocate: &mut dyn FnMut() -> Result<i64>,
         edits: &mut Edits,
     ) -> Result<()> {
@@ -20,33 +21,24 @@ impl Properties {
         }
         let xml = doc.xml_bytes();
         let mut changes = String::new();
-        let mut id = || first_id.take().map_or_else(&mut *allocate, Ok);
-        let mut changed = false;
-        for (mark, name) in [(true, "rPr"), (false, "pPr")] {
-            let current = self.format(xml, mark)?;
-            let before = prior.map(|p| p.format(xml, mark)).transpose()?.flatten();
-            if current == before {
-                continue;
+        let old_mark = prior.map(|p| p.format(xml, true)).transpose()?.flatten();
+        if let Some(mark) = self.format(xml, true)? {
+            if Some(mark) != old_mark {
+                return Err(refusal(
+                    "Word cannot reject a formatting change on the final mark. Insert before the last paragraph or omit markRPr properties",
+                ));
             }
-            let seq = id()?;
-            let saved = before
-                .as_deref()
-                .unwrap_or(if mark { "<w:rPr/>" } else { "<w:pPr/>" });
-            let change =
-                format!(r#"<w:{name}Change {attributes} w:id="{seq}">{saved}</w:{name}Change>"#);
-            if mark {
-                if let Some(range) = &self.mark {
-                    append(xml, range, change, None, edits)?;
-                } else {
-                    let ns = doc.word_namespace();
-                    changes = format!(r#"<w:rPr xmlns:w="{ns}">{change}</w:rPr>"#);
-                }
-            } else {
-                changes.push_str(&change);
-            }
-            changed = true;
+        } else if let Some(mark) = old_mark {
+            changes.push_str(&mark);
         }
-        if !changed && first_id.is_some() {
+        let before = prior.map(|p| p.format(xml, false)).transpose()?.flatten();
+        if self.format(xml, false)? != before {
+            let seq = first_id.map_or_else(allocate, Ok)?;
+            let saved = before.as_deref().unwrap_or("<w:pPr/>");
+            changes.push_str(&format!(
+                r#"<w:pPrChange {attributes} w:id="{seq}">{saved}</w:pPrChange>"#
+            ));
+        } else if first_id.is_some() {
             return Err(refusal(
                 "there is no paragraph break to track in an empty document. Supply text or paragraph formatting",
             ));
