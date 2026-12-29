@@ -930,9 +930,8 @@ impl<'a> DocumentView<'a> {
 
     /// Every paragraph and table for sequential processing such as Markdown
     /// conversion. DOC, DOCX and ODT retain document order; RTF exposes its
-    /// separate catalogs as paragraphs followed by tables (the `table-order`
-    /// capability gap), and so does Pages, whose body tables are anchored
-    /// objects the paragraph text does not place.
+    /// separate catalogs as paragraphs followed by tables, as does Pages,
+    /// whose body tables are anchored objects the paragraph text does not place.
     ///
     /// DOCX section properties are skipped; any other unmodeled DOCX body
     /// block is refused rather than dropped. ODT headings become paragraphs;

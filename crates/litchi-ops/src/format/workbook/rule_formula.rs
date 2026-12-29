@@ -37,9 +37,9 @@ pub(crate) const fn gap(element: &'static str) -> crate::node::spec::GapSpec {
             element,
             context: "rule-formulas",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::InvalidValue,
         follow_up: "Use a cell reference or a defined name for the rule operand.",
-        reason: "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook.",
+        reason: "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule.",
     }
 }
 
