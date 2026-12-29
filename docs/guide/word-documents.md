@@ -221,8 +221,8 @@ the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
 direct body paragraph without hyperlinks. Tracking is unavailable in cells,
-headers, footers, notes and content controls. Supply `revision.author` alongside the usual text
-and formatting. For example, these commands add a paragraph and then
+headers, footers, notes and content controls. Supply `revision.author`
+alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
 
 ```sh
@@ -231,8 +231,9 @@ litchi add draft.docx '/body/p[1]' --type run --prop text=" edited" --prop revis
 litchi query draft.docx revision
 ```
 
-The timestamp is optional. Use an XML date and time. `revision.type`
-defaults to `ins`. Without an explicit `revision.id`, each marker gets a
+The timestamp is optional. Use an XML date and time. Word displays year
+0001 as 1900, so litchi refuses year 0001. `revision.type` defaults to
+`ins`. Without an explicit `revision.id`, each marker gets a
 free ID. An explicit ID from 0 through 2147483647 must be unused in the
 main story. It identifies the text insertion or, for a paragraph with no
 run, the paragraph mark. Read the author, date and ID on the revision.
@@ -241,18 +242,23 @@ the same author and date, it shares that insertion unless you give it
 a new ID. A lone empty author leaves the addition untracked. When you
 supply only a date, ID or type, the default author is `OfficeCLI`.
 
-A new paragraph also tracks the paragraph break. At the end of the
-document the break comes before the new text. If the new paragraph
-has different formatting, a formatting revision stores the old settings
-so rejection can restore them. Add one paragraph per command. A new
-list definition or a boundary where the original formatting cannot be
-restored is refused. Explicitly tracked insertions also work when the
-document's Track Changes setting is on.
+At the end of a document, the new paragraph break belongs to the
+preceding paragraph. The first paragraph in a blank document tracks
+only the text and any formatting changes. Its final mark stays in place.
+Rejection restores the previous paragraph and mark formatting.
 
-In a document with several authors, Word 2024 can leave a paragraph
-formatting revision pending after Reject All removes the inserted text.
-If that happens, use Reject All again to restore the original formatting.
-Litchi rejects both together with `action=reject` on `/revision`.
+Add one paragraph per command. If an intervening block, pending change
+or new list definition prevents tracking, insert before the last paragraph
+or settle the pending change first. Explicitly tracked insertions also work
+when the document's Track Changes setting is on. Use the default strict
+mode if the addition must be tracked. With `--unsupported warn`, a command
+that can still add the text without tracking warns when it does so.
+
+When the new final paragraph has different formatting, Word 2024 can
+leave a formatting revision pending after Reject All removes the inserted
+text, even with one author. If that happens, use Reject All again to
+restore the original formatting. Litchi rejects both together with
+`action=reject` on `/revision`.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
