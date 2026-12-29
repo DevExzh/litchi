@@ -172,7 +172,7 @@ impl Frame<'_> {
         )
     }
 }
-fn picture_xml(
+pub(super) fn picture_xml(
     (x, y, cx, cy): (i64, i64, i64, i64),
     name: &str,
     image_id: &str,

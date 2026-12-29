@@ -12,6 +12,7 @@ mod grouping;
 mod links;
 mod masters;
 mod media;
+mod model3d;
 mod modern_comments;
 mod notes;
 mod ole;
