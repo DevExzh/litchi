@@ -531,6 +531,8 @@ fn unresolved_names_and_labels_expire_but_literals_do_not() {
         cell("[.A1]+1", 10),
         cell("Other.Unknown", 1),
         cell("IFERROR(#REF!;Mystery)", 9),
+        cell("IFERROR(#MYSTERY!;9)", 9),
+        cell("IFERROR(#N/AnotherName;9)", 9),
     ]
     .concat();
     let stable = [
@@ -551,7 +553,7 @@ fn unresolved_names_and_labels_expire_but_literals_do_not() {
         .add("/Data", NewNode::wire("row").at(pos(4)))
         .must()
         .file;
-    for col in 'A'..='F' {
+    for col in 'A'..='H' {
         assert_eq!(cache(&out, &format!("/Refs/{col}1")), None, "{col}");
     }
     assert!(part(&out, "content.xml").contains(&stable));

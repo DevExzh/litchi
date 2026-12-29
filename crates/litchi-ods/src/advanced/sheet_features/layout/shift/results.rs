@@ -270,17 +270,17 @@ impl Results {
 // The pieces iterator separates an error's name from its punctuation.
 // Consume the complete literal so neither the word nor the intersection
 // operator in a spelling such as #DIV/0! becomes an input.
-fn error_tail(tail: &str) -> usize {
-    let n = tail.bytes().take_while(u8::is_ascii_alphanumeric).count();
-    if n == 0 {
-        return 0;
+fn error_tail(tail: &str) -> Option<usize> {
+    static ERRORS: [&str; 7] = ["N/A", "NAME?", "VALUE!", "DIV/0!", "REF!", "NUM!", "NULL!"];
+    for &error in &ERRORS {
+        if let Some((prefix, rest)) = tail.split_at_checked(error.len())
+            && prefix.eq_ignore_ascii_case(error)
+            && (error != "N/A" || crate::codec::formula::pieces::word(rest) == 0)
+        {
+            return Some(error.len());
+        }
     }
-    match &tail.as_bytes()[n..] {
-        [b'!' | b'?', ..] => n + 1,
-        [b'/', b'0'..=b'9', b'!' | b'?', ..] => n + 3,
-        [b'/', c, ..] if c.is_ascii_alphabetic() => n + 2,
-        _ => 0,
-    }
+    None
 }
 
 fn body(text: &str) -> &str {
@@ -399,7 +399,11 @@ impl Results {
                 }
                 match token {
                     "#" => {
-                        literal = error_tail(rest);
+                        let Some(len) = error_tail(rest) else {
+                            pending.push(index);
+                            break;
+                        };
+                        literal = len;
                         direct = false;
                         continue;
                     },
