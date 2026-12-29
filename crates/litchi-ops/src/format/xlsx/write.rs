@@ -2973,7 +2973,7 @@ fn apply_operation(
                 && let Some(code) = date::format_for(file, *target, kind, false)?
             {
                 worksheet
-                    .number_format(target.address, Some(code))
+                    .default_date_format(target.address, code)
                     .map_err(native_error)?;
             }
             if !fill_changes.is_empty() {
@@ -3213,6 +3213,18 @@ pub(crate) mod coalesce {
     }
 
     impl Plan {
+        fn stage_date(&self, worksheet: &mut xlsx::workbook::edit::Sheet<'_>) -> Result<()> {
+            if let Some(kind) = self.date_format {
+                if self.explicit_format {
+                    worksheet.number_format(self.target.address, Some(kind.code()))
+                } else {
+                    worksheet.default_date_format(self.target.address, kind.code())
+                }
+                .map_err(native_error)?;
+            }
+            Ok(())
+        }
+
         fn charge(&self) -> usize {
             self.staged_bytes
         }
@@ -3683,13 +3695,14 @@ pub(crate) mod coalesce {
             // Keep a failed payload from leaving a partial style in the run.
             if has_dates {
                 for item in &items {
-                    if let Some(kind) = item.plan.date_format {
-                        let target = item.plan.target;
-                        edit.sheet(target.sheet)
+                    if item.plan.date_format.is_some() {
+                        let mut worksheet = edit
+                            .sheet(item.plan.target.sheet)
                             .map_err(native_error)?
-                            .ok_or_else(not_coalesced)?
-                            .number_format(target.address, Some(kind.code()))
-                            .map_err(|e| native_error(e).with_item(item.index))?;
+                            .ok_or_else(not_coalesced)?;
+                        item.plan
+                            .stage_date(&mut worksheet)
+                            .map_err(|e| e.with_item(item.index))?;
                     }
                 }
             }
@@ -3806,12 +3819,7 @@ pub(crate) mod coalesce {
             CellOperation::Clear => worksheet.clear(plan.target.address).map_err(native_error)?,
             CellOperation::Rich(_) | CellOperation::Retype(_) => return Err(not_coalesced()),
         };
-        if let Some(kind) = plan.date_format {
-            worksheet
-                .number_format(plan.target.address, Some(kind.code()))
-                .map_err(native_error)?;
-        }
-        Ok(())
+        plan.stage_date(&mut worksheet)
     }
 
     fn not_coalesced() -> Error {

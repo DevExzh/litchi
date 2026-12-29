@@ -443,3 +443,62 @@ fn a_time_set_after_a_date_keeps_the_first_format() {
         assert_eq!(read(&changed, A, "numberformat"), "hh:mm:ss");
     }
 }
+
+#[test]
+fn xlsx_new_dates_prefer_a_formatted_row_to_the_column() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let file = create(Xlsx)
+        .unwrap()
+        .set("/Sheet1/E1", Props::from_wire([("numberformat", "0.00")]))
+        .unwrap()
+        .set(
+            "/Sheet1/F1",
+            Props::from_wire([("numberformat", "dd/mm/yyyy")]),
+        )
+        .unwrap();
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob())
+        .unwrap()
+        .replace(
+            "<sheetData>",
+            r#"<cols><col min="1" max="1" style="1" width="20"/></cols><sheetData>"#,
+        )
+        .replace(
+            "</sheetData>",
+            r#"<row r="2" s="2" customFormat="1"/></sheetData>"#,
+        );
+    part.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    let file = open_bytes(bytes).unwrap();
+    let edited = file
+        .edit(|tx| {
+            tx.set(A, typed("2024-03-05"))?;
+            tx.set("/Sheet1/A2", typed("2024-03-05"))?;
+            tx.set(
+                "/Sheet1/B2",
+                Props::from_wire([
+                    ("numberformat", "yyyy-mm-dd"),
+                    ("type", "date"),
+                    ("value", "2024-03-05"),
+                ]),
+            )
+        })
+        .unwrap()
+        .into_file();
+    assert_eq!(read(&edited, A, "numberformat"), "0.00");
+    assert_eq!(read(&edited, "/Sheet1/A2", "numberformat"), "dd/mm/yyyy");
+    assert_eq!(read(&edited, "/Sheet1/B2", "numberformat"), "yyyy-mm-dd");
+    let imported = file
+        .import(A, b"2024-03-05\n2024-03-06", &Options::csv())
+        .unwrap();
+    assert_eq!(read(imported.file(), A, "numberformat"), "0.00");
+    assert_eq!(
+        read(imported.file(), "/Sheet1/A2", "numberformat"),
+        "dd/mm/yyyy"
+    );
+}

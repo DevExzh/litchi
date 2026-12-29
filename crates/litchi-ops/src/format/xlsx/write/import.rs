@@ -120,7 +120,7 @@ pub(crate) fn import(
                                 false,
                             )? {
                                 worksheet
-                                    .number_format(address, Some(code))
+                                    .default_date_format(address, code)
                                     .map_err(native_error)?;
                             }
                             Written::Date
