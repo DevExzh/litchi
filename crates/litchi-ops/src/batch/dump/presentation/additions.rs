@@ -133,12 +133,14 @@ pub(super) fn zoom_trials(out: &Out, written: &Written) -> crate::batch::dump::t
             || bounds.iter().any(|s| s.crowded)
             || total.parts + 8 > litchi_pptx::opened::Limits::DEFAULT.max_parts()
     };
-    let best_effort = needs(&bounds(out, written));
-    let atomic = best_effort
-        && needs(&with_links(
-            history::bounds_for(&out.items, crate::BatchMode::Atomic),
+    let trial = |mode| {
+        needs(&with_links(
+            history::bounds_for(&out.items, mode, true),
             written,
-        ));
+        ))
+    };
+    let best_effort = trial(crate::BatchMode::BestEffort);
+    let atomic = best_effort && trial(crate::BatchMode::Atomic);
     crate::batch::dump::trial::Uncertain {
         best_effort,
         atomic,
@@ -379,7 +381,7 @@ mod tests {
         assert_eq!(sum(&bounds).parts, sum(&before).parts + 3);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let (deck, retained) = replay(&out.items, mode);
-            let total = sum(&history::bounds_for(&out.items, mode));
+            let total = sum(&history::bounds_for(&out.items, mode, true));
             assert!(
                 total.history >= retained,
                 "{mode:?} {} < {retained}",

@@ -186,20 +186,29 @@ mod tests {
 
     #[test]
     fn one_zoom_after_seven_hundred_boxes_needs_no_trial() {
+        boxes_then_zoom(700, &"Caption".repeat(20));
+    }
+
+    #[test]
+    fn a_zoom_after_2500_plain_boxes_needs_no_trial() {
+        boxes_then_zoom(2500, "Text Box");
+    }
+
+    fn boxes_then_zoom(count: usize, name: &str) {
         let blank = create(FileFormat::Pptx).unwrap();
         let mut slide = BatchItem::new("add");
         slide.parent = Some("/".into());
         slide.kind = Some("slide".into());
         slide.props = Some(Props::from_wire([("layout", "Blank")]));
         let mut items = vec![slide];
-        for i in 0..700 {
+        for i in 0..count {
             let mut item = BatchItem::new("add");
             item.parent = Some("/slide[1]".into());
             item.kind = Some("shape".into());
             item.props = Some(
                 Props::new()
                     .with(Key::wire("text"), format!("Text {i}"))
-                    .with(Key::wire("name"), format!("{} {i}", "Caption".repeat(20)))
+                    .with(Key::wire("name"), format!("{name} {i}"))
                     .with(Key::wire("x"), format!("{}cm", i % 20))
                     .with(Key::wire("y"), format!("{}cm", i / 50))
                     .with(Key::wire("width"), "2cm")
@@ -216,9 +225,25 @@ mod tests {
         trial::REPLAYS.set(0);
         let dump = deck.file().dump().unwrap();
         assert_eq!(trial::REPLAYS.get(), 0);
-        assert_eq!(
-            dump.into_items().last().unwrap().kind.as_deref(),
-            Some("zoom")
-        );
+        let items = dump.into_items();
+        assert_eq!(items.last().unwrap().kind.as_deref(), Some("zoom"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = blank.batch(&items, mode).unwrap();
+            assert!(result.file().get("/slide[1]/zoom[1]").is_ok());
+            let last = format!("/slide[1]/shape[{count}]");
+            let extra = format!("/slide[1]/shape[{}]", count + 1);
+            assert!(result.file().get(&extra).is_err());
+            assert_eq!(
+                result
+                    .file()
+                    .get(&last)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .unwrap(),
+                format!("Text {}", count - 1)
+            );
+        }
     }
 }

@@ -225,7 +225,7 @@ pub(super) fn weigh(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
 ) -> usize {
-    let slides = shares(items, mode, mode == BatchMode::Atomic);
+    let slides = shares(items, mode, mode == BatchMode::Atomic, false);
     let (mut history, mut fullest) = (0usize, 0);
     for slide in &slides {
         history = history.saturating_add(slide.history);
@@ -274,13 +274,13 @@ pub(super) struct Bound {
 /// `weigh`, they are never below what the replay retains, so a dump within
 /// them needs no trial.
 pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
-    bounds_for(items, BatchMode::BestEffort)
+    bounds_for(items, BatchMode::BestEffort, false)
 }
 
-pub(super) fn bounds_for(items: &[BatchItem<'static>], mode: BatchMode) -> Vec<Bound> {
+pub(super) fn bounds_for(items: &[BatchItem<'static>], mode: BatchMode, zooms: bool) -> Vec<Bound> {
     // Large decks retain at most what the measure says. The rest is a reserve.
     let above = |bytes: usize| bytes.saturating_add(bytes / 10);
-    let slides = shares(&mut items.iter(), mode, true).into_iter();
+    let slides = shares(&mut items.iter(), mode, true, zooms).into_iter();
     slides
         .map(|slide| Bound {
             history: above(
@@ -301,6 +301,7 @@ fn shares(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     mode: BatchMode,
     joins: bool,
+    zooms: bool,
 ) -> Vec<Share> {
     let atomic = mode == BatchMode::Atomic;
     let mut repeated = Before::default();
@@ -316,8 +317,14 @@ fn shares(
             2
         };
         joined = join;
-        let added = size(item, &mut repeated);
+        let mut added = size(item, &mut repeated);
         let kind = item.kind.as_deref();
+        if zooms
+            && kind == Some("shape")
+            && let Some(bytes) = plain_strings(item)
+        {
+            added.strings = bytes;
+        }
         if kind == Some("slide") {
             slides.push(Share {
                 size: Size {
@@ -381,6 +388,30 @@ fn shares(
         slide.history = slide.history.saturating_add(retained);
     }
     slides
+}
+
+/// The zoom writer reads the decoded strings of the preceding boxes. A
+/// plain single-line rectangle accounts for 1,200 bytes of expanded names
+/// and namespace declarations. Allow 200 more for fixed attributes, a
+/// ten-digit ID and four signed coordinates, then count the two strings.
+fn plain_strings(item: &BatchItem<'_>) -> Option<usize> {
+    let mut bytes = 1400;
+    let mut line = false;
+    for (key, value) in item.props.as_ref()?.iter() {
+        match key.as_str() {
+            "name" => bytes += value.as_text()?.len(),
+            "text" => {
+                let text = value.as_text()?;
+                line = !text.is_empty() && !text.contains(['\r', '\n', '\x0b']);
+                bytes += text.len();
+            },
+            "x" | "y" | "width" | "height" | "wrap" => {},
+            "geometry" if value.as_text() == Some("rect") => {},
+            "fill" if value.as_text() == Some("none") => {},
+            _ => return None,
+        }
+    }
+    line.then_some(bytes)
 }
 
 /// A slide zoom adds the frame and its picture fallback to the source,
