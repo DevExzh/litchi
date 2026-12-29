@@ -28,7 +28,7 @@ pub(super) fn token<'f>(text: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Result
     if namespaced || (text.starts_with("of:") && parse_range(text).is_none()) {
         return Ok(text.to_owned());
     }
-    let text = text.strip_prefix('=').unwrap_or(text);
+    let text = crate::format::workbook::formula_input::expression(text);
     if let Some(token) = excel::token(text, owner) {
         return Ok(token);
     }

@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
+- XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
+- PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
+- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
+- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.
 - XLSB workbooks with a calculation chain now support adding, moving, swapping and removing sheets and deleting ordinary formula cells.
@@ -969,6 +973,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `capabilities` and `schema` now recognize DOC structural edits and give more accurate reasons and error codes for refused operations across Word, Excel and PowerPoint formats.
 - XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.
 - XLS edits keep what-if tables together and preserve results that ignore a changed input. Affected tables, `FORMULATEXT` results and their dependents are marked for recalculation when Excel opens the workbook.
+- ODS row and column edits clear affected formula values and displayed text for recalculation, including references across sheets, named database ranges and short result ranges in `SUMIF`, `AVERAGEIF` and `LOOKUP`.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.

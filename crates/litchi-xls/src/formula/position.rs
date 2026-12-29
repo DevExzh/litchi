@@ -6,6 +6,7 @@ use super::{
     Formula3dSpan, FormulaDecoder, FormulaReferenceSpan, MAX_FORMULA_TOKEN_BYTES, NumberSpelling,
     ReferenceScan,
 };
+use litchi_core::sheet::shift::{Sensitivity, sensitivity};
 use litchi_sheet::formula::functions::{Class, biff8_by_index};
 use std::ops::Range;
 
@@ -91,8 +92,10 @@ impl ShiftFormula {
                 if id == 64 {
                     matches.push(args[0]..decoder.pos);
                 }
+                let function = biff8_by_index(id);
+                let kind = function.map_or(Sensitivity::General, |f| sensitivity(f.name, vertical));
                 match (id, args) {
-                    (78, _) => result.offset(tokens, args, at, vertical),
+                    _ if kind == Sensitivity::Offset => result.offset(tokens, args, at, vertical),
                     (255, &[name, arg]) => {
                         if let Ok(i) = result.names.binary_search_by_key(&name, |n| n.0)
                             && let (_, xti, n) = result.names[i]
@@ -137,7 +140,7 @@ impl ShiftFormula {
                 if let Some(&start) = args.first()
                     && result.returned.last().is_some_and(|&pos| pos >= start)
                 {
-                    let returns = biff8_by_index(id).is_none_or(|f| f.returns == Class::Reference);
+                    let returns = function.is_none_or(|f| f.returns == Class::Reference);
                     if !returns || id == 29 && selects_one(tokens, args, at, vertical, &matches) {
                         result.consume(start, false);
                     } else if token[0] & 0x60 == 0x40 {
@@ -146,9 +149,7 @@ impl ShiftFormula {
                 }
                 // Only *direct* arguments ignore new blanks. In
                 // SUM(INDEX(A1:A6,4)) the inner call still observes them.
-                if matches!((vertical, id), (true, 9 | 77) | (false, 8 | 76))
-                    || matches!(id, 0 | 4..=7 | 12 | 36 | 37 | 46 | 169 | 183 | 193 | 194 | 227 | 269 | 318..=323 | 361..=367)
-                {
+                if matches!(kind, Sensitivity::OtherAxis | Sensitivity::Aggregate) {
                     for i in first..starts.len() {
                         let arg = starts[i]..starts.get(i + 1).copied().unwrap_or(at);
                         if direct_reference(&tokens[arg.clone()]) {
@@ -158,12 +159,13 @@ impl ShiftFormula {
                 }
                 // ROW and COLUMN with no argument read the formula cell.
                 // CELL, GET.CELL and INDIRECT can depend on it too.
-                let axis = matches!((vertical, id), (true, 8 | 76) | (false, 9 | 77));
-                result.origin |= (axis && count == 0) || matches!(id, 125 | 148 | 185);
-                result.dynamic |= id == 148;
-                let arg = match id {
-                    78 => Some(first), // OFFSET's base, not the scalar offsets
-                    125 | 185 if count == 2 => Some(first + 1),
+                let axis = matches!(kind, Sensitivity::Position | Sensitivity::Length);
+                result.origin |= (axis && count == 0)
+                    || matches!(kind, Sensitivity::Indirect | Sensitivity::Cell);
+                result.dynamic |= kind == Sensitivity::Indirect;
+                let arg = match kind {
+                    Sensitivity::Offset => Some(first), // OFFSET's base, not the scalar offsets
+                    Sensitivity::Cell if count == 2 => Some(first + 1),
                     _ if axis && count == 1 => Some(first),
                     _ => None,
                 };

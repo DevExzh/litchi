@@ -44,6 +44,7 @@ use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
 use super::{Xlsx, XlsxOwner};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::rule_formula::Thresholds;
 use crate::node::spec::{GapSpec, PropSpec};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
@@ -53,7 +54,7 @@ use crate::value::{Color, Length};
 use crate::format::workbook::objects::{self, Object};
 
 /// The feature kinds of a worksheet, in listing order.
-pub(super) const KINDS: [Kind; 14] = [
+pub(super) const KINDS: [Kind; 15] = [
     Kind::MergeCell,
     Kind::PivotTable,
     Kind::Slicer,
@@ -68,6 +69,7 @@ pub(super) const KINDS: [Kind; 14] = [
     Kind::RowBreak,
     Kind::ColBreak,
     Kind::Equation,
+    Kind::Ole,
 ];
 
 /// Whether `kind` is a worksheet feature this module lists.
@@ -99,6 +101,7 @@ pub(crate) enum Data {
     Validation(Box<xlsx::data_validation::Validation>),
     Autofilter(Box<xlsx::auto_filter::Definition>),
     Break(xlsx::page_breaks::Break),
+    Ole(Box<xlsx::ole_objects::embedded::Attachment>),
     Equation(Box<xlsx::drawing::math::Equation>),
     /// An OLE equation object (MathType or Equation Editor 3.0).
     #[cfg(feature = "equation")]
@@ -158,6 +161,7 @@ impl Feature {
             Data::Validation(validation) => Cow::Owned(sqref(validation)),
             Data::Autofilter(filter) => Cow::Borrowed(filter.reference()?.as_str()),
             Data::Break(_) => return None,
+            Data::Ole(item) => Cow::Borrowed(item.object.program_id.as_deref()?),
             Data::Equation(equation) => Cow::Borrowed(equation.text()),
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => ole_text(object),
@@ -183,6 +187,7 @@ impl Feature {
             Data::Validation(validation) => Cow::Owned(sqref(validation)),
             Data::Autofilter(filter) => Cow::Borrowed(filter.reference()?.as_str()),
             Data::Break(item) => Cow::Owned(item.id().to_string()),
+            Data::Ole(item) => Cow::Borrowed(item.object.program_id.as_deref()?),
             Data::Equation(equation) => Cow::Borrowed(equation.text()),
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => Cow::Borrowed(object.prog_id()),
@@ -214,7 +219,7 @@ impl Feature {
                 Kind::Picture => picture::picture_value(element, index),
                 _ => shape_value(element, *SHAPE_KEYS.get(index)?),
             },
-            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
+            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?, Thresholds::All),
             Data::Validation(validation) => {
                 validation_value(validation, *VALIDATION_KEYS.get(index)?)
             },
@@ -223,6 +228,7 @@ impl Feature {
                 AutofilterKey::Criteria => None,
             },
             Data::Break(item) => break_value(self.kind, *item, *BREAK_KEYS.get(index)?),
+            Data::Ole(item) => super::feature_write::ole::value(item, index),
             Data::Equation(equation) => equation_value(equation, *EQUATION_KEYS.get(index)?),
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => ole_equation_value(object, *EQUATION_KEYS.get(index)?),
@@ -245,6 +251,7 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
         Kind::DataValidation => "dataValidation",
         Kind::Autofilter => "autofilter",
         Kind::RowBreak => "rowbreak",
+        Kind::Ole => "ole",
         Kind::Equation => "equation",
         _ => "colbreak",
     }
@@ -266,6 +273,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
         Kind::DataValidation => VALIDATION_PROPS,
         Kind::Autofilter => AUTOFILTER_PROPS,
         Kind::RowBreak => ROW_BREAK_PROPS,
+        Kind::Ole => super::feature_write::ole::PROPS,
         Kind::Equation => EQUATION_PROPS,
         _ => COL_BREAK_PROPS,
     }
@@ -558,6 +566,13 @@ impl SheetHandle {
         })
     }
 
+    fn attachments(&self) -> Result<Vec<xlsx::ole_objects::embedded::Attachment>> {
+        Ok(match self {
+            Self::Source { sheet } => sheet.attachments()?,
+            Self::Eager { sheet, .. } => sheet.attachments()?,
+        })
+    }
+
     /// The worksheet's OLE equation objects.
     #[cfg(feature = "equation")]
     pub(super) fn equation_objects(&self) -> Result<Vec<xlsx::equation_objects::EquationObject>> {
@@ -670,6 +685,11 @@ pub(super) fn list_with(
                 .collect()
         },
         Kind::PivotTable => return pivots(handle, labels)?.collect(),
+        Kind::Ole => handle
+            .attachments()?
+            .into_iter()
+            .map(|a| Data::Ole(Box::new(a)))
+            .collect(),
         Kind::Slicer => {
             let controls = match handle {
                 SheetHandle::Source { sheet } => sheet.slicer_controls()?,
@@ -1347,19 +1367,6 @@ fn color_value(color: &xlsx::conditional_formatting::Color) -> Option<Value<'sta
     color.rgb.map(rgb)
 }
 
-fn threshold(value: &xlsx::conditional_formatting::Value) -> Option<Value<'static>> {
-    match value.kind {
-        ValueKind::Number | ValueKind::Percent | ValueKind::Percentile | ValueKind::Formula => {
-            value
-                .value
-                .clone()
-                .or_else(|| value.formula.clone())
-                .map(owned)
-        },
-        _ => None,
-    }
-}
-
 /// OfficeCLI's `type` of a conditional format's first rule.
 fn rule_type(formatting: &Formatting) -> &'static str {
     use xlsx::conditional_formatting::Kind as RuleKind;
@@ -1371,7 +1378,23 @@ fn rule_type(formatting: &Formatting) -> &'static str {
     }
 }
 
-pub(super) fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
+pub(super) fn cf_value<'a>(
+    cf: &'a CfData,
+    key: CfKey,
+    thresholds: Thresholds,
+) -> Option<Value<'a>> {
+    let threshold = |value: &'a xlsx::conditional_formatting::Value| match (thresholds, value.kind)
+    {
+        (_, ValueKind::Formula)
+        | (Thresholds::All, ValueKind::Number | ValueKind::Percent | ValueKind::Percentile) => {
+            value
+                .value
+                .as_deref()
+                .or(value.formula.as_deref())
+                .map(text)
+        },
+        _ => None,
+    };
     let rule = cf.formatting.rules.first()?;
     let dxf = cf.dxf.as_ref();
     let flag = |value: bool| value.then_some(Value::Bool(true));
@@ -1748,6 +1771,7 @@ pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "namedrange",
     "pivottable",
     "slicer",
+    "ole",
     "sparkline",
     "comment",
     "hyperlink",

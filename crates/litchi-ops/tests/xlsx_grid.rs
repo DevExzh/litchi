@@ -387,7 +387,7 @@ fn dense_tail_deletions_share_a_commit_even_when_the_axis_shrinks() {
 }
 
 #[test]
-fn physical_width_keeps_the_other_assignments_in_warning_mode() {
+fn physical_width_and_hidden_are_applied_together() {
     for props in [
         props! {Key::wire("WiDtH")=>"2cm",Key::wire("hidden")=>true},
         props! {Key::wire("hidden")=>true,Key::wire("WiDtH")=>"2cm"},
@@ -395,11 +395,15 @@ fn physical_width_keeps_the_other_assignments_in_warning_mode() {
         let warn = Options::new().unsupported(Unsupported::Warn);
         let item = add("column", Some(1), props);
         let commit = new().apply_with(item.clone(), &warn).unwrap();
-        assert_eq!(commit.value().warnings[0].property_wire(), Some("WiDtH"));
+        assert!(commit.value().warnings.is_empty());
+        assert_eq!(
+            read(commit.file(), "/Sheet1/col[B]", "width").as_deref(),
+            Some("10.85546875")
+        );
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let batch = new().batch_with([item.clone()], &warn.mode(mode)).unwrap();
             assert!(
-                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("WiDtH"))
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings.is_empty())
             );
             assert_eq!(
                 read(batch.file(), "/Sheet1/col[B]", "hidden").as_deref(),
