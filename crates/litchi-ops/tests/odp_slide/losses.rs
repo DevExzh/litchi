@@ -140,3 +140,15 @@ fn notes_name_fields_without_cached_text_even_inside_spans() {
         }
     }
 }
+
+#[test]
+fn plain_notes_keep_the_document_default_font_size() {
+    for family in ["graphic", "paragraph"] {
+        let source = FLAT.replace("<office:automatic-styles>", &format!(r#"<office:styles><style:default-style style:family="{family}"><style:text-properties fo:font-size="37pt"/></style:default-style></office:styles><office:automatic-styles>"#));
+        for file in presentations(&source) {
+            let path = "/slide[1]/notes/paragraph[1]";
+            check(&file, path, "size", "37pt");
+            check(&replay(&file), path, "size", "37pt");
+        }
+    }
+}

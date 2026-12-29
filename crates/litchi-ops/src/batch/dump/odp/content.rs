@@ -179,10 +179,19 @@ impl Content {
         let Some(story) = root.scene().story(&owner) else {
             return;
         };
-        let inherited = root
-            .scene()
-            .object(&owner.object)
-            .is_some_and(|frame| frame.style_name().is_some() || frame.text_style_name().is_some());
+        let inherited =
+            root.scene().object(&owner.object).is_some_and(|frame| {
+                frame.style_name().is_some() || frame.text_style_name().is_some()
+            }) || root
+                .file()
+                .automatic_styles()
+                .ok()
+                .zip(root.file().common_styles().ok())
+                .is_some_and(|(styles, common)| {
+                    ["graphic", "paragraph"]
+                        .iter()
+                        .any(|family| styles.resolve(common, family, None).size().is_some())
+                });
         let mut losses = [false; 3];
         let text = story.text();
         let empty = text.is_empty();
