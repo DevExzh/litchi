@@ -177,6 +177,7 @@ fn field(
     }
     let valid_code = f.instruction.chars().all(xml_character);
     let mut runs = source.hyperlink_visibility(index).peekable();
+    let mut override_props = None;
     let mut cursor = 0;
     // Both field events and visibility ranges use offsets into the same
     // cache. A run can straddle a nested field or a drawing.
@@ -203,11 +204,10 @@ fn field(
             if !valid_code {
                 part.to_mut().retain(xml_character);
             }
-            let mut changed;
-            let props = if hide.is_some_and(|hidden| hidden != p.hidden.unwrap_or(false)) {
-                changed = p.clone();
+            let props = if hide.is_some() && hide != p.hidden {
+                let changed = override_props.get_or_insert_with(|| p.clone());
                 changed.hidden = hide;
-                &changed
+                &*changed
             } else {
                 p
             };

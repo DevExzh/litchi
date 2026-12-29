@@ -153,7 +153,7 @@ impl Capture {
             self.ranges.push(LinkRange {
                 field: 0,
                 bytes: at..at,
-                hidden: false,
+                hidden: None,
                 deleted: true,
             });
         }
@@ -175,10 +175,9 @@ impl Capture {
 
     pub(super) fn empty_label(&self, len: usize) -> bool {
         len == 0
-            || self
-                .ranges
-                .first()
-                .is_some_and(|r| r.hidden && r.bytes.start == 0 && r.bytes.end as usize == len)
+            || self.ranges.first().is_some_and(|r| {
+                r.hidden == Some(true) && r.bytes.start == 0 && r.bytes.end as usize == len
+            })
     }
 
     pub(super) fn start(
@@ -194,7 +193,9 @@ impl Capture {
             state.explicit_visibility.then_some(format.hidden),
         );
         self.format = LinkFormat::inherited(format);
-        self.inherited_hidden = format.hidden;
+        // A visible override needs an explicit reset even if only the
+        // enclosing style hides text.
+        self.inherited_hidden = format.hidden || self.visibility.style_hidden();
         self.loss.start(crate::Formatting {
             hidden: self.visibility.hidden(),
             ..format
@@ -247,11 +248,10 @@ impl Capture {
             self.loss.text();
             // Preserve the complete cache for conversion. Record ranges as
             // the decoder appends text, before discarding editable spans.
-            if !self.object_metadata()
-                && (self.visibility.hidden() || self.format.deleted || self.inherited_hidden)
-            {
-                let hidden = self.visibility.hidden();
-                let deleted = self.format.deleted;
+            let hidden = self.visibility.hidden();
+            let hidden = (hidden || self.inherited_hidden).then_some(hidden);
+            let deleted = self.format.deleted;
+            if !self.object_metadata() && (hidden.is_some() || deleted) {
                 if let Some(last) = self.ranges.last_mut()
                     && last.hidden == hidden
                     && last.deleted == deleted

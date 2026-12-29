@@ -23,7 +23,7 @@ fn label(xml: &str, docx: bool, nested: bool) -> (String, String) {
             continue;
         }
         let link = if docx { "hyperlink" } else { "a" };
-        if !text.ancestors().any(|n| n.has_tag_name(link)) && !(nested && docx) {
+        if !(text.ancestors().any(|n| n.has_tag_name(link)) || nested && docx) {
             continue;
         }
         let hidden = if docx {
@@ -193,4 +193,43 @@ fn rtf_hidden_link_runs_survive_binary_word() {
         let (all, visible) = label(std::str::from_utf8(&xml).unwrap(), true, false);
         assert_eq!((all.as_str(), visible.as_str()), (full, shown), "{rtf}");
     }
+}
+
+#[test]
+fn visible_override_is_explicit_inside_a_hidden_paragraph_style() {
+    let rtf = format!(
+        r#"{{\rtf1\ansi{STYLES}\pard\s1 a{{\field{{\*\fldinst HYPERLINK "http://q/"}}{{\fldrslt A{{\v0 Open}}B}}}}b\par}}"#
+    );
+    let docx = convert(rtf.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    let docx = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+    let bytes = docx.part_xml("/word/document.xml").unwrap().unwrap();
+    let tree = Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let run = tree
+        .descendants()
+        .find(|n| n.has_tag_name("t") && n.text() == Some("Open"))
+        .unwrap()
+        .parent_element()
+        .unwrap();
+    assert!(
+        run.descendants()
+            .any(|n| n.has_tag_name("vanish") && attr(n, "val") == Some("0"))
+    );
+
+    let odt = convert(rtf.as_bytes(), FileFormat::Odt, &Options::new()).unwrap();
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(odt.output).unwrap();
+    let bytes = package.get_file("content.xml").unwrap();
+    let tree = Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let run = tree
+        .descendants()
+        .find(|n| n.has_tag_name("span") && n.text() == Some("Open"))
+        .unwrap();
+    let style = tree
+        .descendants()
+        .find(|n| n.has_tag_name("style") && attr(*n, "name") == attr(run, "style-name"))
+        .unwrap();
+    assert!(
+        style
+            .descendants()
+            .any(|n| attr(n, "display") == Some("true"))
+    );
 }

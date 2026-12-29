@@ -71,10 +71,11 @@ impl Visibility {
     }
 
     pub(crate) fn hidden(self) -> bool {
-        self.direct
-            .or(self.character)
-            .or(self.paragraph)
-            .unwrap_or(false)
+        self.direct.unwrap_or_else(|| self.style_hidden())
+    }
+
+    pub(crate) fn style_hidden(self) -> bool {
+        self.character.or(self.paragraph).unwrap_or(false)
     }
 
     pub(crate) fn control(&mut self, word: &ControlWord<'_>, styles: &Styles) {

@@ -101,7 +101,7 @@ pub(crate) struct TextProvenance {
 pub(crate) struct LinkRange {
     pub(crate) field: u16,
     pub(crate) bytes: Range<u32>,
-    pub(crate) hidden: bool,
+    pub(crate) hidden: Option<bool>,
     pub(crate) deleted: bool,
 }
 

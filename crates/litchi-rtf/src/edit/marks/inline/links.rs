@@ -52,8 +52,7 @@ impl Package {
     ) -> impl Iterator<Item = (Range<usize>, bool)> + '_ {
         self.link_ranges(index)
             .iter()
-            .filter(|r| !r.bytes.is_empty())
-            .map(|r| (r.bytes.start as usize..r.bytes.end as usize, r.hidden))
+            .filter_map(|r| Some((r.bytes.start as usize..r.bytes.end as usize, r.hidden?)))
     }
 
     /// Displayed label, excluding hidden runs but retaining revision text.
@@ -72,7 +71,7 @@ impl Package {
         let mut omit = self
             .link_ranges(index)
             .iter()
-            .filter(|r| r.hidden || replay && r.deleted)
+            .filter(|r| r.hidden == Some(true) || replay && r.deleted)
             .peekable();
         if omit.peek().is_none() {
             return Some(field.hyperlink_text());
