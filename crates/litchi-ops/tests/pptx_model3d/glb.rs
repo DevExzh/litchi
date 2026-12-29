@@ -86,7 +86,7 @@ fn unknown_media_references_are_bad_inputs() {
     for (key, ext) in [("PaTh", "glb"), ("PreView", "png")] {
         let cid = format!("cid:model-{}.{ext}", "A".repeat(43));
         let props = Props::from_wire([(key, cid.as_str()), ("name", "Ignored")]);
-        let err = file.set(FIRST, props).err().expect("missing media");
+        let err = file.set(FIRST, props).expect_err("missing media");
         assert_eq!(err.code(), Code::InvalidValue, "{err}");
         assert_eq!(err.property_wire(), Some(key));
         assert!(err.message().contains("reference"));
