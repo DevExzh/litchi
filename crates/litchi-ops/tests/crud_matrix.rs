@@ -727,7 +727,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         format: "xlsx",
         element: "ole",
-        fixture: "seed",
+        fixture: "create()",
         parent: "/sheet[1]",
         props: &[
             ("src", "data:text/plain;base64,TGl0Y2hp"),
