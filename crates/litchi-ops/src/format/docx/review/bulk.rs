@@ -147,7 +147,7 @@ impl<'a> Review<'a> {
             {
                 self.skipped(
                     &format!(
-                        "{part} /revision[{}] ({kind}) at its position before the command",
+                        "{part} /revision[{}] ({kind}, position before the command)",
                         i + 1
                     ),
                     error.message(),

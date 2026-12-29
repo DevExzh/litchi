@@ -22,7 +22,10 @@ impl Docx {
         mut budget: usize,
     ) -> Result<Vec<StoryEdit>> {
         let mut edits = Vec::new();
-        let parts = source_or(self, |p| p.story_parts(), |p| p.story_parts())?;
+        let mut parts = source_or(self, |p| p.story_parts(), |p| p.story_parts())?;
+        // Relationship iteration order can vary between owners. Keep both
+        // the allocation of the remaining budget and warning order stable.
+        parts.sort_unstable_by(|a, b| a.name().cmp(b.name()));
         let limits = match self.owner() {
             super::super::DocxOwner::Source(p) => p.semantic_limits(),
             super::super::DocxOwner::Eager(p) => p.semantic_limits(),

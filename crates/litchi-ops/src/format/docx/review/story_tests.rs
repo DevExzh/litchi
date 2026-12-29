@@ -286,3 +286,22 @@ fn secondary_stories_cannot_spend_the_main_story_snapshot_budget() {
         result.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn pending_stories_are_reported_in_part_order_across_reopens() {
+    let blocked = format!("<w:sdt><w:sdtContent>{REV}</w:sdtContent></w:sdt>");
+    let bytes = story_package(REV, &blocked);
+    for source in [SourceMode::Auto, SourceMode::Eager] {
+        for _ in 0..4 {
+            let file =
+                crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(source))
+                    .unwrap();
+            let result = file.apply(action("reject")).unwrap();
+            assert_eq!(result.value().warnings.len(), 10);
+            for (i, warning) in result.value().warnings.iter().enumerate() {
+                let original = format!("/word/item{}.xml /revision[{}]", i / 2, i % 2 + 1);
+                assert!(warning.message().contains(&original), "{warning}");
+            }
+        }
+    }
+}
