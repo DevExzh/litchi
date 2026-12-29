@@ -146,7 +146,10 @@ impl<'a> Review<'a> {
                 && let Some(error) = failed.get(at).or(unresolved.as_ref())
             {
                 self.skipped(
-                    &format!("{part} /revision[{}] ({kind})", i + 1),
+                    &format!(
+                        "{part} /revision[{}] ({kind}) at its position before the command",
+                        i + 1
+                    ),
                     error.message(),
                 )?;
             }

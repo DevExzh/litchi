@@ -25,6 +25,7 @@ fn bulk_review_preserves_a_blocked_join_and_reports_its_original_position() {
             assert_eq!(warning.code(), Code::UnsupportedCapability);
             assert_eq!(warning.property_wire(), Some("revision.AcTiOn"));
             assert!(warning.message().contains("/revision[3]"));
+            assert!(warning.message().contains("before the command"));
             assert!(warning.message().contains("w:sdt"));
             let xml = doc_xml(one.file());
             assert!(xml.contains(&blocked));
