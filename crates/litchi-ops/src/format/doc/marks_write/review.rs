@@ -94,9 +94,16 @@ pub(super) fn set(
         let fib = doc.parsed().fib();
         let boxes = [fib.get_textbox_range(), fib.get_header_textbox_range()];
         if boxes.into_iter().flatten().any(|(start, end)| {
-            selected.iter().any(|r| start < r.end_cp && r.start_cp < end)
+            selected
+                .iter()
+                .any(|r| start < r.end_cp && r.start_cp < end)
         }) {
-            return unsupported_property(key, "the selected DOC revisions include a text box and cannot be reviewed together across structural boundaries");
+            let message = if selected.len() == 1 {
+                "the DOC text box cannot safely apply this revision action"
+            } else {
+                "the DOC selection includes a text box and cannot be reviewed as a whole"
+            };
+            return unsupported_property(key, message);
         }
         error
     })?;

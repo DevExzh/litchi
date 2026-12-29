@@ -496,3 +496,23 @@ fn deleted_reference_leaves_an_addressable_definition_until_review() {
         }
     }
 }
+
+#[test]
+fn native_review_requires_a_nonempty_current_selection() {
+    use litchi_doc::body_text::RevisionDisposition::Reject;
+    let original = source("a", "b");
+    let package = Package::from_bytes(&original).unwrap();
+    let mut edit = package.edit().unwrap();
+    let mut changes = package.document().all_story_revisions().unwrap();
+    assert!(edit.dispose_revision_ranges(&[], Reject).is_err());
+    let first = changes.first_mut().unwrap();
+    first.start_cp += 1;
+    assert!(edit.dispose_revision_ranges(&changes, Reject).is_err());
+    let last = changes.last_mut().unwrap();
+    last.end_cp = u32::MAX;
+    assert!(edit.dispose_revision_range(last, Reject).is_err());
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        original
+    );
+}

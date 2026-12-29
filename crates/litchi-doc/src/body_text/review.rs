@@ -62,7 +62,7 @@ impl Edit {
         action: RevisionDisposition,
     ) -> Result<()> {
         if selected.is_empty() {
-            return Ok(());
+            return Err(Error::Refused(Refusal::TargetNotFound));
         }
         let count = selected.len();
         self.ensure_operations(count)?;
