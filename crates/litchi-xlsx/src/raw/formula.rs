@@ -163,7 +163,7 @@ pub(crate) fn translate(
 ///
 /// Direct prefixes and local 3-D ranges are recognized. External workbook
 /// indexes and inert string or structured-reference text are excluded.
-pub(super) fn depends_on_sheet(
+pub(crate) fn depends_on_sheet(
     formula: &str,
     target: &str,
     target_position: usize,
@@ -215,7 +215,7 @@ pub(super) fn depends_on_sheet(
 ///
 /// Static dependency analysis cannot prove which sheet these functions will
 /// address, so destructive callers must treat them as an unmodeled reference.
-pub(super) fn has_dynamic_reference(formula: &str) -> bool {
+pub(crate) fn has_dynamic_reference(formula: &str) -> bool {
     let bytes = formula.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {

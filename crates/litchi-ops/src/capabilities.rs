@@ -3836,7 +3836,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 17] = [
+static PPTX_WRITE_GAPS: [GapSpec; 16] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3945,16 +3945,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 17] = [
         code: Code::UnsupportedCapability,
         follow_up: "PPTX master and layout text-frame editing",
         reason: "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Ole,
-            context: "markup-compatibility",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX OLE frame editing across Choice and Fallback",
-        reason: "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch",
     },
     GapSpec {
         subject: Subject::Operation {

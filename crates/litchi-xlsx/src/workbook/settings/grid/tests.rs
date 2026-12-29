@@ -1,8 +1,13 @@
+mod dependencies;
+mod metadata;
 use super::{Change, NewRow, Shift, xml};
 use crate::raw::namespace::SPREADSHEETML_NAMESPACE;
 
 fn rewrite(body: &str, rows: bool, insert: bool, start: u32) -> String {
     let shift = Shift {
+        context: None,
+        cuts: &[],
+        band: None,
         rows,
         at: start,
         count: 1,
@@ -184,8 +189,11 @@ fn insertion_below_a_frozen_header_keeps_the_new_row_in_view() {
 #[test]
 fn earlier_deletions_can_destroy_a_relative_operand_before_its_anchor_moves() {
     let cuts = [2, 1];
-    let live = super::deletions::plan(&cuts, litchi_sheet::ROWS).unwrap();
+    let live = super::deletions::plan(&cuts, litchi_sheet::ROWS, None).unwrap();
     let shift = Shift {
+        context: None,
+        cuts: &[],
+        band: None,
         rows: true,
         at: 1,
         count: 2,
@@ -240,7 +248,7 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             xml.as_bytes().to_vec(),
         )));
         assert!(
-            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2).is_err(),
+            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2, &Default::default()).is_err(),
             "{xml}"
         );
     }
@@ -248,6 +256,9 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
 
 /// One new row before the second one.
 const ROW_BEFORE_2: Shift<'static> = Shift {
+    context: None,
+    cuts: &[],
+    band: None,
     live: &[],
     at: 1,
     count: 1,
@@ -280,7 +291,7 @@ fn shape_links_are_refused_only_if_their_cells_move() {
             .unwrap()
             .rels_mut()
             .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
-        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2) {
+        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default()) {
             Ok(()) => assert!(!moved, "{target}"),
             Err(error) => {
                 let text = error.to_string();
@@ -307,6 +318,9 @@ fn unmodeled_worksheet_references_and_extensions_block_edits() {
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{snippet}</worksheet>"#
         );
         let shift = Shift {
+            context: None,
+            cuts: &[],
+            band: None,
             rows: true,
             at: 0,
             count: 1,
@@ -348,9 +362,16 @@ fn excel_rule_uses_the_corner_outside_both_areas() {
 }
 
 fn delete_group(body: &str, rows: bool, positions: &[u32]) -> crate::Result<String> {
-    let live =
-        super::deletions::plan(positions, if rows { super::ROWS } else { super::COLUMNS }).unwrap();
+    let live = super::deletions::plan(
+        positions,
+        if rows { super::ROWS } else { super::COLUMNS },
+        None,
+    )
+    .unwrap();
     let shift = Shift {
+        context: None,
+        cuts: &[],
+        band: None,
         rows,
         at: *positions.iter().min().unwrap(),
         count: positions.len() as u32,
@@ -510,7 +531,8 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 ct::SML_TABLE.to_owned(),
                 xml.into_bytes(),
             )));
-            let result = super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2);
+            let result =
+                super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default());
             if formula.starts_with('\'') {
                 let message = result.unwrap_err().to_string();
                 assert!(
@@ -583,6 +605,9 @@ fn edge_references_keep_their_last_line_and_filters_follow_the_cells() {
             );
             if insert {
                 let shift = Shift {
+                    context: None,
+                    cuts: &[],
+                    band: None,
                     rows,
                     at,
                     count: 1,
@@ -632,6 +657,9 @@ fn whole_axes_and_print_areas_survive_the_first_line() {
             r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Data!{finite}</definedName><definedName name="Area">Data!{whole}</definedName></definedNames></workbook>"#
         );
         let shift = Shift {
+            context: None,
+            cuts: &[],
+            band: None,
             rows,
             at: 0,
             count: 1,
@@ -703,5 +731,124 @@ fn first_cut_decides_whether_a_last_line_formula_area_survives() {
             let result = delete_group(&body, rows, &cuts).unwrap();
             assert!(result.contains(&format!("SUM({expected})")), "{result}");
         }
+    }
+}
+
+fn delete_cells(body: &str, up: bool) -> crate::Result<String> {
+    let area = crate::Rect::from_a1("B2:C3").unwrap();
+    let shift = Shift {
+        context: None,
+        cuts: &[],
+        band: Some(area),
+        rows: up,
+        at: 1,
+        count: 2,
+        insert: false,
+        live: &[],
+        first_cut: 1,
+    };
+    apply(body, shift, Change::Cells { area, up })
+}
+
+#[test]
+fn shifted_cells_take_their_adjusted_formulas_with_them() {
+    let body = r#"<sheetData><row r="2"><c r="B2"><v>2</v></c><c r="D2"><f>B2+C4+D2</f></c></row><row r="4"><c r="B4" s="8"><f>LOG10 (B5)+$C$2+A4</f><v>9</v></c></row></sheetData>"#;
+    let up = delete_cells(body, true).unwrap();
+    assert!(
+        up.contains(r#"<c r="B2" s="8"><f>LOG10(B3)+#REF!+A4</f><v>9</v></c>"#),
+        "{up}"
+    );
+    assert!(up.contains("<f>#REF!+C2+D2</f>"), "{up}");
+    let left = delete_cells(body, false).unwrap();
+    assert!(left.contains(r#"<c r="B2"><f>#REF!+C4+B2</f>"#), "{left}");
+    assert!(left.contains("<f>LOG10(B5)+#REF!+A4</f>"), "{left}");
+}
+
+#[test]
+fn shift_trims_whole_sides_and_splits_rule_ranges() {
+    let body = r#"<sheetData><row r="1"><c r="A1"><f>SUM(B2:C5,A2:B4,B3:D3,B2:B3,B4:D4)</f></c></row></sheetData><mergeCells count="1"><mergeCell ref="B5:C5"/></mergeCells><conditionalFormatting sqref="A10:D15"><cfRule><formula>A10</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation sqref="B2:B8"><formula1>B2+$B$6+E2</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B5" location="Sheet1!B6"/></hyperlinks>"#;
+    let up = delete_cells(body, true).unwrap();
+    for part in [
+        "SUM(B2:C3,A2:B4,D3:D3,#REF!,B4:D4)",
+        r#"<mergeCell ref="B3:C3""#,
+        r#"sqref="A10:A15 D10:D15 B8:C13"><cfRule><formula>A8</formula>"#,
+        r#"sqref="B2:B6"><formula1>B2+$B$4+E4</formula1>"#,
+        r#"<hyperlink ref="B3" location="Sheet1!B6""#,
+    ] {
+        assert!(up.contains(part), "{part} in {up}");
+    }
+    let left = delete_cells(body, false).unwrap();
+    assert!(
+        left.contains("SUM(B4:C5,A2:B4,B3:B3,#REF!,B4:D4)"),
+        "{left}"
+    );
+    assert!(
+        left.contains(r#"sqref="B4:B8"><formula1>B4+$B$6+E4</formula1>"#),
+        "{left}"
+    );
+}
+
+#[test]
+fn intact_array_and_data_table_ranges_move_with_their_cells() {
+    let body = r#"<sheetData><row r="5"><c r="B5"><f t="array" ref="B5:B6">B7:B8*2</f></c><c r="C5"><f t="dataTable" r1="B8" ref="C5:C6"/></c></row></sheetData>"#;
+    let up = delete_cells(body, true).unwrap();
+    assert!(
+        up.contains(r#"<c r="B3"><f t="array" ref="B3:B4">B5:B6*2</f>"#),
+        "{up}"
+    );
+    assert!(
+        up.contains(r#"<c r="C3"><f t="dataTable" r1="B6" ref="C3:C4"/>"#),
+        "{up}"
+    );
+    for bad in [body.replace("B5:B6", "B5:D6"), body.replace("B8\"", "B2\"")] {
+        assert!(delete_cells(&bad, true).is_err());
+    }
+}
+
+#[test]
+fn other_sheets_and_names_keep_coordinates_outside_the_shift() {
+    let ns = std::str::from_utf8(SPREADSHEETML_NAMESPACE).unwrap();
+    let shift = Shift {
+        context: None,
+        cuts: &[],
+        band: Some(crate::Rect::from_a1("A2").unwrap()),
+        at: 1,
+        count: 1,
+        first_cut: 1,
+        rows: true,
+        insert: false,
+        live: &[],
+    };
+    let ws = format!(
+        r#"<worksheet xmlns="{ns}"><dimension ref="A4:B7"/><sheetData><row r="4"><c r="A4"><f>Sheet1!A4+Sheet1!B4+A4</f></c></row></sheetData></worksheet>"#
+    );
+    let book = format!(
+        r#"<workbook xmlns="{ns}"><definedNames><definedName name="Target">Sheet1!$A$4+Sheet1!$B$4+Sheet1!A4+Sheet1!A$4</definedName></definedNames></workbook>"#
+    );
+    for (src, book, old, new) in [
+        (&ws, false, "Sheet1!A4", "Sheet1!A3"),
+        (&book, true, "Sheet1!$A$4", "Sheet1!$A$3"),
+    ] {
+        let out = xml::rewrite(src.as_bytes(), shift, None, "Sheet1", 0, book)
+            .unwrap()
+            .unwrap();
+        assert_eq!(out, src.replace(old, new).as_bytes());
+    }
+}
+
+#[test]
+fn adjacent_rule_cells_that_need_different_formulas_are_refused() {
+    for (tag, kind) in [
+        ("dataValidation", "validation"),
+        ("conditionalFormatting", "conditional format"),
+    ] {
+        let body =
+            format!(r#"<sheetData/><{tag} sqref="B19:C23"><formula>C19+B19</formula></{tag}>"#);
+        assert!(
+            delete_cells(&body, true)
+                .unwrap_err()
+                .to_string()
+                .contains(kind)
+        );
     }
 }
