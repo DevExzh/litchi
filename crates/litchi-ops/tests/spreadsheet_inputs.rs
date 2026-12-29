@@ -194,3 +194,58 @@ fn repair_only_a_literal_suffix_and_preserve_other_properties_in_warning_mode() 
         assert_eq!(error.property_wire(), Some("NumFmt"));
     }
 }
+
+#[test]
+fn batch_changes_use_the_last_staged_values_on_an_existing_sheet() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file =
+        open_bytes(include_bytes!("../../../test-data/ooxml/xlsx/sample.xlsx").to_vec()).unwrap();
+    let path = "/Sheet1/H12";
+    let col = "/Sheet1/col[H]";
+    let mut format = set(path, "numfmt", "0.00\" kg");
+    format
+        .props
+        .as_mut()
+        .unwrap()
+        .push(Key::wire("Border.Color"), "#112233");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().unsupported(Unsupported::Warn).mode(mode);
+        let result = file
+            .batch_with(
+                [
+                    set(col, "width", "1in"),
+                    set(col, "width", "35px"),
+                    set(col, "width", "1in"),
+                    set(path, "formula", "=2+3"),
+                    set(path, "formula", "=2+4"),
+                    set(path, "formula", "=2+3"),
+                    format.clone(),
+                    set(path, "numfmt", "0%"),
+                    format.clone(),
+                ],
+                &options,
+            )
+            .unwrap();
+        let reopened = open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(property(&reopened, col, "width"), "13.7109375");
+        assert_eq!(property(&reopened, path, "formula"), "2+3");
+        assert_eq!(property(&reopened, path, "numberformat"), "0.00\" kg\"");
+    }
+}
+
+#[test]
+fn an_unknown_font_only_prevents_physical_width_conversion() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = open_bytes(
+        include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx").to_vec(),
+    )
+    .unwrap();
+    let path = "/Sheet1/col[H]";
+    let mut item = set(path, "WiDtH", "2cm");
+    item.props.as_mut().unwrap().push(Key::wire("hidden"), true);
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    let result = file.apply_with(item, &opts).unwrap();
+    assert_eq!(result.value().warnings[0].property_wire(), Some("WiDtH"));
+    assert_eq!(property(result.file(), path, "hidden"), "true");
+    file.apply(set(path, "width", "11")).unwrap();
+}

@@ -54,6 +54,14 @@ pub(crate) fn conditional<'a>(
     external_books: Option<usize>,
     previous: &dyn Fn() -> Option<crate::node::Value<'a>>,
 ) -> Result<bool> {
+    // Some producers leave the marker inside comparison operands. An exact
+    // repeat must preserve the producer's spelling before normalization.
+    if matches!(name, "formula" | "value" | "value2")
+        && value.trim_start().starts_with('=')
+        && previous().as_ref().and_then(|v| v.as_str()) == Some(value.as_str())
+    {
+        return Ok(true);
+    }
     super::formula_input::conditional(format, wire, name, value)?;
     let (operation, operand) = match name {
         "formula" | "value" | "value2" => (edit.operation(), value.as_str()),
