@@ -231,3 +231,39 @@ fn shared_preview_keeps_both_payloads() {
         }
     }
 }
+
+#[test]
+fn refusals_explain_the_obstacle_and_dump_counts_omissions() {
+    let book = run(&blank(), &format!("[{ADD},{ADD}]"), BatchMode::Atomic);
+    let locked = change_part(&book, SHEET, |s| {
+        s.replace(
+            "<sheetData/>",
+            r#"<sheetData/><sheetProtection sheet="1"/>"#,
+        )
+    });
+    let missing = change_part(&book, "xl/worksheets/_rels/sheet1.xml.rels", |s| {
+        s.replace("embeddings/oleObject", "embeddings/absent")
+    });
+    let drawing = change_part(&book, SHEET, |s| s.replace("legacyDrawing", "otherDrawing"));
+    for (file, key, value, reason) in [
+        (&locked, "progId", "Package2", "protected"),
+        (&missing, "path", DATA, "payload"),
+        (&drawing, "ref", "B2:F7", "VML"),
+    ] {
+        let err = file
+            .set(PATH, props! {Key::wire(key)=>value})
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+        assert!(err.message().contains(reason), "{err}");
+    }
+    let dump = missing.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("embedded object") && w.message().contains("2")),
+        "{:?}",
+        dump.warnings()
+    );
+}

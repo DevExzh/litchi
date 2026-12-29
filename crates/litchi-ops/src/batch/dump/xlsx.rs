@@ -59,9 +59,9 @@ impl Drawings {
         index: usize,
         links: litchi_xlsx::drawing::DrawingLinks,
         warnings: &mut Vec<crate::Error>,
-    ) -> (bool, bool, bool) {
+    ) -> (bool, bool, Option<usize>) {
         let mut ids = std::collections::HashSet::new();
-        let mut full = false;
+        let mut full = 0;
         let skipped = node.dump_attachments(
             &mut self.media,
             &mut self.bytes,
@@ -79,12 +79,12 @@ impl Drawings {
                     }
                     self.attachments.push((index, props));
                 } else {
-                    full = true;
+                    full += 1;
                 }
             },
         );
         if !links.present {
-            return (false, false, skipped || full);
+            return (false, false, skipped.map(|n| n + full));
         }
         let images = links.images;
         let (mut image, mut shape) = (false, false);
@@ -106,7 +106,7 @@ impl Drawings {
             .unwrap_or((images, !images));
         pictures |= image;
         drawings |= shape;
-        (pictures, drawings, skipped || full)
+        (pictures, drawings, skipped.map(|n| n + full))
     }
 }
 

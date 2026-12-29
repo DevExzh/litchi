@@ -538,9 +538,12 @@ impl super::Drawings {
             near,
             &|items, _| super::order::history(items),
             &mut |_, _, item| {
-                omitted.note(
-                    item.parent.as_deref().and_then(sheet_number).unwrap_or(0),
+                let parent = item.parent.as_deref().unwrap_or_default();
+                omitted.count(
+                    sheet_number(parent).unwrap_or(0),
                     "embedded objects",
+                    1,
+                    &|| parent.to_owned(),
                 );
             },
         );

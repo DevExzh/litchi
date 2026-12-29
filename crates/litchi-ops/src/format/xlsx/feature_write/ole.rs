@@ -137,12 +137,8 @@ impl Xlsx {
         });
         let mut left = limits.max_staged_bytes();
         let bad = || error(Code::InvalidValue, "invalid embedded object property");
-        let unsupported = |key: &str| {
-            error(
-                Code::UnsupportedProperty,
-                "unsupported embedded object property",
-            )
-            .with_property_wire(key)
+        let unsupported = |key: &str, reason: &'static str| {
+            error(Code::UnsupportedProperty, reason).with_property_wire(key)
         };
         for (k, v) in props.iter() {
             let key = k.as_str();
@@ -153,7 +149,10 @@ impl Xlsx {
                     PROPS[i].access.add
                 }
             }) else {
-                return Err(unsupported(key));
+                return Err(unsupported(
+                    key,
+                    "this property is unknown or cannot be assigned in this operation",
+                ));
             };
             if keys[i].replace(key).is_some() {
                 return Err(
@@ -172,7 +171,7 @@ impl Xlsx {
                                     .is_some_and(|(h, _)| !h.ends_with(";base64"))
                             })
                         {
-                            return Err(unsupported(key));
+                            return Err(unsupported(key, "use a local file or a base64 data URI"));
                         }
                         if i == 0 {
                             hints.source = Some(src.to_owned());
@@ -185,7 +184,10 @@ impl Xlsx {
                     },
                     (1, Some(Scalar::Text(p))) if litchi_ooxml_common::embedded::is_prog_id(p) => {
                         if !valid_program(p) {
-                            return Err(unsupported(key));
+                            return Err(unsupported(
+                                key,
+                                "a worksheet ProgID needs fewer than 39 letters, digits or periods",
+                            ));
                         }
                         change.program = Some(p.to_owned());
                     },
@@ -208,10 +210,16 @@ impl Xlsx {
         let axis = keys[6..10].iter().flatten().next().copied();
         if let Some(key) = axis {
             if change.anchor.is_some() {
-                return Err(unsupported(key));
+                return Err(unsupported(
+                    key,
+                    "use either an anchor range or cell coordinates",
+                ));
             }
             if current.is_some() && original.is_none() {
-                return Err(unsupported(key));
+                return Err(unsupported(
+                    key,
+                    "the object has no readable anchor for a partial position change",
+                ));
             }
         }
         if change.anchor.is_none() && (current.is_none() || axis.is_some()) {

@@ -495,7 +495,10 @@ pub(super) fn program_edits(
         match reader.read_event().map_err(crate::error::malformed)? {
             Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == b"oleObject" => {
                 if attribute(&tag, b"shapeId").and_then(|n| n.parse().ok()) != Some(id) {
-                    return Err(super::write::unsupported("progId"));
+                    return Err(super::write::unsupported(
+                        "progId",
+                        "the object and its fallback have different shape IDs",
+                    ));
                 }
                 let span =
                     crate::workbook::settings::sort::attribute(&fragment[start..], b"progId")?;

@@ -25,12 +25,8 @@ pub struct Change {
     pub preview: Option<(Vec<u8>, &'static str, &'static str)>,
 }
 
-pub(super) fn unsupported(key: &'static str) -> Error {
-    refused(
-        RefusalKind::UnsupportedContent,
-        key,
-        "the worksheet cannot store this embedded object change",
-    )
+pub(super) fn unsupported(key: &'static str, reason: &'static str) -> Error {
+    refused(RefusalKind::UnsupportedContent, key, reason)
 }
 
 impl crate::Package {
@@ -50,19 +46,38 @@ impl crate::Package {
         let worksheet = staged.worksheet(sheet)?;
         let xml = staged.blob(&worksheet)?;
         let layout = WorksheetLayout::scan(xml)?;
-        if layout.strict
-            || (layout.child("sheetProtection").is_some()
-                && crate::sheet_protection::details(xml)?.protected)
+        if layout.strict {
+            return Err(unsupported(
+                "ole",
+                "editing embedded objects requires a Transitional worksheet",
+            ));
+        }
+        if layout.child("sheetProtection").is_some()
+            && crate::sheet_protection::details(xml)?.protected
         {
-            return Err(unsupported("ole"));
+            return Err(unsupported("ole", "the worksheet is protected"));
         }
         if shape.is_none() || change.as_ref().is_none_or(|c| c.anchor.is_some()) {
             for name in ["drawing", "legacyDrawing"] {
                 if let Some(id) = layout.child(name).and_then(|c| c.relationship_id.as_ref()) {
-                    let part = target(staged.opc(), &worksheet, id)?
-                        .ok_or_else(|| unsupported("anchor"))?;
+                    let part = target(staged.opc(), &worksheet, id)?.ok_or_else(|| {
+                        unsupported(
+                            "anchor",
+                            "the worksheet drawing relationship is missing or external",
+                        )
+                    })?;
+                    if staged.opc().part_metadata(&part).is_none() {
+                        return Err(unsupported(
+                            "anchor",
+                            if name == "legacyDrawing" {
+                                "the VML drawing part is missing"
+                            } else {
+                                "the DrawingML part is missing"
+                            },
+                        ));
+                    }
                     if !exclusively_owned(staged.opc(), [&part])? {
-                        return Err(unsupported("anchor"));
+                        return Err(unsupported("anchor", "the drawing has another owner"));
                     }
                 }
             }
@@ -104,7 +119,10 @@ impl crate::Package {
             }
             if let Some(id) = shape {
                 if preview.is_some() {
-                    return Err(unsupported("preview"));
+                    return Err(unsupported(
+                        "preview",
+                        "a preview can only be supplied on insertion",
+                    ));
                 }
                 let (current, _) = parsed(opc.get_part(&worksheet)?.blob(), &layout, id)?;
                 if let Some((file, default)) = content {
@@ -116,9 +134,14 @@ impl crate::Package {
                         rid,
                         false,
                     )?
-                    .ok_or_else(|| unsupported("src"))?;
+                    .ok_or_else(|| {
+                        unsupported("src", "the embedded payload could not be resolved")
+                    })?;
                     if current.link.is_some() {
-                        return Err(unsupported("src"));
+                        return Err(unsupported(
+                            "src",
+                            "a linked object has no replaceable embedded file",
+                        ));
                     }
                     if opc.get_part(&old.name)?.blob() != file.bytes()
                         || links
@@ -242,7 +265,10 @@ fn markers(
     let mut edits = markup::marker_edits(fragment, b"from", &anchor.from)?;
     edits.extend(markup::marker_edits(fragment, b"to", &anchor.to)?);
     if edits.len() != 8 {
-        return Err(unsupported("anchor"));
+        return Err(unsupported(
+            "anchor",
+            "the object anchor needs both markers and all their coordinates",
+        ));
     }
     Ok(edits)
 }
@@ -255,14 +281,16 @@ fn position(
     area: Rect,
     old: Option<&OleObjectAnchor>,
 ) -> Result<Option<markup::Anchor>> {
-    let (_, name) = legacy_drawing(opc, sheet, layout)?.ok_or_else(|| unsupported("anchor"))?;
+    let (_, name) = legacy_drawing(opc, sheet, layout)?
+        .ok_or_else(|| unsupported("anchor", "the worksheet has no VML drawing"))?;
     let xml = opc.get_part(&name)?.blob();
     let (span, _) = vml_shapes(opc, xml)?
         .into_iter()
         .find(|(_, shape)| *shape == Some(id))
-        .ok_or_else(|| unsupported("anchor"))?;
+        .ok_or_else(|| unsupported("anchor", "the VML drawing has no matching object shape"))?;
     let shape = &xml[span.clone()];
-    let legacy = super::vml_anchor(shape).ok_or_else(|| unsupported("anchor"))?;
+    let legacy = super::vml_anchor(shape)
+        .ok_or_else(|| unsupported("anchor", "the VML shape has no readable anchor"))?;
     let original = old.unwrap_or(&legacy);
     let same = bounds(original) == Some(area);
     let mut frame = markup::Grid::read(opc.get_part(sheet)?.blob(), 0)?.area(area)?;

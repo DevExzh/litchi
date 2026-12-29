@@ -83,20 +83,20 @@ impl Node<'_> {
         bytes: &mut usize,
         shapes: &mut HashSet<u32>,
         add: &mut dyn FnMut(usize, Props<'static>, Vec<&'static str>),
-    ) -> bool {
+    ) -> Option<usize> {
         use super::super::feature_write::ole;
         use litchi_xlsx::ole_objects::embedded::Part;
         let Item::Sheet(sheet) = self.item() else {
-            return false;
+            return Some(0);
         };
         if !sheet.handle.is_grid() {
-            return false;
+            return Some(0);
         }
         let Ok(objects) = sheet.handle.attachments() else {
-            return true;
+            return None;
         };
         let eager = OnceCell::new();
-        let mut omitted = false;
+        let mut omitted = 0;
         for (position, item) in objects.into_iter().enumerate() {
             shapes.insert(item.object.shape_id);
             let props = (|| {
@@ -143,10 +143,10 @@ impl Node<'_> {
             if let Some((props, skipped)) = props {
                 add(position + 1, props, skipped);
             } else {
-                omitted = true;
+                omitted += 1;
             }
         }
-        omitted
+        Some(omitted)
     }
 
     fn part_uri(
