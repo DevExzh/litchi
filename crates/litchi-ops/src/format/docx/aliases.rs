@@ -157,7 +157,9 @@ impl Assigned {
     pub(super) fn record(&mut self, index: usize, name: &str, wire: &str) -> Result<()> {
         let slot = index / 64;
         let mask = 1 << (index % 64);
-        if !wire.eq_ignore_ascii_case(name) {
+        // Established aliases such as shd and tabstops have their own
+        // ordering and conflict rules in the writer.
+        if is_new_alias(name, wire) {
             self.aliases[slot] |= mask;
         }
         if self.seen[slot] & self.aliases[slot] & mask != 0 {
@@ -233,21 +235,24 @@ pub(super) fn character_names<'a>(
 }
 
 // Preserve strict validation for the established aliases.
+fn is_new_alias(name: &str, wire: &str) -> bool {
+    !wire.eq_ignore_ascii_case(name)
+        && !matches!(
+            name,
+            "shading"
+                | "tabs"
+                | "fill"
+                | "firstRow"
+                | "lastRow"
+                | "firstCol"
+                | "lastCol"
+                | "bandedRows"
+                | "bandedCols"
+        )
+}
+
 fn optional(name: &str, wire: &str) -> bool {
-    name == "border"
-        || (!wire.eq_ignore_ascii_case(name)
-            && !matches!(
-                name,
-                "shading"
-                    | "tabs"
-                    | "fill"
-                    | "firstRow"
-                    | "lastRow"
-                    | "firstCol"
-                    | "lastCol"
-                    | "bandedRows"
-                    | "bandedCols"
-            ))
+    name == "border" || is_new_alias(name, wire)
 }
 
 /// Mark only scalar failures from the new spellings. The command layer

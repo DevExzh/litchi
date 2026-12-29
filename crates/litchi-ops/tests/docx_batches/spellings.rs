@@ -527,3 +527,59 @@ fn warning_mode_cannot_hide_duplicate_spellings() {
         }
     }
 }
+
+#[test]
+fn established_shading_names_keep_their_own_conflict_policy() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let doc = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "A"),
+        )
+        .unwrap()
+        .file;
+    for path in ["/styles/Normal", "/body/p[1]/r[1]"] {
+        for (first, second) in [("shd", "shading"), ("shading", "shd")] {
+            for other in ["00FF00", "FF0000"] {
+                let json = format!(
+                    r#"[{{"command":"set","path":"{path}","props":{{"{first}":"00FF00","{second}":"{other}","bold":true}}}}]"#
+                );
+                let commands = items(&json);
+                let err = doc.apply(&commands[0]).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(err.property_wire(), Some(second));
+                let expected = doc
+                    .set(
+                        path,
+                        props! {Key::wire(first)=>"00FF00", Key::wire("bold")=>true},
+                    )
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                    let edit = doc.batch_with(&commands, &opts).unwrap();
+                    let warnings = &applied(&edit.value()[0]).warnings;
+                    assert_eq!(warnings.len(), 1);
+                    assert_eq!(warnings[0].property_wire(), Some(second));
+                    assert!(edit.file().to_bytes().unwrap() == expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_tabstops_still_take_the_last_assignment() {
+    let doc = open(false);
+    let path = "/body/p[1]";
+    let both = doc
+        .set(
+            path,
+            props! {Key::wire("tabstops")=>"720", Key::wire("TabStops")=>"1440"},
+        )
+        .unwrap();
+    let last = doc.set(path, props! {Key::wire("tabs")=>"1440"}).unwrap();
+    assert_eq!(both.to_bytes().unwrap(), last.to_bytes().unwrap());
+}
