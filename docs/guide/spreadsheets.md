@@ -212,6 +212,22 @@ characters count twice. The estimate includes two characters of padding
 and stops at 255. Empty columns keep their width. Set `autofit=false` to
 clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
+## Editing sheets and formulas in XLSB
+
+Adding, moving, swapping or removing a sheet and deleting an ordinary
+formula cell discard Excel’s optional calculation chain. Excel can rebuild
+it when it opens the workbook. Deleting a value cell keeps the chain.
+Shared formulas, array formulas and data tables still block cell removal.
+
+Moving or swapping sheets preserves VBA modules. To add or remove a sheet
+in a workbook with VBA, use Excel so it can update the sheet modules.
+Connections, the data model, slicers and timelines can stay in place when
+you insert or reorder sheets.
+
+Removing a sheet also removes its own printer settings, notes and simple
+drawings, including charts with no further dependencies. If another sheet
+uses one of those parts or the sheet owns a table, detach it in Excel first.
+
 ## XLSB worksheet layout
 
 On a worksheet, read or set `gridlines` and `headings` to control the

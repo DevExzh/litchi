@@ -2051,7 +2051,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "sheet insertion refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their dependencies have a native remapping contract",
+        reason: "sheet insertion cannot update shared-workbook revision history, unknown workbook records, opaque volatile dependencies or unsupported title metadata",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2062,16 +2062,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
         reason: "sheet insertion refuses workbooks with a VBA project dependency until native catalog identity remapping is available",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet insertion",
-        reason: "sheet insertion refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2101,7 +2091,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "sheet removal admits only the selected sheet root and exclusively owned binaryIndex parts; any other outgoing internal relationship, including chart, drawing, comments, tables or adjunct parts, is refused as unsupported until it has a typed dependency disposition, along with shared-workbook revisions, data-model parts, connections, slicers, timelines, pivot-cache and table formula dependencies, unmodeled workbook records, surviving worksheet FRT/AC records and formula groups, opaque volatile dependencies and markup-compatibility title metadata",
+        reason: "sheet removal cannot update shared-workbook history, VBA modules, tables, pivots, connections, data models, slicers or timelines. Shared and unsupported child parts, unrecognized records and title layouts, opaque volatile dependencies and surviving formula groups can also prevent removal",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2132,16 +2122,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware formula-group removal",
         reason: "array, shared and data-table formula-group members require native group lifecycle support before removal",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Cell,
-            context: "calculation-chain",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware formula removal",
-        reason: "stored formulas cannot be removed while an opaque calculation chain is present",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2201,7 +2181,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their historical or ordinal dependencies have a native remapping contract",
+        reason: "sheet ordering cannot update shared-workbook revision history, unknown workbook records, opaque volatile dependencies or unsupported title metadata",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2211,47 +2191,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their historical or ordinal dependencies have a native remapping contract",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses workbooks with a VBA project dependency until native catalog identity remapping is available",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "sheet ordering refuses workbooks with a VBA project dependency until native catalog identity remapping is available",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "sheet ordering refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "sheet ordering refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely",
+        reason: "sheet ordering cannot update shared-workbook revision history, unknown workbook records, opaque volatile dependencies or unsupported title metadata",
     },
     GapSpec {
         subject: Subject::Operation {
