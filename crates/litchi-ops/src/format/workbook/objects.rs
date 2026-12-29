@@ -33,6 +33,7 @@ pub(crate) static PIVOT: &[PropSpec] = &{
     }
     props
 };
+#[cfg(feature = "xlsb")]
 pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cache", ValueType::Text),
@@ -50,6 +51,7 @@ pub(crate) enum Object {
     Merge(String),
     #[cfg(feature = "xlsb")]
     Pivot(std::sync::Arc<litchi_sheet::pivot::Report>),
+    #[cfg(feature = "xlsb")]
     Slicer {
         name: String,
         cache: String,
@@ -64,6 +66,7 @@ impl Object {
             Self::Merge(reference) => reference,
             #[cfg(feature = "xlsb")]
             Self::Pivot(report) => &report.table.name,
+            #[cfg(feature = "xlsb")]
             Self::Slicer { name, .. } => name,
         }
     }
@@ -72,18 +75,24 @@ impl Object {
         if index == 0 {
             return Some(Value::Text(Cow::Borrowed(self.label())));
         }
-        Some(match (self, index) {
-            #[cfg(feature = "xlsb")]
-            (Self::Pivot(report), _) => {
-                if matches!(index, 15 | 16) && report.table.location_ref.is_empty() {
-                    return None;
-                }
-                return pivot::value(report, index);
-            },
-            (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
-            (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),
-            (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),
-            _ => return None,
-        })
+        #[cfg(feature = "xlsb")]
+        {
+            Some(match (self, index) {
+                (Self::Pivot(report), _) => {
+                    if matches!(index, 15 | 16) && report.table.location_ref.is_empty() {
+                        return None;
+                    }
+                    return pivot::value(report, index);
+                },
+                (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
+                (Self::Slicer { caption, .. }, 2) => {
+                    Value::Text(Cow::Borrowed(caption.as_deref()?))
+                },
+                (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),
+                _ => return None,
+            })
+        }
+        #[cfg(not(feature = "xlsb"))]
+        None
     }
 }
