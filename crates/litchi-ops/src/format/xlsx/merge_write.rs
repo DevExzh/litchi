@@ -146,7 +146,7 @@ pub(crate) fn try_set_merge(
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         apply_merge_targets(&mut edit, &resolved.targets, mode.adds())?;
         if let Some(cells) = prepared_cells {
-            cells.apply(&mut edit)?;
+            cells.apply(file, &mut edit)?;
         }
         if let Some(assignments) = sheet_assignments {
             apply_sheet_assignments(file, &mut edit, &resolved.sheet_positions, &assignments)?;

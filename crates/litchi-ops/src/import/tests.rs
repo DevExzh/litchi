@@ -1,6 +1,6 @@
 //! Parser, decoder and inference tests for CSV/TSV import.
 
-use super::{Encoding, Error, Options, Table, Value, parse, serial};
+use super::{Encoding, Error, Options, Table, Value, parse};
 use crate::Code;
 use crate::transaction::SemanticLimits;
 
@@ -333,8 +333,10 @@ fn empty_input_is_empty() {
     assert!(table(&[0xEF, 0xBB, 0xBF], &Options::csv()).is_empty());
 }
 
+#[cfg(any(feature = "xlsx", feature = "xls", feature = "xlsb"))]
 #[test]
 fn serials_follow_both_date_systems() {
+    use super::serial;
     let day = |text: &str| match &table(text.as_bytes(), &Options::csv()).fields()[0].value {
         Value::Date { days, seconds, .. } => (*days, *seconds),
         other => panic!("not a date: {other:?}"),

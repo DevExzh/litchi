@@ -977,8 +977,8 @@ fn write_cache(
             write_text_element(output, cell_name, "v", &escape_xml(&encoded));
         },
         Value::Date(value) => {
-            require_xml_text(value)?;
-            write_text_element(output, cell_name, "v", &escape_xml(value));
+            let date = value.excel_text()?;
+            write_text_element(output, cell_name, "v", &escape_xml(&date));
         },
         Value::Error(value) => {
             write_text_element(output, cell_name, "v", &escape_xml(value.as_str()));
@@ -1040,8 +1040,8 @@ fn write_content(output: &mut Vec<u8>, cell_name: &str, content: &Content) -> Re
             output.extend_from_slice(b">");
         },
         Content::Value(Value::Date(value)) => {
-            require_xml_text(value)?;
-            write_text_element(output, cell_name, "v", &escape_xml(value));
+            let date = value.excel_text()?;
+            write_text_element(output, cell_name, "v", &escape_xml(&date));
         },
         Content::Value(Value::Error(value)) => {
             require_xml_text(value.as_str())?;
