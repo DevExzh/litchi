@@ -1,6 +1,6 @@
 //! Where objects go: around text, beside tables and in Word's nested groups.
 
-use super::{P, PNG, item, property};
+use super::{LINK, P, PNG, item, property};
 use litchi_core::FileFormat;
 
 use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, open_bytes};
@@ -466,5 +466,78 @@ fn staged_notes_comments_and_breaks_count_each_axis_in_command_order() {
             batch.file().query(query).unwrap().count(),
             single.query(query).unwrap().count()
         );
+    }
+}
+
+#[test]
+fn link_visibility_is_local_at_hidden_paragraph_boundaries() {
+    for (body, start, hidden) in [
+        (r"{\v hid}", true, true),
+        (r"{\v hid}", false, false),
+        (r"\v hid", false, true),
+        (r"\v\v hid", true, true),
+        (r"\v {\plain seen}hid", true, false),
+        (r"\v {\v0 seen}hid", true, false),
+        (r"\v {\v0 seen}hid", false, true),
+        (r"\v hid\plain", false, false),
+        (r"\v hid\v0", false, false),
+    ] {
+        let source = format!(r"{{\rtf1\ansi\pard {body}\par}}");
+        let file = open_bytes(source.as_bytes()).unwrap();
+        for add in [
+            item("hyperlink", &[("url", "u"), ("text", "Lk")]),
+            item(
+                "hyperlink",
+                &[("anchor", "Here"), ("text", "Lk"), ("bold", "true")],
+            ),
+            item(
+                "field",
+                &[("instruction", r#"hYpErLiNk "u""#), ("text", "Lk")],
+            ),
+        ] {
+            let commit = file.apply(at(P, start, add)).unwrap();
+            let next = commit.file();
+            let bytes = next.to_bytes().unwrap();
+            let raw = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(raw.contains(r"\fldrslt \v0 "), hidden, "{raw}");
+            assert_eq!(
+                next.get(LINK).unwrap().view().text().unwrap().unwrap(),
+                "Lk"
+            );
+            assert_eq!(
+                next.remove(LINK).unwrap().to_bytes().unwrap(),
+                source.as_bytes()
+            );
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(next)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn link_before_a_hidden_run_replays_in_both_modes() {
+    let file = open_bytes(
+        br#"{\rtf1\ansi\pard {\field{\*\fldinst HYPERLINK "u"}{\fldrslt Lk}}{\v hid}\par}"#,
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = litchi_ops::create(FileFormat::Rtf).unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let next = replay.file();
+        assert_eq!(property(next, LINK, "url"), "u");
+        assert_eq!(
+            next.get(LINK).unwrap().view().text().unwrap().unwrap(),
+            "Lk"
+        );
+        assert_eq!(property(next, "/body/p[1]/r[1]", "vanish"), "true");
     }
 }

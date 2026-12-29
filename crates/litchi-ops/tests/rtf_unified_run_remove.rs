@@ -245,10 +245,8 @@ fn mixed_targets_misses_and_dependent_sources_refuse_atomically() {
     {
         let input = br"{\rtf1 Text\line tail}".as_slice();
         let source = open_bytes(input).unwrap();
-        assert_eq!(
-            source.remove("/body/p[1]/r[1]").unwrap_err().code(),
-            Code::UnsupportedCapability
-        );
+        let changed = source.remove("/body/p[1]/r[1]").unwrap();
+        assert_eq!(changed.to_bytes().unwrap(), br"{\rtf1 \line tail}");
         assert_eq!(source.to_bytes().unwrap(), input);
     }
     let input = br"{\rtf1\readprot Text}";
@@ -265,9 +263,17 @@ fn mixed_targets_misses_and_dependent_sources_refuse_atomically() {
         )
         .unwrap();
         let source = open_bytes(bytes.as_slice()).unwrap();
+        let edit = source.edit(|tx| tx.remove(query("r"))).unwrap();
+        let reopened = open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.query("r").unwrap().count(), 0);
         assert_eq!(
-            source.remove(query("r")).unwrap_err().code(),
-            Code::UnsupportedCapability
+            edit.patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
         );
         assert_eq!(source.to_bytes().unwrap(), bytes);
     }

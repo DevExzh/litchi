@@ -217,6 +217,7 @@ fn a_table_that_feeds_a_pivot_is_not_left_behind_by_its_rows() {
     for (axis, index) in [("row", 0), ("row", 4), ("column", 2)] {
         let error = add(axis, index).unwrap_err();
         assert!(error.message().contains("pivot"), "{error}");
+        assert!(error.message().contains("Table1"), "{error}");
         assert!(error.message().contains("Sheet1"), "{error}");
     }
     add("row", 9).unwrap();
