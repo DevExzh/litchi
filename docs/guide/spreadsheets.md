@@ -177,6 +177,13 @@ In an editable BIFF8 workbook, add a `table` under a worksheet with
 first row supplies the headings. Blank headings receive names such as
 `Column1`. Use `headerRow=false` to treat the first row as data. The filter
 arrows require a header row and can be hidden with `autoFilter=false`.
+A worksheet filter must stay outside the table. A dump of an older file
+with overlapping filters keeps the worksheet filter and warns about the
+omitted table.
+
+Editing a heading cell renames the column, including during import and
+find and replace. Numbers in a new header row become their displayed
+text. Headings must be unique and cannot be empty or contain formulas.
 
 Address the table by name at `/table[@name=Sales]` or by position at
 `/Sheet1/table[1]`. Set `name` or `displayName` to rename it. Set `columns`
@@ -186,7 +193,16 @@ place. Removing the table also keeps its cells.
 
 On creation, `totalRow=true` adds an empty totals row below the range.
 When setting `ref` on an existing table, include the totals row in the
-range. Use `style` for an Excel table style, such as `TableStyleMedium2`,
+range. The new totals row must be empty. You can then set a label, a
+number or a formula such as `SUM(B2:B5)` in it. Litchi writes a numeric
+total as a constant formula.
+
+Whole rows inserted inside an ordinary table extend its range. Removing
+empty data rows shrinks it. Shifting the whole table moves its range
+with the cells. A shift that would split a column, change a pivot source
+or invalidate a totals formula is refused.
+
+Use `style` for an Excel table style, such as `TableStyleMedium2`,
 and `bandedRows`, `bandedCols`, `firstCol` and `lastCol` for its options.
 Use `style=none` to clear the style.
 Edit linked or mapped tables in Excel.
