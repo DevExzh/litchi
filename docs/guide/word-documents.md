@@ -492,6 +492,23 @@ The note reference keeps its own formatting. On a table cell, set `font`,
 `size`, `bold`, `italic`, `color`, `underline`, `strike` or `highlight` to
 format the cell text.
 
+In a binary DOC, add a `row` under `/body/tbl[1]` with optional comma-separated
+`data`. Unspecified cells are empty. The new row inherits the layout of the
+following row, or the last row when appending. You can also supply `header`,
+`cantSplit` and either `height` or `height.exact`. To copy text and formatting
+together, use the source row path with `--from`.
+
+```sh
+litchi add report.doc '/body/tbl[1]' --type row --index 1 --prop 'data=Apples,3'
+litchi add report.doc '/body/tbl[1]' --from '/body/tbl[1]/tr[2]' --after '/body/tbl[1]/tr[3]'
+litchi remove report.doc '/body/tbl[1]/tr[1]'
+```
+
+Removing the last row removes its table. To remove a whole table directly,
+use `remove` on its path. Edits that would split a vertical merge, copy a
+nested table or detach a bookmark, note, comment, drawing or tracked change
+fail before the file is saved.
+
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
 `bottom` and `border.left` to `single;8;336699` for a one-point blue

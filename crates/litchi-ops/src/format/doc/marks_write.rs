@@ -544,6 +544,12 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
         let kind = node.kind_name();
+        if node.copy_source().is_some()
+            || kind.eq_ignore_ascii_case("tr")
+            || kind.eq_ignore_ascii_case("row")
+        {
+            return table::rows::add(parent, node, limits).map(Some);
+        }
         if kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("tbl") {
             if parent.element_kind() != Kind::Body {
                 return Err(unsupported("add a DOC table directly under the body"));
@@ -871,6 +877,7 @@ impl Doc {
             return super::edit::story_text::remove(&node, limits).map(Some);
         }
         let mut edit = match node.element_kind() {
+            Kind::Table | Kind::Row => return table::rows::remove(&node, limits).map(Some),
             Kind::Header | Kind::Footer => {
                 return super::edit::headers::remove(&node, limits).map(Some);
             },

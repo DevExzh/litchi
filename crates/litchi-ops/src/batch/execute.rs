@@ -664,7 +664,8 @@ fn admit_on<'a>(
             }
             if item.from.is_some()
                 && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)
-                    || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx))
+                    || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx)
+                    || cfg!(feature = "doc") && format == Some(FileFormat::Doc))
             {
                 return Err(pending("add-from copying is not integrated"));
             }
@@ -685,9 +686,9 @@ fn admit_on<'a>(
             };
             let at = placement(item, false)?;
             let node = NewNode::wire(kind);
-            #[cfg(feature = "pptx")]
+            #[cfg(any(feature = "pptx", feature = "doc"))]
             let node = match (format, item.from.as_deref()) {
-                (Some(FileFormat::Pptx), Some(path)) => NewNode::copy_from(path),
+                (Some(FileFormat::Pptx | FileFormat::Doc), Some(path)) => NewNode::copy_from(path),
                 _ => node,
             };
             let node = match &props {

@@ -47,7 +47,7 @@ enum Source<'a> {
     Kind(Cow<'a, str>),
     #[cfg(feature = "ods")]
     Sheet(&'a str),
-    #[cfg(feature = "pptx")]
+    #[cfg(any(feature = "pptx", feature = "doc"))]
     Copy(&'a str),
 }
 
@@ -72,9 +72,9 @@ impl<'a> NewNode<'a> {
         self
     }
 
-    /// Copy a slide or a top-level drawing within a PPTX presentation.
+    /// Copy a DOC table row or a PPTX slide or top-level drawing within a file.
     /// The source is resolved when the add is staged.
-    #[cfg(feature = "pptx")]
+    #[cfg(any(feature = "pptx", feature = "doc"))]
     #[must_use]
     pub fn copy_from(path: &'a str) -> Self {
         Self {
@@ -84,12 +84,12 @@ impl<'a> NewNode<'a> {
         }
     }
 
-    #[cfg(any(feature = "ods", feature = "pptx"))]
+    #[cfg(any(feature = "ods", feature = "pptx", feature = "doc"))]
     pub(crate) fn copy_source(&self) -> Option<&str> {
         match self.source {
             #[cfg(feature = "ods")]
             Source::Sheet(path) => Some(path),
-            #[cfg(feature = "pptx")]
+            #[cfg(any(feature = "pptx", feature = "doc"))]
             Source::Copy(path) => Some(path),
             Source::Kind(_) => None,
         }
@@ -157,7 +157,7 @@ impl<'a> NewNode<'a> {
             Source::Kind(kind) => kind,
             #[cfg(feature = "ods")]
             Source::Sheet(_) => "sheet",
-            #[cfg(feature = "pptx")]
+            #[cfg(any(feature = "pptx", feature = "doc"))]
             Source::Copy(_) => "copy",
         }
     }
