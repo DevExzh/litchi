@@ -227,3 +227,191 @@ fn a_deferred_refusal_names_its_item_and_warn_keeps_both_neighbours() {
         }
     }
 }
+
+fn remove(path: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("remove");
+    item.path = Some(path.into());
+    item
+}
+
+fn set(path: &'static str, key: &'static str, value: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([(key, value)]));
+    item
+}
+
+// Reopen between commands using the same ownership mode as the batch.
+// On a plain slide the eager writer compacts XML and the source editor splices it.
+fn check_commands(bytes: &[u8], items: &[BatchItem<'_>]) -> File {
+    use litchi_ops::{OpenOptions, SourceMode, open_bytes_with};
+    let mut result = None;
+    for source in [SourceMode::Auto, SourceMode::Eager] {
+        let options = OpenOptions::new().source_mode(source);
+        let file = open_bytes_with(bytes.to_vec(), &options).unwrap();
+        let mut single = file.clone();
+        for item in items {
+            let edit = single.apply(item).unwrap();
+            let restored = edit.patch().inverse().apply(edit.file()).unwrap();
+            assert!(restored.to_bytes().unwrap() == single.to_bytes().unwrap());
+            single = open_bytes_with(edit.file().to_bytes().unwrap(), &options).unwrap();
+        }
+        let expected = single.to_bytes().unwrap();
+        result.get_or_insert(single);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch(items, mode).unwrap();
+            assert!(
+                batch
+                    .value()
+                    .iter()
+                    .all(|item| matches!(item, litchi_ops::ItemResult::Applied(_)))
+            );
+            assert!(
+                batch.file().to_bytes().unwrap() == expected,
+                "{source:?} {mode:?} {items:?}"
+            );
+            let restored = batch.patch().inverse().apply(batch.file()).unwrap();
+            assert!(restored.to_bytes().unwrap() == bytes);
+        }
+    }
+    result.unwrap()
+}
+
+#[test]
+fn a_mixed_slide_releases_only_the_removed_drawings_parts() {
+    let (bytes, block) = deck();
+    let members = |bytes: &[u8]| {
+        let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let original = members(&bytes);
+    let file = open_bytes(bytes).unwrap();
+    for (path, drawing) in [
+        (
+            "/slide[1]/picture[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), "data:image/png;base64,iVBORw0KGgo="),
+        ),
+        (
+            "/slide[1]/chart[1]",
+            NewNode::wire("chart").prop(Key::wire("data"), "Series:1,2"),
+        ),
+        (
+            "/slide[1]/smartart[1]",
+            NewNode::wire("smartart").prop(Key::wire("text"), "One\nTwo"),
+        ),
+    ] {
+        let added = file.add("/slide[1]", drawing).unwrap().file;
+        let input = added.to_bytes().unwrap();
+        let removed = check_commands(&input, &[remove(path)]);
+        assert!(removed.get(path).is_err());
+        assert_eq!(members(&removed.to_bytes().unwrap()), original, "{path}");
+        assert!(slide_xml(&removed).contains(&block));
+        let edited = check_commands(&input, &[set(SECOND, "text", "Kept"), remove(path)]);
+        assert!(slide_xml(&edited).contains(&block));
+        assert!(slide_xml(&edited).contains("Kept"));
+    }
+}
+
+#[test]
+fn removing_the_last_ole_frame_keeps_the_slide_bytes_around_it() {
+    let input = fixture("libreoffice-core/sd/qa/unit/data/pptx/ole.pptx");
+    let ole = remove("/slide[1]/ole[1]");
+    let after = check_commands(&input, &[set(SHAPE, "text", "Kept"), ole.clone()]);
+    let xml = slide_xml(&after);
+    assert!(!xml.contains("AlternateContent"));
+    assert!(xml.contains("Kept"));
+    assert!(xml.contains("?>\r\n<p:sld"));
+    check_commands(&input, &[ole.clone(), set(SHAPE, "fill", "112233")]);
+    check_commands(
+        &input,
+        &[
+            set(SHAPE, "text", "Kept"),
+            ole,
+            set(SHAPE, "fill", "112233"),
+        ],
+    );
+}
+
+#[test]
+fn an_activex_preview_is_not_a_reference_to_the_new_drawing() {
+    let input = fixture("ooxml/pptx/activex/activex_checkbox.pptx");
+    let before = open_bytes(input).unwrap();
+    let added = before
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "2in")
+                .prop(Key::wire("height"), "1in"),
+        )
+        .unwrap();
+    let after = check_commands(
+        &added.file.to_bytes().unwrap(),
+        &[set(SHAPE, "fill", "112233"), remove(SHAPE)],
+    );
+    assert_eq!(slide_xml(&before), slide_xml(&after));
+}
+
+#[test]
+fn unsupported_drawing_ids_do_not_mean_a_corrupt_presentation() {
+    let (bytes, _) = deck();
+    for id in ["", r#"id="8""#, r#"id="4294967295""#] {
+        let input = edit_part(&bytes, SLIDE, |xml| {
+            replace(xml, r#"<p:cNvPr id="9""#, &format!("<p:cNvPr {id}"))
+        });
+        for file in owners(&input) {
+            let error = if id.contains("4294967295") {
+                file.add(
+                    "/slide[1]",
+                    NewNode::wire("shape")
+                        .prop(Key::wire("width"), "2in")
+                        .prop(Key::wire("height"), "1in"),
+                )
+                .err()
+                .unwrap()
+            } else {
+                file.remove(SECOND).unwrap_err()
+            };
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+            assert!(error.message().contains("ID"), "{error:?} {id}");
+            assert!(file.to_bytes().unwrap() == input);
+        }
+    }
+}
+
+#[test]
+fn a_picture_used_only_by_the_fallback_keeps_its_image() {
+    let mut block = String::new();
+    let bytes = edit_part(&shared_image("rId2", "rId&#50;"), SLIDE, |xml| {
+        let picture = &xml[xml.rfind("<p:pic>").unwrap()..xml.rfind("</p:pic>").unwrap() + 8];
+        block = format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a"/><mc:Fallback>{picture}</mc:Fallback></mc:AlternateContent>"#
+        );
+        replace(xml, picture, &block)
+    });
+    let after = check_commands(&bytes, &[remove(PICTURE)]);
+    assert!(slide_xml(&after).contains(&block));
+    assert!(image_bytes(&after.to_bytes().unwrap(), "rId2") == image_bytes(&bytes, "rId2"));
+}
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn removing_an_equation_shape_removes_both_representations() {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-fonts-math-handout.pptx");
+    let after = check_commands(
+        &bytes,
+        &[
+            set("/slide[3]/shape[1]", "text", "Kept"),
+            remove("/slide[3]/shape[2]"),
+        ],
+    );
+    assert!(after.get("/slide[3]/shape[2]").is_err());
+    assert!(after.get("/slide[3]/equation[1]").is_err());
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/slide[3]".into());
+    add.kind = Some("shape".into());
+    add.props = Some(Props::from_wire([("width", "2in"), ("height", "1in")]));
+    check_commands(&bytes, &[remove("/slide[3]/equation[1]"), add]);
+}
