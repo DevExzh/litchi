@@ -525,7 +525,7 @@ pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 /// `d` (string): animation in pptx.
 pub const D: PropKey<Text> = PropKey::new("d");
 
-/// `data` (string): chart, table in doc, docx, keynote, ods, pages, ppt, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, row, table in doc, docx, keynote, ods, pages, ppt, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -8510,6 +8510,22 @@ pub mod paragraph {
     /// Declared by odm, odt, oth.
     pub const PADDING_TOP: PropKey<Length> = PropKey::new("padding.top");
 
+    /// `revision.author` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
+    /// `revision.date` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("revision.id");
+
+    /// `revision.type` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::paragraph::RevisionType> = PropKey::new("revision.type");
+
     /// `shading.foreground` (color), scoped to the `paragraph` element.
     /// Declared by doc, docx.
     pub const FOREGROUND: PropKey<Color> = PropKey::new("shading.foreground");
@@ -10267,8 +10283,17 @@ pub mod reply {
 pub mod revision {
     use super::*;
 
+    /// `revision.author` (string): paragraph, run in docx.
+    pub const REVISION_AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
     /// `revision.beforeLost` (bool, read only): revision in docx.
     pub const BEFORE_LOST: PropKey<bool> = PropKey::new("revision.beforeLost");
+
+    /// `revision.date` (string): paragraph, run in docx.
+    pub const REVISION_DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int): paragraph, run in docx.
+    pub const REVISION_ID: PropKey<i64> = PropKey::new("revision.id");
 
     /// `action` (enum), scoped to the `revision` element.
     /// Declared by doc, docx.
@@ -10346,6 +10371,10 @@ pub mod row {
     /// `customHeight` (bool, read only), scoped to the `row` element.
     /// Declared by xls, xlsb, xlsx.
     pub const CUSTOM_HEIGHT: PropKey<bool> = PropKey::new("customHeight");
+
+    /// `data` (string), scoped to the `row` element.
+    /// Declared by doc.
+    pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `gridAfter` (string), scoped to the `row` element.
     /// Declared by docx.
@@ -10841,6 +10870,22 @@ pub mod run {
     /// `font.latin` (string), scoped to the `run` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `revision.author` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
+    /// `revision.date` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int), scoped to the `run` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("revision.id");
+
+    /// `revision.type` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::run::RevisionType> = PropKey::new("revision.type");
 
     /// `shading.val` (string, read only), scoped to the `run` element.
     /// Declared by doc, docx.
