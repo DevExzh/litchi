@@ -3155,8 +3155,9 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         }
     }
     package.replace_part_payloads(replacements)?;
-    let validated = workbook.reparse_candidate(package)?;
-    *workbook = validated;
+    catalog::publish(workbook, package, &|first, last| {
+        first < position && position <= last
+    })?;
     Ok(())
 }
 
@@ -3706,13 +3707,6 @@ fn rewrite_extern_sheet_payload_insert(
                 "internal BrtExternSheet range exceeds the sheet catalog",
             ));
         }
-        if first < position && position <= last {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet insertion would broaden an internal BrtExternSheet 3-D range",
-            ));
-        }
         let first = if first >= position {
             first.checked_add(1).ok_or(Error::CapacityOverflow {
                 resource: "inserted BrtExternSheet first endpoint",
@@ -3834,12 +3828,14 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
     let (roots, modeled_parts) =
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
     reject_unmodeled_binary_sheet_name_dependencies(&workbook.package)?;
+    let mut names = super::names::Scoped::new(workbook, &removed);
     reject_surviving_binary_sheet_dependencies(
         &workbook.package,
         &modeled_parts,
         &bundle_records,
         &removed,
         workbook.raw_limits_value(),
+        &mut names,
     )?;
     reject_sheet_xml_dependencies(&workbook.package, &modeled_parts, &bundle_records, &removed)?;
 
@@ -3860,12 +3856,8 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
                 )
                 .parse()
                 .map_err(map_formula_error)?;
-                reject_removed_formula_targets(
-                    tokens,
-                    &removed,
-                    &workbook.formula_context,
-                    Some(position),
-                )?;
+                names.retain_references(&tokens);
+                check_formula_targets(tokens, &removed, &workbook.formula_context, Some(position))?;
             }
         }
     }
@@ -3939,8 +3931,12 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
         &roots,
         &modeled_parts,
     )?;
-    let validated = workbook.reparse_candidate(package)?;
-    *workbook = validated;
+    names.prune(workbook, &mut package)?;
+    catalog::publish(workbook, package, &|first, last| {
+        positions
+            .get(positions.partition_point(|&p| p < first))
+            .is_some_and(|&p| p <= last)
+    })?;
     Ok(true)
 }
 
@@ -4202,6 +4198,7 @@ fn reject_surviving_binary_sheet_dependencies(
     records: &[crate::package::records::BundleSheetRecord],
     removed: &[bool],
     raw_limits: crate::raw::Limits,
+    names: &mut super::names::Scoped,
 ) -> Result<()> {
     for part in package.iter_parts() {
         if !part
@@ -4225,6 +4222,9 @@ fn reject_surviving_binary_sheet_dependencies(
                         "edit",
                         "sheet removal requires a disposition for a surviving worksheet extension or formula-group record",
                     ));
+                },
+                kind::D_VAL | kind::BEGIN_CF_RULE | kind::CFVO => {
+                    names.retain_rule(record.kind(), record.payload(), raw_limits)?;
                 },
                 kind::H_LINK => {
                     let hyperlink =
@@ -4657,7 +4657,7 @@ fn rewrite_workbook_record_remove(
             }
         },
         kind::NAME => {
-            reject_name_formula_dependencies(payload, removed, context, raw_limits)?;
+            check_name_formula(payload, removed, context, raw_limits)?;
             if payload.len() < 9 {
                 return Err(Error::InvalidLength {
                     expected: 9,
@@ -4680,11 +4680,9 @@ fn rewrite_workbook_record_remove(
                     ));
                 }
                 if removed[old] {
-                    return Err(Error::refused(
-                        litchi_core::edit::RefusalKind::UnsupportedContent,
-                        "edit",
-                        "sheet removal cannot safely delete a sheet-scoped BrtName",
-                    ));
+                    // Scoped names are pruned together after the deleted
+                    // parts and their formula operands are out of the way.
+                    return Ok(output);
                 }
                 output[header_len + 5..header_len + 9].copy_from_slice(
                     &u32::try_from(remaining[old])
@@ -4712,7 +4710,7 @@ fn rewrite_workbook_record_remove(
     Ok(output)
 }
 
-fn reject_name_formula_dependencies(
+fn check_name_formula(
     payload: &[u8],
     removed: &[bool],
     context: &crate::package::formula::Context,
@@ -4734,10 +4732,10 @@ fn reject_name_formula_dependencies(
     let tokens = Parser::new(formula, raw_limits)
         .parse()
         .map_err(map_formula_error)?;
-    reject_removed_formula_targets(tokens, removed, context, scope)
+    check_formula_targets(tokens, removed, context, scope)
 }
 
-fn reject_removed_formula_targets(
+fn check_formula_targets(
     tokens: Vec<Token>,
     removed: &[bool],
     context: &crate::package::formula::Context,
@@ -4748,7 +4746,9 @@ fn reject_removed_formula_targets(
             Token::CellRef3d { sheet_index, .. }
             | Token::AreaRef3d { sheet_index, .. }
             | Token::ExternalName { sheet_index, .. } => Some(sheet_index),
-            Token::TableReference(reference) if !reference.invalid => Some(reference.sheet_index),
+            Token::TableReference(ref reference) if !reference.invalid => {
+                Some(reference.sheet_index)
+            },
             Token::Unknown(_kind) => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -4779,7 +4779,11 @@ fn reject_removed_formula_targets(
         let Some(xti) = xti else {
             continue;
         };
-        if name_formula_xti_removed(context, xti, removed, scope)? {
+        // PtgRef3d and PtgArea3d keep their coordinates. The shared XTI
+        // becomes a deleted sheet, or shrinks to the surviving endpoints.
+        if name_formula_xti_removed(context, xti, removed, scope)?
+            && !matches!(token, Token::CellRef3d { .. } | Token::AreaRef3d { .. })
+        {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
@@ -5313,8 +5317,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
 
     let mut package = catalog::candidate(workbook, chain)?;
     package.replace_part_payloads(replacements)?;
-    let validated = workbook.reparse_candidate(package)?;
-    *workbook = validated;
+    catalog::publish(workbook, package, &|first, last| first != last)?;
     Ok(true)
 }
 
@@ -5671,6 +5674,7 @@ fn rewrite_extern_sheet_payload(
             found: payload.len(),
         });
     }
+    let moved = catalog::moved_tab(inverse);
     let mut output = payload.to_vec();
     for entry in 0..count {
         let offset = 4 + entry * 12;
@@ -5733,28 +5737,7 @@ fn rewrite_extern_sheet_payload(
                 "internal BrtExternSheet range exceeds the sheet catalog",
             ));
         }
-        let span = last
-            .checked_sub(first)
-            .and_then(|value| value.checked_add(1))
-            .ok_or(Error::CapacityOverflow {
-                resource: "internal BrtExternSheet range",
-            })?;
-        let mut minimum = usize::MAX;
-        let mut maximum = 0usize;
-        for old_position in first..=last {
-            let new_position = *inverse.get(old_position).ok_or(Error::InvalidFormula(
-                "internal BrtExternSheet endpoint is unmapped",
-            ))?;
-            minimum = minimum.min(new_position);
-            maximum = maximum.max(new_position);
-        }
-        if maximum.saturating_sub(minimum).saturating_add(1) != span {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reorder would make an internal BrtExternSheet 3-D range non-contiguous",
-            ));
-        }
+        let (minimum, maximum) = catalog::endpoints(inverse, moved, first, last);
         output[offset + 4..offset + 8].copy_from_slice(
             &i32::try_from(minimum)
                 .map_err(|_error| Error::CapacityOverflow {

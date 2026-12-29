@@ -582,15 +582,34 @@ fn extern_sheet_xti_order_and_sentinels_are_stable_while_internal_ranges_remap()
 }
 
 #[test]
-fn noncontiguous_internal_three_d_range_refuses_atomically() {
-    let source = with_extern_sheet_fixture(0, 1);
-    let before = source.to_bytes().expect("source bytes");
-    let mut edit = source.edit().expect("edit");
-    edit.reorder_sheets(&order_by_names(&["B", "C", "A"]))
-        .expect("stage reorder");
-    let error = edit.commit().expect_err("noncontiguous range must refuse");
-    assert!(matches!(error, PackageError::Refused(_)));
-    assert_eq!(source.to_bytes().expect("source remains"), before);
+fn three_d_ranges_follow_endpoints_when_a_sheet_moves_in_or_out() {
+    for (last, order, start, end) in [
+        (1, ["A", "C", "B"], 0, 2),
+        (2, ["A", "C", "B"], 0, 1),
+        (1, ["B", "C", "A"], 0, 0),
+        (2, ["B", "C", "A"], 0, 1),
+        (2, ["C", "A", "B"], 1, 2),
+        (2, ["C", "B", "A"], 0, 2),
+    ] {
+        let source = with_extern_sheet_fixture(0, last);
+        let mut edit = source.edit().unwrap();
+        edit.reorder_sheets(&order_by_names(&order)).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(extern_sheet_entries(commit.package())[2], (0, start, end));
+        assert!(
+            commit
+                .package()
+                .workbook()
+                .unwrap()
+                .calc()
+                .has(litchi_xlsb::calc::Opts::FULL_ON_LOAD)
+        );
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
 }
 
 #[test]

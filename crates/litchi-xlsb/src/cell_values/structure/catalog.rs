@@ -66,3 +66,71 @@ pub(super) fn supported(k: Kind) -> bool {
                 | kind::END_TIMELINE_CACHE_ID
         )
 }
+
+/// Recalculate when a reference can cover different cells in the new catalog.
+/// A change in sheet position alone does not invalidate the cell caches.
+pub(super) fn publish(
+    workbook: &mut Workbook,
+    package: OpcPackage,
+    affected: &dyn Fn(usize, usize) -> bool,
+) -> Result<()> {
+    let context = &workbook.formula_context;
+    let mut candidate = workbook.reparse_candidate(package)?;
+    if context.external_sheets.iter().any(|xti| {
+        let (Ok(first), Ok(last)) = (
+            usize::try_from(xti.first_sheet),
+            usize::try_from(xti.last_sheet),
+        ) else {
+            return false;
+        };
+        matches!(
+            context.supporting_links.get(xti.external_link as usize),
+            Some(crate::package::formula::SupportingLink::SelfWorkbook)
+        ) && affected(first, last)
+    }) {
+        candidate.request_full_calculation()?;
+    }
+    *workbook = candidate;
+    Ok(())
+}
+
+/// A single move rotates a contiguous run by one. A two-tab exchange
+/// has no unique moving tab, so it follows both endpoints like a swap.
+pub(super) fn moved_tab(inverse: &[usize]) -> Option<usize> {
+    let mut changed = inverse
+        .iter()
+        .enumerate()
+        .filter(|(old, new)| *old != **new);
+    let (first, &a) = changed.next()?;
+    let (last, &b) = changed.next_back()?;
+    if last - first <= 1 {
+        return None;
+    }
+    if a == last && (first + 1..=last).all(|i| inverse[i] == i - 1) {
+        Some(first)
+    } else if b == first && (first..last).all(|i| inverse[i] == i + 1) {
+        Some(last)
+    } else {
+        None
+    }
+}
+
+/// Moving an endpoint past the other leaves its former neighbour at the
+/// edge. All other permutations use the two named tabs in their new order.
+pub(super) fn endpoints(
+    inverse: &[usize],
+    moved: Option<usize>,
+    first: usize,
+    last: usize,
+) -> (usize, usize) {
+    let (a, b) = (inverse[first], inverse[last]);
+    if a <= b {
+        (a, b)
+    } else if moved == Some(first) {
+        (inverse[first + 1], b)
+    } else if moved == Some(last) {
+        (a, inverse[last - 1])
+    } else {
+        (b, a)
+    }
+}

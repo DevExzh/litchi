@@ -901,16 +901,18 @@ fn named_range_scopes_and_xti_endpoints_shift_with_an_insertion() {
 }
 
 #[test]
-fn insertion_inside_a_three_d_range_refuses_without_broadening_the_old_set() {
+fn insertion_inside_a_three_d_range_expands_the_span() {
     let source = with_extern_sheet_fixture(0, 1);
-    let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
-    assert!(matches!(
-        edit.insert_sheet(Position::new(1), "Inserted".to_owned(), State::Visible),
-        Err(PackageError::Refused(_))
-    ));
-    assert!(edit.commit().unwrap().patch().is_noop());
-    assert_eq!(source.to_bytes().unwrap(), before);
+    edit.insert_sheet(Position::new(1), "Inserted".to_owned(), State::Visible)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(extern_sheet_entries(commit.package())[2], (0, 0, 2));
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(
+        undo.package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
 }
 
 #[test]

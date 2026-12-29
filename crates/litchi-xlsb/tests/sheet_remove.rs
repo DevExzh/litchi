@@ -489,7 +489,6 @@ fn package_with_named_ranges() -> Package {
         NamedRange::new("Global".to_owned(), None).with_formula(vec![
             litchi_xlsb::formula::ptg_types::PTG_INT,
             2,
-            2,
             0,
         ]),
     );
@@ -1353,41 +1352,22 @@ fn mixed_catalog_removal_with_other_operation_families_is_rejected() {
 }
 
 #[test]
-fn named_range_scopes_shift_or_removed_scoped_owners_are_guarded() {
+fn named_range_scopes_shift_and_names_on_removed_tabs_are_pruned() {
     let source = package_with_named_ranges();
-    let before = source.to_bytes().unwrap();
-    let mut edit = source.edit().unwrap();
-    match edit.remove_sheet(0usize) {
-        Ok(Some(true)) => {
-            let target = edit.commit().unwrap().into_package();
-            assert_eq!(
-                named_range_scopes(&target),
-                vec![("Scoped".to_owned(), 0), ("Global".to_owned(), u32::MAX)]
-            );
-        },
-        Err(PackageError::Refused(_)) => {
-            let commit = edit.commit().unwrap();
-            assert!(commit.patch().is_noop());
-            assert_eq!(commit.package().to_bytes().unwrap(), before);
-        },
-        other => panic!("unexpected surviving-scope result: {other:?}"),
-    }
-
-    let source = package_with_named_ranges();
-    let mut edit = source.edit().unwrap();
-    match edit.remove_sheet(1usize) {
-        Ok(Some(true)) => {
-            let target = edit.commit().unwrap().into_package();
-            assert!(
-                !named_range_scopes(&target)
-                    .iter()
-                    .any(|(_, scope)| *scope == 1)
-            );
-        },
-        Err(PackageError::Refused(_)) => {
-            assert!(edit.commit().unwrap().patch().is_noop());
-        },
-        other => panic!("unexpected removed-scope result: {other:?}"),
+    for position in [0usize, 1] {
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet(position).unwrap();
+        let commit = edit.commit().unwrap();
+        let mut expected = vec![("Global".to_owned(), u32::MAX)];
+        if position == 0 {
+            expected.insert(0, ("Scoped".to_owned(), 0));
+        }
+        assert_eq!(named_range_scopes(commit.package()), expected);
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
     }
 }
 
@@ -1692,7 +1672,7 @@ fn opaque_pivot_cache_and_future_worksheet_carriers_are_guarded() {
 }
 
 #[test]
-fn global_defined_name_cannot_lose_its_only_local_target() {
+fn global_defined_name_keeps_its_coordinates_on_a_deleted_sheet() {
     let mut builder = Builder::new();
     for name in ["A", "B", "C"] {
         builder.add_worksheet(builder::Worksheet::new(name));
@@ -1704,18 +1684,25 @@ fn global_defined_name_cannot_lose_its_only_local_target() {
     let source = builder.build().unwrap();
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
-    assert!(matches!(
-        edit.remove_sheet("B"),
-        Err(PackageError::Refused(_))
-    ));
-    assert_eq!(edit.commit().unwrap().package().to_bytes().unwrap(), before);
+    edit.remove_sheet("B").unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(extern_sheet_entries(commit.package())[3], (0, -1, -1));
+    let names = commit
+        .package()
+        .workbook()
+        .unwrap()
+        .defined_name_entries()
+        .unwrap();
+    assert_eq!(names[0].formula.as_deref(), Some("#REF!$A$1:$A$1"));
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
     let mut safe = source.edit().unwrap();
     safe.remove_sheet("C").unwrap();
     assert_eq!(catalog_names(safe.commit().unwrap().package()), ["A", "B"]);
 }
 
 #[test]
-fn live_formula_references_receive_typed_removal_refusal() {
+fn live_formula_references_keep_their_tokens_and_recalculate() {
     use litchi_xlsb::formula::ParsedFormula;
     let mut builder = Builder::new();
     builder.add_worksheet(builder::Worksheet::new("A"));
@@ -1736,11 +1723,17 @@ fn live_formula_references_receive_typed_removal_refusal() {
     let source = builder.build().unwrap();
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
-    assert!(matches!(
-        edit.remove_sheet("A"),
-        Err(PackageError::Refused(_))
-    ));
-    assert_eq!(edit.commit().unwrap().package().to_bytes().unwrap(), before);
+    edit.remove_sheet("A").unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(extern_sheet_entries(commit.package())[2], (0, -1, -1));
+    let book = commit.package().workbook().unwrap();
+    assert!(book.calc().has(litchi_xlsb::calc::Opts::FULL_ON_LOAD));
+    let CellValue::Formula { formula, .. } = cell_by_name(commit.package(), "Keep") else {
+        panic!("expected the surviving formula");
+    };
+    assert_eq!(formula, "#REF!$A$1:$A$1");
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
     let mut safe = source.edit().unwrap();
     safe.remove_sheet("C").unwrap();
     assert_eq!(
@@ -1748,3 +1741,6 @@ fn live_formula_references_receive_typed_removal_refusal() {
         ["A", "Keep"]
     );
 }
+
+#[path = "sheet_remove/names.rs"]
+mod names;

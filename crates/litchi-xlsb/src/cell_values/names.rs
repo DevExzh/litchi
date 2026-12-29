@@ -27,7 +27,9 @@
 use std::ops::Range as Span;
 
 mod index;
+mod scoped;
 use litchi_opc::{OpcPackage, PackURI};
+pub(super) use scoped::Scoped;
 
 use crate::Workbook;
 use crate::formula::{ParsedFormula, Range};
@@ -507,7 +509,7 @@ pub(crate) fn rewrite(
                 wire(names.len())?,
                 raw_limits,
             );
-            related = removal.dependencies(package, stream, &records, index, &mut splices)?;
+            related = removal.dependencies(package, stream, &records, Some(index), &mut splices)?;
             splices.push(Splice {
                 span: records[index].span.clone(),
                 bytes: Vec::new(),
