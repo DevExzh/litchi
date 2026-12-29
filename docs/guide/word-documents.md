@@ -789,8 +789,9 @@ ODT replies as separate comments and discards the resolved state on save.
 ## Inline pictures in binary Word documents
 
 Add a `picture` to a paragraph in the body, a table cell, a header, a footer
-or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG,
-BMP and TIFF are embedded as bitmaps. A GIF contributes its first frame as PNG.
+or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG
+and TIFF keep their encoding. Litchi stores 32-bit and top-down BMPs as
+PNG, and other BMPs as DIBs. A GIF contributes its first frame as PNG.
 
 ```sh
 litchi add report.doc '/header[1]/p[1]' --type picture --prop src=logo.png --prop width=3cm --prop alt="Company logo"

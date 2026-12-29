@@ -148,3 +148,41 @@ fn conflicts_and_unsupported_keys_are_named_but_bad_dimensions_fail() {
         Code::InvalidValue
     );
 }
+
+#[test]
+fn a_stored_rgb32_dib_replays_as_png() {
+    let mut dib = vec![0; 44];
+    dib[0] = 40;
+    dib[4] = 1;
+    dib[8] = 1;
+    dib[12] = 1;
+    dib[14] = 32;
+    dib[42] = 255;
+    let mut doc = litchi_doc::Builder::new();
+    doc.insert_picture(litchi_doc::writer::Picture::new(dib).unwrap())
+        .unwrap();
+    let file = open_bytes(doc.build().unwrap().to_bytes().unwrap()).unwrap();
+    let dump = file.dump().unwrap();
+    let picture = dump
+        .items()
+        .iter()
+        .find(|i| i.kind.as_deref() == Some("picture"))
+        .unwrap();
+    assert!(
+        picture
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("src"))
+            .unwrap()
+            .as_text()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    let replay = apply(
+        &create(FileFormat::Doc).unwrap(),
+        dump.items(),
+        BatchMode::Atomic,
+    );
+    assert_eq!(value(&replay, PATHS[0], "format"), "png");
+}

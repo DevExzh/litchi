@@ -26,9 +26,6 @@ impl Pictures {
         }
         let file = doc.image_data(image).ok()?;
         let bytes = file.data().ok()?;
-        if bytes.len() > 3 * 1024 * 1024 {
-            return None;
-        }
         let mime = match file.extension() {
             "png" => "png",
             "jpg" | "jpeg" => "jpeg",
@@ -47,23 +44,27 @@ impl Pictures {
         {
             return None;
         }
-        let size = 4 * bytes.len().div_ceil(3) + 128 + alt.as_ref().map_or(0, String::len);
-        if size > 4 * 1024 * 1024
-            || self.bytes + size > SemanticLimits::default().max_staged_bytes() / 2
-        {
-            return None;
-        }
+        let budget = (4 * 1024 * 1024usize)
+            .min(SemanticLimits::default().max_staged_bytes() / 2 - self.bytes)
+            .checked_sub(128 + alt.as_ref().map_or(0, String::len))?;
         if alt
             .as_deref()
             .is_some_and(|s| s.encode_utf16().count() > 32767)
         {
             return None;
         }
-        litchi_imgconv::frame::office_bitmap(bytes, size)?;
-        litchi_doc::writer::Picture::bitmap_dimensions(bytes).ok()?;
+        // Replay the converted bytes, so the size charged here includes
+        // exactly the payload that the inline writer will embed.
+        let bytes = litchi_imgconv::frame::office_bitmap(bytes, budget / 4 * 3)?;
+        let mime = if matches!(bytes, std::borrow::Cow::Owned(_)) {
+            "png"
+        } else {
+            mime
+        };
+        litchi_doc::writer::Picture::bitmap_dimensions(&bytes).ok()?;
         let mut src = format!("data:image/{mime};base64,");
-        STANDARD.encode_string(bytes, &mut src);
-        self.bytes += size;
+        STANDARD.encode_string(bytes.as_ref(), &mut src);
+        self.bytes += 4 * bytes.len().div_ceil(3) + 128 + alt.as_ref().map_or(0, String::len);
         let mut props = Props::new()
             .with(Key::wire("src"), src)
             .with(Key::wire("width"), i64::from(width) * 635)

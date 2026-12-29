@@ -79,8 +79,8 @@ fn gif_end(data: &[u8]) -> Option<()> {
 }
 
 /// Prepare a bitmap for an OfficeArt host. PNG and JPEG retain their
-/// encoding, BMP loses its file header and GIF contributes its first frame
-/// as PNG. Validate TIFF strips before returning the original TIFF.
+/// encoding. A 32-bit or top-down DIB and the first frame of a GIF become
+/// PNG. Other BMP files lose their file header. Validate TIFF strips before returning the original TIFF.
 /// Returns `None` for an unreadable image or a limit violation.
 #[must_use]
 pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
@@ -108,6 +108,12 @@ pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_,
                 return None;
             }
         }
+        // Word loads these DIBs but draws an empty inline frame. The DIB
+        // decoder honours explicit alpha masks and ignores BI_RGB padding.
+        if dib.info().bit_count == 32 || dib.info().top_down {
+            let image = dib.to_dynamic_image().ok()?;
+            return as_png(&image, maximum);
+        }
         return Some(Cow::Borrowed(bare));
     };
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
@@ -120,13 +126,17 @@ pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_,
     if format == image::ImageFormat::Tiff {
         return Some(Cow::Borrowed(data));
     }
+    as_png(&bitmap, maximum)
+}
+
+fn as_png(image: &image::DynamicImage, maximum: usize) -> Option<std::borrow::Cow<'static, [u8]>> {
     crate::codec::encode(
-        &bitmap,
+        image,
         image::ImageFormat::Png,
-        maximum.min(limits.max_output_bytes),
+        maximum.min(crate::Limits::default().max_output_bytes),
     )
     .ok()
-    .map(Cow::Owned)
+    .map(std::borrow::Cow::Owned)
 }
 
 #[cfg(test)]
