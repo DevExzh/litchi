@@ -12,16 +12,34 @@ use crate::list_object::{
 
 impl ListObject {
     pub(in crate::list_object) fn parse_feature(data: &[u8], rt: u16) -> Result<Self> {
+        Self::parse_fields(data, rt, None)
+    }
+
+    pub(in crate::list_object) fn parse_fields(
+        data: &[u8],
+        rt: u16,
+        mut fields: Option<&mut Vec<[usize; 7]>>,
+    ) -> Result<Self> {
         // Older writers omitted CachedDiskHeader altogether. Accept that
         // layout only if every column and the end of the record agree.
         let cached = rt == FEATURE12_RECORD_TYPE && data.get(43) == Some(&0);
-        match Self::ordinary(data, rt, cached) {
-            Err(_) if cached => Self::ordinary(data, rt, false),
+        match Self::ordinary(data, rt, cached, fields.as_deref_mut()) {
+            Err(_) if cached => {
+                if let Some(f) = fields.as_deref_mut() {
+                    f.clear();
+                }
+                Self::ordinary(data, rt, false, fields)
+            },
             result => result,
         }
     }
 
-    fn ordinary(data: &[u8], rt: u16, cached: bool) -> Result<Self> {
+    fn ordinary(
+        data: &[u8],
+        rt: u16,
+        cached: bool,
+        mut fields: Option<&mut Vec<[usize; 7]>>,
+    ) -> Result<Self> {
         if !(99..=MAX_FEATURE_BYTES).contains(&data.len()) {
             return Err(invalid(rt, "invalid table feature length"));
         }
@@ -125,12 +143,14 @@ impl ListObject {
             offset = after_caption
                 .checked_add(agg + insert)
                 .ok_or_else(|| invalid(FEATURE11_RECORD_TYPE, "column size overflow"))?;
+            let filter = offset;
             if cflags & 1 != 0 {
                 let n = u32_at(data, offset, FEATURE11_RECORD_TYPE, "AutoFilter size")? as usize;
                 offset = offset
                     .checked_add(6 + n)
                     .ok_or_else(|| invalid(FEATURE11_RECORD_TYPE, "AutoFilter size overflow"))?;
             }
+            let tail = offset;
             let total_formula = if cflags & 0x80 != 0 {
                 let n = usize::from(u16_at(data, offset, rt, "total formula length")?);
                 if n == 0 {
@@ -153,6 +173,7 @@ impl ListObject {
             } else {
                 None
             };
+            let cache = offset;
             if cached {
                 let size = u32_at(data, offset, rt, "cbdxfHdrDisk")? as usize;
                 offset = offset
@@ -168,6 +189,17 @@ impl ListObject {
             }
             if offset > data.len() {
                 return Err(invalid(FEATURE11_RECORD_TYPE, "truncated column data"));
+            }
+            if let Some(spans) = fields.as_deref_mut() {
+                spans.push([
+                    start,
+                    after_field,
+                    after_caption,
+                    filter,
+                    tail,
+                    cache,
+                    offset,
+                ]);
             }
             let column = ListObjectColumn {
                 id: cid,

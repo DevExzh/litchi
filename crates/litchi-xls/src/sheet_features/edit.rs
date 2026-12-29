@@ -53,6 +53,7 @@ mod pivot;
 mod priority;
 mod settings;
 mod shift;
+mod tables;
 pub use shift::CellShift;
 mod workbook;
 pub use workbook::WorkbookSettings;
