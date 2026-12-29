@@ -671,7 +671,8 @@ fn list_keys(props: &Props<'_>) -> bool {
 }
 
 pub(crate) fn deferred_set(props: &Props<'_>) -> bool {
-    list_keys(props)
+    super::formatting::text_key(props).is_some()
+        || list_keys(props)
         || matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
         || super::scripts::key(props, 0).is_some()
 }
