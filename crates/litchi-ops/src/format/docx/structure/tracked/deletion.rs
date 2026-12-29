@@ -336,7 +336,7 @@ impl<'a> Changes<'a> {
                             self.run(reader, true, true)?;
                         }
                     },
-                    Event::Text(t) if t.as_ref().iter().all(u8::is_ascii_whitespace) => {},
+                    Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {},
                     _ => return Err(unsupported_target()),
                 }
             }
