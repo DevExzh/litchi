@@ -2168,7 +2168,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A run in a paragraph wrapped in custom XML cannot be located safely. Unwrap the paragraph in Word first.",
+                reason: "To edit a run in a paragraph wrapped in custom XML, unwrap the paragraph in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2208,7 +2208,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A run needs an addressable parent. Choose a paragraph or a hyperlink in that paragraph.",
+                reason: "To add a run, choose a paragraph or a hyperlink within it as the parent.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2258,7 +2258,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A swap cannot locate a paragraph wrapped in custom XML. Unwrap the paragraph in Word first.",
+                reason: "To swap a paragraph wrapped in custom XML, unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
