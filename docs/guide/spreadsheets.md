@@ -205,6 +205,16 @@ The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
 again after editing the data. Set `sort=none` or pass an empty `sort`
 value to clear the saved setting without rearranging the rows.
 
+## XLSX cell formats
+
+A number format ending in a literal unit such as `0.00" kg` gets its
+missing closing quote. Include both quotes when the suffix has digits,
+punctuation or more than one possible ending.
+
+A border color needs a visible line. For example, set `border.left=thin`
+and `border.left.color=#2370BA` together. If a targeted side has no line,
+`--unsupported warn` skips the color and applies the other properties.
+
 ## XLSX column widths
 
 Use `width=12` for a column in character units or `height=18` for a row in

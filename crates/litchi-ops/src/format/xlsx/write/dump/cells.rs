@@ -136,16 +136,8 @@ fn write(
         }];
         let fill =
             prepare_fill_changes(file, &target, &op).map_err(|e| qualify(e, group, props))?;
-        let border = prepare_border_change(file, &target, &op).map_err(|e| {
-            // The colors were already validated. Only the target can
-            // lack the line needed to apply a valid border color.
-            let e = if e.code() == Code::InvalidValue {
-                e.caused_by_argument(Code::UnsupportedProperty)
-            } else {
-                e
-            };
-            qualify(e, group, props)
-        })?;
+        let border = prepare_border_change(file, &target, &op, &fields)
+            .map_err(|e| qualify(e, group, props))?;
         apply_operation(&mut edit, &target, &op, &fill, &border).map_err(|mut e| {
             // Admission already checked the type and any supplied value.
             // Only the stored content can refuse this conversion now.

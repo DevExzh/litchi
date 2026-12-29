@@ -2026,7 +2026,7 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
                         .with(litchi_ops::Key::wire(key), "#102030"),
                 )
                 .expect_err("non-null color without a resulting line must refuse atomically");
-            assert_eq!(error.code(), Code::InvalidValue, "{key}");
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
             assert_eq!(
                 original
                     .to_bytes()
@@ -2073,7 +2073,7 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
                     .with(litchi_ops::Key::wire("border.left.color"), "#405060"),
             )
             .expect_err("a color cannot accompany a cleared border line");
-        assert_eq!(invalid_companion.code(), Code::InvalidValue);
+        assert_eq!(invalid_companion.code(), Code::UnsupportedProperty);
         assert_eq!(
             source
                 .to_bytes()

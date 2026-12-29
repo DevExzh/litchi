@@ -147,3 +147,50 @@ fn physical_columns_round_once_and_reuse_the_width_read_from_the_file() {
         }
     }
 }
+
+#[test]
+fn repair_only_a_literal_suffix_and_preserve_other_properties_in_warning_mode() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = create(FileFormat::Xlsx).unwrap();
+    let path = "/Sheet1/A1";
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for key in ["Border.All.Color", "border.left.COLOR"] {
+        for mut props in [
+            Props::from_wire([(key, "#102030"), ("numfmt", "0.00\" kg")]),
+            Props::from_wire([("numfmt", "0.00\" kg"), (key, "#102030")]),
+        ] {
+            props.push(Key::wire("value"), 3);
+            let mut item = set(path, "value", "3");
+            item.props = Some(props);
+            let commit = file.apply_with(item.clone(), &warn).unwrap();
+            assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+                let bytes = batch.file().to_bytes().unwrap();
+                assert_eq!(property(batch.file(), path, "numberformat"), "0.00\" kg\"");
+                let again = batch
+                    .file()
+                    .apply(set(path, "format", "0.00\" kg\""))
+                    .unwrap();
+                assert_eq!(again.file().to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+    for value in ["0\"", "0\" kg;0", "0\" kg0", "0\\", "[Red"] {
+        let error = file
+            .apply_with(set(path, "NumFmt", value), &warn)
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("NumFmt"));
+    }
+}

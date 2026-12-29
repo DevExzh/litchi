@@ -2471,8 +2471,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 17] = [
             context: "number-format-input-repair",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "XLSX explicit number-format compatibility input policy",
-        reason: "numberformat accepts checked native codes and OfficeCLI keyword aliases; malformed quotes are rejected under strict defaults rather than repaired by dropping trailing characters",
+        follow_up: "XLSX number format input",
+        reason: "numberformat accepts checked native codes and OfficeCLI aliases. A missing closing quote on a literal suffix can be restored. Ambiguous format codes are refused",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2491,8 +2491,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 17] = [
             context: "border-color-without-line",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "XLSX explicit invisible-border color authoring policy",
-        reason: "border colors require a resulting visible line; strict input admission rejects colors OfficeCLI silently discards on an unstyled side; clearing a line retains existing source color markup",
+        follow_up: "XLSX invisible border colors",
+        reason: "border colors require a visible line. Warning mode skips the color if any targeted side lacks a line. Clearing the line keeps existing color markup",
     },
     GapSpec {
         subject: Subject::Operation {
