@@ -506,6 +506,8 @@ fn cached_label_and_visible_edits_have_separate_ranges() {
             "AαOldNew",
             "AOldNew",
         ),
+        (r"A{\cs2 B}C", "ABC", "AC"),
+        (r"A{\cs3 B}{\cs3\v0 C}", "ABC", "AC"),
     ] {
         let raw = source(result).replace(
             r"\pard X",
@@ -549,5 +551,31 @@ fn cached_label_and_visible_edits_have_separate_ranges() {
                 .unwrap(),
             raw.as_bytes()
         );
+    }
+}
+
+#[test]
+fn inserted_links_override_a_hidden_style_without_restyling_neighbors() {
+    for style in [r"\s1", r"\cs2", r"\cs3"] {
+        let raw = format!(
+            r"{{\rtf1\ansi{{\stylesheet{{\s0 Normal;}}{{\s1\v Hidden;}}{{\*\cs2\v Hide;}}{{\*\cs3\sbasedon2 AlsoHidden;}}}}\pard {style} Text\par}}"
+        );
+        let before = open_bytes(raw.as_bytes()).unwrap();
+        for index in [None, Some(0)] {
+            let mut add = item("hyperlink", &[("url", "u"), ("text", "Link")]);
+            add.index = index;
+            let edit = before.apply(add).unwrap();
+            assert_eq!(label(edit.file()), "Link");
+            let output = edit.file().to_bytes().unwrap();
+            assert!(
+                std::str::from_utf8(&output)
+                    .unwrap()
+                    .contains(r"\fldrslt \v0 ")
+            );
+            assert_eq!(
+                edit.file().remove(LINK).unwrap().to_bytes().unwrap(),
+                raw.as_bytes()
+            );
+        }
     }
 }

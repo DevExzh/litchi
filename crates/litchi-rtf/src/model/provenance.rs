@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 pub(crate) mod section;
+pub(crate) mod visibility;
 
 /// Source bytes that produced one retained destination text story.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -125,7 +126,6 @@ pub(crate) enum LinkPart {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LinkFormat {
     pub(crate) deleted: bool,
-    pub(crate) hidden: bool,
     pub(crate) font: Option<u16>,
     pub(crate) color: Option<u16>,
     pub(crate) size: Option<std::num::NonZeroU16>,
@@ -138,7 +138,6 @@ impl LinkFormat {
     pub(crate) fn inherited(f: crate::Formatting) -> Self {
         let plain = crate::Formatting::default();
         Self {
-            hidden: f.hidden,
             deleted: false,
             font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
             color: (f.color_ref != plain.color_ref).then_some(f.color_ref),

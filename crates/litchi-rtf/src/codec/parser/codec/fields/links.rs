@@ -6,13 +6,15 @@ mod loss;
 use super::super::{ControlWord, Parser, State, Token, font_size};
 use super::SmallVec;
 use crate::UnderlineStyle;
+use crate::model::provenance::visibility::{Styles, Visibility};
 use crate::model::provenance::{LinkFormat, LinkPart, LinkRange, LinkSpan};
 
 #[derive(Default)]
 pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
     format: LinkFormat,
-    stack: SmallVec<[(LinkFormat, Story); 3]>,
+    visibility: Visibility,
+    stack: SmallVec<[(LinkFormat, Story, Visibility); 3]>,
     ranges: Vec<LinkRange>,
     story: Story,
     rich: bool,
@@ -108,6 +110,13 @@ enum Story {
     Alternate,
 }
 
+impl Parser<'_> {
+    fn link_styles(&self) -> &Styles {
+        self.link_styles
+            .get_or_init(|| Styles::new(self.stylesheet.styles(), &self.style_declarations))
+    }
+}
+
 impl Capture {
     /// Only these destinations supply displayed text. In particular, entering
     /// an object does not expose its class, data or any other private groups.
@@ -126,13 +135,13 @@ impl Capture {
             _ if destination(next) => return true,
             Some(C::Field) => return false, // consumed as one nested event
             _ => {
-                self.stack.push((self.format, self.story));
+                self.stack.push((self.format, self.story, self.visibility));
                 return false;
             },
         };
         self.loss.destination(parser, parser.pos);
         self.rich |= story != Story::Object;
-        self.stack.push((self.format, self.story));
+        self.stack.push((self.format, self.story, self.visibility));
         self.story = story;
         false
     }
@@ -161,7 +170,7 @@ impl Capture {
     }
 
     pub(super) fn hidden(&self) -> bool {
-        self.format.hidden || self.object_metadata()
+        self.visibility.hidden() || self.object_metadata()
     }
 
     pub(super) fn empty_label(&self, len: usize) -> bool {
@@ -172,12 +181,27 @@ impl Capture {
                 .is_some_and(|r| r.hidden && r.bytes.start == 0 && r.bytes.end as usize == len)
     }
 
-    pub(super) fn start(&mut self, format: crate::Formatting) {
+    pub(super) fn start(
+        &mut self,
+        parser: &Parser<'_>,
+        format: crate::Formatting,
+    ) -> crate::Result<()> {
+        let state = parser.current_state()?;
+        self.visibility = Visibility::new(
+            parser.link_styles(),
+            state.paragraph.paragraph_style,
+            format.character_style,
+            state.explicit_visibility.then_some(format.hidden),
+        );
         self.format = LinkFormat::inherited(format);
         self.inherited_hidden = format.hidden;
-        self.loss.start(format);
+        self.loss.start(crate::Formatting {
+            hidden: self.visibility.hidden(),
+            ..format
+        });
         self.stack.clear();
         self.story = Story::Label;
+        Ok(())
     }
 
     // A result can contain several sibling groups and a nested field.
@@ -207,7 +231,8 @@ impl Capture {
                     },
                     Some(Token::CloseBrace) => {
                         self.loss.close(self.stack.len());
-                        if let Some((f, story)) = self.stack.pop() {
+                        if let Some((f, story, visibility)) = self.stack.pop() {
+                            self.visibility = visibility;
                             self.format = f;
                             self.story = story;
                         }
@@ -223,9 +248,9 @@ impl Capture {
             // Preserve the complete cache for conversion. Record ranges as
             // the decoder appends text, before discarding editable spans.
             if !self.object_metadata()
-                && (self.format.hidden || self.format.deleted || self.inherited_hidden)
+                && (self.visibility.hidden() || self.format.deleted || self.inherited_hidden)
             {
-                let hidden = self.format.hidden;
+                let hidden = self.visibility.hidden();
                 let deleted = self.format.deleted;
                 if let Some(last) = self.ranges.last_mut()
                     && last.hidden == hidden
@@ -336,6 +361,7 @@ impl Capture {
     }
 
     fn control(&mut self, parser: &Parser<'_>, word: &ControlWord<'_>, token: usize) {
+        self.visibility.control(word, parser.link_styles());
         let f = &mut self.format;
         match *word {
             ControlWord::Plain => {
@@ -345,8 +371,7 @@ impl Capture {
                 };
                 self.loss.control(word, token, self.stack.len());
             },
-            ControlWord::Hidden(hidden) => {
-                f.hidden = hidden;
+            ControlWord::Hidden(_) => {
                 self.loss.control(word, token, self.stack.len());
             },
             ControlWord::Deleted(value) => {

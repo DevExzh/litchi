@@ -115,7 +115,7 @@ pub enum InlineChange<'a> {
 #[derive(Clone, Copy, Default)]
 struct Scope {
     destination: bool,
-    hidden: bool,
+    visibility: crate::model::provenance::visibility::Visibility,
     in_table: bool,
     level: i32,
 }

@@ -178,7 +178,7 @@ impl Parser<'_> {
                             in_instruction = false;
                             in_result = true;
                             if let Some(link) = &mut link {
-                                link.start(field_format);
+                                link.start(self, field_format)?;
                             }
                             if let Some(state) = self.states.last_mut() {
                                 state.destination = Destination::FieldResult;
@@ -409,12 +409,16 @@ impl Parser<'_> {
                                     self.pos += 1;
                                     // The nested field inherits the label run at its
                                     // position, which may have reset the outer \v.
-                                    let hidden = self.current_state()?.formatting.hidden;
+                                    let state = self.current_state_mut()?;
+                                    let saved =
+                                        (state.formatting.hidden, state.explicit_visibility);
                                     if let Some(link) = &link {
-                                        self.current_state_mut()?.formatting.hidden = link.hidden();
+                                        state.formatting.hidden = link.hidden();
+                                        state.explicit_visibility = true;
                                     }
                                     self.parse_field()?;
-                                    self.current_state_mut()?.formatting.hidden = hidden;
+                                    let state = self.current_state_mut()?;
+                                    (state.formatting.hidden, state.explicit_visibility) = saved;
                                     self.skip_until_close_brace()?;
                                 },
                                 Token::OpenBrace => {

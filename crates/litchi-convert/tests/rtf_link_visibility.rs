@@ -54,8 +54,7 @@ fn label(xml: &str, docx: bool, nested: bool) -> (String, String) {
     (all, visible)
 }
 
-const STYLES: &str =
-    r"{\stylesheet{\s0 Normal;}{\s1\v HideParagraph;}{\*\cs2\v Hide;}{\*\cs3\sbasedon2 Derived;}}";
+const STYLES: &str = r"{\stylesheet{\s0 Normal;}{\s1\v HideParagraph;}{\*\cs2\v Hide;}{\*\cs3\sbasedon2 Derived;}{\*\cs4\sbasedon2\v0 Restored;}}";
 
 fn check(story: &str, outer: &str, result: &str, full: &str, shown: &str) {
     let link = format!(
@@ -126,6 +125,14 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "AOldNew",
         "OldNew",
     ),
+    ("", r"A{\cs2 B}C", "ABC", "AC"),
+    ("", r"A{\cs3 B}C", "ABC", "AC"),
+    (r"\cs2 ", r"S{\v0 A}T", "SAT", "A"),
+    (r"\s1 ", r"S{\v0 A}T", "SAT", "A"),
+    ("", r"A{\cs2\v0 B}C", "ABC", "ABC"),
+    (r"\cs2\v0 ", "A", "A", "A"),
+    (r"\cs2 ", r"A{\plain B}C", "ABC", "B"),
+    ("", r"A{\cs4 B}C", "ABC", "ABC"),
 ];
 
 #[test]

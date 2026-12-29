@@ -6,6 +6,7 @@ use super::{
 };
 use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
+use crate::model::provenance::visibility::{Styles, Visibility};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
 
@@ -367,7 +368,14 @@ fn paragraphs(
 ) -> Result<Vec<Paragraph>, Error> {
     let mut found = Vec::with_capacity(package.paragraph_count());
     let mut scopes = Vec::new();
-    let mut scope = Scope::default();
+    let styles = Styles::new(package.styles(), &package.model().style_declarations);
+    let mut scope = Scope {
+        visibility: Visibility::new(&styles, None, None, None),
+        ..Scope::default()
+    };
+    if scope.visibility.hidden() {
+        visibility.push(0);
+    }
     let mut start = None;
     let mut text = None;
     let mut root = None;
@@ -395,7 +403,10 @@ fn paragraphs(
             breaks.push(span.end);
             _ = start.get_or_insert(span.start);
         }
-        let hidden = scope.hidden;
+        let hidden = scope.visibility.hidden();
+        if let Token::Control(control) = token {
+            scope.visibility.control(control, &styles);
+        }
         match token {
             Token::OpenBrace => {
                 if !scopes.is_empty() {
@@ -418,8 +429,6 @@ fn paragraphs(
                     break;
                 }
             },
-            Token::Control(ControlWord::Hidden(value)) => scope.hidden = *value,
-            Token::Control(ControlWord::Plain) => scope.hidden = false,
             Token::Control(ControlWord::Pard) => {
                 opened = None;
                 scope.in_table = false;
@@ -464,7 +473,7 @@ fn paragraphs(
             },
             _ => {},
         }
-        if scope.hidden != hidden {
+        if scope.visibility.hidden() != hidden {
             visibility.push(span.end);
         }
     }
