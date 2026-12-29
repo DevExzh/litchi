@@ -1,7 +1,19 @@
 //! Windows Packager stores the original file in an Ole10Native stream.
 
 use super::{Code, Content, Error, Result};
-use litchi_core::detection::utils::OLE2_SIGNATURE;
+use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
+
+fn archive(bytes: Vec<u8>) -> Content {
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+    let (bytes, kind) = crate::format::embedded::archive_extension(bytes);
+    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
+    let kind = Some("zip");
+    Content {
+        bytes,
+        name: None,
+        kind,
+    }
+}
 
 pub(super) fn unpack(mut data: Content) -> Result<Content> {
     if data
@@ -10,6 +22,9 @@ pub(super) fn unpack(mut data: Content) -> Result<Content> {
         .is_some_and(|name| name.to_ascii_lowercase().ends_with(".bin"))
     {
         data.name = None;
+    }
+    if data.name.is_none() && data.bytes.starts_with(ZIP_SIGNATURE) {
+        return Ok(archive(data.bytes));
     }
     if !data.bytes.starts_with(OLE2_SIGNATURE) {
         return Ok(data);
@@ -39,21 +54,11 @@ pub(super) fn unpack(mut data: Content) -> Result<Content> {
     }
     if ole.exists(&["Package"]) {
         let bytes = ole.open_stream(&["Package"]).map_err(super::damaged)?;
-        #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
-        if let Some(format) = crate::detect::ooxml::detect_zip_format(&bytes, &Default::default()) {
-            return Ok(Content {
-                bytes,
-                name: None,
-                kind: Some(crate::schema::format_name(format)),
-            });
-        }
-        #[cfg(not(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb")))]
-        if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
-            return Ok(Content {
-                bytes,
-                name: None,
-                kind: Some("zip"),
-            });
+        if bytes.starts_with(ZIP_SIGNATURE) {
+            let file = archive(bytes);
+            if file.kind.is_some() {
+                return Ok(file);
+            }
         }
     }
     data.kind = Some("cfb");
@@ -99,4 +104,23 @@ fn native(mut stream: &[u8]) -> Option<Content> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| String::from_utf8_lossy(label).into_owned());
     Some(Content::new(bytes.to_vec(), Some(&name)))
+}
+
+#[cfg(all(test, feature = "xlsx"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_native_workbook_keeps_its_macro_enabled_extension() {
+        let book = include_bytes!(
+            "../../../../test-data/microsoft-office/excel/excel-recorded-macro.xlsm"
+        );
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer.create_stream(&["Package"], book).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut out).unwrap();
+        let extracted = unpack(Content::new(out.into_inner(), None)).unwrap();
+        assert_eq!(extracted.kind, Some("xlsm"));
+        assert!(extracted.bytes == book.as_slice());
+    }
 }

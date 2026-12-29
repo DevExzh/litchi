@@ -37,7 +37,7 @@ pub mod doc;
 #[cfg(feature = "docx")]
 pub mod docx;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
-mod embedded;
+pub(crate) mod embedded;
 #[cfg(any(
     feature = "doc",
     feature = "docx",

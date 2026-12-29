@@ -238,6 +238,12 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     })
 }
 
+/// Recover a native attachment's extension without copying its archive.
+pub(crate) fn archive_extension(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static str>) {
+    let (bytes, ty) = office_archive(bytes);
+    (bytes, ty.map(|office| office.0))
+}
+
 /// Use the same source-backed catalog as opening an in-memory document.
 /// An unrelated part with an Office content type is not the main document.
 fn office_archive(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static Office>) {

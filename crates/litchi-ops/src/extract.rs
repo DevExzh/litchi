@@ -83,7 +83,7 @@ impl File {
                     "choose a directory that is not a symbolic link",
                 ));
             }
-            save(self.get(path.clone())?, output.is_dir())?;
+            save(self.get(path.path())?, output.is_dir())?;
         } else {
             let matches = self.query(target)?;
             if !output.try_exists()? {
@@ -183,12 +183,7 @@ fn extension(bytes: &[u8]) -> &'static str {
         _ if bytes.get(40..44) == Some(b" EMF") => "emf",
         _ if bytes.starts_with(b"%PDF-") => "pdf",
         _ if bytes.starts_with(b"<svg") => "svg",
-        #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
-        _ if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) => {
-            crate::detect::ooxml::detect_zip_format(bytes, &Default::default())
-                .map(crate::schema::format_name)
-                .unwrap_or("zip")
-        },
+        _ if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) => "zip",
         _ => "bin",
     }
 }
