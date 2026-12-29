@@ -496,7 +496,24 @@ impl Checks {
             );
             return;
         }
-        let comments = fixture("unified-ops/acceptance-fixtures/modern-comments.pptx");
+        let thread = self.check(
+            "modernComment",
+            &deck,
+            S,
+            &["author=Ada", "text=Note", "created=2026-10-19T09:30:00Z"],
+            "text=Updated",
+        );
+        let comments = add(
+            &thread,
+            S,
+            "modernComment",
+            &[
+                "author=Ben",
+                "text=Reply",
+                "created=2026-10-19T09:31:00Z",
+                "parent=/slide[1]/moderncomment[1]",
+            ],
+        );
         self.check(
             "reply",
             &comments,
@@ -511,10 +528,16 @@ impl Checks {
             &[],
             "name=Object",
         );
+        let lines = add(
+            &deck,
+            S,
+            "shape",
+            &["width=2in", "height=1in", "text=One\u{b}Two"],
+        );
         self.check(
             "linebreak",
-            &comments,
-            "/slide[1]/shape[3]/paragraph[1]/linebreak[1]",
+            &lines,
+            "/slide[1]/shape[1]/paragraph[1]/linebreak[1]",
             &[],
             "",
         );
@@ -537,13 +560,6 @@ impl Checks {
         );
         self.check("placeholder", &deck, S, &["type=title"], "text=New");
         self.check("slideLayout", &deck, "/slideLayout[1]", &[], "name=Layout");
-        self.check(
-            "modernComment",
-            &deck,
-            S,
-            &["author=Ada", "text=Note", "created=2026-10-19T09:30:00Z"],
-            "text=Updated",
-        );
         self.check("picture", &deck, S, &[PNG], "alt=Logo");
         for (k, source) in [("audio", AUDIO), ("video", VIDEO), ("media", VIDEO)] {
             self.check(
