@@ -1,5 +1,5 @@
 //! Validate assignments against the same registry indices on add and set.
-use super::super::spec::{CELL_PROPS, TABLE_PROPS, index_of};
+use super::super::spec::{CELL_PROPS, ROW_PROPS, TABLE_PROPS, index_of};
 use super::{
     Assignment, CELL_REGISTRY, Code, Error, Kind, Operation, Props, ROW_REGISTRY, Result, Setter,
     TABLE_REGISTRY,
@@ -12,6 +12,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
     }
     let mut seen = 0_u64;
     let mut claimed = 0_u64;
+    let mut resets = 0_u64;
     let mut shading_alias = false;
     for (key, input) in props.iter() {
         let found = match kind {
@@ -24,7 +25,16 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             continue;
         };
         let mask = 1u64 << index;
+        if input.is_null() {
+            resets |= mask;
+        }
         let overlaps = match (kind, entry.spec.name) {
+            // Clearing any height spelling removes the whole trHeight.
+            (Kind::Row, "height" | "height.exact" | "height.atLeast") if input.is_null() => {
+                1 << const { index_of(ROW_PROPS, "height") }
+                    | 1 << const { index_of(ROW_PROPS, "height.exact") }
+                    | 1 << const { index_of(ROW_PROPS, "height.atLeast") }
+            },
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
             (Kind::Cell, "fill") => {
@@ -41,6 +51,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         // Existing setters accept repeated keys in wire order. Only a
         // newly writable property can introduce a new conflict.
         if seen & mask != 0
+            && resets & mask == 0
             && !(entry.spec.name == "fill" && shading_alias)
             && !matches!(
                 (kind, entry.spec.name),
@@ -142,7 +153,9 @@ pub(super) fn format_story(
         TargetKind::Table => {
             let change: &mut dyn FnMut(&mut litchi_docx::properties::Table) =
                 &mut |t| apply(&mut |s, v| s.apply_table(t, v));
-            story.format_table_at(path, change)?;
+            story
+                .format_table_at(path, change)
+                .map_err(|e| direct_error(e.into(), assignments))?;
         },
         _ => {},
     }
@@ -188,6 +201,7 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
     {
         let local = refusal.operation();
         if let Some(a) = assignments.iter().find(|a| match local {
+            "tblStyle" => a.setter() == Setter::TableStyle,
             "trHeight" => matches!(
                 a.setter(),
                 Setter::RowHeight | Setter::RowHeightExact | Setter::RowHeightAtLeast

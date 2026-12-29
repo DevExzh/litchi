@@ -3645,6 +3645,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3725,6 +3726,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3735,6 +3737,7 @@
             "ltr",
             "rtl"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3970,6 +3973,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3987,18 +3991,21 @@
         },
         "header": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "cantSplit": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4021,6 +4028,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4030,6 +4038,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4039,6 +4048,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4048,6 +4058,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4058,6 +4069,7 @@
             "min": 0,
             "max": 9223372036854775807
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4067,6 +4079,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4153,6 +4166,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4175,6 +4189,7 @@
             "restart",
             "continue"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4185,6 +4200,7 @@
             "restart",
             "continue"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4372,6 +4388,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true

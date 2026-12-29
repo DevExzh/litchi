@@ -65,7 +65,7 @@ impl LayoutKey {
                 let n = Some(direct::Twips(number()?));
                 (layout.top, layout.bottom, layout.left, layout.right) = (n, n, n, n);
             },
-            Self::Direction => update.bidi_visual = Some(token()? == "rtl"),
+            Self::Direction => update.bidi_visual = Some(value.is_some() && token()? == "rtl"),
             Self::Look => {
                 if value.is_none() {
                     update.clear_look = true;

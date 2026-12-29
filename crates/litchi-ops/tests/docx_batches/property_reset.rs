@@ -1,0 +1,148 @@
+//! Clearing explicit Word formatting across direct and command-channel writes.
+
+use super::{
+    BatchMode, Code, TABLE_PATH, XML, applied, bytes_with_xml, items, layout_value,
+    main_document_xml,
+};
+use litchi_core::FileFormat;
+use litchi_ops::{Key, NewNode, PropValue, Props};
+
+const ROW: &str = "/body/tbl[1]/tr[1]";
+const CELL: &str = "/body/tbl[1]/tr[1]/tc[1]";
+
+#[test]
+fn reset_removes_only_the_selected_override_and_undo_is_exact() {
+    let created = litchi_ops::create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("table").prop(Key::wire("data"), "A,B;C,D"),
+        )
+        .unwrap()
+        .file;
+    let real = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.docx")
+            .to_vec(),
+    )
+    .unwrap();
+    for file in [created, real] {
+        for (path, key, value) in [
+            (TABLE_PATH, "style", "TableGrid"),
+            (TABLE_PATH, "tblLook", "04A0"),
+            (TABLE_PATH, "direction", "rtl"),
+            (ROW, "height", "440dxa"),
+            (ROW, "header", "true"),
+            (ROW, "cantSplit", "true"),
+            (ROW, "hidden", "true"),
+            (ROW, "gridBefore", "0"),
+            (ROW, "gridAfter", "0"),
+            (ROW, "wBefore", "20dxa"),
+            (ROW, "wAfter", "auto"),
+            (ROW, "cellSpacing", "20"),
+            (ROW, "cnfStyle", "101"),
+            (CELL, "width", "420dxa"),
+            (CELL, "cnfStyle", "011"),
+            (CELL, "hmerge", "restart"),
+            (CELL, "vmerge", "restart"),
+        ] {
+            let props = Props::from_wire([(key, value)]);
+            let set = file
+                .set(path, &props)
+                .unwrap_or_else(|e| panic!("{path} {key}: {e}"));
+            let before = set.to_bytes().unwrap();
+            let clear = Props::new().with(Key::wire(key), PropValue::Null);
+            let reset = set
+                .set(path, &clear)
+                .unwrap_or_else(|e| panic!("{path} {key}: {e}"));
+            let bytes = reset.to_bytes().unwrap();
+            assert_ne!(bytes, before, "{key}");
+            let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+            assert_eq!(layout_value(&reopened, path, key), None, "{key}");
+            assert_eq!(
+                reopened.set(path, &clear).unwrap().to_bytes().unwrap(),
+                bytes
+            );
+            let mut command = litchi_ops::BatchItem::new("set");
+            command.path = Some(path.into());
+            command.props = Some(clear);
+            let mut restore = command.clone();
+            restore.props = Some(props);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = set
+                    .batch([&command, &restore, &command], mode)
+                    .unwrap_or_else(|e| panic!("{path} {key}: {e}"));
+                assert!(commit.value().iter().all(|r| applied(r).changed), "{key}");
+                assert_eq!(layout_value(commit.file(), path, key), None);
+                assert_eq!(
+                    commit
+                        .patch()
+                        .inverse()
+                        .apply(commit.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    before
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn absent_properties_and_neighbours_survive_reset() {
+    let xml = XML.replace("<w:sectPr/>", r#"<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/></w:tblPr><w:tblGrid><w:gridCol w:w="400"/></w:tblGrid><w:tr><w:trPr><w:tblHeader w:val="0"/></w:trPr><w:tc><w:p/></w:tc></w:tr><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:sectPr/>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let cmd = items(
+        r#"[{"command":"set","path":"/body/tbl[1]/tr[1]","props":{"header":null,"height":null}}]"#,
+    );
+    let cleared = file.batch(&cmd, BatchMode::Atomic).unwrap().into_file();
+    assert_eq!(
+        main_document_xml(&cleared),
+        xml.replace(r#"<w:tblHeader w:val="0"/>"#, "")
+    );
+    let dump = cleared.dump().unwrap();
+    for item in dump.items() {
+        if let Some(props) = &item.props {
+            assert!(props.iter().all(|(_, v)| !v.is_null()));
+        }
+    }
+    let copy = litchi_ops::create(FileFormat::Docx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(layout_value(copy.file(), ROW, "header"), None);
+    assert_eq!(
+        layout_value(copy.file(), "/body/tbl[1]/tr[2]", "header").as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn a_reset_cannot_compete_with_an_assignment() {
+    let file = litchi_ops::create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("table").prop(Key::wire("data"), "A,B"),
+        )
+        .unwrap()
+        .file;
+    for (path, reset, key, value) in [
+        (ROW, "height", "height.exact", "40"),
+        (ROW, "header", "Header", "true"),
+        (TABLE_PATH, "tblLook", "firstColumn", "true"),
+    ] {
+        for reversed in [false, true] {
+            let mut values = [(reset, PropValue::Null), (key, value.into())];
+            if reversed {
+                values.reverse()
+            }
+            let error = file.set(path, Props::from_wire(values)).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(
+                error.property_wire(),
+                Some(if reversed { reset } else { key })
+            );
+        }
+    }
+}
