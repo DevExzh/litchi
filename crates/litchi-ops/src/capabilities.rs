@@ -4199,6 +4199,20 @@ impl Property {
         self.spec.ty
     }
 
+    /// The input type for a writable property, including keys whose
+    /// readback only reports the presence of the written object.
+    #[must_use]
+    pub fn write_type(&self) -> Option<ValueType> {
+        if !self.set() && !self.add() {
+            return None;
+        }
+        Some(if self.name() == "arrayformula" {
+            ValueType::Text
+        } else {
+            self.value_type()
+        })
+    }
+
     /// Whether `get` and `query` read the key.
     #[must_use]
     pub const fn get(&self) -> bool {
@@ -4637,6 +4651,11 @@ impl Serialize for PropertyJson {
         let ty = property.value_type();
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("type", ty.schema_type())?;
+        if let Some(input) = property.write_type()
+            && input != ty
+        {
+            map.serialize_entry("writeType", input.schema_type())?;
+        }
         if let ValueType::Token(tokens) = ty {
             map.serialize_entry("values", tokens.values())?;
         }
