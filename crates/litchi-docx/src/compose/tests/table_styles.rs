@@ -410,3 +410,14 @@ fn broken_table_ancestry_is_not_silently_treated_as_a_complete_style() {
     );
     assert!(!notices.is_empty());
 }
+
+#[test]
+fn matching_left_row_and_table_override_a_centered_style() {
+    let (t, lost) = table(
+        r#"<w:tblPr><w:jc w:val="center"/></w:tblPr>"#,
+        r#"<w:jc w:val="left"/>"#,
+        r#"<w:tr><w:tblPrEx><w:jc w:val="left"/></w:tblPrEx><w:tc><w:p/></w:tc></w:tr>"#,
+    );
+    assert!(lost.is_empty(), "{lost:?}");
+    assert_eq!(t.props.alignment, Some(compose::TableAlignment::Left));
+}

@@ -434,6 +434,15 @@ pub(super) fn margins(node: Option<Node<'_>>) -> CellMargins {
     }
 }
 
+pub(super) fn table_alignment(value: &str) -> Option<TableAlignment> {
+    match value {
+        "center" => Some(TableAlignment::Center),
+        "left" | "start" => Some(TableAlignment::Left),
+        "right" | "end" => Some(TableAlignment::Right),
+        _ => None,
+    }
+}
+
 /// A `w:tblPr`.
 pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
     let Some(node) = node else {
@@ -445,11 +454,7 @@ pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
             .child_val("tblStyle")
             .and_then(|id| ids.styles.get(id).copied()),
         width: width(node.child("tblW")),
-        alignment: node.child_val("jc").and_then(|value| match value {
-            "center" => Some(TableAlignment::Center),
-            "right" | "end" => Some(TableAlignment::Right),
-            _ => None,
-        }),
+        alignment: node.child_val("jc").and_then(table_alignment),
         indent: twips_width(node.child("tblInd")),
         borders: table_borders(node.child("tblBorders")),
         cell_margins: margins(node.child("tblCellMar")),

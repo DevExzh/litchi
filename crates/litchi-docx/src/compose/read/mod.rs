@@ -870,9 +870,7 @@ impl<'p> Reader<'p, '_> {
 
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let properties = node.child("tblPr");
-        let mut props = props::table(properties, &self.ids);
-        // Word preserves tblPr/shd in the file but does not paint the cells with it.
-        props.shading = None;
+        let props = self.table_defaults(properties);
         let grid = node
             .child("tblGrid")
             .map(|grid| {

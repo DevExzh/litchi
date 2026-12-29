@@ -258,6 +258,37 @@ impl Styles {
 }
 
 impl Reader<'_, '_> {
+    fn table_layout(&self, table: &TableProps) -> (TableAlignment, i32) {
+        let mut align = table.alignment;
+        let mut space = table.cell_spacing;
+        let mut style = table.style.or(self.table_styles.default);
+        for _ in 0..64 {
+            let Some(parent) = style.and_then(|i| self.model.styles.get(i)) else {
+                break;
+            };
+            if let Some(t) = &parent.table {
+                align = align.or(t.alignment);
+                space = space.or(t.cell_spacing);
+            }
+            style = parent.based_on;
+        }
+        (align.unwrap_or(TableAlignment::Left), space.unwrap_or(0))
+    }
+
+    /// Keep an explicit left alignment when it cancels a style's alignment.
+    pub(super) fn table_defaults(&self, node: Option<Node<'_>>) -> TableProps {
+        let mut table = props::table(node, &self.ids);
+        if table.alignment == Some(TableAlignment::Left) {
+            table.alignment = None;
+            if self.table_layout(&table).0 != TableAlignment::Left {
+                table.alignment = Some(TableAlignment::Left);
+            }
+        }
+        // Word retains tblPr/shd but does not paint the cells with it.
+        table.shading = None;
+        table
+    }
+
     /// Row exceptions replace table defaults. The output formats use one
     /// alignment and spacing for the table, so report only actual differences.
     pub(super) fn check_row_layout(
@@ -277,29 +308,9 @@ impl Reader<'_, '_> {
         if alignment.is_none() && spacing.is_none() {
             return;
         }
-        let (base, gap) = *cached.get_or_insert_with(|| {
-            let mut align = table.alignment;
-            let mut space = table.cell_spacing;
-            let mut style = table.style.or(self.table_styles.default);
-            for _ in 0..64 {
-                let Some(parent) = style.and_then(|i| self.model.styles.get(i)) else {
-                    break;
-                };
-                if let Some(t) = &parent.table {
-                    align = align.or(t.alignment);
-                    space = space.or(t.cell_spacing);
-                }
-                style = parent.based_on;
-            }
-            (align.unwrap_or(TableAlignment::Left), space.unwrap_or(0))
-        });
+        let (base, gap) = *cached.get_or_insert_with(|| self.table_layout(table));
         if let Some(a) = alignment {
-            let value = match a.attr("val") {
-                Some("center") => Some(TableAlignment::Center),
-                Some("left" | "start") => Some(TableAlignment::Left),
-                Some("right" | "end") => Some(TableAlignment::Right),
-                _ => None,
-            };
+            let value = a.attr("val").and_then(props::table_alignment);
             if value != Some(base) {
                 self.ids.unread.note(Aspect::Tables, "row alignment");
             }
