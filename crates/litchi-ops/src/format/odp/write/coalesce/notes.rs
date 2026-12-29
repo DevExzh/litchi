@@ -18,6 +18,57 @@ impl Run {
     ) -> Option<Path<'static>> {
         let target = crate::path::resolve::get(&Nav::new(&self.base), parent).ok()?;
         let mut steps = target.steps().to_vec();
+        if node.kind_name() == "hyperlink" {
+            let Item::Run(ref story, paragraph, run) = *target.item() else {
+                return None;
+            };
+            let page = story.object.page;
+            let selected = target
+                .scene()
+                .story(story)?
+                .paragraphs()
+                .get(paragraph)?
+                .runs()
+                .get(run)?;
+            // Wrapping a span may split its whitespace into separate runs.
+            // Only earlier positions in this paragraph still name the same text.
+            if story.object.scope != Scope::Notes
+                || !matches!(
+                    selected.kind(),
+                    litchi_odp::scene::RunKind::Span | litchi_odp::scene::RunKind::Text
+                )
+                || selected.text().is_empty()
+                || !match self.append {
+                    None => true,
+                    Some((
+                        on,
+                        Append::NoteLinks {
+                            paragraph: p,
+                            run: r,
+                        },
+                    )) => (on, p) < (page, paragraph) || (on, p) == (page, paragraph) && run < r,
+                    _ => false,
+                }
+            {
+                return None;
+            }
+            let change = super::super::add::run_link(&target, node.props()).ok()?;
+            let Change::LinkRun { href, title, .. } = &change else {
+                unreachable!()
+            };
+            let staged = self
+                .staged
+                .checked_add(href.len() + title.as_ref().map_or(0, String::len))?;
+            if staged > limits.max_staged_bytes() {
+                return None;
+            }
+            self.first_index.get_or_insert(index);
+            self.staged = staged;
+            self.changes.push(change);
+            self.append = Some((page, Append::NoteLinks { paragraph, run }));
+            steps.push(crate::node::PathStep::new("hyperlink"));
+            return Some(owned_path(&steps));
+        }
         let kind = if node.kind_name() == "notes" {
             Kind::Notes
         } else {

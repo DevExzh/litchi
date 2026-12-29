@@ -83,3 +83,86 @@ fn notes_on_separate_slides_keep_order_and_repeated_page_sees_its_note() {
         }
     }
 }
+
+#[test]
+fn interleaved_links_and_comments_preserve_paths_errors_and_source() {
+    let note = "/slide[1]/notes/paragraph[1]";
+    let later = "/slide[1]/notes/paragraph[2]";
+    let link = |parent: &str, url: &str| {
+        let mut item = add(parent, "hyperlink", "");
+        item.props = Some(Props::from_wire([("link", url.to_owned())]));
+        item
+    };
+    let comment = |parent, text| {
+        let mut item = add(parent, "comment", text);
+        item.props
+            .as_mut()
+            .unwrap()
+            .push(litchi_ops::Key::wire("author"), "Lee");
+        item
+    };
+    let data = FLAT.replace("Speak", "Speak</text:p><text:p>Later");
+    let mut set = BatchItem::new("set");
+    set.path = Some(super::SECOND.into());
+    set.props = Some(Props::from_wire([("transition", "fade")]));
+    let url = "https://example.org/";
+    let items = [
+        comment(FIRST, "One"),
+        set,
+        comment(super::SECOND, "Two"),
+        comment(super::SECOND, "Three"),
+        add(note, "run", "here"),
+        add(note, "run", "two  words"),
+        link(&format!("{note}/run[3]"), url),
+        link(&format!("{note}/run[2]"), url),
+        add(later, "run", "end"),
+        link(&format!("{later}/run[2]"), url),
+    ];
+    for file in presentations(&data) {
+        for bad in [
+            None,
+            Some((2, add(FIRST, "comment", "missing author"))),
+            Some((7, link(&format!("{note}/run[2]"), "file:bad"))),
+            Some((8, link(&format!("{later}/run[2]"), url))),
+        ] {
+            let mut input = items.to_vec();
+            if let Some((at, item)) = bad {
+                input.insert(at, item);
+            }
+            let mut one = file.clone();
+            let best = file.batch(&input, BatchMode::BestEffort).unwrap();
+            for (at, (item, outcome)) in input.iter().zip(best.value()).enumerate() {
+                match (one.apply(item), outcome) {
+                    (Ok(edit), ItemResult::Applied(a)) => {
+                        assert_eq!(a.changed, edit.value().changed);
+                        assert_eq!(a.path, edit.value().path);
+                        one = edit.into_parts().0;
+                    },
+                    (Err(error), ItemResult::Failed(e)) => {
+                        assert_eq!(e.item(), Some(at));
+                        assert_eq!(e.message(), error.message());
+                        let atomic = file.batch(&input, BatchMode::Atomic).unwrap_err();
+                        assert_eq!(atomic.item(), Some(at));
+                        assert_eq!(atomic.message(), error.message());
+                    },
+                    _ => panic!("different outcome at {at}"),
+                }
+            }
+            assert_eq!(xml(best.file()), xml(&one));
+            assert_eq!(
+                best.patch()
+                    .inverse()
+                    .apply(best.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            if input.len() == items.len() {
+                assert_eq!(best.diagnostics().commits(), 4);
+                let atomic = file.batch(&input, BatchMode::Atomic).unwrap();
+                assert_eq!(xml(atomic.file()), xml(&one));
+            }
+        }
+    }
+}

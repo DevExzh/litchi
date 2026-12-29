@@ -48,6 +48,7 @@ fn values(format: FileFormat, prop: &Property) -> (&'static str, &'static str) {
         "line" => "bar",
         "0.1,0.2,0.7,0.6" => "0.1,0.2,0.4,0.4",
         "0.2" => "0.1",
+        "0.1,0.2" => "0.3,0.4",
         "Final" | "Units" => "First",
         "top" => "left",
         "Mar,Apr" => "May,Jun",

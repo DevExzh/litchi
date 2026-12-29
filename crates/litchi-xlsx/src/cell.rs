@@ -1,5 +1,7 @@
 //! Exact cell states and sparse borrowed traversal.
 
+mod date;
+
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::mem::{size_of, size_of_val};
@@ -210,7 +212,11 @@ impl Value {
 
     /// Construct an explicitly typed, checked ISO 8601 date lexical value.
     pub fn date(value: impl Into<Text>) -> Result<Self> {
-        Date::new(value).map(Self::Date)
+        let mut date = Date::new(value)?;
+        if let std::borrow::Cow::Owned(text) = date.excel_text()? {
+            date.0 = text.into();
+        }
+        Ok(Self::Date(date))
     }
 
     pub(crate) fn validate_for_write(&self) -> Result<()> {
