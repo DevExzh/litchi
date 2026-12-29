@@ -373,19 +373,32 @@ fn reordering_invalidates_both_calculation_chain_flavors_only_on_change() {
 }
 
 #[test]
-fn opaque_reorder_dependencies_are_typed_guards_and_leave_sources_unchanged() {
-    let cases = [
-        ("VBA project", package_with_vba_project()),
-        ("shared workbook", package_with_shared_workbook()),
-        ("connections", package_with_connections()),
-        ("data model", package_with_data_model()),
-        (
-            "data model and connections",
-            package_with_data_model_and_connections(),
-        ),
-    ];
-    for (label, package) in cases {
-        assert_reorder_guard(package, label);
+fn reorder_preserves_workbook_dependencies_and_their_payloads() {
+    assert_reorder_guard(package_with_shared_workbook(), "shared workbook");
+    for source in [
+        package_with_vba_project(),
+        package_with_connections(),
+        package_with_data_model(),
+        package_with_data_model_and_connections(),
+    ] {
+        let mut edit = source.edit().unwrap();
+        edit.reorder_sheets(&selectors(&["C", "A", "B"])).unwrap();
+        let commit = edit.commit().unwrap();
+        let target = commit.package().opc_package();
+        for part in source.opc_package().iter_parts() {
+            let name = part.partname();
+            if !matches!(name.as_str(), "/xl/workbook.bin" | "/docProps/app.xml") {
+                assert_eq!(
+                    target.get_part(name).unwrap().blob(),
+                    source.opc_package().get_part(name).unwrap().blob()
+                );
+            }
+        }
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
     }
 }
 
@@ -448,7 +461,7 @@ fn orphan_volatile_part_is_not_rewritten() {
 }
 
 #[test]
-fn orphan_ordinal_dependency_parts_are_guarded() {
+fn workbook_order_preserves_unlinked_controls_but_refuses_revision_logs() {
     for content_type in [
         litchi_xlsb::slicer::package::CACHE_CONTENT_TYPE,
         litchi_xlsb::slicer::package::VIEWS_CONTENT_TYPE,
@@ -464,6 +477,18 @@ fn orphan_ordinal_dependency_parts_are_guarded() {
             b"<opaque/>".to_vec(),
         )))
         .unwrap();
-        assert_reorder_guard(Package::from_opc(opc).unwrap(), content_type);
+        let source = Package::from_opc(opc).unwrap();
+        if content_type.ends_with(".revisionLog") {
+            assert_reorder_guard(source, content_type);
+        } else {
+            let mut edit = source.edit().unwrap();
+            edit.reorder_sheets(&selectors(&["C", "A", "B"])).unwrap();
+            let package = edit.commit().unwrap().into_package();
+            let part = PackURI::new("/xl/opaque.bin").unwrap();
+            assert_eq!(
+                package.opc_package().get_part(&part).unwrap().blob(),
+                b"<opaque/>"
+            );
+        }
     }
 }

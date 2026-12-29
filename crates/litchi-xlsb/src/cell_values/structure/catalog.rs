@@ -4,6 +4,13 @@ use super::{Result, Workbook};
 use crate::raw::{Kind, kind};
 use litchi_opc::OpcPackage;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Change {
+    Insert,
+    Reorder,
+    Remove,
+}
+
 pub(super) fn candidate(workbook: &Workbook, chain: bool) -> Result<OpcPackage> {
     let mut package = workbook.package.clone();
     if chain {
@@ -20,6 +27,7 @@ pub(super) fn candidate(workbook: &Workbook, chain: bool) -> Result<OpcPackage> 
 /// Extension framing does not exempt the records inside it from this test.
 pub(super) fn supported(k: Kind) -> bool {
     kind::workbook_metadata(k)
+        || crate::data_model::is_model_record(k.get())
         || matches!(
             k,
             kind::BEGIN_BOOK
@@ -48,5 +56,13 @@ pub(super) fn supported(k: Kind) -> bool {
                 | kind::FRT_BEGIN
                 | kind::FRT_END
                 | kind::WEB_OPT
+                | kind::BEGIN_SLICER_CACHE_IDS
+                | kind::END_SLICER_CACHE_IDS
+                | kind::BEGIN_SLICER_CACHE_ID
+                | kind::END_SLICER_CACHE_ID
+                | kind::BEGIN_TIMELINE_CACHE_IDS
+                | kind::END_TIMELINE_CACHE_IDS
+                | kind::BEGIN_TIMELINE_CACHE_ID
+                | kind::END_TIMELINE_CACHE_ID
         )
 }

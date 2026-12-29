@@ -3056,7 +3056,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     if workbook.sheets().any(|tab| excel_name_eq(tab.name(), name)) {
         return Err(Error::InvalidFormat("duplicate sheet name"));
     }
-    let chain = reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Insert)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -3811,7 +3811,7 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
     if removed.iter().all(|value| !*value) {
         return Ok(false);
     }
-    let chain = reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -5280,7 +5280,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
     {
         return Ok(false);
     }
-    let chain = reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Reorder)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -5385,23 +5385,27 @@ fn validate_sheet_order(order: &[usize], catalog_len: usize) -> Result<Vec<usize
     Ok(inverse)
 }
 
-fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Result<bool> {
+fn check_catalog_dependencies(
+    package: &litchi_opc::OpcPackage,
+    change: catalog::Change,
+) -> Result<bool> {
+    use catalog::Change;
+    use litchi_opc::constants::content_type as ct;
     let chain = crate::calculation_chain::present(package)?;
     for part in package.iter_parts() {
         let content_type = part.content_type().to_ascii_lowercase();
         let part_name = part.partname().as_str().to_ascii_lowercase();
-        if content_type.eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_VBA_PROJECT)
-            || content_type.eq_ignore_ascii_case(
-                litchi_opc::constants::content_type::OFC_VBA_PROJECT_SIGNATURE,
-            )
-            || content_type.eq_ignore_ascii_case(
-                litchi_opc::constants::content_type::OFC_VBA_PROJECT_SIGNATURE_AGILE,
-            )
+        // Reordering keeps every worksheet part and its VBA code name.
+        // A change in the set of host modules needs a project edit.
+        if change != Change::Reorder
+            && (content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT)
+                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE)
+                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE_AGILE))
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "sheet reordering is unsupported while a VBA project dependency is present",
+                "add or remove the sheet in Excel so its VBA module changes with it",
             ));
         }
         if !chain && (content_type.contains("calcchain") || part_name.contains("calcchain")) {
@@ -5411,19 +5415,23 @@ fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Re
                 "the calculation chain has no workbook relationship. Repair the workbook in Excel before editing its sheets",
             ));
         }
+        if content_type.eq_ignore_ascii_case(crate::shared_workbook::package::LOG_CONTENT_TYPE) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "edit",
+                "turn off shared-workbook revision tracking before changing sheet order",
+            ));
+        }
+        // Slicers and timelines refer to stable tab IDs. Queries and the
+        // data model bind to names and relationships, not tab positions.
+        if change != Change::Remove {
+            continue;
+        }
         if content_type.eq_ignore_ascii_case(crate::slicer::package::CACHE_CONTENT_TYPE)
             || content_type.eq_ignore_ascii_case(crate::slicer::package::VIEWS_CONTENT_TYPE)
             || content_type == "application/vnd.ms-excel.timelinecache+xml"
             || content_type == "application/vnd.ms-excel.timeline+xml"
-            || content_type.eq_ignore_ascii_case(crate::shared_workbook::package::LOG_CONTENT_TYPE)
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reordering is unsupported with unmodeled slicer, timeline or revision-log dependencies",
-            ));
-        }
-        if content_type.eq_ignore_ascii_case(crate::data_model::DATA_MODEL_CONTENT_TYPE)
+            || content_type.eq_ignore_ascii_case(crate::data_model::DATA_MODEL_CONTENT_TYPE)
             || content_type.eq_ignore_ascii_case(
                 crate::package::connections::package::CONNECTIONS_CONTENT_TYPE,
             )
@@ -5431,7 +5439,7 @@ fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Re
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "sheet reordering is unsupported with unmodeled data-model or connections dependencies",
+                "remove the sheet in Excel to update its slicer, timeline, data model or connection dependencies",
             ));
         }
     }
