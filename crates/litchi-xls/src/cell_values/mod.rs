@@ -4890,8 +4890,9 @@ impl Edit {
         if !self.structural_changes.is_empty()
             || !self.resource_changes.is_empty()
             || !layout.is_empty()
-            || !caches.is_empty()
             || fixed_sst_change
+            || (!caches.is_empty()
+                && (repaired.is_some() || !caches.clear_in_place(&mut workbook_bytes)))
         {
             workbook_bytes = structural::apply(
                 workbook_bytes,

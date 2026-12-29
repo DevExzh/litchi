@@ -670,18 +670,23 @@ impl Results {
         let mut strings = Vec::new();
         for i in self.affected(band) {
             let rec = &records[i];
-            let p = &mut workbook[rec.start + 4..rec.end];
-            if rec.kind == TABLE {
-                p[6] |= 1;
-                continue;
-            }
-            p[6..14].copy_from_slice(&empty());
-            p[14] |= 1;
-            if string_records(records, i).is_some() {
+            clear_at(workbook, rec.start);
+            if rec.kind == FORMULA && string_records(records, i).is_some() {
                 strings.push(rec.start);
             }
         }
         strings
+    }
+}
+
+// Both FormulaValue and the TABLE flags begin six bytes into the payload.
+pub(super) fn clear_at(workbook: &mut [u8], start: usize) {
+    let field = start + 10;
+    if workbook[start..start + 2] == TABLE.to_le_bytes() {
+        workbook[field] |= 1;
+    } else {
+        workbook[field..field + 8].copy_from_slice(&empty());
+        workbook[field + 8] |= 1;
     }
 }
 

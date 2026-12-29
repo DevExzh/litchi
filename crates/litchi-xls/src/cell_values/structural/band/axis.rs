@@ -14,6 +14,7 @@ pub(in crate::cell_values) struct Caches {
     inverse: Vec<u8>,
     entries: BTreeMap<(usize, Reference), Vec<u8>>,
     tables: Vec<(usize, Reference, bool)>,
+    fixed: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -314,6 +315,9 @@ impl Caches {
                     plan.inverse
                         .extend_from_slice(&(key(to) | TABLE_FLAG).to_le_bytes());
                     plan.tables.push((sheet, cell, true));
+                    if tab.is_none() {
+                        plan.fixed.push(rec.start);
+                    }
                 } else if input.starts_with(&(key(point) | TABLE_FLAG).to_le_bytes()) && empty {
                     input = &input[8..];
                     plan.tables.push((sheet, cell, false));
@@ -328,6 +332,9 @@ impl Caches {
             let value = if plan.forward.is_empty() {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
                 save(&mut plan.inverse, key(to), &p[6..15], string);
+                if tab.is_none() && string.is_empty() {
+                    plan.fixed.push(rec.start);
+                }
                 let mut value = results::empty().to_vec();
                 value.push(1);
                 value
@@ -346,11 +353,18 @@ impl Caches {
     }
 }
 
-// Only cache fields and String companions may be restored from a patch.
+#[cfg(test)]
+thread_local! {
+    static ROW_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Only calculation flags, cache fields and String companions may be restored from a patch.
 pub(in crate::cell_values::structural) fn apply(
     rows: &mut BTreeMap<u16, RowData>,
     updates: &Updates<'_>,
 ) -> Result<()> {
+    #[cfg(test)]
+    ROW_PASSES.set(ROW_PASSES.get() + 1);
     for &(cell, flag) in &updates.tables {
         let data = rows.get_mut(&cell.row()).ok_or_else(stale)?;
         let record = data
@@ -427,4 +441,21 @@ fn compact_and_legacy_results_replay_together() {
         assert_eq!(restored[8], 1);
     }
     assert!(input.is_empty());
+}
+
+#[test]
+fn numeric_writes_use_the_original_formula_offsets_without_rebuilding_rows() {
+    let book = crate::Package::from_bytes(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-formula-owners.xls"
+    )))
+    .unwrap();
+    ROW_PASSES.set(0);
+    let mut edit = book.edit().unwrap();
+    edit.set_value("Sheet1", Reference::new(4, 11).unwrap(), Value::Number(25.))
+        .unwrap();
+    let changed = edit.commit().unwrap();
+    let reader = changed.package().reader_ref().unwrap();
+    assert!(reader.xls_worksheet(0).unwrap().data_tables()[1].always_calc());
+    assert_eq!(ROW_PASSES.get(), 0);
 }

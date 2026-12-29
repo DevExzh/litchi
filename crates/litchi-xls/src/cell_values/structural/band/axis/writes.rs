@@ -33,6 +33,18 @@ impl Caches {
         self.entries.is_empty() && self.tables.is_empty()
     }
 
+    // Fixed-width writes retain the exact source offsets from the dependency
+    // scan. Restoring results and removing a String still need the row editor.
+    pub(in crate::cell_values) fn clear_in_place(&self, bytes: &mut [u8]) -> bool {
+        if self.fixed.len() != self.entries.len() + self.tables.len() {
+            return false;
+        }
+        for &start in &self.fixed {
+            results::clear_at(bytes, start);
+        }
+        true
+    }
+
     // The saved results belong to the same atomic change as their inputs.
     pub(in crate::cell_values) fn attach(&self, pair: &mut ReversibleOperation) {
         if !self.is_empty() {
