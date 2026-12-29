@@ -117,7 +117,10 @@ impl Element {
                         return Err(TreeError);
                     }
                     let element = open(&start, scoped.as_ref().or(fixed.as_ref()))?;
-                    if element.prefix == "mc" {
+                    // A part can bind this prefix to DrawingML for one element.
+                    if element.prefix == "mc"
+                        && matches!(&*element.name, "AlternateContent" | "Choice" | "Fallback")
+                    {
                         continue;
                     }
                     match stack.last_mut() {
@@ -491,6 +494,16 @@ mod tests {
         .unwrap();
         assert_eq!(tree.children[0].name, "new");
         assert_eq!(tree.children[0].children[0].name, "x");
+    }
+
+    #[test]
+    fn an_empty_element_with_a_rebound_compatibility_prefix_is_kept() {
+        let tree = Element::parse(
+            br#"<root xmlns:mc="m"><mc:AlternateContent/><mc:hlinkClick xmlns:mc="http://schemas.openxmlformats.org/drawingml/2006/main" tooltip="photo"/><after/></root>"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = tree.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["hlinkClick", "after"]);
     }
 
     #[test]
