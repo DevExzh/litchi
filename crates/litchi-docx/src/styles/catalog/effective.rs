@@ -271,7 +271,10 @@ impl Resolver {
             let e = &c.entries[i];
             Box::new(Defaults {
                 paragraph: c.paragraph_properties(e).unwrap_or_default(),
-                run: c.run_properties(e).unwrap_or_default(),
+                run: c
+                    .run_properties_xml(e)
+                    .and_then(|(xml, bindings)| properties::parse_style_run(&xml, &bindings).ok())
+                    .unwrap_or_default(),
             })
         })
     }

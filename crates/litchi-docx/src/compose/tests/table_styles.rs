@@ -279,3 +279,101 @@ fn table_runs_follow_style_toggles_and_normal_size() {
         }
     }
 }
+
+#[test]
+fn unresolved_style_values_are_reported_only_where_active() {
+    for bad in [
+        r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent2" w:fill="auto"/></w:tcPr>"#,
+        r#"<w:tcPr><w:tcBorders><w:top w:val="single" w:themeColor="accent1"/></w:tcBorders></w:tcPr>"#,
+        r#"<w:rPr><w:color w:themeColor="missing"/></w:rPr>"#,
+        r#"<w:rPr><w:sz w:val="bad"/></w:rPr>"#,
+        r#"<w:rPr><w:i w:val="bad"/></w:rPr>"#,
+        r#"<w:tcPr><w:shd w:val="clear" w:fill="bad"/></w:tcPr>"#,
+    ] {
+        let style = format!(r#"<w:tblStylePr w:type="firstRow">{bad}</w:tblStylePr>"#);
+        let row = "<w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr>";
+        assert!(!table(&style, "", row).1.is_empty(), "{bad}");
+        assert!(
+            table(&style, r#"<w:tblLook w:val="0600"/>"#, row)
+                .1
+                .is_empty(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn table_theme_colours_use_the_palette_instead_of_stale_literals() {
+    let styles = format!(
+        r#"<w:styles {NAMESPACE}><w:style w:type="table" w:styleId="T">
+        <w:tblPr><w:tblBorders><w:top w:val="single" w:themeColor="accent2" w:color="auto"/></w:tblBorders></w:tblPr>
+        <w:tblStylePr w:type="firstRow"><w:rPr><w:color w:themeColor="accent2"/></w:rPr>
+        <w:tcPr><w:tcBorders><w:bottom w:val="single" w:themeColor="accent1" w:themeShade="BF" w:color="auto"/></w:tcBorders>
+        <w:shd w:val="pct25" w:themeColor="accent1" w:themeTint="00" w:themeFill="accent2" w:fill="00FF00"/></w:tcPr></w:tblStylePr>
+        </w:style></w:styles>"#
+    );
+    let doc = format!(
+        r#"<w:document {NAMESPACE}><w:body><w:tbl><w:tblPr><w:tblStyle w:val="T"/></w:tblPr>
+        <w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#
+    );
+    let bytes = crate::Package::new().unwrap().to_bytes().unwrap();
+    let mut pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = |name| litchi_opc::PackURI::new(name).unwrap();
+    pkg.replace_part_payloads(vec![
+        (uri("/word/styles.xml"), styles.into_bytes()),
+        (uri("/word/document.xml"), doc.into_bytes()),
+        (
+            uri("/word/theme/theme1.xml"),
+            include_bytes!("../../resources/theme/theme1.xml").to_vec(),
+        ),
+    ])
+    .unwrap();
+    let mut data = Vec::new();
+    pkg.write_to(&mut data).unwrap();
+    let (doc, lost) = compose::read(&crate::Package::from_bytes(&data).unwrap()).unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+    let Block::Table(t) = &doc.body[0] else {
+        panic!("table")
+    };
+    let c = &t.rows[0].cells[0];
+    let accent = RGBColor {
+        r: 0xc0,
+        g: 0x50,
+        b: 0x4d,
+    };
+    assert_eq!(c.props.shading.unwrap().fill, Some(accent));
+    assert_eq!(
+        c.props.shading.unwrap().color,
+        Some(RGBColor {
+            r: 255,
+            g: 255,
+            b: 255
+        })
+    );
+    assert_eq!(
+        c.props.borders.bottom.unwrap().color,
+        Some(RGBColor {
+            r: 0x36,
+            g: 0x5f,
+            b: 0x91
+        })
+    );
+    assert_eq!(
+        doc.styles[0]
+            .table
+            .as_ref()
+            .unwrap()
+            .borders
+            .top
+            .unwrap()
+            .color,
+        Some(accent)
+    );
+    let Block::Paragraph(p) = &c.blocks[0] else {
+        panic!("paragraph")
+    };
+    assert_eq!(
+        p.inlines[0].run_properties().unwrap().color,
+        Some(Some(accent))
+    );
+}

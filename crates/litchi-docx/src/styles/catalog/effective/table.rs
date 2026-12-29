@@ -66,7 +66,7 @@ impl Regions {
             regions.conditions[at] = Some(Box::new(Defaults {
                 paragraph: properties::parse_paragraph(&wrap(&el.prefix, "p", props), &bindings)
                     .unwrap_or_default(),
-                run: properties::parse_run(&wrap(&el.prefix, "r", props), &bindings)
+                run: properties::parse_style_run(&wrap(&el.prefix, "r", props), &bindings)
                     .unwrap_or_default(),
             }));
         }

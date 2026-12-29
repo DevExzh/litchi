@@ -395,9 +395,12 @@ impl<'p> Reader<'p, '_> {
                     .filter(|other| *other != index)
             };
             let is_default = matches!(style.attr("default"), Some("1" | "true" | "on"));
-            if kind == StyleKind::Table {
-                self.table_styles.insert(index, style, is_default);
-            }
+            let table = (kind == StyleKind::Table).then(|| {
+                let mut table = props::table(style.child("tblPr"), &self.ids);
+                self.table_styles
+                    .insert(index, style, is_default, &mut table, &self.table_text);
+                table
+            });
             let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
             paragraph.style = None;
             let mut run = props::run(style.child("rPr"), &self.ids);
@@ -421,8 +424,7 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|value| value.parse().ok()),
                 run,
                 paragraph,
-                table: (kind == StyleKind::Table)
-                    .then(|| props::table(style.child("tblPr"), &self.ids)),
+                table,
             });
         }
         self.model.styles = model_styles

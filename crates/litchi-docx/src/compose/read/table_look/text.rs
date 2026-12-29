@@ -63,6 +63,19 @@ impl<'p> TextResolver<'p> {
         }
     }
 
+    pub(super) fn resolver(&self) -> Option<&Resolver> {
+        self.resolver
+            .get_or_init(|| {
+                let catalog = self.package.style_catalog().ok()??;
+                Some(Box::new(Resolver::new(
+                    Some(Arc::new(catalog)),
+                    self.theme,
+                    self.settings,
+                )))
+            })
+            .as_deref()
+    }
+
     pub(super) fn apply(
         &self,
         blocks: &mut [Block],
@@ -71,14 +84,7 @@ impl<'p> TextResolver<'p> {
         (regions, fields): (u16, Text),
         last: &mut Option<Cached>,
     ) -> bool {
-        let Some(resolver) = self.resolver.get_or_init(|| {
-            let catalog = self.package.style_catalog().ok()??;
-            Some(Box::new(Resolver::new(
-                Some(Arc::new(catalog)),
-                self.theme,
-                self.settings,
-            )))
-        }) else {
+        let Some(resolver) = self.resolver() else {
             return false;
         };
         let id = |index: Option<usize>| index.and_then(|i| styles.get(i)).map(|s| s.id.as_str());

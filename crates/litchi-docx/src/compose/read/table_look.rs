@@ -1,5 +1,6 @@
 //! Cell formatting from the default or named table style and its regions.
 
+mod colors;
 mod regions;
 mod text;
 
@@ -26,11 +27,11 @@ struct Format {
 }
 
 impl Format {
-    fn read(part: Node<'_>, conditional: bool) -> Self {
+    fn read(part: Node<'_>, conditional: bool, context: &TextResolver<'_>) -> Self {
         let tc = part.child("tcPr");
         let tbl = part.child("tblPr");
         let mut format = if conditional {
-            Self::table(tbl)
+            Self::table(tbl, context)
         } else {
             Self::default()
         };
@@ -38,12 +39,17 @@ impl Format {
             // Word retains tcBorders at the style root but draws its
             // tblBorders. A conditional region does draw its tcBorders.
             if conditional {
-                format.borders = props::table_borders(tc.child("tcBorders")).over(format.borders);
+                let borders = tc.child("tcBorders");
+                let mut own = props::table_borders(borders);
+                format.lost |= context.borders(borders, &mut own);
+                format.borders = own.over(format.borders);
             }
-            format.fill = props::shading(tc.child("shd")).or(format.fill);
+            let mut fill = props::shading(tc.child("shd"));
+            format.lost |= context.shading(tc.child("shd"), &mut fill);
+            format.fill = fill.or(format.fill);
             format.margins = props::margins(tc.child("tcMar")).over(format.margins);
             format.align = props::vertical_align(tc);
-            format.lost = tc.elements().any(|item| match item.name() {
+            format.lost |= tc.elements().any(|item| match item.name() {
                 "tcW" => false,
                 "shd" => item
                     .attr("val")
@@ -89,6 +95,7 @@ impl Format {
         }
         if let Some(run) = part.child("rPr") {
             format.text = Text::read(run);
+            format.lost |= context.invalid_text(run);
         }
         if conditional {
             format.lost |= part.elements().any(|p| match p.name() {
@@ -109,14 +116,19 @@ impl Format {
         format
     }
 
-    fn table(node: Option<Node<'_>>) -> Self {
+    fn table(node: Option<Node<'_>>, context: &TextResolver<'_>) -> Self {
         let Some(t) = node else {
             return Self::default();
         };
+        let mut borders = props::table_borders(t.child("tblBorders"));
+        let mut fill = props::shading(t.child("shd"));
+        let lost = context.borders(t.child("tblBorders"), &mut borders)
+            | context.shading(t.child("shd"), &mut fill);
         Self {
-            borders: props::table_borders(t.child("tblBorders")),
+            borders,
+            fill,
+            lost,
             margins: props::margins(t.child("tblCellMar")),
-            fill: props::shading(t.child("shd")).map(uniform),
             ..Self::default()
         }
     }
@@ -166,23 +178,30 @@ pub(super) struct Styles {
 }
 
 impl Styles {
-    pub(super) fn insert(&mut self, index: usize, node: Node<'_>, default: bool) {
+    pub(super) fn insert(
+        &mut self,
+        index: usize,
+        node: Node<'_>,
+        default: bool,
+        table: &mut TableProps,
+        context: &TextResolver<'_>,
+    ) {
         if default {
             self.default.get_or_insert(index);
         }
         let mut entry = Box::<Definition>::default();
         let own = &mut entry.own;
         own.bands.read(node.child("tblPr"));
-        if node.child("tcPr").is_some()
-            || node.child("trPr").is_some()
-            || node.child("rPr").is_some()
-        {
-            own.add(0, &Format::read(node, false));
+        let mut root = Format::read(node, false, context);
+        if let Some(t) = node.child("tblPr") {
+            root.lost |= context.borders(t.child("tblBorders"), &mut table.borders);
+            root.lost |= context.shading(t.child("shd"), &mut table.shading);
         }
+        own.add(0, &root);
         for part in node.children_named("tblStylePr") {
             let name = part.attr("type");
             if let Some(region) = ORDER.iter().position(|n| Some(*n) == name) {
-                let mut format = Format::read(part, true);
+                let mut format = Format::read(part, true, context);
                 // Word draws the style's own properties for the whole table.
                 // The wholeTable conditional block supplies no lines or fill.
                 if region == 0 {
@@ -306,7 +325,8 @@ impl Reader<'_, '_> {
             }
             let horizontal = look.row(r, height);
             let width = row.cells.len();
-            let row_format = Format::table(exceptions);
+            let row_format = Format::table(exceptions, &self.table_text);
+            whole |= row_format.lost && width != 0;
             for (c, cell) in row.cells.iter_mut().enumerate() {
                 let vertical = look.column(c, width);
                 // A row exception changes table defaults. Properties on
