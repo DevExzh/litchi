@@ -45,6 +45,8 @@
     reason = "new workbook transaction code uses checked wire conversions and explicit validation"
 )]
 
+mod catalog;
+mod children;
 mod merges;
 
 pub use super::LimitKind;
@@ -3055,7 +3057,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     if workbook.sheets().any(|tab| excel_name_eq(tab.name(), name)) {
         return Err(Error::InvalidFormat("duplicate sheet name"));
     }
-    reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Insert)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -3092,7 +3094,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         binary_index_bytes,
     );
 
-    let mut package = workbook.package.clone();
+    let mut package = catalog::candidate(workbook, chain)?;
     package.try_add_part(Box::new(worksheet_part))?;
     package.try_add_part(Box::new(binary_index_part))?;
     let new_rel_id = {
@@ -3465,26 +3467,7 @@ fn rewrite_workbook_insert(
                     "sheet insertion cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
-            kind::BEGIN_BOOK
-            | kind::END_BOOK
-            | kind::FILE_VERSION
-            | kind::WORKBOOK_PROP
-            | kind::BEGIN_BOOK_VIEWS
-            | kind::END_BOOK_VIEWS
-            | kind::BOOK_VIEW
-            | kind::BEGIN_PIVOT_CACHE_IDS
-            | kind::END_PIVOT_CACHE_IDS
-            | kind::BEGIN_PIVOT_CACHE_ID
-            | kind::END_PIVOT_CACHE_ID
-            | kind::BEGIN_EXTERNALS
-            | kind::END_EXTERNALS
-            | kind::SUP_SELF
-            | kind::SUP_SAME
-            | kind::SUP_ADDIN
-            | kind::SUP_BOOK_SRC
-            | kind::EXTERN_SHEET
-            | kind::NAME
-            | kind::CALC_PROP => {
+            k if catalog::supported(k) => {
                 let rewritten = rewrite_workbook_record_insert(
                     raw,
                     position,
@@ -3829,7 +3812,7 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
     if removed.iter().all(|value| !*value) {
         return Ok(false);
     }
-    reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -3938,7 +3921,7 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
             }
         }
     }
-    let mut package = workbook.package.clone();
+    let mut package = catalog::candidate(workbook, chain)?;
     package.replace_part_payloads(replacements)?;
     apply_sheet_removal_view_dependencies(
         &workbook_source,
@@ -4018,28 +4001,7 @@ fn validate_sheet_removal_positions(
     Ok((remaining, removed))
 }
 
-/// The drawing part that `relationship` names, when it shows nothing and
-/// refers to nothing: what stays after the last object of a sheet is removed.
-fn empty_drawing(
-    package: &litchi_opc::OpcPackage,
-    relationship: &litchi_opc::rel::Relationship,
-) -> Result<Option<PackURI>> {
-    if relationship.reltype() != litchi_opc::constants::relationship_type::DRAWING {
-        return Ok(None);
-    }
-    let drawing = package.get_part(&canonical_sheet_removal_target(package, relationship)?)?;
-    let empty = drawing.rels().iter().next().is_none()
-        && litchi_spreadsheet_drawing::objects::is_empty(drawing.blob());
-    Ok(empty.then(|| drawing.partname().clone()))
-}
-
-/// Resolve the physical parts a tab removal is allowed to delete.
-///
-/// A sheet root is a modeled owner.  The modeled internal children are its
-/// exclusive worksheet binary-index part and a drawing part without objects.
-/// Every other internal outgoing edge
-/// would lose content unless a format-specific cascade or detach operation is
-/// available, so it is refused before any candidate package is mutated.
+/// Resolve the sheet roots, their binary indices and exclusively owned parts.
 fn modeled_sheet_removal_parts(
     package: &litchi_opc::OpcPackage,
     workbook_uri: &PackURI,
@@ -4108,14 +4070,13 @@ fn modeled_sheet_removal_parts(
                 }
                 index_relationship = Some(relationship);
             } else if relationship.target_mode() == litchi_opc::TargetMode::Internal {
-                if let Some(drawing) = empty_drawing(package, relationship)? {
-                    modeled.insert(drawing);
+                if children::collect(package, relationship, &mut modeled)? {
                     continue;
                 }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
-                    "sheet removal requires a disposition for outgoing internal relationship",
+                    "the sheet owns additional linked content. Remove those objects before deleting the sheet",
                 ));
             }
         }
@@ -4169,10 +4130,8 @@ fn modeled_sheet_removal_parts(
         }
     }
 
-    // Validate every incoming edge before publication.  Workbook catalog
-    // edges to selected roots and the matching root-to-index edge are the
-    // only relationships that prove ownership; package-level or surviving
-    // part references would otherwise become dangling.
+    // Catalog entries may reach the roots. Every other incoming edge
+    // must itself belong to the validated removal set.
     for relationship in package.rels().iter() {
         if relationship.target_mode() != litchi_opc::TargetMode::Internal {
             continue;
@@ -4188,9 +4147,6 @@ fn modeled_sheet_removal_parts(
     }
     for source in package.iter_parts() {
         let source_is_workbook = source.partname().is_equivalent_to(workbook_uri);
-        let source_is_root = roots
-            .iter()
-            .any(|root| root.is_equivalent_to(source.partname()));
         for relationship in source.rels().iter() {
             if relationship.target_mode() != litchi_opc::TargetMode::Internal {
                 continue;
@@ -4203,28 +4159,16 @@ fn modeled_sheet_removal_parts(
             let target_is_root = roots
                 .iter()
                 .any(|root| root.is_equivalent_to(selected_target));
-            let target_is_index = index_owners
-                .iter()
-                .any(|index| index.is_equivalent_to(selected_target));
-            let allowed = if target_is_root && source_is_workbook {
-                selected_rel_ids
-                    .iter()
-                    .any(|selected_id| selected_id == relationship.r_id())
-            } else if source_is_root && !target_is_root {
-                let expected = if target_is_index {
-                    crate::binary_index::BINARY_INDEX_RELATIONSHIP
-                } else {
-                    litchi_opc::constants::relationship_type::DRAWING
-                };
-                relationship.reltype() == expected
+            let allowed = if target_is_root {
+                source_is_workbook && selected_rel_ids.iter().any(|id| id == relationship.r_id())
             } else {
-                false
+                modeled.contains(source.partname())
             };
             if !allowed {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
-                    "sheet removal requires a disposition for incoming relationship from to a selected part",
+                    "another part uses content on the selected sheet. Detach the shared content before deleting the sheet",
                 ));
             }
         }
@@ -4270,9 +4214,11 @@ fn reject_surviving_binary_sheet_dependencies(
             continue;
         }
         let source = package.get_part(part.partname())?.blob();
-        for item in Records::new(source, raw_limits) {
+        let mut stream = Records::new(source, raw_limits);
+        while let Some(item) = stream.next() {
             let record = item?;
             match record.kind() {
+                kind::AC_BEGIN if children::layout(&mut stream)? => {},
                 kind::FRT_BEGIN | kind::AC_BEGIN | kind::ARR_FMLA | kind::SHR_FMLA => {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -4581,26 +4527,7 @@ fn rewrite_workbook_remove(
                     "sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
-            kind::BEGIN_BOOK
-            | kind::END_BOOK
-            | kind::FILE_VERSION
-            | kind::WORKBOOK_PROP
-            | kind::BEGIN_BOOK_VIEWS
-            | kind::END_BOOK_VIEWS
-            | kind::BOOK_VIEW
-            | kind::BEGIN_PIVOT_CACHE_IDS
-            | kind::END_PIVOT_CACHE_IDS
-            | kind::BEGIN_PIVOT_CACHE_ID
-            | kind::END_PIVOT_CACHE_ID
-            | kind::BEGIN_EXTERNALS
-            | kind::END_EXTERNALS
-            | kind::SUP_SELF
-            | kind::SUP_SAME
-            | kind::SUP_ADDIN
-            | kind::SUP_BOOK_SRC
-            | kind::EXTERN_SHEET
-            | kind::NAME
-            | kind::CALC_PROP => {},
+            k if catalog::supported(k) => {},
             _other => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -5317,7 +5244,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
     {
         return Ok(false);
     }
-    reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Reorder)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -5384,7 +5311,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
         }
     }
 
-    let mut package = workbook.package.clone();
+    let mut package = catalog::candidate(workbook, chain)?;
     package.replace_part_payloads(replacements)?;
     let validated = workbook.reparse_candidate(package)?;
     *workbook = validated;
@@ -5422,44 +5349,53 @@ fn validate_sheet_order(order: &[usize], catalog_len: usize) -> Result<Vec<usize
     Ok(inverse)
 }
 
-fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Result<()> {
+fn check_catalog_dependencies(
+    package: &litchi_opc::OpcPackage,
+    change: catalog::Change,
+) -> Result<bool> {
+    use catalog::Change;
+    use litchi_opc::constants::content_type as ct;
+    let chain = crate::calculation_chain::present(package)?;
     for part in package.iter_parts() {
         let content_type = part.content_type().to_ascii_lowercase();
         let part_name = part.partname().as_str().to_ascii_lowercase();
-        if content_type.eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_VBA_PROJECT)
-            || content_type.eq_ignore_ascii_case(
-                litchi_opc::constants::content_type::OFC_VBA_PROJECT_SIGNATURE,
-            )
-            || content_type.eq_ignore_ascii_case(
-                litchi_opc::constants::content_type::OFC_VBA_PROJECT_SIGNATURE_AGILE,
-            )
+        // Reordering keeps every worksheet part and its VBA code name.
+        // A change in the set of host modules needs a project edit.
+        if change != Change::Reorder
+            && (content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT)
+                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE)
+                || content_type.eq_ignore_ascii_case(ct::OFC_VBA_PROJECT_SIGNATURE_AGILE))
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "sheet reordering is unsupported while a VBA project dependency is present",
+                "add or remove the sheet in Excel so its VBA module changes with it",
             ));
         }
-        if content_type.contains("calcchain") || part_name.contains("calcchain") {
+        if !chain && (content_type.contains("calcchain") || part_name.contains("calcchain")) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "sheet reordering is unsupported while a calculation-chain dependency is present",
+                "the calculation chain has no workbook relationship. Repair the workbook in Excel before editing its sheets",
             ));
+        }
+        if content_type.eq_ignore_ascii_case(crate::shared_workbook::package::LOG_CONTENT_TYPE) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "edit",
+                "turn off shared-workbook revision tracking before changing sheet order",
+            ));
+        }
+        // Slicers and timelines refer to stable tab IDs. Queries and the
+        // data model bind to names and relationships, not tab positions.
+        if change != Change::Remove {
+            continue;
         }
         if content_type.eq_ignore_ascii_case(crate::slicer::package::CACHE_CONTENT_TYPE)
             || content_type.eq_ignore_ascii_case(crate::slicer::package::VIEWS_CONTENT_TYPE)
             || content_type == "application/vnd.ms-excel.timelinecache+xml"
             || content_type == "application/vnd.ms-excel.timeline+xml"
-            || content_type.eq_ignore_ascii_case(crate::shared_workbook::package::LOG_CONTENT_TYPE)
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reordering is unsupported with unmodeled slicer, timeline or revision-log dependencies",
-            ));
-        }
-        if content_type.eq_ignore_ascii_case(crate::data_model::DATA_MODEL_CONTENT_TYPE)
+            || content_type.eq_ignore_ascii_case(crate::data_model::DATA_MODEL_CONTENT_TYPE)
             || content_type.eq_ignore_ascii_case(
                 crate::package::connections::package::CONNECTIONS_CONTENT_TYPE,
             )
@@ -5467,11 +5403,11 @@ fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Re
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "sheet reordering is unsupported with unmodeled data-model or connections dependencies",
+                "remove the sheet in Excel to update its slicer, timeline, data model or connection dependencies",
             ));
         }
     }
-    Ok(())
+    Ok(chain)
 }
 
 fn reject_shared_workbook_headers(package: &litchi_opc::OpcPackage) -> Result<()> {
@@ -5552,26 +5488,7 @@ fn rewrite_workbook_order(
                     "sheet reordering cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
             },
-            kind::BEGIN_BOOK
-            | kind::END_BOOK
-            | kind::FILE_VERSION
-            | kind::WORKBOOK_PROP
-            | kind::BEGIN_BOOK_VIEWS
-            | kind::END_BOOK_VIEWS
-            | kind::BOOK_VIEW
-            | kind::BEGIN_PIVOT_CACHE_IDS
-            | kind::END_PIVOT_CACHE_IDS
-            | kind::BEGIN_PIVOT_CACHE_ID
-            | kind::END_PIVOT_CACHE_ID
-            | kind::BEGIN_EXTERNALS
-            | kind::END_EXTERNALS
-            | kind::SUP_SELF
-            | kind::SUP_SAME
-            | kind::SUP_ADDIN
-            | kind::SUP_BOOK_SRC
-            | kind::EXTERN_SHEET
-            | kind::NAME
-            | kind::CALC_PROP => {},
+            k if catalog::supported(k) => {},
             _other => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
