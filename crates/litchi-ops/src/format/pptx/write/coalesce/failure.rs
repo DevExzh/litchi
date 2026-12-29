@@ -27,7 +27,7 @@ fn replay_prefix(
     }
     match edit {
         NativeEdit::Source(edit) => edit.commit().map_err(native_error).map(|_| None),
-        NativeEdit::Eager(edit) => edit.commit().map_err(native_error).map(|_| None),
+        NativeEdit::Eager(edit) => base.commit_splice(edit).map_err(native_error).map(|_| None),
     }
 }
 

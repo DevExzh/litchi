@@ -42,9 +42,8 @@ pub(crate) enum SlideMce {
     /// Some strictly inside top-level shape-tree children. Only whole-child
     /// removal is admitted, proven on the source bytes.
     Enclosed,
-    /// Compatibility wrappers at the shape-tree boundary. Direct transition
-    /// edits retain this complete source subtree; positional shape edits do
-    /// not have that guarantee and remain refused.
+    /// Wrappers around drawings or controls. Shape edits address only
+    /// the physical drawing tree and preserve the controls verbatim.
     ShapeTree,
 }
 
@@ -1828,6 +1827,7 @@ fn locate_with(
     // The open `p:cSld`, its `p:spTree`, and a top-level shape-tree child.
     let mut common_slide = false;
     let mut shape_tree = false;
+    let mut controls = false;
     let mut tree_child = false;
 
     loop {
@@ -1843,7 +1843,10 @@ fn locate_with(
                 depth = enter_depth(depth, transition_limits)?;
                 match depth {
                     2 => common_slide = is_pml(&namespace, element.name(), b"cSld"),
-                    3 => shape_tree = common_slide && is_pml(&namespace, element.name(), b"spTree"),
+                    3 => {
+                        shape_tree = common_slide && is_pml(&namespace, element.name(), b"spTree");
+                        controls = common_slide && is_pml(&namespace, element.name(), b"controls");
+                    },
                     4 => tree_child = shape_tree,
                     _ => {},
                 }
@@ -1880,7 +1883,7 @@ fn locate_with(
                     }
                 } else if is_markup_element(&namespace)
                     && !matches!(open_owner, Some(OwnerKind::AlternateContent))
-                    && !shape_mce.admits(shape_tree, tree_child, depth)
+                    && !shape_mce.admits(shape_tree || controls, tree_child, depth)
                 {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -1928,7 +1931,7 @@ fn locate_with(
                     }
                 } else if is_markup_element(&namespace)
                     && !matches!(open_owner, Some(OwnerKind::AlternateContent))
-                    && !shape_mce.admits(shape_tree, tree_child, event_depth)
+                    && !shape_mce.admits(shape_tree || controls, tree_child, event_depth)
                 {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -1951,7 +1954,10 @@ fn locate_with(
                 }
                 match depth {
                     2 => common_slide = false,
-                    3 => shape_tree = false,
+                    3 => {
+                        shape_tree = false;
+                        controls = false;
+                    },
                     4 => tree_child = false,
                     _ => {},
                 }

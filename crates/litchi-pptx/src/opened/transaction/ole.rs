@@ -270,7 +270,7 @@ fn next_drawing_id(xml: &[u8], count: u32) -> Result<u32> {
     super::max_shape_reference_id(xml)?
         .unwrap_or(1)
         .checked_add(count)
-        .ok_or_else(|| invalid("OLE shape ID overflow"))
+        .ok_or_else(crate::opened::mixed::exhausted)
 }
 
 impl Edit {

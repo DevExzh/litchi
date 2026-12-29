@@ -579,6 +579,20 @@ impl Patch {
         self.deltas.iter().map(|delta| &delta.name)
     }
 
+    /// Whether a changed slide lost its last compatibility block.
+    #[doc(hidden)]
+    pub fn removed_last_alternate(&self) -> bool {
+        self.deltas.iter().any(|change| {
+            let (Some(before), Some(after)) = (&change.before, &change.after) else {
+                return false;
+            };
+            after.content_type == litchi_opc::constants::content_type::PML_SLIDE
+                && memchr::memmem::find(&before.blob, b"AlternateContent").is_some()
+                && litchi_ooxml_common::mce::mentions_namespace(&before.blob)
+                && memchr::memmem::find(&after.blob, b"AlternateContent").is_none()
+        })
+    }
+
     pub(crate) fn removes_resource(&self, name: &PackURI) -> bool {
         self.deltas
             .iter()

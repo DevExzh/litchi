@@ -271,7 +271,7 @@ impl Pptx {
                         edit.remove_run(slide, body, Position::new(paragraph), Position::new(run))?
                     },
                 }
-                let (target, patch) = edit.commit()?.into_parts();
+                let (target, patch) = self.commit_splice(edit)?.into_parts();
                 (Editable::Eager(Arc::new(target)), Proof::Eager(patch))
             },
         };
