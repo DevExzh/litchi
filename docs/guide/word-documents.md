@@ -687,10 +687,17 @@ the heading, and to `null` to remove it.
 
 Add an `ole` to a paragraph, or to `/body` for a paragraph of its own. `src`
 is the path of a file or a base64 `data:` URI. The program that opens it
-follows from the file, or from `progId`. Word, Excel and
-PowerPoint files open in Office. Any other file becomes a package, which
-Windows opens with the program for that type of file. An Office file that is
-damaged at its start or end is refused.
+follows from the file, or from `progId`. Word, Excel and PowerPoint files
+normally open in Office. Password-protected Office Open XML files use the
+Windows `Package` program so that Word keeps the encrypted file when it
+saves the document. To repair an object in an older document, set `src`
+to the original file again before saving in Word.
+
+As with PDFs, text files and other attachments, the package stores the
+file name and the original bytes. Ordinary ZIP archives and OpenDocument
+files are packaged this way too. To store a ZIP directly, specify
+`oleKind=package` when adding the object. An Office file with an unreadable
+directory is refused.
 
 ```rust
 use litchi::{props, ElementKind, Key};
