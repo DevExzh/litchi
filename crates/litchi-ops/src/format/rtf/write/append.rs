@@ -3,13 +3,17 @@
 
 use super::{
     Commit, NewNode, ParagraphLayoutPatch, Path, PathArg, Position, Result, Rtf, RunTables,
-    SemanticLimits, coalesce, table::structure,
+    SemanticLimits, coalesce, objects::Objects, table::structure,
 };
 use crate::transaction::LimitKind;
 use crate::{ElementKind, Key};
 use litchi_rtf::edit::RunTextInsertion;
+use std::collections::HashSet;
 
 pub(crate) struct Appends {
+    bookmarks: Vec<(usize, String)>,
+    bookmark_items: Vec<usize>,
+    names: HashSet<String>,
     pub(crate) first: usize,
     replay: bool,
     base: Rtf,
@@ -170,6 +174,9 @@ impl Appends {
         Self {
             first,
             replay,
+            bookmarks: Vec::new(),
+            bookmark_items: Vec::new(),
+            names: HashSet::new(),
             objects: None,
             stories: None,
             sections: None,
@@ -257,6 +264,26 @@ impl Appends {
         Ok(())
     }
 
+    // A point at the end of an earlier paragraph is independent of
+    // subsequent runs on the last paragraph. Keep these in source order.
+    fn point(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<usize> {
+        if self.paragraphs.is_empty()
+            || node.kind() != Some(ElementKind::Bookmark)
+            || node.props().len() != 1
+            || !node
+                .props()
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case("name"))
+        {
+            return None;
+        }
+        let (p, super::objects::At::End) = super::objects::target(parent, node)? else {
+            return None;
+        };
+        (p + 1 < self.paragraphs.len() && self.bookmarks.last().is_none_or(|(prev, _)| *prev <= p))
+            .then_some(p)
+    }
+
     /// Publish the body before the first replayed object, so every object
     /// uses the same run map, including after a line break.
     pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
@@ -265,7 +292,8 @@ impl Appends {
                 || self.sections.is_none() && super::sections::accepts(parent, node)
                 || self.replay
                     && self.objects.is_none()
-                    && super::objects::target(parent, node).is_some())
+                    && super::objects::target(parent, node).is_some()
+                    && self.point(parent, node).is_none())
     }
 
     /// Whether [`Self::set`] can take an assignment.
@@ -340,7 +368,7 @@ impl Appends {
                 // suggest the available paragraphs.
                 return Ok(None);
             }
-            return match objects.push(p, node, limits) {
+            return match objects.push(p, node, limits, item) {
                 Ok(path) => Ok(Some(path)),
                 Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),
                 Err(e) => Err(e),
@@ -422,6 +450,19 @@ impl Appends {
             self.numbered.push((text.to_owned(), Default::default()));
             self.previous.fill(None);
             super::paragraph_path(position)
+        } else if let Some(p) = self.point(parent, node) {
+            let (key, name, object) = Objects::bookmark_fields(node.props())?;
+            if !self.names.insert(name.to_owned()) {
+                return Err(Objects::duplicate(key));
+            }
+            self.bytes = self
+                .bytes
+                .saturating_add(object.encoded_len() + 2 * name.len() + 96);
+            self.bookmarks.push((p, name.to_owned()));
+            self.bookmark_items.push(item);
+            Path::from_steps([super::Step::new("bookmark").with(super::Predicate::Index(
+                Position::new(self.bookmarks.len() - 1),
+            ))])
         } else if self.numbered.is_empty() && self.replay && grid(parent, node) {
             let index = self.grids.len();
             let Some(bytes) = structure::stage(
@@ -590,13 +631,27 @@ impl Appends {
             )?;
             return Ok((self.base, commit));
         }
-        let native = self.tables.commit_body_with_tables(
-            &self.paragraphs,
-            &self.runs,
-            &self.overrides,
-            options,
-            self.grids,
-        )?;
+        let native = self
+            .tables
+            .commit_body_with_tables(
+                &self.paragraphs,
+                &self.runs,
+                &self.overrides,
+                options,
+                self.grids,
+            )?
+            .append_bookmarks(self.bookmarks, options)
+            .map_err(|error| match error {
+                litchi_rtf::edit::Error::Update { index, source } => crate::Error::from(*source)
+                    .with_item(
+                        self.bookmark_items
+                            .get(index)
+                            .copied()
+                            .unwrap_or(self.first),
+                    ),
+                other => crate::Error::from(other)
+                    .with_item(self.bookmark_items.first().copied().unwrap_or(self.first)),
+            })?;
         let commit = super::publish_format(&self.base, native, limits)?;
         Ok((self.base, commit))
     }

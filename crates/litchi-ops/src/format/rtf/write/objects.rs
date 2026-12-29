@@ -137,7 +137,7 @@ pub(super) fn add(
         )
     })?;
     let mut batch = Objects::new(file)?;
-    let path = batch.push(place, node, limits)?;
+    let path = batch.push(place, node, limits, 0)?;
     Ok((batch.commit(file, limits, None)?, path))
 }
 
@@ -154,6 +154,7 @@ struct Staged {
     place: InlinePlace,
     object: Option<InlineObject>,
     anchor: Option<RunAnchor>,
+    wire: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -292,14 +293,18 @@ impl Objects {
         Ok((key, name, object))
     }
 
+    pub(super) fn duplicate(key: &str) -> Error {
+        refuse(
+            Code::DuplicateName,
+            key,
+            "a bookmark with this name exists".into(),
+        )
+    }
+
     fn bookmark(&mut self, props: &Props<'_>) -> Result<InlineObject> {
         let (key, name, object) = Self::bookmark_fields(props)?;
         if !self.names.insert(name.to_owned()) {
-            return Err(refuse(
-                Code::DuplicateName,
-                key,
-                "a bookmark with this name exists".into(),
-            ));
+            return Err(Self::duplicate(key));
         }
         Ok(object)
     }
@@ -309,6 +314,7 @@ impl Objects {
         (p, at): Place,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
+        wire: usize,
     ) -> Result<Path<'static>> {
         let anchor = if matches!(node.placement(), Some(Placement::Position(_))) {
             RunAnchor::Index
@@ -437,6 +443,7 @@ impl Objects {
         let path = Path::parse(&path).map(Path::into_owned);
         let path = path.map_err(|_| refusal(Code::PathNotFound, "no path to the RTF object"))?;
         self.items.push(Staged {
+            wire,
             key,
             parent: if is_link { p } else { parent },
             axis: if is_link { Axis::Link } else { axis },
@@ -484,8 +491,10 @@ impl Objects {
                     {
                         error = error.with_property_wire(anchor.key());
                     }
-                    if let Some(start) = first {
-                        error = error.with_item(start + i);
+                    if first.is_some()
+                        && let Some(item) = staged.get(i)
+                    {
+                        error = error.with_item(item.wire);
                     }
                 }
                 error

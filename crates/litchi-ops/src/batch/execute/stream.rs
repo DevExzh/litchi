@@ -212,7 +212,9 @@ impl File {
                 #[cfg(feature = "rtf")]
                 if verb == Verb::Add
                     && (edit.rtf_replay
-                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
+                        || matches!(self, File::Rtf(_))
+                            && (coalesce && rtf::paragraph_add(&item)
+                                || !coalesce && rtf::bookmark_add(&item)))
                 {
                     let mut budget = limits.max_staged_bytes();
                     let room = buffer::fits(&item, &mut budget);
@@ -220,7 +222,12 @@ impl File {
                     while let Some((_, next)) = items.next_if(|(n, next)| {
                         room && *n < limits.max_operations()
                             && Verb::of(next) == Verb::Add
-                            && (edit.rtf_replay || rtf::paragraph_add(next))
+                            && (edit.rtf_replay
+                                || if coalesce {
+                                    rtf::paragraph_add(next)
+                                } else {
+                                    rtf::bookmark_add(next)
+                                })
                             && buffer::fits(next, &mut budget)
                     }) {
                         group.push(next);
