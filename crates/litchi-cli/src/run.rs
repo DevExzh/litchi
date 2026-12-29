@@ -51,14 +51,19 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
                     .map_or(SaveTo::Origin, SaveTo::Path),
                 &options,
             )?;
+            let omitted = "Password removed. The plain package omits all outer compound-file streams and storages.";
             if json {
-                render::json(
-                    out,
-                    &serde_json::json!({"path": saved.path.display().to_string(), "bytes": saved.bytes}),
-                )?;
+                let mut report = serde_json::json!({"path": saved.path.display().to_string(), "bytes": saved.bytes});
+                if args.remove_password {
+                    report["warning"] = omitted.into();
+                }
+                render::json(out, &report)?;
             } else {
                 writeln!(out, "saved {}", saved.path.display())
                     .map_err(|error| render::io(&error))?;
+                if args.remove_password {
+                    writeln!(out, "{omitted}").map_err(|error| render::io(&error))?;
+                }
             }
             Ok(exit::OK)
         },

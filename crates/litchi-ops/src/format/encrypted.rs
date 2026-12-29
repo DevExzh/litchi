@@ -15,6 +15,7 @@ struct Policy {
     profile: Profile,
     limits: Limits,
     password: Password,
+    source: Vec<u8>,
     // The path belongs to the compound file. Giving the in-memory ZIP a
     // filesystem origin would let an editor spool it as a recovery copy.
     origin: Option<Arc<Path>>,
@@ -27,7 +28,7 @@ struct Policy {
 #[derive(Clone)]
 pub(crate) struct Protection {
     policy: Arc<Policy>,
-    ciphertext: Arc<OnceLock<Vec<u8>>>,
+    ciphertext: Option<Arc<OnceLock<Vec<u8>>>>,
 }
 
 impl Protection {
@@ -47,22 +48,18 @@ impl Protection {
             None,
         )?
         .map_err(|_| Error::unsupported_format(None))?;
+        let original = options.retain_source && bytes.len() <= limits.max_output_bytes;
         let protection = Self {
             policy: Arc::new(Policy {
                 profile,
                 password,
+                source: bytes,
                 limits,
                 #[cfg(any(feature = "docx", feature = "pptx"))]
                 revision: options.one_shot.clone(),
                 origin,
             }),
-            ciphertext: Arc::new(
-                if options.retain_source && bytes.len() <= limits.max_output_bytes {
-                    OnceLock::from(bytes)
-                } else {
-                    OnceLock::new()
-                },
-            ),
+            ciphertext: (!original).then(Arc::default),
         };
         inner.protect(protection)
     }
@@ -74,7 +71,7 @@ impl Protection {
     pub(crate) fn edited(&self) -> Self {
         Self {
             policy: self.policy.clone(),
-            ciphertext: Arc::default(),
+            ciphertext: Some(Arc::default()),
         }
     }
 
@@ -83,8 +80,13 @@ impl Protection {
         let ordinary = !options.remove_password
             && options.reencrypt.is_none()
             && options.xlsx_xml_attribute_limit.is_none();
-        if ordinary && let Some(bytes) = self.ciphertext.get() {
-            return Ok(Cow::Borrowed(bytes));
+        if ordinary {
+            let Some(cache) = &self.ciphertext else {
+                return Ok(Cow::Borrowed(&policy.source));
+            };
+            if let Some(bytes) = cache.get() {
+                return Ok(Cow::Borrowed(bytes));
+            }
         }
         let password = options.reencrypt.as_ref().unwrap_or(&policy.password);
         #[cfg(feature = "xlsx")]
@@ -102,11 +104,14 @@ impl Protection {
         if options.remove_password {
             return Ok(Cow::Owned(package));
         }
-        let encrypted = policy
-            .profile
-            .encrypt(package, password.as_str(), &policy.limits)?;
-        if ordinary {
-            return Ok(Cow::Borrowed(self.ciphertext.get_or_init(|| encrypted)));
+        let encrypted = policy.profile.encrypt_preserving(
+            package,
+            password.as_str(),
+            &policy.limits,
+            &policy.source,
+        )?;
+        if ordinary && let Some(cache) = &self.ciphertext {
+            return Ok(Cow::Borrowed(cache.get_or_init(|| encrypted)));
         }
         Ok(Cow::Owned(encrypted))
     }

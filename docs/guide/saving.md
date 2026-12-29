@@ -110,5 +110,10 @@ size, hash and iteration count. This also applies to `to_bytes` and
 
 Use `SaveOptions::reencrypt(password)` with `save_with` to change the
 password or `SaveOptions::remove_password()` to publish a plaintext copy.
-These choices affect only that save. Editing a signed file requires
+Encrypted saves retain the other streams and storages in the outer
+compound file. If an entry cannot be copied, saving fails and identifies
+it. Removing the password writes only the inner package, so those outer
+entries are omitted. These choices affect only that save.
+
+Editing a signed file requires
 removing its signature first. See [Security model](security.md).

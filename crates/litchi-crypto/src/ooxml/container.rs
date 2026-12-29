@@ -1,5 +1,7 @@
 //! `StrongEncryptionDataSpace` compound-container adapter.
 
+mod preserve;
+
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use litchi_cfb::writer::OleWriter;
@@ -149,7 +151,17 @@ pub(super) fn read_info(bytes: &[u8], limits: &Limits) -> Result<Vec<u8>> {
 }
 
 /// Wrap one `EncryptionInfo` and `EncryptedPackage` pair in the normative CFB graph.
+#[cfg(test)]
 pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<Vec<u8>> {
+    wrap(info, encrypted, limits, None)
+}
+
+pub(super) fn wrap(
+    info: &[u8],
+    encrypted: Vec<u8>,
+    limits: &Limits,
+    original: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     Limits::bytes("EncryptionInfo", info.len(), limits.max_info_bytes)?;
     Limits::bytes(
         "EncryptedPackage",
@@ -163,6 +175,36 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
     let mode =
         super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?
             .mode;
+    let mut writer = OleWriter::new();
+    stream(&mut writer, &["EncryptionInfo"], info)?;
+    writer
+        .create_stream_owned(&["EncryptedPackage"], encrypted)
+        .map_err(map_writer_error)?;
+    let has_graph = match original {
+        Some(bytes) => preserve::copy(&mut writer, bytes, limits)?,
+        None => false,
+    };
+    if !has_graph {
+        add_graph(&mut writer, mode, limits)?;
+    }
+    let mut output = Bounded::new(limits.max_output_bytes);
+    if let Err(error) = writer.write_to(&mut output) {
+        if let Some(failure) = output.take_failure() {
+            return Err(match failure {
+                SinkFailure::Limit { actual, maximum } => Error::Limit {
+                    resource: "compound output",
+                    actual,
+                    maximum,
+                },
+                SinkFailure::Allocation => Error::Allocation("compound output"),
+            });
+        }
+        return Err(map_writer_error(error));
+    }
+    output.finish()
+}
+
+fn add_graph(writer: &mut OleWriter, mode: Mode, limits: &Limits) -> Result<()> {
     let data_spaces_limits = spaces_limits(limits);
     let map = spaces::write_map(&expected_map(), &data_spaces_limits)
         .map_err(|error| map_spaces_error(&error))?;
@@ -201,43 +243,20 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
     let version = spaces::write_version_info(&VersionInfo::default(), &data_spaces_limits)
         .map_err(|error| map_spaces_error(&error))?;
 
-    let mut writer = OleWriter::new();
-    stream(&mut writer, &["EncryptionInfo"], info)?;
-    writer
-        .create_stream_owned(&["EncryptedPackage"], encrypted)
-        .map_err(map_writer_error)?;
-    storage(&mut writer, &[STORAGE])?;
-    storage(&mut writer, &[STORAGE, "DataSpaceInfo"])?;
-    storage(&mut writer, &[STORAGE, "TransformInfo"])?;
-    storage(&mut writer, &[STORAGE, "TransformInfo", TRANSFORM])?;
-    stream(&mut writer, &[STORAGE, "DataSpaceMap"], &map)?;
+    storage(writer, &[STORAGE])?;
+    storage(writer, &[STORAGE, "DataSpaceInfo"])?;
+    storage(writer, &[STORAGE, "TransformInfo"])?;
+    storage(writer, &[STORAGE, "TransformInfo", TRANSFORM])?;
+    stream(writer, &[STORAGE, "DataSpaceMap"], &map)?;
+    stream(writer, &[STORAGE, "DataSpaceInfo", DATA_SPACE], &definition)?;
     stream(
-        &mut writer,
-        &[STORAGE, "DataSpaceInfo", DATA_SPACE],
-        &definition,
-    )?;
-    stream(
-        &mut writer,
+        writer,
         &[STORAGE, "TransformInfo", TRANSFORM, PRIMARY],
         &primary,
     )?;
-    stream(&mut writer, &[STORAGE, "Version"], &version)?;
+    stream(writer, &[STORAGE, "Version"], &version)?;
 
-    let mut output = Bounded::new(limits.max_output_bytes);
-    if let Err(error) = writer.write_to(&mut output) {
-        if let Some(failure) = output.take_failure() {
-            return Err(match failure {
-                SinkFailure::Limit { actual, maximum } => Error::Limit {
-                    resource: "compound output",
-                    actual,
-                    maximum,
-                },
-                SinkFailure::Allocation => Error::Allocation("compound output"),
-            });
-        }
-        return Err(map_writer_error(error));
-    }
-    output.finish()
+    Ok(())
 }
 
 /// Read and validate the two encryption streams from a bounded compound file.
@@ -503,7 +522,7 @@ mod tests {
     use crate::spaces::{ENCRYPTION_ID, Limits as DataSpacesLimits, inspect_bytes};
 
     fn standard_info(mode: Mode, limits: &Limits) -> Vec<u8> {
-        let compound = super::super::standard::encrypt(
+        let compound = super::super::encrypt(
             b"PK\x03\x04container graph test".to_vec(),
             "container password",
             mode,

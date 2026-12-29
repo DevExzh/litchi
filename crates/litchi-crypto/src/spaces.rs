@@ -1947,7 +1947,7 @@ fn push_bounded<T>(
     Ok(())
 }
 
-fn parse_clsid(value: &str) -> Result<Option<[u8; 16]>, Error> {
+pub(crate) fn parse_clsid(value: &str) -> Result<Option<[u8; 16]>, Error> {
     if value.is_empty() {
         return Ok(None);
     }

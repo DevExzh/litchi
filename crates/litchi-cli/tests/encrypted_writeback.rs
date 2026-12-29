@@ -52,3 +52,85 @@ fn locked_edits_preserve_the_password_and_do_not_echo_it() {
     run(key, "set", &edit, 5);
     assert_eq!(std::fs::read(&path).unwrap(), damaged);
 }
+
+fn locked_fixture(prefix: &str) -> std::path::PathBuf {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/libreoffice-core/sw/qa/extras/ooxmlexport/data");
+    std::fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(prefix)
+        })
+        .unwrap()
+}
+
+fn fixture_command(path: &std::path::Path, verb: &str) -> Command {
+    let credential = path
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .rsplit('_')
+        .next()
+        .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_litchi"));
+    command
+        .env("INPUT_KEY", credential)
+        .args(["--password-env", "INPUT_KEY", verb]);
+    command
+}
+
+#[test]
+fn clear_save_explains_what_is_left_out() {
+    let source = locked_fixture("Encrypted_MSO2007_");
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("clear.docx");
+    for json in [false, true] {
+        let mut cmd = fixture_command(&source, "save");
+        cmd.arg(&source);
+        if json {
+            cmd.arg("--json");
+        }
+        let result = cmd
+            .args(["--remove-password", "--out"])
+            .arg(&copy)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert!(std::fs::read(&copy).unwrap().starts_with(b"PK"));
+        let message = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            message.contains("outer")
+                && message.contains("streams")
+                && message.contains("storages")
+        );
+    }
+}
+
+#[test]
+fn unrepresentable_outer_entry_leaves_the_destination_alone() {
+    let source = locked_fixture("Encrypted_MSO2007_");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("book.docx");
+    let mut bytes = std::fs::read(&source).unwrap();
+    let name: Vec<_> = "WordDocument"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let start = bytes.windows(name.len()).position(|w| w == name).unwrap();
+    bytes[start] = b'!';
+    std::fs::write(&path, &bytes).unwrap();
+    let result = fixture_command(&source, "set")
+        .arg(&path)
+        .args(["/metadata", "--prop", "title=Updated"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("!ordDocument"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}

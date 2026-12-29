@@ -27,7 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     AgileCipher, AgileHash, Error, IntegrityPolicy, IntegrityStatus, Limits, Mode, Result,
-    SPEC_MAX_SPIN_COUNT, container, declared_size, malformed, password_bytes,
+    SPEC_MAX_SPIN_COUNT, declared_size, malformed, password_bytes,
 };
 use litchi_ole_common::xml_attributes::BytesStartExt as _;
 
@@ -221,7 +221,7 @@ pub(super) fn encrypt(
     password: &str,
     parameters: super::Profile,
     limits: &Limits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let profile = Profile::from_mode(parameters.mode)?;
     let mut material = Zeroizing::new(Material {
         verifier_salt: [0; SALT_BYTES],
@@ -246,7 +246,7 @@ pub(super) fn encrypt(
         &mut material.integrity_salt[..integrity_len],
         "Agile integrity salt",
     )?;
-    let (info, encrypted) = encrypt_parts_with_wrapper(
+    encrypt_parts_with_wrapper(
         package,
         password,
         profile,
@@ -254,8 +254,7 @@ pub(super) fn encrypt(
         parameters.spin_count,
         &material,
         limits,
-    )?;
-    container::write(&info, encrypted, limits)
+    )
 }
 
 pub(super) fn decrypt_with_policy(
@@ -1137,6 +1136,14 @@ fn parse(bytes: &[u8], limits: &Limits) -> Result<Info> {
                         parse_key_encryptor(&reader, &element, decoder, &mut attributes, limits)?;
                         phase = AgilePhase::InKeyEncryptor;
                     },
+                    AgilePhase::AfterKeyEncryptor
+                        if element.local_name().as_ref() == b"keyEncryptor" =>
+                    {
+                        element_is(&namespace, &element, ENC_NS, b"keyEncryptor")?;
+                        // Identify additional key types before rejecting duplicate password keys.
+                        parse_key_encryptor(&reader, &element, decoder, &mut attributes, limits)?;
+                        return Err(malformed("Agile XML element order is invalid"));
+                    },
                     AgilePhase::InKeyEncryptor => {
                         element_is(&namespace, &element, PASSWORD_NS, b"encryptedKey")?;
                         let profile = parsed
@@ -1479,11 +1486,15 @@ fn parse_key_encryptor(
         total,
         limits,
         |_, value| {
-            exact_text(
-                value,
-                "http://schemas.microsoft.com/office/2006/keyEncryptor/password",
-                "keyEncryptor.uri",
-            )
+            if value.as_bytes() == PASSWORD_NS {
+                return Ok(());
+            }
+            if value == "http://schemas.microsoft.com/office/2006/keyEncryptor/certificate" {
+                return Err(Error::Unsupported("Agile certificate key encryptor".into()));
+            }
+            Err(Error::Unsupported(format!(
+                "unrecognized Agile key encryptor URI {value:?}"
+            )))
         },
     )
 }
@@ -1852,7 +1863,7 @@ fn limit(resource: &'static str, actual: usize, maximum: usize) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ooxml::{Mode, open};
+    use crate::ooxml::{Mode, container, open};
 
     const MATERIAL: Material = Material {
         verifier_salt: [

@@ -93,3 +93,67 @@ fn office_passwords_survive_batches_and_exact_undo() {
         assert_eq!(file.to_bytes().unwrap(), original);
     }
 }
+
+#[test]
+fn word_compatibility_stream_survives_an_edit_and_password_change() {
+    use litchi_cfb::{OleFile, OleFileLimits};
+    use std::io::Cursor;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/libreoffice-core/sw/qa/extras/ooxmlexport/data");
+    let source = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("Encrypted_MSO2007_")
+        })
+        .unwrap();
+    let key = source
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .rsplit('_')
+        .next()
+        .unwrap();
+    let original = std::fs::read(&source).unwrap();
+    let stream = |bytes: &[u8]| {
+        OleFile::open(Cursor::new(bytes), OleFileLimits::default())
+            .unwrap()
+            .open_stream(&["WordDocument"])
+            .expect("Word compatibility stream")
+    };
+    let expected = stream(&original);
+    let edited = unlock(original, key)
+        .set(
+            "/metadata",
+            litchi_ops::Props::from_wire([("title", "Revised")]),
+        )
+        .unwrap();
+    let saved = edited.to_bytes().unwrap();
+    assert_eq!(stream(&saved), expected);
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("changed.docx");
+    let next = std::process::id().to_string();
+    edited
+        .save_with(
+            SaveTo::Path(&target),
+            &SaveOptions::new().reencrypt(Password::new(next.clone())),
+        )
+        .unwrap();
+    let copy = std::fs::read(target).unwrap();
+    assert_eq!(stream(&copy), expected);
+    assert_eq!(
+        unlock(copy, &next)
+            .metadata()
+            .unwrap()
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("Revised")
+    );
+}

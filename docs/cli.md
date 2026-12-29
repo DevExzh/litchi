@@ -97,7 +97,9 @@ litchi --password-env INPUT_KEY save budget.xlsx --remove-password --out clear.x
 ```
 
 Without `--out`, `save` replaces the input. Only `--remove-password` saves
-an unencrypted copy. A dump contains readable document content and omits
+an unencrypted copy. That copy contains only the inner package and omits
+all outer compound-file streams and storages. A dump contains readable
+document content and omits
 the password. Protect it as you would a plaintext copy.
 
 ## iWork packages

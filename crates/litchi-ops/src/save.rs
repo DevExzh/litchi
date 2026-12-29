@@ -131,7 +131,8 @@ impl SaveOptions {
     }
 
     /// Explicitly publish an unlocked OOXML snapshot without encryption.
-    /// This affects only this save. Combining it with `reencrypt` is an error.
+    /// Only the inner package is saved. Outer compound-file streams and
+    /// storages are omitted. Combining this with `reencrypt` is an error.
     #[cfg(encrypted_ooxml)]
     #[must_use]
     pub const fn remove_password(mut self) -> Self {

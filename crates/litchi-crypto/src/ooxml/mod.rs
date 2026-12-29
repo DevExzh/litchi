@@ -733,9 +733,15 @@ pub fn rekey_with_policy(
     limits: &Limits,
     integrity_policy: IntegrityPolicy,
 ) -> Result<Vec<u8>> {
-    let opened = open_with_policy(bytes, old_password, limits, integrity_policy)?;
+    let validated = limits.validate()?;
+    Limits::bytes("input", bytes.len(), validated.max_input_bytes)?;
+    if !is_ole_file(&bytes) {
+        Limits::bytes("plaintext", bytes.len(), validated.max_plaintext_bytes)?;
+        return Err(Error::NotEncrypted);
+    }
+    let opened = decrypt(&bytes, old_password, validated, integrity_policy)?;
     let profile = opened.profile().ok_or(Error::NotEncrypted)?;
-    profile.encrypt(opened.into_bytes(), new_password, limits)
+    profile.encrypt_preserving(opened.into_bytes(), new_password, limits, &bytes)
 }
 
 fn family_mode(info: &[u8]) -> Result<Mode> {
