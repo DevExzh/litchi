@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.
 - XLSB workbooks with a calculation chain now support adding, moving, swapping and removing sheets and deleting ordinary formula cells.
 - DOCX users can swap paragraphs and runs across table cells and rich text controls. Runs in hyperlinks, smart tags and inline custom XML support swaps, removal, and insertion or movement before or after another run.
