@@ -193,6 +193,8 @@ impl Parser<'_> {
                         // wrap or split field instructions in formatting groups; those groups
                         // do not change the field-code text and must not discard it.
                         let mut nested_depth = 0usize;
+                        let mut inner_field = None;
+                        let mut inner_code = None;
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
                             let before = if in_result {
@@ -212,6 +214,20 @@ impl Parser<'_> {
                                     break;
                                 },
                                 Token::CloseBrace => {
+                                    // Instructions flatten nested fields. Read their decoded
+                                    // operands before the cached result joins that text.
+                                    if let Some((depth, from)) = inner_code
+                                        && depth == nested_depth
+                                    {
+                                        let code = instruction.get(from..).unwrap_or_default();
+                                        self.text_provenance
+                                            .nested_targets
+                                            .extend(crate::bookmark::nested_target(code));
+                                        inner_code = None;
+                                    }
+                                    if inner_field == Some(nested_depth) {
+                                        inner_field = None;
+                                    }
                                     nested_depth -= 1;
                                     self.pos += 1;
                                 },
@@ -394,6 +410,16 @@ impl Parser<'_> {
                                                     ceiling::GROUP_NESTING_DEPTH
                                                         .exceeded(usize::MAX)
                                                 })?;
+                                            if matches!(destination, Some(ControlWord::Field)) {
+                                                inner_field = Some(nested_depth);
+                                                inner_code = None;
+                                            } else if matches!(
+                                                destination,
+                                                Some(ControlWord::FieldInstruction)
+                                            ) && inner_field == Some(nested_depth - 1)
+                                            {
+                                                inner_code = Some((nested_depth, before));
+                                            }
                                             self.pos += 1;
                                         },
                                     }

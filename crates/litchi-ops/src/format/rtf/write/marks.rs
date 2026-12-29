@@ -351,6 +351,30 @@ fn publish(
     publish_format(file, edit.commit().map_err(Error::from)?, limits)
 }
 
+/// An exact spelling still present after the rename takes precedence
+/// over a case-insensitive match to the previous name.
+fn stale_references(package: &litchi_rtf::Package, old: &str) -> usize {
+    use crate::path::vocabulary::Case;
+    use std::collections::HashSet;
+
+    let marks = package.raw().bookmarks().bookmarks();
+    let mut remaining = None;
+    package
+        .bookmark_references()
+        .filter(|target| {
+            Case::Caseless.matches(target, old)
+                && !remaining
+                    .get_or_insert_with(|| {
+                        marks
+                            .iter()
+                            .map(|m| m.name.as_ref())
+                            .collect::<HashSet<_>>()
+                    })
+                    .contains(target.as_ref())
+        })
+        .count()
+}
+
 /// Set `props` on every selected entry in one native edit.
 pub(super) fn set(
     file: &Rtf,
@@ -446,17 +470,7 @@ pub(super) fn set(
             })?;
             if let Some(mark) = bookmarks.get(*index) {
                 let old = mark.name.as_ref();
-                let count = package
-                    .fields()
-                    .iter()
-                    .filter(|f| {
-                        if let Some(link) = f.hyperlink() {
-                            link.external_target().is_none() && link.bookmark() == Some(old)
-                        } else {
-                            f.reference_field().is_some_and(|r| r.bookmark() == old)
-                        }
-                    })
-                    .count();
+                let count = stale_references(commit.after.package(), old);
                 if count > 0 {
                     let usage = if count == 1 {
                         "field still uses"

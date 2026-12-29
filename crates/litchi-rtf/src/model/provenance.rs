@@ -55,6 +55,8 @@ pub(crate) struct TableSource {
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    /// Local targets of fields embedded in another field's instruction.
+    pub(crate) nested_targets: Vec<String>,
     pub(crate) links: Vec<LinkSpan>,
     pub(crate) link_deletions: Vec<(u16, Range<u32>)>,
     pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,

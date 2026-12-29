@@ -553,3 +553,55 @@ fn unreadable_names_outside_the_body_only_block_bookmark_insertions() {
         assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
     }
 }
+
+#[test]
+fn rename_counts_mixed_case_and_nested_references() {
+    let input = br#"{\rtf1\ansi\pard {\*\bkmkstart Ref}Entry{\*\bkmkend Ref}
+{\field{\*\fldinst REF ref}{\fldrslt Entry}}
+{\field{\*\fldinst HYPERLINK \\l "REF"}{\fldrslt Go}}
+{\field{\*\fldinst IF {\field{\*\fldinst REF Ref}{\fldrslt Entry}} = 1 "a" "b"}{\fldrslt b}}
+{\field{\*\fldinst IF {\field{\*\fldinst PAGEREF R{\b ef}}{\fldrslt 1}} = 1 "a" "b"}{\fldrslt a}}
+{\field{\*\fldinst IF "REF Ref" = "yes" "a" "b"}{\fldrslt b}}\par}"#;
+    let file = open_bytes(input).unwrap();
+    let mut op = BatchItem::new("set");
+    op.path = Some("/bookmark[1]".into());
+    op.props = Some(wire_props! {"name"=>"Renamed"}.into_iter().collect());
+    let result = file.apply(&op).unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(
+        result.value().warnings[0].message(),
+        "4 fields still use the old bookmark name Ref."
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let changed = file.batch([&op, &op], mode).unwrap();
+        let [ItemResult::Applied(first), ItemResult::Applied(equal)] = changed.value() else {
+            panic!("rename failed")
+        };
+        assert_eq!(
+            first.warnings[0].message(),
+            result.value().warnings[0].message()
+        );
+        assert!(equal.warnings.is_empty());
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+    }
+}
+
+#[test]
+fn a_field_with_an_exact_surviving_target_is_not_stale() {
+    let file = open_bytes(br"{\rtf1\ansi\pard {\*\bkmkstart M}A{\*\bkmkend M}{\*\bkmkstart m}B{\*\bkmkend m}{\field{\*\fldinst REF m}{\fldrslt B}}\par}").unwrap();
+    let mut rename = BatchItem::new("set");
+    rename.path = Some("/bookmark[@name=M]".into());
+    rename.props = Some(wire_props! {"name"=>"Other"}.into_iter().collect());
+    let result = file.apply(&rename).unwrap();
+    assert!(result.value().warnings.is_empty());
+    assert_eq!(text(result.file(), "/bookmark[@name=m]"), "B");
+}

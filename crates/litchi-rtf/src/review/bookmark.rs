@@ -116,3 +116,27 @@ impl<'a> BookmarkTable<'a> {
         self.get(name).is_some()
     }
 }
+
+pub(crate) fn nested_target(code: &[u8]) -> Option<String> {
+    local_target(std::str::from_utf8(code).ok()?).map(Cow::into_owned)
+}
+
+fn local_target(instruction: &str) -> Option<Cow<'_, str>> {
+    use crate::field::ParsedFieldCode as Code;
+    match crate::field::parse_field_code(instruction) {
+        Code::Hyperlink(link) if link.external_target.is_none() => link.bookmark,
+        Code::Reference(r) | Code::PageReference(r) | Code::NoteReference(r) => Some(r.bookmark),
+        _ => None,
+    }
+}
+
+impl crate::Package {
+    /// Local bookmark operands of references and links, including nested instructions.
+    pub fn bookmark_references(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let nested = &self.model().text_provenance().nested_targets;
+        self.fields()
+            .iter()
+            .filter_map(|f| local_target(&f.instruction))
+            .chain(nested.iter().map(|s| Cow::Borrowed(s.as_str())))
+    }
+}
