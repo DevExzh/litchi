@@ -293,3 +293,6 @@ fn a_selection_checks_each_link_and_conflicts_are_atomic() {
     );
     assert_eq!(property(edited.file(), LINK, "url"), "short");
 }
+
+#[path = "links/admission.rs"]
+mod admission;

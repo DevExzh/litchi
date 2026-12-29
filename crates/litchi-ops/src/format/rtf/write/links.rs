@@ -19,6 +19,7 @@ struct Values<'a> {
     operand: Option<&'a str>,
     label: Option<&'a str>,
     style: Option<&'a str>,
+    multiline: bool,
 }
 
 fn parse<'a>(
@@ -83,7 +84,11 @@ fn parse<'a>(
             continue;
         }
         let s = value.as_text().ok_or_else(invalid)?;
-        if s.chars().any(|c| c.is_control() && !(i == 0 && c == '\t')) {
+        if !adding && i == 0 {
+            // A cached result may include a line or paragraph break.
+            // Check equality against each selected field before refusing to write it.
+            v.multiline = s.chars().any(|c| c.is_control() && c != '\t');
+        } else if s.chars().any(|c| c.is_control() && !(i == 0 && c == '\t')) {
             return Err(unsupported(
                 key,
                 "this control character cannot be written in a link",
@@ -128,11 +133,14 @@ fn parse<'a>(
             _ => unreachable!(),
         }
     }
-    if let Some(key) = v.style
+    if adding
+        && let Some(key) = v.style
         && v.text.unwrap_or_default().is_empty()
-        && (adding || v.text.is_some())
     {
-        return Err(unsupported(key, "link formatting needs display text"));
+        return Err(unsupported(
+            key,
+            "set the text of the link together with its formatting",
+        ));
     }
     Ok(v)
 }
@@ -197,16 +205,22 @@ pub(super) fn set(
         };
         let blocked =
             !field.result_events.is_empty() || package.hyperlink_formats(i).next().is_none();
-        if blocked
+        if (blocked || v.multiline)
             && v.text.is_some_and(|t| t != field.result)
             && let Some(key) = v.label
         {
             return Err(unsupported(key, "this link has no editable text result"));
         }
-        if let Some(key) = v.style
-            && (blocked || v.text.unwrap_or(&field.result).is_empty())
-        {
-            return Err(unsupported(key, "the link needs an editable text result"));
+        if let Some(key) = v.style {
+            if blocked {
+                return Err(unsupported(key, "the link needs an editable text result"));
+            }
+            if v.text.unwrap_or(&field.result).is_empty() {
+                return Err(unsupported(
+                    key,
+                    "set the text of the link together with its formatting",
+                ));
+            }
         }
     }
     let native = tables
