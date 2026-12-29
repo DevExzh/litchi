@@ -620,3 +620,24 @@ fn space_padded_date_has_no_clock() {
         assert_eq!(read(&file, A, "numberformat"), expected);
     }
 }
+
+#[test]
+fn retyping_existing_iso_dates_checks_their_spelling() {
+    let file = legacy_xlsx_date("2024-3-5", 1);
+    let retype = || Props::from_wire([("TyPe", "date")]);
+    let edited = file.set(A, retype()).unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    assert_eq!(
+        read(&open_bytes(bytes.clone()).unwrap(), A, "text"),
+        "2024-03-05"
+    );
+    assert_eq!(edited.set(A, retype()).unwrap().to_bytes().unwrap(), bytes);
+    for (raw, code) in [
+        ("2024-03-05T14:30:60", Code::InvalidValue),
+        ("2024-03-05T14:30:15+02:00", Code::UnsupportedProperty),
+    ] {
+        let err = legacy_xlsx_date(raw, 1).set(A, retype()).unwrap_err();
+        assert_eq!(err.code(), code);
+        assert_eq!(err.property_wire(), Some("TyPe"));
+    }
+}

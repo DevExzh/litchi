@@ -1870,7 +1870,7 @@ fn typed_value(value: xlsx::cell::Value, cell_type: CellType) -> Result<xlsx::ce
             _ => return Err(refused(cell_type::BOOLEAN)),
         },
         (CellType::Boolean, _) => return Err(refused(cell_type::BOOLEAN)),
-        (CellType::Date, Value::Date(date)) => Value::Date(date),
+        (CellType::Date, Value::Date(date)) => date::value(date.as_str())?,
         (CellType::Date, Value::Number(number)) => Value::Number(number),
         (CellType::Date, Value::Text(text)) => date::value(text.as_str().trim())?,
         (CellType::Date, _) => return Err(refused(cell_type::DATE)),
