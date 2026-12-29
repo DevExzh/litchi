@@ -290,10 +290,9 @@ impl Parser<'_> {
                                         && (matches!(
                                             self.tokens.get(self.pos + 1),
                                             Some(Token::Control(ControlWord::Picture))
-                                        ) || link.is_some()
-                                            && links::destination(
-                                                self.tokens.get(self.pos + 1),
-                                            )) =>
+                                        ) || link
+                                            .as_mut()
+                                            .is_some_and(|l| l.skip_group(self))) =>
                                 {
                                     // The destination has its own text. Retain its unknown
                                     // controls without giving the label any of its ranges.

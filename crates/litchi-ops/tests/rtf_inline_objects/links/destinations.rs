@@ -187,18 +187,18 @@ fn destination_payloads_survive_each_label_property() {
         mdegHide mden mdiff mdiffSty me mendChr meqArr meqArrPr mf mfName mfPr mfunc
         mfuncPr mgroupChr mgroupChrPr mgrow mhideBot mhideLeft mhideRight mhideTop mjc mlim
         mlimLoc mlimLow mlimLowPr mlimUpp mlimUppPr mlimloc mlimlow mlimlowPr mlimupp
-        mlimuppPr mlit mm mmPr mmath mmathPara mmathParaPr mmathPict mmathPr mmc mmcJc
+        mlimuppPr mlit mm mmPr mmathParaPr mmathPict mmathPr mmc mmcJc
         mmcPr mmconnectstr mmconnectstrdata mmcs mmdatasource mmheadersource mmodso
         mmodsofilter mmodsofldmpdata mmodsomappedname mmodsoname mmodsorecipdata mmodsosort
         mmodsotable mmodsoudl mmodsoudldata mmodsouniquetag mmquery mmr mnary mnaryPr
-        mnoBreak mnor mnum moMath moMathPara moMathParaPr mopEmu mphant mphantPr mplcHide
+        mnoBreak mnor mnum moMathParaPr mopEmu mphant mphantPr mplcHide
         mpos mr mrPr mrSp mrSpRule mrad mradPr msPre msPrePr msSub msSubPr msSubSup
         msSubSupPr msSup msSupPr mscr msepChr mshow mshp mstrikeBLTR mstrikeH mstrikeTLBR
         mstrikeV msty msub msubHide msup msupHide mtransp mtype mvertJc mzeroAsc mzeroDesc
         mzeroWid nesttableprops nextfile nonesttables nonshppict objalias objclass objdata
         objname objsect objtime operator panose password pgp pgptbl picprop pict pn
         pnseclvl pntext pntxta pntxtb printim propname protend protstart protusertbl pxe
-        revtbl revtim rsidtbl rxe shppict shprslt shptxt staticval stylesheet subject svb
+        revtbl revtim rsidtbl rxe shprslt shptxt staticval stylesheet subject svb
         tc tcn template themedata title txe ud userprops wgrffmtfilter windowcaption
         writereservation writereservhash xe xform xmlattrns1 xmlns1 yxe
         object result xmlnstbl xmlopen xmlclose xmlattr xmlattr1 xmlattrname xmlattrvalue
@@ -282,4 +282,62 @@ fn replacement_uses_the_first_visible_format() {
             .unwrap()
             .contains(r"{\b Neu}")
     );
+}
+
+#[test]
+fn displayed_destinations_replay_without_hidden_data_and_refuse_partial_edits() {
+    for (result, expected) in [
+        (r"{\ul a}{\mmath{\*\moMath{\mr\mscr0 E}}}{\ul b}", "aEb"),
+        (
+            r"Label{\*\moMath{\mr E=}{\msSup{\me{\mr m}}{\msup{\mr c}}}}",
+            "LabelE=mc",
+        ),
+        (
+            r"a{\mmathPara{\moMath{\mf{\mnum{\mr 1}}{\mden{\mr 2}}}}}b",
+            "a12b",
+        ),
+        (
+            r"{\object\objemb{\*\objclass Package}{\*\objdata 0102}{\result {\ul Shown}}}{\ul  tail}",
+            "Shown tail",
+        ),
+        (r"{\upr{Old}{\*\ud{N\u945 ?w}}}x", "OldNαwx"),
+        (r"{\*\shppict{\b Shown}}{\nonshppict Fallback}", "Shown"),
+        (
+            r"{\shppict{\pict\pngblip 0102}}{\nonshppict fallback}Label",
+            "Label",
+        ),
+        (
+            r"{\*\moMathPara{\mmath{\mr{\mrPr ignore}x}{\mmathPict unused}}}",
+            "x",
+        ),
+        (
+            r"a{\object{\result {\mmath{\*\moMath{\mr x{\*\private secret}{\footnote note}{\v hidden}{\*\bkmkstart mark}}}}}}b",
+            "axb",
+        ),
+    ] {
+        let raw = source(result).replace(" tail\\par}", "\\par}");
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), expected, "{result}");
+        let dump = file.dump().unwrap();
+        assert!(!dump.warnings().is_empty(), "{result}");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(label(replay.file()), expected, "{result}");
+        }
+        for (key, value) in EDITS {
+            let cmd = set(&[("url", "https://new/"), (key, value)]);
+            let err = file.apply(&cmd).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let updated = file.apply_with(&cmd, &warn).unwrap();
+            assert_eq!(
+                updated.file().to_bytes().unwrap(),
+                raw.replace("https://old/", "https://new/").as_bytes()
+            );
+        }
+    }
 }

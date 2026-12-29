@@ -209,11 +209,17 @@ pub(super) fn set(
             && v.text.is_some_and(|t| t != field.result)
             && let Some(key) = v.label
         {
-            return Err(unsupported(key, "this link has no editable text result"));
+            return Err(unsupported(
+                key,
+                "this label cannot be replaced as plain text. Edit the target or change the label in Word",
+            ));
         }
         if let Some(key) = v.style {
             if blocked {
-                return Err(unsupported(key, "the link needs an editable text result"));
+                return Err(unsupported(
+                    key,
+                    "this label cannot be formatted as plain text. Edit the target or change the label in Word",
+                ));
             }
             if v.text.unwrap_or(&field.result).is_empty() {
                 return Err(unsupported(
