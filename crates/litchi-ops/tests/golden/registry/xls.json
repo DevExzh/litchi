@@ -437,6 +437,181 @@
           "set": true,
           "get": true
         },
+        "defaultRowHeight": {
+          "type": "length",
+          "unit": "pt",
+          "constraint": {
+            "minEmu": 635,
+            "maxEmu": 5193665
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "defaultColWidth": {
+          "type": "number",
+          "constraint": {
+            "min": 0.00390625,
+            "max": 255.0
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header.center": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer.center": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader.center": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter.center": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader.center": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter.center": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "password": {
           "type": "string",
           "clearable": true,
@@ -1216,6 +1391,7 @@
         "height": {
           "type": "length",
           "unit": "pt",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4286,15 +4462,6 @@
       "code": "document_protected",
       "followUp": "XLS 3-D range rewriting",
       "reason": "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "row",
-      "context": "layout-defaults",
-      "code": "invalid_value",
-      "followUp": "XLS default-layout setters",
-      "reason": "Automatic row height cannot be restored this way, so specify a numeric height."
     },
     {
       "subject": "operation",

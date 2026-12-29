@@ -12,7 +12,7 @@ use crate::node::spec::{
     Access as ReadAccess, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
 };
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::{Tokens, ValueType};
+use crate::value::{Length, Tokens, ValueType};
 pub(crate) use workbook::{
     CELL_PROPS as SHARED_CELL_PROPS, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, RowKey,
     SheetKey, WorkbookKey,
@@ -43,6 +43,30 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &[
         ValueType::Color(crate::value::ColorContext::Spreadsheet),
     ),
     PropSpec::new("autoFilter", ValueType::Text),
+    PropSpec::new("defaultRowHeight", ROW_PROPS[0].ty),
+    PropSpec::new("defaultColWidth", ValueType::Number),
+    PropSpec::new("evenHeader", ValueType::Text),
+    PropSpec::new("evenFooter", ValueType::Text),
+    PropSpec::new("firstHeader", ValueType::Text),
+    PropSpec::new("firstFooter", ValueType::Text),
+    PropSpec::new("header.left", ValueType::Text),
+    PropSpec::new("header.center", ValueType::Text),
+    PropSpec::new("header.right", ValueType::Text),
+    PropSpec::new("footer.left", ValueType::Text),
+    PropSpec::new("footer.center", ValueType::Text),
+    PropSpec::new("footer.right", ValueType::Text),
+    PropSpec::new("evenHeader.left", ValueType::Text),
+    PropSpec::new("evenHeader.center", ValueType::Text),
+    PropSpec::new("evenHeader.right", ValueType::Text),
+    PropSpec::new("evenFooter.left", ValueType::Text),
+    PropSpec::new("evenFooter.center", ValueType::Text),
+    PropSpec::new("evenFooter.right", ValueType::Text),
+    PropSpec::new("firstHeader.left", ValueType::Text),
+    PropSpec::new("firstHeader.center", ValueType::Text),
+    PropSpec::new("firstHeader.right", ValueType::Text),
+    PropSpec::new("firstFooter.left", ValueType::Text),
+    PropSpec::new("firstFooter.center", ValueType::Text),
+    PropSpec::new("firstFooter.right", ValueType::Text),
 ];
 
 const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
@@ -69,6 +93,10 @@ pub(crate) enum SheetSetter {
 
 pub(super) const TAB_COLOR: usize = 14;
 pub(super) const AUTO_FILTER: usize = 15;
+pub(super) const ROW_HEIGHT: usize = 16;
+pub(super) const COL_WIDTH: usize = 17;
+pub(super) const ALTERNATE: usize = 18;
+pub(super) const SECTIONS: usize = 22;
 
 const fn page_entry(index: usize) -> Entry<SheetSetter> {
     Entry {
@@ -82,13 +110,25 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
         } else {
             Access::Set(SheetSetter::Page(index))
         },
-        constraint: Constraint::None,
-        clear: true,
+        constraint: match index {
+            ROW_HEIGHT => Constraint::Length {
+                min: Length::from_twips(1),
+                max: Length::from_twips(8179),
+            },
+            COL_WIDTH => Constraint::Number {
+                min: 1.0 / 256.0,
+                max: 255.0,
+            },
+            _ => Constraint::None,
+        },
+        clear: !matches!(index, ROW_HEIGHT | COL_WIDTH),
     }
 }
 
-pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 15, 1> = Table::new(
-    [
+// Gridlines and headings are read-only. Password is write-only.
+const SHEET_WRITES: usize = SHEET_PROPS.len() - 1;
+pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, SHEET_WRITES, 2> = {
+    let view = [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
             access: Access::SetAndAdd(SheetSetter::Name),
@@ -126,20 +166,31 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 15, 1> = Table::new(
             clear: true,
         },
         page_entry(4),
-        page_entry(9),
-        page_entry(10),
-        page_entry(11),
-        page_entry(12),
-        page_entry(13),
-        page_entry(TAB_COLOR),
-        page_entry(AUTO_FILTER),
-        page_entry(SHEET_PROPS.len()),
-    ],
-    [Alias {
-        name: "zoomscale",
-        entry: 3,
-    }],
-);
+    ];
+    let mut entries = [page_entry(SHEET_PROPS.len()); SHEET_WRITES];
+    let mut i = 0;
+    while i < view.len() {
+        entries[i] = view[i];
+        i += 1;
+    }
+    while i + 1 < SHEET_WRITES {
+        entries[i] = page_entry(i + 2);
+        i += 1;
+    }
+    Table::new(
+        entries,
+        [
+            Alias {
+                name: "zoomscale",
+                entry: 3,
+            },
+            Alias {
+                name: "defaultColumnWidth",
+                entry: COL_WIDTH - 2,
+            },
+        ],
+    )
+};
 
 pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();
 
@@ -547,7 +598,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
@@ -605,14 +656,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "native-dependency-closure",
         "XLS 3-D range rewriting",
         "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first.",
-    ),
-    operation_gap(
-        Code::InvalidValue,
-        "set",
-        "row",
-        "layout-defaults",
-        "XLS default-layout setters",
-        "Automatic row height cannot be restored this way, so specify a numeric height.",
     ),
     operation_gap(
         Code::UnsupportedCapability,

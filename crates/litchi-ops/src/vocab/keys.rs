@@ -564,8 +564,14 @@ pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 /// `default` (bool | string, read only): formfield, style in doc, docx.
 pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 
+/// `defaultColWidth` (number): sheet in xls.
+pub const DEFAULT_COL_WIDTH: PropKey<f64> = PropKey::new("defaultColWidth");
+
 /// `defaultFont` (string, read only): presentation in pptx.
 pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
+
+/// `defaultRowHeight` (length): sheet in xls.
+pub const DEFAULT_ROW_HEIGHT: PropKey<Length> = PropKey::new("defaultRowHeight");
 
 /// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
@@ -714,6 +720,12 @@ pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 /// `evenAndOddHeaders` (bool): document in doc, docx.
 pub const EVEN_AND_ODD_HEADERS: PropKey<bool> = PropKey::new("evenAndOddHeaders");
 
+/// `evenFooter` (string): sheet in xls.
+pub const EVEN_FOOTER: PropKey<Text> = PropKey::new("evenFooter");
+
+/// `evenHeader` (string): sheet in xls.
+pub const EVEN_HEADER: PropKey<Text> = PropKey::new("evenHeader");
+
 /// `explosion` (int): chart in docx, pptx, xls, xlsb, xlsx.
 pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
@@ -752,6 +764,12 @@ pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
+
+/// `firstFooter` (string): sheet in xls.
+pub const FIRST_FOOTER: PropKey<Text> = PropKey::new("firstFooter");
+
+/// `firstHeader` (string): sheet in xls.
+pub const FIRST_HEADER: PropKey<Text> = PropKey::new("firstHeader");
 
 /// `firstLineChars` (int): paragraph, style in doc, docx.
 pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
@@ -5575,6 +5593,34 @@ pub mod equation {
     pub const Y: PropKey<Length> = PropKey::new("y");
 }
 
+/// The `evenFooter.*` properties.
+pub mod even_footer {
+    use super::*;
+
+    /// `evenFooter.center` (string): sheet in xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("evenFooter.center");
+
+    /// `evenFooter.left` (string): sheet in xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("evenFooter.left");
+
+    /// `evenFooter.right` (string): sheet in xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("evenFooter.right");
+}
+
+/// The `evenHeader.*` properties.
+pub mod even_header {
+    use super::*;
+
+    /// `evenHeader.center` (string): sheet in xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("evenHeader.center");
+
+    /// `evenHeader.left` (string): sheet in xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("evenHeader.left");
+
+    /// `evenHeader.right` (string): sheet in xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("evenHeader.right");
+}
+
 /// The `extended.*` properties.
 pub mod extended {
     use super::*;
@@ -5697,6 +5743,34 @@ pub mod fill {
     pub const OPACITY: PropKey<Text> = PropKey::new("fill.opacity");
 }
 
+/// The `firstFooter.*` properties.
+pub mod first_footer {
+    use super::*;
+
+    /// `firstFooter.center` (string): sheet in xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("firstFooter.center");
+
+    /// `firstFooter.left` (string): sheet in xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("firstFooter.left");
+
+    /// `firstFooter.right` (string): sheet in xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("firstFooter.right");
+}
+
+/// The `firstHeader.*` properties.
+pub mod first_header {
+    use super::*;
+
+    /// `firstHeader.center` (string): sheet in xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("firstHeader.center");
+
+    /// `firstHeader.left` (string): sheet in xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("firstHeader.left");
+
+    /// `firstHeader.right` (string): sheet in xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("firstHeader.right");
+}
+
 /// The `font.*` properties.
 pub mod font {
     use super::*;
@@ -5759,6 +5833,15 @@ pub mod font {
 /// The `footer.*` properties.
 pub mod footer {
     use super::*;
+
+    /// `footer.center` (string): sheet in xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("footer.center");
+
+    /// `footer.left` (string): sheet in xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("footer.left");
+
+    /// `footer.right` (string): sheet in xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("footer.right");
 
     /// `align` (enum), scoped to the `footer` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -6141,6 +6224,15 @@ pub mod group {
 /// The `header.*` properties.
 pub mod header {
     use super::*;
+
+    /// `header.center` (string): sheet in xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("header.center");
+
+    /// `header.left` (string): sheet in xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("header.left");
+
+    /// `header.right` (string): sheet in xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("header.right");
 
     /// `align` (enum), scoped to the `header` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -12168,9 +12260,33 @@ pub mod sheet {
     /// Declared by ods.
     pub const COL_GROUPS: PropKey<Text> = PropKey::new("colGroups");
 
+    /// `defaultColWidth` (number), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const DEFAULT_COL_WIDTH: PropKey<f64> = PropKey::new("defaultColWidth");
+
+    /// `defaultRowHeight` (length), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const DEFAULT_ROW_HEIGHT: PropKey<Length> = PropKey::new("defaultRowHeight");
+
     /// `direction` (enum), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
+
+    /// `evenFooter` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const EVEN_FOOTER: PropKey<Text> = PropKey::new("evenFooter");
+
+    /// `evenHeader` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const EVEN_HEADER: PropKey<Text> = PropKey::new("evenHeader");
+
+    /// `firstFooter` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const FIRST_FOOTER: PropKey<Text> = PropKey::new("firstFooter");
+
+    /// `firstHeader` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const FIRST_HEADER: PropKey<Text> = PropKey::new("firstHeader");
 
     /// `fitToPage` (string), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
@@ -12272,17 +12388,21 @@ pub mod sheet {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const ZOOM: PropKey<i64> = PropKey::new("zoom");
 
+    /// `evenFooter.center` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const CENTER: PropKey<Text> = PropKey::new("evenFooter.center");
+
+    /// `evenFooter.left` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const LEFT: PropKey<Text> = PropKey::new("evenFooter.left");
+
+    /// `evenFooter.right` (string), scoped to the `sheet` element.
+    /// Declared by xls.
+    pub const RIGHT: PropKey<Text> = PropKey::new("evenFooter.right");
+
     /// `margin.bottom` (number), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const BOTTOM: PropKey<f64> = PropKey::new("margin.bottom");
-
-    /// `margin.left` (number), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
-    pub const LEFT: PropKey<f64> = PropKey::new("margin.left");
-
-    /// `margin.right` (number), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
-    pub const RIGHT: PropKey<f64> = PropKey::new("margin.right");
 
     /// `margin.top` (number), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.

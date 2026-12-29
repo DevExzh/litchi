@@ -1,6 +1,7 @@
 //! Worksheet targets, view settings, print settings and tab changes.
 use super::super::feature_write::filter::SheetFilter;
-use super::super::spec::{SHEET_WRITE_TABLE, SheetSetter};
+use super::super::page_text;
+use super::super::spec::{self, SHEET_WRITE_TABLE, SheetSetter};
 use super::{
     Code, Error, Kind, Nav, Node, Operation, PropValue, Props, Result, SemanticLimits, SheetEdit,
     StepPatch, TargetArg, WRITE_ENTRY_OVERHEAD, WriteCommit, Xls, allocation, empty_target,
@@ -27,6 +28,7 @@ struct SheetSettings {
     rtl: Option<bool>,
     freeze: Option<FrozenPanes>,
     page: Option<PageChange>,
+    text: Vec<(usize, String)>,
     filter: Option<(String, SheetFilter)>,
 }
 
@@ -45,7 +47,24 @@ impl SheetSettings {
         for page in [unprotect, !unprotect] {
             if page {
                 if let Some(page) = &self.page {
-                    edit.set_sheet_page(sheet, page).map_err(native)?;
+                    let mut adjusted;
+                    let page = if self.text.is_empty() {
+                        page
+                    } else {
+                        adjusted = page.clone();
+                        page_text::apply(edit, sheet, &mut adjusted, &self.text)?;
+                        &adjusted
+                    };
+                    edit.set_sheet_page(sheet, page).map_err(|e| {
+                        if let litchi_xls::sheet_features::edit::Error::Refused(r) = &e
+                            && r.kind() == litchi_core::edit::RefusalKind::UnsupportedProperty
+                        {
+                            return Error::new(Code::UnsupportedProperty, r.reason())
+                                .with_format(FileFormat::Xls)
+                                .with_property_wire(r.operation());
+                        }
+                        native(e)
+                    })?;
                 }
             } else if let Some((key, value)) = &self.filter {
                 value.stage(edit, sheet, key)?;
@@ -106,6 +125,10 @@ pub(crate) fn dump_sheet_settings(
     Ok(kept)
 }
 
+fn size_or_text(index: usize) -> bool {
+    (spec::ROW_HEIGHT..spec::SHEET_PROPS.len()).contains(&index)
+}
+
 pub(super) fn is_sheet_property(props: &Props<'_>) -> bool {
     props
         .iter()
@@ -120,7 +143,9 @@ pub(super) fn set_sheet_with_limits(
 ) -> Result<WriteCommit> {
     if let Some((key, value)) = props
         .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("autoFilter"))
+        .find(|(key, _)| SHEET_WRITE_TABLE.lookup(key.as_str()).is_some_and(|(_,entry)|
+           matches!(entry.access, crate::registry::Access::Set(SheetSetter::Page(i)) if size_or_text(i)) ||
+            key.eq_ignore_ascii_case("autoFilter")))
         && props.iter().any(|(k, _)| {
             ["name", "hidden", "visibility"]
                 .iter()
@@ -130,7 +155,7 @@ pub(super) fn set_sheet_with_limits(
         admit_sheet_property(&[(key.reborrow(), value.reborrow())], limits)?;
         return Err(Error::new(
             Code::UnsupportedProperty,
-            "set the XLS filter separately from a tab rename or visibility change",
+            "set the XLS worksheet property separately from a tab rename or visibility change",
         )
         .with_property_wire(key.as_str())
         .with_format(FileFormat::Xls));
@@ -185,7 +210,18 @@ pub(super) fn set_sheet_with_limits(
             file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
             let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
             for sheet in positions {
-                settings.stage(&mut edit, sheet)?;
+                settings.stage(&mut edit, sheet).map_err(|err| {
+                    if let Some(name) = err.property_wire()
+                        && let Some((key, _)) = props.iter().find(|(key, _)| {
+                            SHEET_WRITE_TABLE
+                                .lookup(key.as_str())
+                                .is_some_and(|(_, e)| e.spec.name == name)
+                        })
+                    {
+                        return err.with_property_wire(key.as_str());
+                    }
+                    err
+                })?;
             }
             return file.publish_features(edit.commit().map_err(native)?, limits);
         },
@@ -316,7 +352,7 @@ fn admit_sheet_property(
     limits: &SemanticLimits,
 ) -> Result<(SheetAssignment, usize)> {
     let mut assignment = None;
-    let mut seen = [false; super::super::spec::SHEET_PROPS.len() + 1];
+    let mut seen = [false; spec::SHEET_PROPS.len() + 1];
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
     for (key, value) in props {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
@@ -331,7 +367,7 @@ fn admit_sheet_property(
                     if std::mem::replace(&mut seen[i], true) {
                         return Err(duplicate_sheet_property().with_property_wire(entry.spec.name));
                     }
-                    if i == super::super::spec::AUTO_FILTER {
+                    if i == spec::AUTO_FILTER {
                         let raw = value.map_or_else(String::new, |v| v.to_string());
                         settings(&mut assignment)?.filter = Some((
                             key.as_str().to_owned(),
@@ -344,7 +380,7 @@ fn admit_sheet_property(
                         Error::new(Code::InvalidValue, "invalid XLS page setting")
                             .with_property_wire(entry.spec.name)
                     };
-                    if i == super::super::spec::TAB_COLOR {
+                    if i == spec::TAB_COLOR {
                         page.tab_color = Some(
                             value
                                 .map(|v| super::super::style::rgb(Some(v)).ok_or_else(invalid))
@@ -353,6 +389,18 @@ fn admit_sheet_property(
                         return Ok(());
                     }
                     let s = match value {
+                        Some(Scalar::Length(length)) if i == spec::ROW_HEIGHT => {
+                            page.default_row_height = Some((length.points()*20.0).round() as u16);
+                            return Ok(());
+                        },
+                        Some(Scalar::Number(width)) if i == spec::COL_WIDTH => {
+                            page.default_column_width = Some((width*256.0).round() as u16);
+                            return Ok(());
+                        },
+                        Some(Scalar::Int(width)) if i == spec::COL_WIDTH => {
+                            page.default_column_width = Some((width*256) as u16);
+                            return Ok(());
+                        },
                         Some(Scalar::Bool(flag)) if i == 4 => {
                             page.protect = Some(flag);
                             return Ok(());
@@ -394,6 +442,10 @@ fn admit_sheet_property(
                             } else {
                                 page.columns = Some(band);
                             }
+                        },
+                        spec::ALTERNATE.. if i < spec::SHEET_PROPS.len() => {
+                            page_text::validate(i,s)?;
+                            settings(&mut assignment)?.text.push((i,s.to_owned()));
                         },
                         12 => page.header = Some(s.into()),
                         13 => page.footer = Some(s.into()),
@@ -488,7 +540,7 @@ fn admit_sheet_property(
             })
             .map_err(|error| {
                 let error = error.with_format(FileFormat::Xls);
-                if key.eq_ignore_ascii_case("autoFilter") {
+                if matches!(entry.access, crate::registry::Access::Set(SheetSetter::Page(i)) if size_or_text(i)) || key.eq_ignore_ascii_case("autoFilter") {
                     error.with_property_wire(key.as_str())
                 } else {
                     error

@@ -1,5 +1,6 @@
 //! Worksheet view and page properties.
-use super::{Cow, Label, Value};
+use super::super::spec;
+use super::{Cow, Format, Item, Label, Node, Props, Result, SHEET_PROPS, Sheet, Source, Value};
 use litchi_xls::sheet_features::{SheetSettings, edit::PrintSettings};
 pub(super) fn value(
     settings: &SheetSettings,
@@ -42,10 +43,57 @@ pub(super) fn value(
         }),
         12 if !print.header.is_empty() => Some(Value::Text(print.header.clone().into())),
         13 if !print.footer.is_empty() => Some(Value::Text(print.footer.clone().into())),
-        super::super::spec::TAB_COLOR => print.tab_color.map(super::super::style::color),
-        super::super::spec::AUTO_FILTER => settings
+        spec::TAB_COLOR => print.tab_color.map(super::super::style::color),
+        spec::AUTO_FILTER => settings
             .auto_filter
             .map(|area| Value::Text(super::super::features::area_label(area).into())),
+        spec::ROW_HEIGHT => Some(Value::Length(crate::value::Length::from_twips(i32::from(
+            print.default_row_height?,
+        )))),
+        spec::COL_WIDTH => Value::number(f64::from(print.default_column_width?) / 256.0),
+        spec::ALTERNATE.. => Some(Value::Text(
+            super::super::page_text::value(print, index)?
+                .to_owned()
+                .into(),
+        )),
         _ => None,
+    }
+}
+
+impl Node<'_> {
+    pub(super) fn sheet_props(&self, sheet: &Sheet<'_>) -> Result<Props<'static>> {
+        let (settings, print) = sheet
+            .handle
+            .is_grid()
+            .then(|| self.file.owner().sheet_settings_with_print(sheet.position))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Props::Sheet {
+            name: sheet.handle.name().to_owned(),
+            visibility: sheet.handle.visibility(),
+            settings,
+            print,
+        })
+    }
+
+    /// Omit derived section strings and keep the font's automatic row height.
+    pub(crate) fn dump_sheet_props(&self) -> Result<(Format<'_>, bool)> {
+        self.file.finish(|| {
+            let Item::Sheet(sheet) = &self.item else {
+                return Ok((self.props_unfenced()?, false));
+            };
+            let mut props = self.sheet_props(sheet)?;
+            let mut unreadable = false;
+            if let Props::Sheet { print, .. } = &mut props {
+                if print.automatic_height {
+                    print.default_row_height = None;
+                }
+                unreadable = print.unreadable_text;
+            }
+            Ok((
+                Format::new(&SHEET_PROPS[..spec::SECTIONS], Source::Xls(props)),
+                unreadable,
+            ))
+        })
     }
 }

@@ -500,23 +500,7 @@ impl<'f> Node<'f> {
     pub(super) fn props_unfenced(&self) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
             Item::Workbook => return self.workbook_format(false).map(|(format, _)| format),
-            Item::Sheet(sheet) => {
-                let view = sheet
-                    .handle
-                    .is_grid()
-                    .then(|| self.file.owner().sheet_settings_with_print(sheet.position))
-                    .transpose()?
-                    .unwrap_or_default();
-                (
-                    SHEET_PROPS,
-                    Props::Sheet {
-                        name: sheet.handle.name().to_owned(),
-                        visibility: sheet.handle.visibility(),
-                        settings: view.0,
-                        print: view.1,
-                    },
-                )
-            },
+            Item::Sheet(sheet) => (SHEET_PROPS, self.sheet_props(sheet)?),
             Item::Cell(item) => (CELL_PROPS, Props::Cell(self.cell_props(item.at())?)),
             Item::Range(range) => {
                 let (r, c, end, last) = range.rect;

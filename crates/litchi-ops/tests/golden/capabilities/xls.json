@@ -514,6 +514,150 @@
           "set": true,
           "get": true
         },
+        "defaultRowHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "defaultColWidth": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header.center": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "header.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer.center": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader.center": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenHeader.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter.center": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenFooter.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader.center": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstHeader.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter.center": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstFooter.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "password": {
           "type": "string",
           "add": false,
@@ -3970,15 +4114,6 @@
       "code": "document_protected",
       "followUp": "XLS 3-D range rewriting",
       "reason": "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "row",
-      "context": "layout-defaults",
-      "code": "invalid_value",
-      "followUp": "XLS default-layout setters",
-      "reason": "Automatic row height cannot be restored this way, so specify a numeric height."
     },
     {
       "subject": "operation",

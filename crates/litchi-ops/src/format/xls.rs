@@ -62,6 +62,7 @@ mod metadata;
 mod nav;
 mod node;
 pub(crate) mod owner;
+mod page_text;
 mod runs;
 mod series;
 pub(crate) use feature_write::workbook::default_setting;
