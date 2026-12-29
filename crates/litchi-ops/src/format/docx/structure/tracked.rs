@@ -261,12 +261,13 @@ pub(in crate::format::docx) fn publish(
                             }
                         })?,
                     Target::Paragraph(p, has_run) => {
-                        let mark_id = if has_run { allocate(None)? } else { id };
+                        let mark_id = id;
                         marks
                             .insert(
                                 p,
                                 &attributes,
                                 mark_id,
+                                has_run,
                                 &mut || allocate(None),
                                 &mut changes,
                             )

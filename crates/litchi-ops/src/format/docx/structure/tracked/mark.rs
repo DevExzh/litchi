@@ -15,7 +15,7 @@ struct Properties {
     head: usize,
     properties: Option<Range<usize>>,
     mark: Option<Range<usize>>,
-    inserted: bool,
+    inserted: Option<Range<usize>>,
     history: Option<Range<usize>>,
     section: bool,
 }
@@ -33,7 +33,7 @@ impl Properties {
             head: 0,
             properties: None,
             mark: None,
-            inserted: false,
+            inserted: None,
             history: None,
             section: false,
         };
@@ -80,8 +80,15 @@ impl Properties {
                             _ => {},
                         }
                     }
-                    if depth == 3 && word && name.as_ref() == b"ins" && result.mark.is_some() {
-                        result.inserted = true;
+                    if depth == 3
+                        && word
+                        && name.as_ref() == b"ins"
+                        && result.mark.as_ref().is_some_and(|r| r.end == start)
+                    {
+                        if !empty {
+                            return Err(unsupported());
+                        }
+                        result.inserted = Some(start..end);
                     }
                     if !empty {
                         depth += 1;
@@ -153,7 +160,6 @@ pub(super) struct Cursor<'a> {
     reader: NsReader<&'a [u8]>,
     previous: Option<Properties>,
     grouped: bool,
-    own_mark: bool,
 }
 
 impl<'a> Cursor<'a> {
@@ -163,7 +169,6 @@ impl<'a> Cursor<'a> {
             reader: NsReader::from_reader(doc.xml_bytes()),
             previous: None,
             grouped,
-            own_mark: false,
         }
     }
 
@@ -247,6 +252,7 @@ impl<'a> Cursor<'a> {
         position: Position,
         attributes: &str,
         mark_id: i64,
+        has_run: bool,
         allocate: &mut dyn FnMut() -> Result<i64>,
         edits: &mut Edits,
     ) -> Result<()> {
@@ -255,11 +261,9 @@ impl<'a> Cursor<'a> {
         let ns = doc.word_namespace();
         let range = doc.element_range(&paragraph_at(position))?;
         let tail = self.grouped
-            || xml
-                .get(range.end..doc.body_content_end())
-                .is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace));
-        self.own_mark |= !tail || position.get() == 0;
-        if !self.own_mark && self.previous.is_none() {
+            || (position.get() + 1 == doc.paragraph_count()
+                && anchors(&xml[range.end..doc.body_content_end()])?);
+        if tail && position.get() != 0 && self.previous.is_none() {
             let previous = doc.element_range(&paragraph_at(Position::new(position.get() - 1)))?;
             if !xml[previous.end..range.start]
                 .iter()
@@ -267,41 +271,72 @@ impl<'a> Cursor<'a> {
             {
                 return Err(unsupported());
             }
-            let old = Properties::read(doc, &mut self.reader, previous)?;
-            self.own_mark = old.inserted;
-            self.previous = Some(old);
+            self.previous = Some(Properties::read(doc, &mut self.reader, previous)?);
         }
         let added = Properties::read(doc, &mut self.reader, range)?;
+        let mark_id = if has_run && !(tail && position.get() == 0) {
+            allocate()?
+        } else {
+            mark_id
+        };
         let marker = format!(r#"<w:ins {attributes} w:id="{mark_id}"/>"#);
-        let owner = if self.own_mark {
+        let owner = if !tail {
             added
         } else {
-            let old = self.previous.take().ok_or_else(unsupported)?;
-            if old.section || old.mark.is_some() || added.mark.is_some() {
+            // A blank document has an implicit final paragraph. Its first
+            // insertion can change the text and formatting, never the mark.
+            let prior = self.previous.as_ref();
+            if let Some(old) = prior
+                && (old.section || old.mark.is_some() && old.inserted.is_none())
+            {
                 return Err(unsupported());
             }
-            let prior = old.properties.as_ref().map(|r| &xml[r.clone()]);
-            if prior != added.properties.as_ref().map(|r| &xml[r.clone()]) {
+            let old_props = prior
+                .and_then(|old| old.properties.as_ref())
+                .map(|r| &xml[r.clone()]);
+            let current = added.properties.as_ref().map(|r| &xml[r.clone()]);
+            let saved = if let Some(old) = prior
+                && old.inserted.is_some()
+            {
+                None
+            } else {
+                old_props
+            };
+            if current != saved {
                 if self.grouped
-                    || old.history.is_some()
-                    || xml[old.paragraph.start..old.head]
-                        .windows(5)
-                        .any(|t| t == b"xmlns")
+                    || prior.is_some_and(|old| {
+                        old.history.is_some()
+                            || xml[old.paragraph.start..old.head]
+                                .windows(5)
+                                .any(|t| t == b"xmlns")
+                    })
                 {
                     return Err(unsupported());
                 }
-                let prior =
-                    std::str::from_utf8(prior.unwrap_or(b"<w:pPr/>")).map_err(|_| unsupported())?;
-                let history_id = allocate()?;
+                let before =
+                    std::str::from_utf8(saved.unwrap_or(b"<w:pPr/>")).map_err(|_| unsupported())?;
+                let id = if prior.is_none() && !has_run {
+                    mark_id
+                } else {
+                    allocate()?
+                };
                 added.add(
                     doc,
-                    format!(
-                        r#"<w:pPrChange {attributes} w:id="{history_id}">{prior}</w:pPrChange>"#
-                    ),
+                    format!(r#"<w:pPrChange {attributes} w:id="{id}">{before}</w:pPrChange>"#),
                     edits,
                 )?;
+            } else if prior.is_none() && !has_run {
+                return Err(unsupported());
             }
-            self.previous = Some(added);
+            let Some(old) = self.previous.replace(added) else {
+                return Ok(());
+            };
+            // A terminal insertion left by another producer has no break
+            // to own. Only the new break can be reviewed at this position.
+            if let Some(range) = old.inserted {
+                edits.push((range, marker.into_bytes()));
+                return Ok(());
+            }
             old
         };
         if let Some(r) = owner.mark {
@@ -319,6 +354,29 @@ impl<'a> Cursor<'a> {
                 format!(r#"<w:rPr xmlns:w="{ns}">{marker}</w:rPr>"#),
                 edits,
             )
+        }
+    }
+}
+
+fn anchors(xml: &[u8]) -> Result<bool> {
+    if xml.iter().all(u8::is_ascii_whitespace) {
+        return Ok(true);
+    }
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?
+        {
+            Event::Eof => return Ok(true),
+            Event::Start(e) | Event::Empty(e)
+                if !litchi_docx::revision::authoring::is_paragraph_anchor(
+                    e.local_name().as_ref(),
+                ) =>
+            {
+                return Ok(false);
+            },
+            _ => {},
         }
     }
 }

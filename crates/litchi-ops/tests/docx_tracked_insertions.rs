@@ -174,7 +174,10 @@ fn grouped_appends_match_individual_edits_and_report_the_conflicting_item() {
             let actual = source.batch([&item, &item, &item], mode).unwrap();
             let file = actual.file();
             assert_eq!(file.to_bytes().unwrap(), expected.to_bytes().unwrap());
-            assert_eq!(file.query("revision").unwrap().count(), 6);
+            assert_eq!(
+                file.query("revision").unwrap().count(),
+                if blank { 5 } else { 6 }
+            );
             assert_eq!(
                 review(file, "reject").text().unwrap().trim(),
                 source.text().unwrap().trim()
