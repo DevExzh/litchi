@@ -3890,7 +3890,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 16] = [
+static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3910,16 +3910,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 16] = [
         "unrepresentable-metadata",
         "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Shape,
-            context: "non-append-placement",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX non-append shape placement",
-        reason: "PPTX shape creation currently supports append placement only",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Add,

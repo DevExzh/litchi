@@ -1949,18 +1949,19 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .is_none()
     );
-    let placement_gap = caps
-        .gaps()
-        .find(|gap| {
+    for (verb, element, context) in [
+        ("add", "shape", "non-append-placement"),
+        ("set", "table", "merged-table-dividers"),
+    ] {
+        assert!(!caps.gaps().any(|gap| {
             gap.subject()
                 == litchi_ops::capabilities::Subject::OperationWire {
-                    verb: "add",
-                    element: "shape",
-                    context: "non-append-placement",
+                    verb,
+                    element,
+                    context,
                 }
-        })
-        .expect("non-append shape placement remains an explicit capability gap");
-    assert_eq!(placement_gap.code(), Code::UnsupportedCapability);
+        }));
+    }
     for (verb, context) in [("move", "positional-owner"), ("swap", "positional-owner")] {
         let gap = caps
             .gaps()

@@ -9937,15 +9937,6 @@
       "subject": "operation",
       "verb": "add",
       "element": "shape",
-      "context": "non-append-placement",
-      "code": "unsupported_capability",
-      "followUp": "PPTX non-append shape placement",
-      "reason": "PPTX shape creation currently supports append placement only"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "shape",
       "context": "non-slide-parent",
       "code": "unsupported_capability",
       "followUp": "PPTX group/master/layout shape creation",
