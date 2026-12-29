@@ -1232,6 +1232,7 @@ impl AddProps {
         let unsigned = |property: &'static str| {
             u32::try_from(int()).map_err(|_| invalid("the value cannot be negative", property))
         };
+        points::check_markers(&self.requested, key)?;
         if key == FormatKey::ShowMarkers
             && defaults::skip_show(self.variant.map_or(Kind::Column, |v| v.kind), value)
         {
@@ -2357,6 +2358,7 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let variant = self.rebuild.as_ref().map(Spec::variant).or(summary.variant);
+        points::check_markers(&self.requested, key)?;
         if let FormatKey::Detail(i) = key {
             return self.detail(summary, i, value);
         }

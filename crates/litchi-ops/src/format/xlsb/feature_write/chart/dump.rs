@@ -135,9 +135,16 @@ fn block(categories: &str, last: &str) -> Option<String> {
 
 /// Add the settings of `chart` that `plain` does not have.
 fn differences(chart: &ChartItem, plain: &ChartItem, props: &mut Props<'static>) {
+    let mut numbered = false;
+    if let Ok(s) = chart.summary() {
+        numbered = s.series.len() <= 3
+            && (0..s.series.len()).any(|i| s.series_value(i, "marker").is_some());
+    }
     for (index, spec) in CHART_TABLE.props.iter().enumerate() {
         let known = matches!(spec.name, "categories" | "legend");
         if known
+            || (numbered && matches!(spec.name, "marker" | "showMarker" | "showMarkers"))
+            || (!numbered && spec.name.starts_with("series") && spec.name.ends_with(".marker"))
             || (spec.name == "colors" && chart.summary().is_ok_and(|s| s.sparse_slices()))
             || matches!(spec.name, "plotLayout" | "titleLayout" | "legendLayout")
             || !(spec.access.add && spec.access.get)

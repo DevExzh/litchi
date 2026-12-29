@@ -79,7 +79,12 @@ pub(super) fn supports(spec: &Spec, i: u8) -> bool {
         SERIES.. => markers,
         _ if i % 4 == 3 => markers,
         _ if i % 4 == 2 => slices,
-        _ => markers || slices || matches!(kind, Kind::Column | Kind::Bar | Kind::Bubble),
+        _ => {
+            markers
+                || slices
+                || matches!(kind, Kind::Column | Kind::Bar | Kind::Bubble)
+                || (kind == Kind::Area && !variant.three_d)
+        },
     }
 }
 
@@ -111,12 +116,8 @@ impl super::ChartEdit {
 }
 
 pub(super) fn value(summary: &Summary, i: u8) -> Option<Value<'static>> {
-    if i >= SERIES {
-        let symbol = summary.series_value(position(i), "marker")?;
-        return (symbol.as_str() != Some("picture")).then_some(symbol);
-    }
     let chart = summary.chart.as_ref()?;
-    let first = summary.series.first()?.index;
+    let first = summary.series.get(position(i))?.index;
     let (group, series) = chart.plot_area.type_groups.iter().find_map(|g| {
         g.common()
             .series
@@ -124,12 +125,16 @@ pub(super) fn value(summary: &Summary, i: u8) -> Option<Value<'static>> {
             .find(|s| s.index == first)
             .map(|s| (g, s))
     })?;
-    let index = u32::from(i / 4);
-    let point = series.data_points.iter().find(|p| p.index == index)?;
     let marker = matches!(
         group,
         TypeGroup::Line(_) | TypeGroup::Scatter(_) | TypeGroup::Radar(_)
     );
+    if i >= SERIES {
+        let symbol = series.marker_symbol?;
+        return (marker && symbol != MarkerStyle::Picture).then(|| text_value(symbol.xml_value()));
+    }
+    let index = u32::from(i / 4);
+    let point = series.data_points.iter().find(|p| p.index == index)?;
     match i % 4 {
         2 if matches!(
             group,
@@ -143,7 +148,19 @@ pub(super) fn value(summary: &Summary, i: u8) -> Option<Value<'static>> {
         3 if marker && point.marker_symbol != Some(MarkerStyle::Picture) => {
             Some(text_value(point.marker_symbol?.xml_value()))
         },
-        field @ (0 | 1) => {
+        field @ (0 | 1)
+            if marker
+                || matches!(
+                    group,
+                    TypeGroup::Pie(_)
+                        | TypeGroup::Pie3D(_)
+                        | TypeGroup::Doughnut(_)
+                        | TypeGroup::Bar(_)
+                        | TypeGroup::Bar3D(_)
+                        | TypeGroup::Bubble(_)
+                        | TypeGroup::Area(_)
+                ) =>
+        {
             let shape = if marker {
                 point.marker_shape_properties.as_ref()
             } else {
@@ -172,6 +189,7 @@ fn color(xml: &[u8], line: bool) -> Option<Argb> {
     })
 }
 
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 impl Summary {
     pub(crate) fn sparse_slices(&self) -> bool {
         self.variant
@@ -188,4 +206,24 @@ impl Summary {
                             .all(|p| p.index < u32::from(SERIES / 4))
                 })
     }
+}
+
+// A chart-wide symbol and a numbered symbol both write c:ser/c:marker.
+// Reject the second assignment in either order, before switching any defaults.
+pub(super) fn check_markers(keys: &[FormatKey], key: FormatKey) -> Result<()> {
+    use FormatKey::{Detail, Marker, Series, ShowMarkers};
+    let conflict = match key {
+        Detail(SERIES..) => keys
+            .iter()
+            .any(|k| matches!(k, Marker | ShowMarkers | Series(1))),
+        Marker | ShowMarkers | Series(1) => keys.iter().any(|k| matches!(k, Detail(SERIES..))),
+        _ => false,
+    };
+    if conflict {
+        return Err(admission::unsupported(
+            admission::property(key),
+            "set a shared marker or individual series markers in one command",
+        ));
+    }
+    Ok(())
 }

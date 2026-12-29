@@ -29,7 +29,8 @@ fn check(file: &File, path: &str, fields: &[(&str, &str)]) {
             file.query(format!("chart[{key}={value}]").as_str())
                 .unwrap()
                 .count(),
-            1
+            1,
+            "{path} {key}={value}"
         );
     }
 }
@@ -161,6 +162,7 @@ fn validate_numbered_overrides_before_writing() {
     for (key, value, code) in [
         ("POINT3.color", "FF00AA", Code::UnsupportedProperty),
         ("Point1.Marker", "circle", Code::UnsupportedProperty),
+        ("Series1.Marker", "circle", Code::UnsupportedProperty),
         ("series2.Marker", "circle", Code::UnsupportedProperty),
         ("point2.explosion", "5", Code::UnsupportedProperty),
         ("point2.explosion", "401", Code::InvalidValue),

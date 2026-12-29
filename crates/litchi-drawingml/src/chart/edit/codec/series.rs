@@ -312,7 +312,10 @@ impl Update<'_> {
                     F::PointColor(_, color) | F::PointLine(_, color) | F::SliceColor(_, color)
                         if marker
                             || pie
-                            || matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart") =>
+                            || matches!(
+                                family,
+                                b"barChart" | b"bar3DChart" | b"bubbleChart" | b"areaChart"
+                            ) =>
                     {
                         body = Self {
                             worksheet: false,
