@@ -430,11 +430,9 @@ pub(super) fn set(
             if bookmarks.get(*index).is_some_and(|b| b.name == name) {
                 return publish(file, 0, limits, &|_| Ok(()));
             }
-            if !super::super::bookmark_name(name) {
+            if !litchi_rtf::edit::InlineObject::valid_bookmark_name(name) {
                 return Err(super::objects::Objects::invalid_name(key));
             }
-            litchi_rtf::edit::InlineObject::bookmark(name.to_owned())
-                .map_err(|_| super::objects::Objects::invalid_name(key))?;
             let mut commit = publish(file, 1, limits, &|edit| {
                 edit.rename_bookmark(*index, name)?;
                 Ok(())

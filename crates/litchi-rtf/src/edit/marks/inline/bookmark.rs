@@ -17,6 +17,12 @@ impl InlineObject {
             && format.foreground_color().is_none()
     }
 
+    /// Whether an RTF bookmark name can be written, including hidden names.
+    #[must_use]
+    pub fn valid_bookmark_name(name: &str) -> bool {
+        check_name(name).is_ok()
+    }
+
     /// Create a bookmark that marks a position.
     ///
     /// # Errors

@@ -330,17 +330,74 @@ fn rename_reports_only_references_that_keep_the_old_name() {
 }
 
 #[test]
-fn new_names_obey_word_limits_but_existing_hidden_names_can_be_read() {
+fn toc_targets_survive_dump_and_both_replay_modes() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/rtf/tdf134614_toc_indent.rtf").as_slice())
+            .unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for name in ["_Toc1", "_Toc2"] {
+            let path = format!("/bookmark[@name={name}]");
+            assert_eq!(property(replay.file(), &path, "name"), name);
+        }
+    }
+}
+
+#[test]
+fn hidden_and_long_names_work_for_add_rename_and_replay() {
+    let file = open_bytes(br"{\rtf1\ansi\pard Head\par}").unwrap();
+    for name in [
+        "_Ref2".to_owned(),
+        "__RefNumPara__1".into(),
+        "a".repeat(255),
+        format!("_{}", "é".repeat(127)),
+    ] {
+        let added = file
+            .add(
+                P,
+                NewNode::wire("bookmark")
+                    .prop(Key::wire("NaMe"), name.as_str())
+                    .prop(Key::wire("text"), "label"),
+            )
+            .unwrap()
+            .file;
+        let path = "/bookmark[1]";
+        let same = added
+            .set(path, wire_props! {"name"=>name.as_str()})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), added.to_bytes().unwrap());
+        let changed = added.set(path, wire_props! {"name"=>"_Toc7"}).unwrap();
+        let renamed = changed
+            .set(path, wire_props! {"name"=>name.as_str()})
+            .unwrap();
+        assert_eq!(property(&renamed, path, "name"), name);
+        let dump = renamed.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(property(replay.file(), path, "name"), name);
+            assert_eq!(text(replay.file(), path), "label");
+        }
+    }
+}
+
+#[test]
+fn invalid_bookmark_names_are_rejected_and_omitted_from_dumps() {
     let bytes = br"{\rtf1\ansi\pard A{\*\bkmkstart _Old}{\*\bkmkend _Old}\par}";
     let file = open_bytes(bytes).unwrap();
-    assert_eq!(
-        file.set("/bookmark[1]", wire_props! {"name"=>"_Old"})
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        bytes
-    );
-    for name in ["_Hidden".to_string(), "é".repeat(41)] {
+    for name in [
+        "a".repeat(256),
+        "é".repeat(128),
+        "a{b".into(),
+        "a\\b".into(),
+        "a\tb".into(),
+    ] {
         let added = file
             .add(
                 P,
@@ -355,15 +412,16 @@ fn new_names_obey_word_limits_but_existing_hidden_names_can_be_read() {
             assert_eq!(e.property_wire(), Some("NaMe"));
         }
     }
-    let dump = file.dump().unwrap();
+    let source = String::from_utf8(bytes.to_vec())
+        .unwrap()
+        .replace("_Old", &"a".repeat(256));
+    let dump = open_bytes(source.into_bytes()).unwrap().dump().unwrap();
     assert!(!dump.warnings().is_empty());
     assert!(
         dump.items()
             .iter()
             .all(|i| i.kind.as_deref() != Some("bookmark"))
     );
-    file.set("/bookmark[1]", wire_props! {"name"=>"é".repeat(40)})
-        .unwrap();
 }
 
 #[test]

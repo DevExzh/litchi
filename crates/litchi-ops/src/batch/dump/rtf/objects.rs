@@ -168,7 +168,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 if let Some(mark) = raw.bookmarks().bookmarks().get(index)
                     && placed
                     && out.items.len() + pending.len() < max
-                    && crate::format::rtf::bookmark_name(&mark.name)
+                    && litchi_rtf::edit::InlineObject::valid_bookmark_name(&mark.name)
                     && seen.insert(mark.name.to_string())
                     && let Some(remaining) = budget.checked_sub(bookmarks::charge(mark))
                 {
@@ -198,7 +198,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         .filter(|mark| {
                             placed
                                 && mark.content.is_empty()
-                                && crate::format::rtf::bookmark_name(&mark.name)
+                                && litchi_rtf::edit::InlineObject::valid_bookmark_name(&mark.name)
                         })
                         .map(bookmark),
                     Object::Picture(i) => package

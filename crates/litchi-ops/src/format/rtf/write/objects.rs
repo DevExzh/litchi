@@ -312,9 +312,6 @@ impl Objects {
             )
         })?;
         let name = name.as_text().ok_or_else(|| Self::invalid_name(key))?;
-        if !super::super::bookmark_name(name) {
-            return Err(Self::invalid_name(key));
-        }
         let object = InlineObject::bookmark_with_text(name.to_owned(), label)
             .map_err(|_| Self::invalid_name(key))?;
         Ok((key, name, object))
@@ -324,7 +321,8 @@ impl Objects {
         refuse(
             Code::InvalidValue,
             key,
-            "a bookmark name has 1 to 40 characters without braces, backslashes or controls and does not start with _".into(),
+            "a bookmark name has 1 to 255 UTF-8 bytes without braces, backslashes or controls"
+                .into(),
         )
     }
 

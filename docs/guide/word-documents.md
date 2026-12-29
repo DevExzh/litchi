@@ -976,17 +976,22 @@ litchi set report.rtf '/bookmark[1]' --prop name=Opening
 litchi move report.rtf '/bookmark[@name=Opening]' --to '/body/p[2]'
 ```
 
-Use 1 to 40 characters for a new name. Word reserves names starting with
-an underscore. A name in any story, including a header or a field result, is already
-taken. Renaming leaves field instructions unchanged. The CLI and batch
-results warn how many REF, PAGEREF, NOTEREF and local HYPERLINK fields
-still refer to the old name.
+RTF bookmark names can contain 1 to 255 UTF-8 bytes. Hidden names such
+as `_Toc1` are valid. Braces, backslashes and control characters are
+not allowed. A name in any story, including a header or a field result,
+is already taken. Renaming leaves field instructions unchanged. The CLI
+and batch results warn how many REF, PAGEREF, NOTEREF and local HYPERLINK
+fields still refer to the old name.
 
 Use a numbered path when a source repeats a name. A move transfers a
 point or an isolated plain label with both markers. Removing a bookmark
-leaves the text in place. Dumps retain plain labels at paragraph edges
-when the whole runs can be replayed together. A warning identifies
-omitted bookmarks, including ranges across paragraphs or styled runs.
+leaves the text in place.
+
+Dumps can replay a bookmark around plain text at a paragraph edge. If
+the label uses a named font or the document has a stylesheet, theme or
+language default, the dump keeps the text and its formatting, omits the
+bookmark and issues a warning. This is common in files saved by Word.
+Point bookmarks have no label and are unaffected by these settings.
 
 ## Hyperlinks in RTF documents
 

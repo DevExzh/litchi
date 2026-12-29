@@ -330,7 +330,7 @@ fn check_name(name: &str) -> Result<(), Error> {
             .any(|character| character.is_control() || matches!(character, '{' | '}' | '\\'))
     {
         return Err(Error::unsupported_source(
-            "an RTF bookmark name is 1 to 255 characters without braces, backslashes or controls",
+            "an RTF bookmark name is 1 to 255 UTF-8 bytes without braces, backslashes or controls",
         ));
     }
     Ok(())
