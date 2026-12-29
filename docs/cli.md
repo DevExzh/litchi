@@ -450,6 +450,28 @@ item and a summary. Errors go to standard error, as `error[<code>]: <message>`
 followed by any suggestion, or as a JSON object with `--json`, so standard
 output carries only results.
 
+A batch can mix writes with `get`, `query`, `view`, `raw`, `validate` and `dump`.
+For example, this batch reads a cell between two changes.
+
+```sh
+litchi batch book.xlsx --json --commands '[
+  {"op":"set","path":"/Sheet1/A1","props":{"value":"Draft"}},
+  {"op":"get","path":"/Sheet1/A1","depth":0},
+  {"op":"set","path":"/Sheet1/A1","props":{"value":"Final"}}
+]'
+```
+
+The item at zero-based `index` 1 has `output.text` equal to `"Draft"`. Each
+`output` holds the standalone command's JSON value. `query` accepts `selector`
+or its alias `path`. `get` and `query` default to depth 1. `view` defaults to
+`mode` `text`. `raw` lists parts unless you name a text part with `part`.
+`validate` returns the report, including any findings. `dump` covers the
+whole file. Format support follows the standalone commands.
+
+A failed read rolls back an atomic batch. With `--best-effort`, a failed read
+gets its own error entry, later items run, and the command exits with status 9.
+Protection, I/O and resource limits still abort both modes.
+
 ## Exit statuses
 
 | Status | Meaning | Codes |
