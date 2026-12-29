@@ -936,11 +936,21 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     ]);
 
-pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
+// Keep the empty mark alias outside the write registry. Paragraph add
+// already accepts kern through the initial run's registry.
+pub(super) const PARAGRAPH_LOCAL: &[PropSpec] =
+    &super::effective::keys::append::<{ PARAGRAPH_REGISTRY.readable().len() + 1 }>(
+        &PARAGRAPH_REGISTRY.readable(),
+        &[PropSpec::new("kern", ValueType::Int)],
+    );
+pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = super::effective::keys::PARAGRAPH
+    .split_at(PARAGRAPH_LOCAL.len())
+    .0;
+pub(crate) const RUN_PROPS: &[PropSpec] = super::effective::keys::RUN.split_at(RUN_LOCAL.len()).0;
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
 crate::registry::registry! {
-    pub(crate) RUN_PROPS, RUN_REGISTRY: Setter {
+    pub(crate) RUN_LOCAL, RUN_REGISTRY: Setter {
     writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
     writable("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty, true),
     writable("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty, true),
@@ -995,6 +1005,9 @@ crate::registry::registry! {
     writable("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty, true),
     writable("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty, true),
     writable("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty, true),
+    crate::registry::Entry::read(PropSpec::new("shading.val", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
+    crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
     crate::registry::Entry::read(PropSpec::new("dirty", ValueType::Bool)),
     } aliases { "shd" => "shading" }
@@ -1622,7 +1635,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         "/header[N]/p[M]",
                         "/footnote[N]/p[M]",
                     ],
-                    PARAGRAPH_PROPS,
+                    super::effective::keys::PARAGRAPH,
                 ),
                 &["paraId", "textId"],
             ),
@@ -1633,7 +1646,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Paragraph],
                 &[],
                 &["/body/p[N]/r[M]"],
-                RUN_PROPS,
+                super::effective::keys::RUN,
             ),
             element(
                 K::Hyperlink,
@@ -1822,7 +1835,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Styles],
                 &[],
                 &["/styles/<id or name>"],
-                super::parts::STYLE_PROPS,
+                super::effective::keys::STYLES,
             ),
             element(
                 K::Numbering,
