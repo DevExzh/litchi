@@ -503,3 +503,13 @@ fn a_stray_table_boundary_blocks_replacement_but_keeps_emphasis() {
         ("TexT", "New"),
     );
 }
+
+#[test]
+fn entry_text_does_not_block_the_paragraph_alignment() {
+    check(
+        br"{\rtf1\ansi\pard {\tcn Head}\par}",
+        "/body/p[1]",
+        ("align", "center"),
+        ("TeXT", "New"),
+    );
+}

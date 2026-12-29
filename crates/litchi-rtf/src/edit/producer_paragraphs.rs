@@ -394,7 +394,7 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
                 Error::unsupported_source("the edited paragraph segment does not parse as RTF")
             })
             .and_then(|snapshot| {
-                check_replaced_paragraph(&snapshot, position, after)?;
+                check_replaced_paragraph(&snapshot, position, after, plan.has_entry)?;
                 verify(&source, &snapshot, &order, None)?;
                 Ok(snapshot)
             });
@@ -2037,7 +2037,12 @@ const MAX_TEXT_PLACEMENTS: usize = 8;
 
 /// Check that paragraph `position` of `candidate` reads back as `text` in
 /// visible runs that no tracked change covers.
-fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) -> Result<(), Error> {
+fn check_replaced_paragraph(
+    candidate: &Package,
+    position: usize,
+    text: &str,
+    has_entry: bool,
+) -> Result<(), Error> {
     let mut start = 0usize;
     let mut replaced = None;
     for (index, paragraph) in candidate.body().paragraphs().enumerate() {
@@ -2051,6 +2056,13 @@ fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) ->
         "the spliced paragraph segments do not read back as the expected paragraph count",
     ))?;
     if paragraph.to_text() != text {
+        if has_entry {
+            return Err(Error::Refused(super::Refusal::new(
+                super::RefusalKind::UnsupportedProperty,
+                "text",
+                super::run_fields::IN_ENTRY,
+            )));
+        }
         return Err(Error::unsupported_source(
             "the paragraph's text is held by a field, note or other destination the replacement cannot change",
         ));
@@ -2142,6 +2154,7 @@ fn holds_visible_content(after: &[u8]) -> bool {
 
 /// Where a paragraph's new text may go, and the text it replaces.
 struct SegmentPlan {
+    has_entry: bool,
     /// The visible text tokens and text-producing controls to remove.
     deletions: Vec<Range<usize>>,
     /// Candidate insertion points in order: each visible text token, then
@@ -2183,6 +2196,7 @@ fn plan_segment_text(
     };
     // Per group opened inside the segment: whether it is kept whole.
     let mut kept: Vec<bool> = Vec::new();
+    let mut has_entry = false;
     let mut deletions: Vec<Range<usize>> = Vec::new();
     let mut placements = Vec::new();
     let mut last_par = None;
@@ -2218,14 +2232,15 @@ fn plan_segment_text(
                 kept.pop();
                 false
             },
-            _ if inside_kept => false,
             Token::Control(c) if super::run_fields::entry(c) => {
                 // A producer can put character controls before the entry.
                 if let Some(group) = kept.last_mut() {
+                    has_entry = true;
                     *group = true;
                 }
                 false
             },
+            _ if inside_kept => false,
             Token::Text(value) => !value.chars().all(|c| matches!(c, '\r' | '\n')),
             Token::Control(ControlWord::Par) => {
                 last_par = Some(Placement {
@@ -2272,6 +2287,7 @@ fn plan_segment_text(
         ));
     }
     Ok(SegmentPlan {
+        has_entry,
         deletions,
         placements,
     })
