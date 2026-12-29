@@ -145,9 +145,6 @@ fn media(src: &str, model: bool, left: &mut usize) -> Result<Source> {
     let data = picture::read_source(src, *left)?;
     *left = left.saturating_sub(data.len());
     let (mime, ext) = if model {
-        if !litchi_pptx::model3d::is_glb(&data) {
-            return Err(error(Code::InvalidValue, "expected a binary glTF 2.0 file"));
-        }
         ("model/gltf.binary", "glb")
     } else {
         picture::classify(&data).ok_or_else(|| {

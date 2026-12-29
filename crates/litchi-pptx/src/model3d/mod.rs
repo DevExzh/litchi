@@ -7,6 +7,7 @@
 //! names through the ordinary facade.
 
 pub mod codec;
+pub(crate) mod glb;
 pub mod model;
 pub(crate) mod package;
 pub mod validation;
@@ -81,29 +82,8 @@ pub struct Change {
     pub preview: Option<Source>,
 }
 
-/// Check the binary glTF 2.0 header and chunk lengths without decoding meshes.
+/// Check the GLB container, JSON and embedded resources without decoding meshes.
 #[must_use]
 pub fn is_glb(bytes: &[u8]) -> bool {
-    let number = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
-    if bytes.len() < 24
-        || !bytes.starts_with(b"glTF\x02\0\0\0")
-        || number(&bytes[8..]) != bytes.len()
-        || &bytes[16..20] != b"JSON"
-    {
-        return false;
-    }
-    let mut chunks = &bytes[12..];
-    while !chunks.is_empty() {
-        if chunks.len() < 8 {
-            return false;
-        }
-        let len = number(chunks);
-        if !len.is_multiple_of(4) || len > chunks.len() - 8 {
-            return false;
-        }
-        chunks = &chunks[8 + len..];
-    }
-    let json = &bytes[20..20 + number(&bytes[12..])];
-    json.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
-        && json.iter().rfind(|b| !b.is_ascii_whitespace()) == Some(&b'}')
+    glb::document(bytes).is_ok()
 }

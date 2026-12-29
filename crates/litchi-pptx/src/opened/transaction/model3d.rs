@@ -62,12 +62,18 @@ pub(super) fn attach(
     let name = match source {
         Source::Part(name) => {
             let part = package.get_part(name)?;
-            if !valid(part.content_type()) || (model && !crate::model3d::is_glb(part.blob())) {
+            if model {
+                crate::model3d::glb::document(part.blob())?;
+            }
+            if !valid(part.content_type()) {
                 return Err(invalid("incorrect model resource content type"));
             }
             name.clone()
         },
         Source::Embed(data) => {
+            if model {
+                crate::model3d::glb::document(&data.data)?;
+            }
             if let Some(old) = old
                 && let Some(rel) = package.get_part(owner)?.rels().get(old)
                 && !rel.is_external()
@@ -78,10 +84,7 @@ pub(super) fn attach(
                     return Ok(old.to_owned());
                 }
             }
-            if !valid(&data.content_type)
-                || data.data.is_empty()
-                || (model && !crate::model3d::is_glb(&data.data))
-            {
+            if !valid(&data.content_type) || data.data.is_empty() {
                 return Err(invalid("invalid model resource"));
             }
             let name = PackURI::new(&data.part_name)?;

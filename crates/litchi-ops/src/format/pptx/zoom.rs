@@ -407,6 +407,10 @@ impl Pptx {
             let slide = group[0].0;
             let ids = group.iter().filter_map(|(_, id)| *id).collect();
             frames.stage(kind, &mut edit, slide, &ids).map_err(|e| {
+                if let litchi_pptx::Error::ModelInput { property, reason } = e {
+                    return crate::Error::new(Code::InvalidValue, reason)
+                        .with_property_wire(spelled(property));
+                }
                 if let Some(r) = e.refusal()
                     && r.operation() != "add_shape"
                     && props.is_some()

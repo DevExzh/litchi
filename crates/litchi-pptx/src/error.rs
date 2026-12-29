@@ -662,6 +662,15 @@ pub enum Error {
     #[error("invalid PresentationML: {0}")]
     Invalid(String),
 
+    /// A supplied model resource cannot be embedded.
+    #[error("invalid model {property}: {reason}")]
+    ModelInput {
+        /// The affected media property.
+        property: &'static str,
+        /// Why this resource cannot be used.
+        reason: String,
+    },
+
     /// A background color or gradient value failed its typed domain check.
     #[error("invalid PresentationML background color: {0}")]
     BackgroundColor(#[source] crate::backgrounds::BackgroundColorError),

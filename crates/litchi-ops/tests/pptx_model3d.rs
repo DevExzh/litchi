@@ -265,3 +265,6 @@ fn omitted_angles_and_a_damaged_raster_do_not_hide_a_later_model() {
         assert_eq!(get(replay.file(), FIRST, "rotation"), "15,50,0");
     }
 }
+
+#[path = "pptx_model3d/glb.rs"]
+mod glb;
