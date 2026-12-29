@@ -107,20 +107,16 @@ pub(super) fn set(
                 patch,
             )
         })
-        .map_err(|error| match &error {
-            litchi_rtf::edit::Error::Refused(reason)
-                if reason.operation() == "set style font"
-                    && props
-                        .iter()
-                        .any(|(k, _)| k.as_str().eq_ignore_ascii_case("font")) =>
+        .map_err(|error| {
+            if let litchi_rtf::edit::Error::Refused(r) = &error
+                && r.operation() == "set style font"
+                && let Some((font, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("font"))
             {
-                Error::from(error)
-                    .with_property_wire("font")
-                    .with_suggestion(
-                        "choose a non-symbol font whose character set preserves the RTF style name",
-                    )
-            },
-            _ => scripts::named_refusal(scripts::key(&props, 0).or(key), Error::from(error)),
+                return appearance::unsupported(font.as_str(), r.reason()).with_suggestion(
+                    "choose a non-symbol font whose character set preserves the RTF style name",
+                );
+            }
+            scripts::named_refusal(scripts::key(&props, 0).or(key), Error::from(error))
         })?;
     publish_format(file, native, limits)
 }
@@ -242,7 +238,8 @@ fn parse<'a>(
             }
             paragraph.push(key.reborrow(), value.reborrow());
         } else {
-            run = run_property(file, run, current, wire, value, tables)?;
+            run = run_property(file, run, current, wire, value, tables)
+                .map_err(|e| scripts::named_refusal(Some(wire), e))?;
         }
     }
     let layout = if paragraph.is_empty() {

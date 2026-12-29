@@ -149,6 +149,9 @@ fn warn_retries_only_representable_properties() {
     for (path, key, value_) in [
         ("/styles/Ink", "aLiGn", "right"),
         ("/styles/Ink", "nAmE", "Base"),
+        ("/styles/Ink", "HiGhLiGhT", "#FF000088"),
+        ("/styles/Ink", "UnDeRLine.color", "#FF000088"),
+        ("/styles/Ink", "FoNt", "bad;name"),
         ("/body/p[1]/r[1]", "RsTyLe", "Missing"),
     ] {
         let mut item = litchi_ops::BatchItem::new("set");

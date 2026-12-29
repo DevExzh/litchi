@@ -902,7 +902,7 @@ fn style_font_must_preserve_the_encoded_name() {
         let error = source
             .set(path, props! {Key::wire("font") => name})
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
         assert!(error.message().contains("style name"), "{error}");
         assert!(error.to_string().contains("style name"), "{error}");
         assert!(!error.message().contains(error.suggestion().unwrap()));
@@ -932,7 +932,7 @@ fn style_charset_check_distinguishes_bytes_from_unicode_and_fallbacks() {
     let font = props! {Key::wire("font")=>"Arial"};
     assert_eq!(
         file.set("/styles/標題", font.clone()).unwrap_err().code(),
-        Code::UnsupportedCapability
+        Code::UnsupportedProperty
     );
     let edited = file
         .set("/styles/標題", props! {Key::wire("italic")=>true})
@@ -980,7 +980,7 @@ fn symbol_code_page_is_refused_even_with_an_ansi_charset() {
                 props! {litchi_ops::Key::wire("font") => "Symbol"},
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
         assert!(error.message().contains("symbol"), "{error}");
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
@@ -1014,7 +1014,7 @@ fn symbol_charset_is_refused_only_when_changing_a_style_font() {
     let font = props! {Key::wire("font") => "Symbol"};
     for path in ["/styles/Plain", "/styles/水é"] {
         let error = file.set(path, font.clone()).unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
         assert!(error.message().contains("symbol"), "{error}");
         assert_eq!(error.property_wire(), Some("font"));
         assert!(!error.message().contains(error.suggestion().unwrap()));
