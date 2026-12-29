@@ -638,15 +638,7 @@ pub(super) fn block_anchor(
     let at_visible = |position: Position| -> Result<ElementAnchor> {
         let blocks =
             container_of(parent)?.ok_or_else(|| refusal("the DOCX parent holds no blocks"))?;
-        let addressable: Vec<_> = blocks
-            .iter()
-            .filter(|block| {
-                matches!(
-                    Kind::of_block(block.kind()),
-                    Some(Kind::Paragraph | Kind::Table | Kind::Sdt | Kind::Equation)
-                )
-            })
-            .collect();
+        let addressable: Vec<_> = blocks.iter().filter(slot::addressable).collect();
         match addressable.get(position.get()) {
             None if position.get() == addressable.len() => Ok(ElementAnchor::End),
             None => Err(Error::new(
@@ -733,12 +725,7 @@ fn moved_anchor(
     let blocks = container_of(parent)?.ok_or_else(|| refusal("the DOCX parent holds no blocks"))?;
     let source = element_path(node)?;
     let mut remaining = Vec::new();
-    for block in blocks.iter().filter(|block| {
-        matches!(
-            Kind::of_block(block.kind()),
-            Some(Kind::Paragraph | Kind::Table | Kind::Sdt | Kind::Equation)
-        )
-    }) {
+    for block in blocks.iter().filter(slot::addressable) {
         let step = raw_step(docx, &block)?;
         if source.steps().last() != Some(&step) {
             remaining.push(step);

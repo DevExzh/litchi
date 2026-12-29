@@ -334,3 +334,34 @@ fn a_table_before_a_wrapped_paragraph_needs_no_extra_paragraph() {
         .unwrap();
     assert!(document_xml(&edited).contains(&malformed));
 }
+
+#[test]
+fn indexed_placement_skips_markers_in_the_flattened_cell() {
+    let marks = format!(
+        r#"{}<w:bookmarkStart w:id="8" w:name="there"/>{}<w:bookmarkEnd w:id="8"/>{}"#,
+        paragraph("A"),
+        paragraph("B"),
+        paragraph("C")
+    );
+    for body in [table(&marks), table(&custom(&marks))] {
+        let file = open(false, document(&format!("{body}{}", paragraph("Move"))));
+        for i in [1, 2] {
+            let index = litchi_core::Position::new(i);
+            let target = format!("{CELL}/p[{}]", i + 1);
+            let added = file
+                .add(
+                    CELL,
+                    NewNode::wire("paragraph")
+                        .prop(Key::wire("text"), "New")
+                        .at(Placement::Position(index)),
+                )
+                .unwrap();
+            assert_eq!(added.path.to_string(), target);
+            assert_eq!(text(&added, &target), "New");
+            let moved = file
+                .move_to("/body/p[1]", Placement::inside_at(CELL, index).unwrap())
+                .unwrap();
+            assert_eq!(text(&moved, &target), "Move");
+        }
+    }
+}

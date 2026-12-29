@@ -32,8 +32,13 @@ pub(super) fn paragraph(
                 matches!(placement, Some(Placement::After(_))),
             )
         },
-        Some(Placement::Start) => (blocks.get(Position::new(0)), false),
-        Some(Placement::Position(at)) => (blocks.get(*at), false),
+        Some(Placement::Start) => (blocks.iter().find(addressable), false),
+        Some(Placement::Position(at)) => (blocks.iter().filter(addressable).nth(at.get()), false),
+        Some(Placement::Into(owner, Some(at)))
+            if container_path(&resolve_path(docx, owner)?)? == container =>
+        {
+            (blocks.iter().filter(addressable).nth(at.get()), false)
+        },
         _ => return Err(error),
     };
     let block = block.filter(IndexedBlock::is_wrapped).ok_or(error)?;
@@ -81,13 +86,10 @@ pub(super) fn moved(
     let source = node
         .block()?
         .ok_or_else(|| refusal("select a paragraph to move"))?;
-    let mut remaining = blocks.iter().filter(|block| {
-        block.position() != source.position()
-            && matches!(
-                Kind::of_block(block.kind()),
-                Some(Kind::Paragraph | Kind::Table | Kind::Sdt | Kind::Equation)
-            )
-    });
+    let mut remaining = blocks
+        .iter()
+        .filter(addressable)
+        .filter(|block| block.position() != source.position());
     for _ in 0..at.get() {
         remaining.next().ok_or_else(|| {
             crate::Error::new(
@@ -102,4 +104,11 @@ pub(super) fn moved(
     };
     let (owner, step) = physical(docx, container, &block)?;
     Ok((owner, ElementAnchor::Before(step)))
+}
+
+pub(super) fn addressable(block: &IndexedBlock) -> bool {
+    matches!(
+        Kind::of_block(block.kind()),
+        Some(Kind::Paragraph | Kind::Table | Kind::Sdt | Kind::Equation)
+    )
 }
