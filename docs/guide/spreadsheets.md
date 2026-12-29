@@ -350,6 +350,27 @@ for an exact match. The top-left cell reports `mergeAnchor=true`.
 Set `merge` to `false` on that cell or the exact range to unmerge it.
 Use `sweep` on a larger range to remove every merge wholly inside it.
 
+## Dates and times
+
+Use `type=date` with `set` or `add` in XLSX, XLSB, XLS and ODS. Giving
+only the type converts the stored values in a cell or range.
+
+| Value | Default Excel number format |
+|---|---|
+| `2024-03-05` | `yyyy-mm-dd` |
+| `14:30:15` | `hh:mm:ss` |
+| `2024-03-05T14:30:15.125` | `yyyy-mm-dd hh:mm:ss` |
+
+Each Excel cell keeps its existing format unless it is General. Give
+`numberformat` in the same command to override it. For example, use
+`numberformat=hh:mm:ss.000` to show milliseconds. XLSX and XLSB also
+keep existing number formats when importing dates from CSV or TSV.
+
+XLSX retains the ISO date in the cell, so `get` returns the original
+date text. XLS and XLSB store serial numbers in the workbook's 1900
+or 1904 date system. Use `type=string` for dates before that system's
+first day. ODS stores native date and time values.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
@@ -440,10 +461,9 @@ reports `volatile`, and a list validation accepts `showDropDown`.
 
 XLSB cells and ranges accept these properties with the same values as in XLSX:
 
-- `type` converts the value given with it, or else the stored value:
-  `string`, `number`, `boolean`, `date`, `error` or `richtext`. With `date`
-  the value is a serial number, because XLSB cannot store ISO 8601 text. Set
-  `numberformat` too, or Excel shows the number.
+- `type` converts the supplied or stored value to `string`, `number`,
+  `boolean`, `date`, `error` or `richtext`. For `date`, supply an ISO date,
+  a time or a serial number. See [dates and times](#dates-and-times).
 - `runs` replaces the value by formatted text. It takes a JSON array such as
   `[{"text":"Total "},{"text":"due","bold":true}]`. Runs that replace earlier
   ones keep a theme colour, a double underline and phonetic text, which
