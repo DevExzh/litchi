@@ -268,3 +268,65 @@ fn omitted_angles_and_a_damaged_raster_do_not_hide_a_later_model() {
 
 #[path = "pptx_model3d/glb.rs"]
 mod glb;
+
+#[test]
+fn model_alt_text_tracks_both_representations_and_replays() {
+    let real = litchi_ops::open(REAL).unwrap();
+    let six = "/slide[6]/model3d[1]";
+    let original = get(&real, six, "alt");
+    assert!(original.contains("synthetic colored triangle"));
+    let alt = "A & B <triangle>";
+    let fresh = new()
+        .add(
+            SLIDE,
+            NewNode::wire("model3d")
+                .prop(Key::wire("src"), GLB)
+                .prop(Key::wire("alt"), alt),
+        )
+        .unwrap()
+        .file;
+    for (file, path, text) in [(&real, six, original.as_str()), (&fresh, FIRST, alt)] {
+        assert_eq!(get(file, path, "alt"), text);
+        assert_eq!(get(file, &path.replace("model3d", "picture"), "alt"), text);
+        let same = file.set(path, Props::from_wire([("alt", text)])).unwrap();
+        assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+        let changed = file
+            .edit(|e| e.set(path, Props::from_wire([("alt", "Another")])))
+            .unwrap();
+        assert_eq!(
+            changed
+                .file()
+                .query("model3d[alt=Another]")
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            get(changed.file(), &path.replace("model3d", "picture"), "alt"),
+            "Another"
+        );
+        assert!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Pptx)
+                .unwrap()
+                .batch(file.dump().unwrap().into_items(), mode)
+                .unwrap();
+            assert_eq!(get(replay.file(), path, "alt"), text);
+        }
+    }
+    let fallback = rewrite_slide(&fresh, |s| s.replacen("descr=", "other=", 1));
+    assert_eq!(get(&fallback, FIRST, "alt"), alt);
+    let fixed = fallback
+        .set(FIRST, Props::from_wire([("alt", alt)]))
+        .unwrap();
+    assert!(fixed.to_bytes().unwrap() != fallback.to_bytes().unwrap());
+}

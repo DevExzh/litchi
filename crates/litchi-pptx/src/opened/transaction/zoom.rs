@@ -145,6 +145,18 @@ fn patch(
             format!(r#"<m:rot xmlns:m="{uri}" ax="{x}" ay="{y}" az="{z}"/>"#).into_bytes(),
         ));
     }
+    if let Some((change, _)) = model
+        && change.alt == Some(None)
+    {
+        for (tag, span) in &site.tags {
+            if matches!(tag, Name | PicName)
+                && let Some((_, _, range)) =
+                    super::picture::unqualified_attribute(&xml[span.clone()], b"descr")
+            {
+                edits.push((span.start + range.start..span.start + range.end, Vec::new()));
+            }
+        }
+    }
     let mut set = |tag: Tag, key: &[u8], value: &str, prop: &'static str| -> Result<()> {
         let span = &site
             .tags
@@ -180,6 +192,10 @@ fn patch(
         Ok(())
     };
     if let Some((model, asset)) = model {
+        if let Some(Some(alt)) = &model.alt {
+            set(Name, b"descr", alt, "alt")?;
+            set(PicName, b"descr", alt, "alt")?;
+        }
         if let Some((asset, fit)) = asset
             && site.model.as_ref().and_then(|m| m.asset.as_deref()) != Some(asset)
         {
@@ -336,6 +352,9 @@ impl Edit {
                 .ok_or_else(crate::opened::mixed::exhausted)?
         };
         for (ordinal, c) in changes.iter().enumerate() {
+            if let Some(Some(alt)) = models.and_then(|ms| ms[ordinal].alt.as_ref()) {
+                super::validate_shape_text(alt, self.source_ref()?.limits, "model3d alt")?;
+            }
             if let Some(name) = c.name.as_deref() {
                 super::validate_shape_text(
                     name,

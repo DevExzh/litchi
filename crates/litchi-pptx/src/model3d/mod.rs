@@ -47,6 +47,8 @@ pub(crate) const MAX_XML_DEPTH: usize = 256;
 #[derive(Debug, Default, Clone)]
 #[non_exhaustive]
 pub struct Frame {
+    /// Description on the graphic frame, falling back to the compatibility picture.
+    pub alt: Option<String>,
     /// X, Y and Z rotation in 60,000ths of a degree.
     pub rotation: [Option<i32>; 3],
     /// Slide relationship of the embedded GLB.
@@ -72,6 +74,8 @@ pub enum Source {
 /// Edits to a 3D model and its fallback picture. Omitted values are retained.
 #[derive(Debug, Default)]
 pub struct Change {
+    /// Description of both representations. Use `Some(None)` to clear.
+    pub alt: Option<Option<String>>,
     /// X, Y, width and height in EMUs.
     pub bounds: [Option<i64>; 4],
     /// Name of both representations.

@@ -8643,6 +8643,17 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "alt": {
+          "type": "string",
+          "aliases": [
+            "altText",
+            "description"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

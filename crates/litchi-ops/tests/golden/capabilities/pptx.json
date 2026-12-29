@@ -7001,6 +7001,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "alt": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

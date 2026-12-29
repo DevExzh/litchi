@@ -144,6 +144,7 @@ pub(crate) fn scan_frames(
     let mut stack = vec![Root];
     let mut site = Site::default();
     let mut choice_id = None;
+    let mut description = None;
     let mut model_choice = false;
     let invalid = || Error::Invalid("malformed zoom frame".into());
     loop {
@@ -216,6 +217,7 @@ pub(crate) fn scan_frames(
                 site = Site::default();
                 site.block.start = start;
                 choice_id = None;
+                description = None;
                 model_choice = false;
                 Block
             },
@@ -240,6 +242,7 @@ pub(crate) fn scan_frames(
                 f.kind = "model3d";
                 site.ambiguous |= !model_choice;
                 site.model = Some(ModelFrame {
+                    alt: description.take(),
                     rotation: [Some(0); 3],
                     ..ModelFrame::default()
                 });
@@ -300,6 +303,9 @@ pub(crate) fn scan_frames(
                     (Frame, b"nvGraphicFramePr") => NonVisual,
                     (NonVisual, b"cNvPr") => {
                         choice_id = number(b"id");
+                        if model_choice {
+                            description = attr(b"descr");
+                        }
                         f.name = attr(b"name").unwrap_or_default();
                         Name
                     },
@@ -308,6 +314,11 @@ pub(crate) fn scan_frames(
                     (Picture, b"nvPicPr" | b"nvGrpSpPr") => PicNonVisual,
                     (PicNonVisual, b"cNvPr") => {
                         f.id = number(b"id").unwrap_or_default();
+                        if let Some(model) = &mut site.model
+                            && model.alt.is_none()
+                        {
+                            model.alt = attr(b"descr");
+                        }
                         PicName
                     },
                     (Picture, b"spPr") => PicProps,

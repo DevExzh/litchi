@@ -18,15 +18,15 @@ use std::borrow::Cow;
 
 const fn key(name: &'static str, ty: ValueType, index: usize) -> Entry<usize> {
     let mut spec = PropSpec::new(name, ty);
-    spec.access.get = index < 6;
+    spec.access.get = index < 6 || index == 8;
     Entry {
         spec,
         access: Access::SetAndAdd(index),
         constraint: super::spec::bounds_constraint(name, 1),
-        clear: false,
+        clear: index == 8,
     }
 }
-pub(crate) static TABLE: Table<usize, 8, 6> = {
+pub(crate) static TABLE: Table<usize, 9, 8> = {
     let keys = [
         key("x", ValueType::Length(LengthSpec::POSITION), 0),
         key("y", ValueType::Length(LengthSpec::POSITION), 1),
@@ -36,6 +36,7 @@ pub(crate) static TABLE: Table<usize, 8, 6> = {
         key("rotation", ValueType::Text, 5),
         key("src", ValueType::Text, 6),
         key("preview", ValueType::Text, 7),
+        key("alt", ValueType::Text, 8),
     ];
     Table::new(
         keys,
@@ -46,6 +47,8 @@ pub(crate) static TABLE: Table<usize, 8, 6> = {
             Alias::of(&keys, "rotx", "rotation"),
             Alias::of(&keys, "roty", "rotation"),
             Alias::of(&keys, "rotz", "rotation"),
+            Alias::of(&keys, "altText", "alt"),
+            Alias::of(&keys, "description", "alt"),
         ],
     )
 };
@@ -56,6 +59,7 @@ pub(super) fn value<'a>((f, m): Values<'a>, i: usize) -> Option<Value<'a>> {
     Some(match i {
         0..=3 => super::node::length(f.bounds[i]),
         4 => Value::Text(Cow::Borrowed(&f.name)),
+        8 => Value::Text(Cow::Borrowed(m.alt.as_deref()?)),
         5 => {
             let [x, y, z] = m.rotation.map(|n| n.map(|n| f64::from(n) / 60_000.0));
             Value::Text(format!("{},{},{}", x?, y?, z?).into())
@@ -177,14 +181,22 @@ pub(super) fn input(props: &Props<'_>, operation: Operation, left: &mut usize) -
             .prepare(operation, v, |i, v| {
                 match (i, v) {
                     (0..=3, Some(Scalar::Length(n))) => c.bounds[i] = Some(n.emu()),
-                    (4, Some(Scalar::Text(s))) => {
+                    (4 | 8, Some(Scalar::Text(s))) => {
                         bound(LimitKind::StagedBytes, s.len(), *left)?;
                         *left -= s.len();
                         if !litchi_core::xml::is_xml_text(s) {
-                            return Err(error(Code::InvalidValue, "invalid model name"));
+                            return Err(error(
+                                Code::InvalidValue,
+                                "invalid model name or description",
+                            ));
                         }
-                        c.name = Some(s.to_owned());
+                        if i == 8 {
+                            c.alt = Some(Some(s.to_owned()));
+                        } else {
+                            c.name = Some(s.to_owned());
+                        }
                     },
+                    (8, None) => c.alt = Some(None),
                     (5, Some(Scalar::Text(s))) => angles(key, s, &mut c.rotation)?,
                     (6, Some(Scalar::Text(s))) => c.src = Some(media(s, true, left)?),
                     (7, Some(Scalar::Text(s))) => c.preview = Some(media(s, false, left)?),
@@ -231,6 +243,14 @@ impl Node<'_> {
         for (i, key) in KEYS.iter().take(6).enumerate() {
             props.push(Key::wire(key.name), value(pair, i)?.to_string());
         }
+        let mut text = pair.0.name.len();
+        if let Some(alt) = m.alt.as_deref() {
+            if alt.len() > litchi_pptx::opened::Limits::DEFAULT.max_text_bytes() {
+                return None;
+            }
+            text += alt.len();
+            props.push(Key::wire("alt"), alt.to_owned());
+        }
         input(
             &props,
             Operation::Add,
@@ -261,7 +281,7 @@ impl Node<'_> {
             return None;
         }
         let src = self.media_source(pictures, asset, None, true)?;
-        if !pictures.fits(&src, &image, pair.0.name.len()) {
+        if !pictures.fits(&src, &image, text) {
             return None;
         }
         props.push(Key::wire("src"), pictures.publish(src));

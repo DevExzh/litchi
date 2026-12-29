@@ -427,9 +427,11 @@ fn plain_strings(item: &BatchItem<'_>) -> Option<usize> {
 /// Include both representations, two media relationships, their payloads,
 /// and both snapshots of the growing content type list.
 fn model(slide: &mut Share, item: &BatchItem<'_>, parts: &mut usize, count: usize) {
-    let name = property(item, "name")
-        .and_then(|v| v.as_text())
-        .map_or(0, |s| s.len() * 12);
+    let name: usize = ["name", "alt"]
+        .iter()
+        .filter_map(|key| property(item, key)?.as_text())
+        .map(|s| s.len() * 12)
+        .sum();
     let mut bytes = 2 * slide.size.xml + 4 * slide.relationships + 3 * PATCH + 6400 + name;
     for key in ["src", "preview"] {
         if let Some(data) = property(item, key).and_then(|v| v.as_text())
