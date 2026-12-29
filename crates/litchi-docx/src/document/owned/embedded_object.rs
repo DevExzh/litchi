@@ -296,8 +296,8 @@ impl Edit<Package> {
         Ok(changed)
     }
 
-    // Switching a native object to an Office Open XML program can also
-    // require wrapping. Resolve the part after earlier edits in this batch.
+    // A change of program can require wrapping even without a new file.
+    // Resolve the part after earlier edits in this batch.
     fn package_for_program(
         &self,
         owner: &Owner<'_>,
@@ -306,9 +306,10 @@ impl Edit<Package> {
         program: &str,
     ) -> Result<Option<ObjectContent>> {
         if !current.eq_ignore_ascii_case("Package")
+            && !program.eq_ignore_ascii_case("Package")
             && !litchi_ooxml_common::embedded::OFFICE
                 .iter()
-                .any(|o| o.0.len() == 4 && o.1.eq_ignore_ascii_case(program))
+                .any(|o| o.1.eq_ignore_ascii_case(program))
         {
             return Ok(None);
         }
@@ -322,8 +323,9 @@ impl Edit<Package> {
         let Some(bytes) = self.part_payload(&name)? else {
             return Ok(None);
         };
+        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
         Ok(crate::object::package_compound_file(
-            &bytes, None, "", "", program,
+            &bytes, None, ext, "", program,
         )?)
     }
 

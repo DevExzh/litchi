@@ -89,7 +89,9 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     // Decide before validating a native file. Word can carry even a damaged
     // compound file as an opaque attachment.
     #[cfg(feature = "docx")]
-    if format == FileFormat::Docx && bytes.starts_with(OLE2_SIGNATURE) {
+    if format == FileFormat::Docx
+        && (bytes.starts_with(OLE2_SIGNATURE) || hints.word_program.is_some())
+    {
         let name = (!source.starts_with("data:"))
             .then(|| std::path::Path::new(source).file_name())
             .flatten()
@@ -202,17 +204,6 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     // host workbook. A named Package preserves that storage intact.
     let protected =
         format == FileFormat::Xlsx && office.is_some_and(|o| protected_office(o.0, &bytes));
-    // A legacy program or the Windows Package handler cannot use a bare
-    // ZIP as object storage. Keep the file inside a named Package.
-    #[cfg(feature = "docx")]
-    let package = package
-        && !(zip
-            && hints.word_program.as_deref().is_some_and(|id| {
-                id.eq_ignore_ascii_case(PACKAGE)
-                    || OFFICE
-                        .iter()
-                        .any(|o| o.0.len() == 3 && o.1.eq_ignore_ascii_case(id))
-            }));
     if protected || (!package && !raw) {
         let suffix = extension
             .as_deref()

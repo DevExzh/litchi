@@ -259,10 +259,7 @@ fn the_size_the_program_and_the_file_change() {
     assert_eq!(property(&file, &path, "width").as_deref(), Some("4cm"));
     assert_eq!(property(&file, &path, "height"), Some(shown[1].1.clone()));
     file.set(&path, &[("progId", "Excel.Sheet.8")]).unwrap();
-    assert_eq!(
-        property(&file, &path, "progId").as_deref(),
-        Some("Excel.Sheet.8")
-    );
+    check_package(&file, &path, "embedded.xlsx", &workbook());
     // A new file brings its program, its type and its name, and the old one
     // goes.
     let document = data(

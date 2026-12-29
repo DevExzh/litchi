@@ -1,14 +1,15 @@
 //! File storage for Word embedded objects.
 
 use litchi_cfb::{OleFile, OleWriter};
-use litchi_core::detection::utils::OLE2_SIGNATURE;
+use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
 use litchi_ooxml_common::embedded::{OFFICE, ObjectContent};
-use litchi_opc::constants::content_type::OFC_OLE_OBJECT;
+use litchi_opc::constants::content_type::{OFC_OLE_OBJECT, OFC_PACKAGE};
 
 use crate::{Error, Result};
 
 /// Prepare the Windows `Package` that Word needs for compound files
 /// identified as Office Open XML by name, extension, media type or ProgID.
+/// A ZIP sent to a legacy Office program also needs this wrapper.
 /// Pass a base file name when available. Otherwise the file gets a neutral
 /// name such as `embedded.xlsx`. Use the returned part with ProgID `Package`.
 /// Returns `None` for files that need no wrapping.
@@ -23,7 +24,18 @@ pub fn package_compound_file(
     media_type: &str,
     prog_id: &str,
 ) -> Result<Option<ObjectContent>> {
-    if !bytes.starts_with(OLE2_SIGNATURE) {
+    let package = prog_id.eq_ignore_ascii_case("Package");
+    let archive = bytes.starts_with(ZIP_SIGNATURE);
+    if archive {
+        // Respect an explicitly stored generic ZIP package. A legacy
+        // Office program, however, cannot open ZIP bytes as OLE storage.
+        let legacy = OFFICE
+            .iter()
+            .any(|o| o.0.len() == 3 && o.1.eq_ignore_ascii_case(prog_id));
+        if !legacy && (!package || media_type == OFC_PACKAGE) {
+            return Ok(None);
+        }
+    } else if !bytes.starts_with(OLE2_SIGNATURE) {
         return Ok(None);
     }
     let suffix = name
@@ -38,14 +50,18 @@ pub fn package_compound_file(
     });
     // Even a damaged container can be kept as a file. Only a readable
     // directory can identify an existing Package or a protected .bin.
-    let file = OleFile::open_slice(bytes, Default::default()).ok();
+    let file = if archive {
+        None
+    } else {
+        OleFile::open_slice(bytes, Default::default()).ok()
+    };
     let encrypted = file
         .as_ref()
         .is_some_and(|f| f.exists(&["EncryptedPackage"]));
     let payload = if file.is_some_and(is_package) {
         // Only the Package handler understands the named file stream.
         bytes.to_vec()
-    } else if office.is_none() && !prog_id.eq_ignore_ascii_case("Package") && !encrypted {
+    } else if !archive && office.is_none() && !package && !encrypted {
         return Ok(None);
     } else {
         let fallback;
@@ -55,6 +71,8 @@ pub fn package_compound_file(
                 let ext = office.map_or(extension, |o| o.0);
                 let ext = if ObjectContent::accepts_extension(ext) {
                     ext
+                } else if archive {
+                    "zip"
                 } else {
                     "bin"
                 };

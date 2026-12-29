@@ -830,7 +830,8 @@ When adding or replacing an Office Open XML archive, Litchi uses the
 type declared by its main part. For example, a workbook named
 `figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
 the original file name, use `oleKind=object` on insertion. This also lets
-you attach an incomplete ZIP as a file.
+you attach an incomplete ZIP as a file. Selecting a legacy program such
+as `Excel.Sheet.8` for an XLSX workbook also packages the workbook.
 
 As with PDFs, text files and other attachments, the package stores the
 file name and the original bytes. Ordinary ZIP archives and OpenDocument

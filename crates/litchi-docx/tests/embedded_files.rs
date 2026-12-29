@@ -158,3 +158,17 @@ fn replacing_a_packaged_file_uses_the_supplied_extension() {
     let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
     assert!(stream[6..].starts_with(b"embedded.xls\0"));
 }
+
+#[test]
+fn a_zip_workbook_cannot_be_stored_as_a_legacy_object() {
+    let zip =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx");
+    for program in ["Excel.Sheet.8", "Package"] {
+        let object = OleObject::new(program, zip.to_vec()).unwrap();
+        assert_eq!(object.prog_id(), "Package");
+        let mut ole =
+            litchi_cfb::OleFile::open_slice(object.payload(), Default::default()).unwrap();
+        let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+        assert!(stream.windows(zip.len()).any(|b| b == zip));
+    }
+}
