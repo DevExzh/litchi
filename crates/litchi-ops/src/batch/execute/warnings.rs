@@ -267,6 +267,10 @@ fn apply_skipping(
     item: &BatchItem<'_>,
     index: usize,
 ) -> Result<Applied> {
+    #[cfg(feature = "xlsx")]
+    let mut added = None;
+    #[cfg(feature = "xlsx")]
+    let mut verb = verb;
     let mut warnings = Vec::new();
     let mut current: Option<BatchItem<'_>> = None;
     #[cfg(feature = "xlsx")]
@@ -317,6 +321,8 @@ fn apply_skipping(
                     feature = "pptx"
                 ))]
                 notices.append(props, index, &mut warnings);
+                #[cfg(feature = "xlsx")]
+                let path = path.or(added);
                 return Ok(Applied {
                     path: path.map(Box::new),
                     changed,
@@ -431,9 +437,35 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
-        warnings.push(error.with_item(index));
         let mut next = attempt.clone();
         next.props = Some(rest);
+        // A range on a cell add is meaningful only with the array expression.
+        // Retry its independent assignments on the original rectangle.
+        #[cfg(feature = "xlsx")]
+        if format == Some(litchi_core::FileFormat::Xlsx)
+            && error
+                .property_wire()
+                .is_some_and(|key| key.eq_ignore_ascii_case("arrayformula"))
+            && (verb == Verb::Set
+                || item
+                    .kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("cell")))
+            && let Some(parent) = attempt.parent.as_deref().or(attempt.path.as_deref())
+            && let Ok(target) = edit.get(parent)
+            && let Some(node) = target.as_xlsx()
+            && let Some((path, anchor)) = node.array_retry(&mut next)?
+        {
+            if verb == Verb::Add {
+                added = Some(anchor);
+            }
+            verb = Verb::Set;
+            let mut set = BatchItem::new("set");
+            set.path = Some(path.into());
+            set.props = next.props;
+            next = set;
+        }
+        warnings.push(error.with_item(index));
         current = Some(next);
     }
 }

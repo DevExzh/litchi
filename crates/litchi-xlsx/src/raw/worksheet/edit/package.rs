@@ -60,12 +60,20 @@ pub(crate) struct ValueOnlyRewrite<'a> {
     pub(crate) spans: Box<[ReplacementSpan]>,
 }
 pub(crate) fn rewrite(content: &[u8], sheet: &str, plan: impl Into<Plan>) -> Result<Vec<u8>> {
-    let plan = plan.into();
+    rewrite_range(content, sheet, plan.into(), None)
+}
+
+pub(crate) fn rewrite_range(
+    content: &[u8],
+    sheet: &str,
+    plan: Plan,
+    array_edit: Option<Rect>,
+) -> Result<Vec<u8>> {
     if plan.is_empty() {
         return Ok(content.to_vec());
     }
     let layout = scan(content)?;
-    validate_actions(&layout, sheet, &plan.cells)?;
+    validate_actions(&layout, sheet, &plan.cells, array_edit)?;
     validate_row_actions(&layout, sheet, &plan.rows)?;
     validate_column_actions(&layout, sheet, &plan.columns)?;
     validate_defaults_action(&layout, sheet, plan.defaults)?;
@@ -204,7 +212,7 @@ pub(crate) fn rewrite_value_only_with_provenance<'a>(
     };
 
     let layout = scan(content)?;
-    validate_actions(&layout, sheet, &plan.cells)?;
+    validate_actions(&layout, sheet, &plan.cells, None)?;
     validate_row_actions(&layout, sheet, &plan.rows)?;
     validate_column_actions(&layout, sheet, &plan.columns)?;
     validate_defaults_action(&layout, sheet, plan.defaults)?;
