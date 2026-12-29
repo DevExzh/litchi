@@ -559,9 +559,7 @@ fn changed_lifecycle_refuses_opaque_formatted_ambiguous_and_nonplain_transports(
     let source = Package::from_bytes(&cp1252).unwrap();
     let mut edit = source.edit();
     edit.remove_paragraph(Position::new(0)).unwrap();
-    assert!(
-        matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
-    );
+    assert_eq!(edit.commit().unwrap().package().text(), "Two");
     assert_eq!(source.to_bytes().unwrap(), cp1252);
 
     let raw = br"{\rtf1\ansi One\par Two}";
@@ -570,9 +568,7 @@ fn changed_lifecycle_refuses_opaque_formatted_ambiguous_and_nonplain_transports(
     let mut edit = source.edit();
     edit.move_paragraph(Position::new(0), Position::new(1))
         .unwrap();
-    assert!(
-        matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
-    );
+    assert_eq!(edit.commit().unwrap().package().text(), "Two\nOne");
     assert_eq!(source.to_bytes().unwrap(), compressed);
 }
 

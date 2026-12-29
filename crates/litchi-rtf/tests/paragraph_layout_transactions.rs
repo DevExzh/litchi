@@ -790,49 +790,27 @@ fn exact_noops_and_source_closure_refusals_do_not_publish() {
         Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::Protected
     ));
 
+    let frame = compress(br"{\rtf1\ansi One}", true, CompressionLimits::default()).unwrap();
     for source in [
         Package::parse(r"{\rtf1\ansi{\stylesheet{\s1 Named;}}\s1 Styled}").unwrap(),
         Package::parse(r"{\rtf1\ansi\ls1 Listed}").unwrap(),
         Package::parse(r"{\rtf1\ansi One\line Two}").unwrap(),
-        Package::parse(r"{\rtf1\ansi\trowd\cellx1000\intbl Cell\cell\row}").unwrap(),
+        Package::parse(r"{\rtf1\ansi\pard Body\par\trowd\cellx1000\intbl Cell\cell\row}").unwrap(),
+        Package::from_bytes(&frame).unwrap(),
+        Package::from_bytes(b"{\\rtf1\\ansi\\ansicpg1252 Caf\xe9}").unwrap(),
     ] {
         let exact = source.to_bytes().unwrap();
         let mut edit = source.edit();
-        assert!(matches!(
-            edit.patch_paragraph_layout(
-                Position::new(0),
-                ParagraphLayoutPatch::new().with_space_before(20)
-            ),
-            Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
-        ));
-        assert_eq!(edit.operation_count(), 0);
+        edit.patch_paragraph_layout(
+            Position::new(0),
+            ParagraphLayoutPatch::new().with_space_before(20),
+        )
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(layout(commit.package(), 0).space_before(), 20);
+        assert_eq!(commit.package().text(), source.text());
         assert_eq!(source.to_bytes().unwrap(), exact);
     }
-
-    let raw = br"{\rtf1\ansi One}";
-    let compressed =
-        Package::from_bytes(&compress(raw, true, CompressionLimits::default()).unwrap()).unwrap();
-    let mut edit = compressed.edit();
-    assert!(matches!(
-        edit.patch_paragraph_layout(
-            Position::new(0),
-            ParagraphLayoutPatch::new().with_space_before(20)
-        ),
-        Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
-    ));
-
-    let mut non_ascii_bytes = br"{\rtf1\ansi\ansicpg1252 Caf".to_vec();
-    non_ascii_bytes.push(0xe9);
-    non_ascii_bytes.push(b'}');
-    let non_ascii = Package::from_bytes(&non_ascii_bytes).unwrap();
-    let mut edit = non_ascii.edit();
-    assert!(matches!(
-        edit.patch_paragraph_layout(
-            Position::new(0),
-            ParagraphLayoutPatch::new().with_space_before(20)
-        ),
-        Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
-    ));
 
     let source_text = r"{\rtf1 A}";
     let limits = SourceLimits::builder()
