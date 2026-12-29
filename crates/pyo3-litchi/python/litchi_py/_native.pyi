@@ -851,7 +851,7 @@ class File:
         nothing. False after ``close()``."""
         ...
     def extract(
-        self, target: str, output: StrPath, *, overwrite: bool = False
+        self, target: str, output: StrPath, *, overwrite: bool = False, max_bytes: Optional[int] = None
     ) -> _ExtractionReport:
         """Report saved files, skipped nodes and any error that stopped extraction."""
         ...

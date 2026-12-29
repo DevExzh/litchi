@@ -4,6 +4,9 @@ use crate::Code;
 use serde::Serialize;
 use std::path::PathBuf;
 
+/// Default cumulative output limit for extraction, in bytes (512 MiB).
+pub const DEFAULT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+
 /// Each node written to disk and any problems encountered in document order.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Report {

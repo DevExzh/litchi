@@ -392,7 +392,13 @@ fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
         } else {
             Overwrite::Refuse
         };
-        let report = file.extract(&args.path, path, mode)?;
+        let report = file.extract_with_limit(
+            &args.path,
+            path,
+            mode,
+            args.max_extract_bytes
+                .unwrap_or(litchi_ops::extraction::DEFAULT_MAX_BYTES),
+        )?;
         if json {
             render::json(out, &report)?;
         } else {

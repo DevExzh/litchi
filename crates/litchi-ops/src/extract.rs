@@ -33,8 +33,32 @@ impl File {
     /// Returns an error for a single node failure, an empty selection or a
     /// failure before any result was recorded.
     pub fn extract(&self, target: &str, output: &Path, overwrite: Overwrite) -> Result<Report> {
+        self.extract_with_limit(
+            target,
+            output,
+            overwrite,
+            crate::extraction::DEFAULT_MAX_BYTES,
+        )
+    }
+
+    /// Like [`File::extract`] with a limit on the sum of published bytes.
+    /// A shared resource counts once per output file. The default is 512 MiB.
+    ///
+    /// # Errors
+    /// Returns the errors of [`File::extract`]. An output that would exceed
+    /// the remaining allowance stops the run before that file is written.
+    pub fn extract_with_limit(
+        &self,
+        target: &str,
+        output: &Path,
+        overwrite: Overwrite,
+        max_bytes: u64,
+    ) -> Result<Report> {
+        let mut remaining = max_bytes;
         if let Self::Signed(signed) = self {
-            return signed.file().extract(target, output, overwrite);
+            return signed
+                .file()
+                .extract_with_limit(target, output, overwrite, max_bytes);
         }
         let mut report = Report::default();
         #[cfg(feature = "xlsx")]
@@ -67,7 +91,18 @@ impl File {
                     "choose an output other than the input document",
                 ));
             }
+            let size = data.bytes.len() as u64;
+            if size > remaining {
+                return Err(Error::new(
+                    Code::OutputTooLarge,
+                    format!(
+                        "{} would exceed the {max_bytes}-byte extraction limit. Raise --max-extract-bytes or the API max_bytes argument for trusted inputs",
+                        node.path()
+                    ),
+                ));
+            }
             publish(&path, &data.bytes, overwrite)?;
+            remaining -= size;
             Ok(path)
         };
         if let Ok(parsed) = crate::TargetArg::parse(target)
@@ -119,6 +154,7 @@ impl File {
                                 Code::IoError
                                     | Code::FileLocked
                                     | Code::FileNotFound
+                                    | Code::OutputTooLarge
                                     | Code::Cancelled
                             )
                         {

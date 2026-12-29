@@ -258,6 +258,9 @@ pub(crate) struct Get {
     /// Save a picture or embedded file. For a selector, give a directory.
     #[arg(long, value_name = "PATH", conflicts_with = "depth")]
     pub(crate) save: Option<PathBuf>,
+    /// Maximum total saved bytes (default 512 MiB). Raise only for trusted inputs.
+    #[arg(long, requires = "save", value_name = "N")]
+    pub(crate) max_extract_bytes: Option<u64>,
     /// Replace existing extracted files.
     #[arg(long, requires = "save")]
     pub(crate) force: bool,

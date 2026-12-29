@@ -36,3 +36,12 @@ class ExtractTests(unittest.TestCase):
             for item in report["skipped"]:
                 self.assertIn("picture", item["node"])
                 self.assertTrue(item["reason"])
+
+    def test_total_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            doc = L.open(fixture("microsoft-office/word/word-visual-objects.docx"))
+            report = doc.extract("picture", folder, max_bytes=83204)
+            self.assertEqual(len(report["saved"]), 1)
+            stopped = report["stopped"]
+            assert stopped is not None
+            self.assertEqual(stopped["code"], "output_too_large")

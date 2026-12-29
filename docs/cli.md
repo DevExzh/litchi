@@ -45,7 +45,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
 | `markdown FILE [-o PATH] [--hard-breaks] [--keep-equation-previews]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
-| `get FILE TARGET --save PATH [--force]` | [Save a picture or embedded file](#saving-pictures-and-embedded-files) by node path or selector. |
+| `get FILE TARGET --save PATH [--force] [--max-extract-bytes N]` | [Save a picture or embedded file](#saving-pictures-and-embedded-files) by node path or selector. |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
 | `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
@@ -117,8 +117,9 @@ properties and nodes remain in the output.
 
 ## Saving pictures and embedded files
 
-Use a node path to choose the output file. A selector saves every match in
-a directory, creating it if needed.
+Use a node path for a single output file or a selector for a directory.
+Only `--force` replaces files. Choose a private directory for untrusted
+documents. A bare `-` is refused.
 
 ```sh
 litchi get slides.pptx '/slide[1]/picture[1]' --save photo.jpg
@@ -126,9 +127,16 @@ litchi get report.docx ole --save attachments
 litchi get budget.xlsx picture --save images --json
 ```
 
-The command prints each saved path or, with `--json`, an array of paths.
-Only `--force` replaces existing files. Use a private folder for untrusted
-documents. See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
+With `--json`, the report contains `saved` entries with `node` and `path`,
+`skipped` entries with `node`, `code` and `reason`, and `stopped` (an error
+with those same fields, or `null`). Text output lists the same outcomes.
+A selector continues past unreadable nodes and existing files, returning
+9 for skips. No matches returns 3 without creating a directory.
+
+Output errors and the total size limit stop extraction. Earlier outputs
+remain in the report and on disk. Each copy counts towards the 512 MiB
+limit. For trusted inputs, raise it with `--max-extract-bytes N`.
+See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
 
 ## Markdown
 
@@ -502,7 +510,7 @@ output carries only results.
 | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 | 7 | Corrupt input | `corrupt_file`, `invalid_input` |
 | 8 | Protected | `document_protected` |
-| 9 | Partial | A `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
+| 9 | Partial | A selector extraction with skipped nodes, a `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
 
 The codes are described in [Errors and limits](guide/errors-and-limits.md#codes).
 

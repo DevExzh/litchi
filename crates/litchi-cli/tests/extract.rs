@@ -88,3 +88,39 @@ fn partial_and_empty_extractions_are_explicit() {
     assert_eq!(miss.status.code(), Some(3));
     assert!(!dir.path().join("none").exists());
 }
+
+#[test]
+fn limit_counts_the_sum_and_keeps_prior_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |limit: &str, name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_litchi"))
+            .args([
+                "get",
+                "../../test-data/microsoft-office/word/word-visual-objects.docx",
+                "picture",
+                "--save",
+            ])
+            .arg(dir.path().join(name))
+            .args(["--max-extract-bytes", limit, "--json"])
+            .output()
+            .unwrap()
+    };
+    let limited = run("84901", "limited");
+    assert_eq!(limited.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&limited.stdout).unwrap();
+    assert_eq!(v["saved"].as_array().unwrap().len(), 1);
+    assert_eq!(v["stopped"]["code"], "output_too_large");
+    assert!(
+        v["stopped"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("--max-extract-bytes")
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("limited"))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert!(run("84902", "allowed").status.success());
+}

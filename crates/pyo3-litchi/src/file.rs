@@ -281,13 +281,14 @@ impl File {
     }
 
     /// Save a picture or embedded file by path, or a selector's matches in a directory.
-    #[pyo3(signature = (target, output, *, overwrite = false))]
+    #[pyo3(signature = (target, output, *, overwrite = false, max_bytes = None))]
     fn extract<'py>(
         &self,
         py: Python<'py>,
         target: &str,
         output: PathBuf,
         overwrite: bool,
+        max_bytes: Option<u64>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let file = self.handle()?;
         let mode = if overwrite {
@@ -296,8 +297,13 @@ impl File {
             Overwrite::Refuse
         };
         let report = py.detach(|| {
-            file.extract(target, &output, mode)
-                .map_err(|e| Failure::read(&e))
+            file.extract_with_limit(
+                target,
+                &output,
+                mode,
+                max_bytes.unwrap_or(litchi::extraction::DEFAULT_MAX_BYTES),
+            )
+            .map_err(|e| Failure::read(&e))
         })?;
         pyser::to_py(py, &report)
     }
