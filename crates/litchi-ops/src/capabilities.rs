@@ -1998,7 +1998,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 21] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Revision history, unrecognized workbook records or separate chart title groups can block insertion. Insert the sheet in Excel.",
+        reason: "Use Excel to insert a sheet if revision history, separate chart titles or unrecognized workbook records block insertion.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2038,7 +2038,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 21] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Shared or unsupported sheet parts, tables, pivots, connections, a data model, slicers, timelines, VBA, revision history or unrecognized references can prevent removal. Remove the sheet in Excel.",
+        reason: "Use Excel to remove a sheet if Litchi cannot update shared parts or workbook dependencies such as tables, connections or VBA.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2128,7 +2128,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 21] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Revision history, unrecognized workbook records or separate chart title groups can block reordering. Reorder the sheets in Excel.",
+        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2138,7 +2138,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 21] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Revision history, unrecognized workbook records or separate chart title groups can block reordering. Reorder the sheets in Excel.",
+        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
