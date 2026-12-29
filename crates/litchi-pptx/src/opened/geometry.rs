@@ -124,7 +124,7 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
         return Ok(None);
     }
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
-    refuse_rewritten_scene(&scene)?;
+    let targets = super::mixed::Targets::new(&scene, xml)?;
     let scanned = scan_geometry(xml, true)?;
 
     let mut selected = HashSet::new();
@@ -183,7 +183,10 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
                 "the requested bounds are outside the DrawingML range",
             )
         })?;
-        let span = shape.common().span()?.range(xml.len())?;
+        let span = targets
+            .direct(shape, "set_shape_properties")?
+            .span()?
+            .range(xml.len())?;
         super::property_guard::bounds(xml, span.clone())?;
         let record = find_record(&scanned, &span)?;
         let current = checked_transform(record, true)?.ok_or_else(|| {
@@ -215,7 +218,6 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
     edits.sort_unstable_by_key(|edit| (edit.span.start, edit.span.end));
     let output = emit_replacements(xml, &edits, max_output_bytes)?;
     let published = crate::shape::Scene::read(&output, shape_limits)?;
-    refuse_rewritten_scene(&published)?;
     if !same_shape_identity(&scene, &published) {
         return Err(Error::Invalid(
             "opened-presentation geometry rewrite changed shape identity or count".into(),

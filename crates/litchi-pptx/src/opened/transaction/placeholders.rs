@@ -203,7 +203,7 @@ impl Edit {
                 "the slide already has a title placeholder",
             ));
         }
-        let shape_id = super::next_shape_id(&scene, "placeholder")?;
+        let shape_id = super::next_shape_id(&scene, owner.blob(), "placeholder")?;
         let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
             self.semantic_limits().media_parts(),
