@@ -110,7 +110,30 @@ directly on a slide keep their place in the stacking order, and connectors
 stay attached to the shapes a replay has. A plain line becomes a straight
 connector. A typeface that a new presentation does not have falls back to
 the default one. The dump's warnings name the kinds of content that a replay
-leaves out, such as pictures, tables, charts and groups.
+leaves out, such as pictures, charts and groups.
+
+To add a table to a binary PPT slide, use `table` under `/slide[1]`.
+For example, `data=Item,Total;Tea,12` creates two rows and two columns.
+Separate cells with commas and rows with semicolons. Use `rows` and
+`columns` (also `cols`) to leave room for more cells. With no data or
+dimensions the grid is three by three. Each axis supports up to
+1,000 entries within the slide anchor range. Cell text is trimmed.
+
+PPT starts the table at the slide’s top left with 100 pt columns and
+40 pt rows. PPTX starts it 1.27 cm from the left and 126 pt from the top,
+with a total width of 22.86 cm and 29.2 pt rows. If you give two rows
+of data and specify `rows=1`, PPT rejects the edit and PPTX expands the
+grid. The same rule applies to columns. PPTX accepts `name`, `zorder` and
+`border.*` when adding a table. In PPT, set `name` and `zorder` separately
+after insertion. New PPT cells are transparent and have no borders.
+In PPT, `border.*` can restyle existing divider lines only.
+
+Position the table with `x` and `y`. Set `colWidths=2in,1in` and
+`rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
+equal rows. An overall `width` or `height` divides that dimension evenly.
+Choose one sizing method per axis. PPT dumps restore plain table grids
+and text after the other drawings. Merged tables and tables with literal
+commas or semicolons in their cells are skipped with a warning.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`

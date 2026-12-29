@@ -505,7 +505,7 @@ fn corrupted(message: &str) -> Error {
 
 pub(super) enum Resize<'a> {
     /// The caller checks the live drawing inventory before and after insertion.
-    AppendShape,
+    AppendShapes(u32),
     /// Adding cells needs one contiguous range. Removal retains the reserved IDs.
     Table(&'a std::collections::BTreeSet<u32>, i32),
 }
@@ -521,7 +521,7 @@ pub(super) fn resize_drawing(
         Error::Refused(Refusal::UnsupportedElement {
             element: match change {
                 Resize::Table(..) => "table",
-                Resize::AppendShape => "drawing",
+                Resize::AppendShapes(_) => "drawing",
             },
             reason: "the drawing needs an available shape identifier cluster",
         })
@@ -557,10 +557,10 @@ pub(super) fn resize_drawing(
             }
             delta
         },
-        Resize::AppendShape => {
+        Resize::AppendShapes(count) => {
             // [MS-ODRAW] 2.2.46–47. Extend the last cluster for this drawing.
             // A new IDCL advances cidcl, but does not add another drawing.
-            if used == CLUSTER_SIZE {
+            if count > CLUSTER_SIZE - used {
                 base = group
                     .next_cluster()
                     .checked_mul(CLUSTER_SIZE)
@@ -569,20 +569,29 @@ pub(super) fn resize_drawing(
                 index = group.clusters.len();
                 group.clusters.push((drawing_id, 0));
             }
-            1
+            i32::try_from(count).map_err(|_| refusal())?
         },
     };
     let used = &mut group.clusters[index].1;
     let first = base.checked_add(*used).ok_or_else(refusal)?;
     if delta > 0 {
-        *used = used
-            .checked_add_signed(delta)
-            .filter(|v| *v <= CLUSTER_SIZE)
-            .ok_or_else(refusal)?;
+        let total = used.checked_add_signed(delta).ok_or_else(refusal)?;
+        if total > CLUSTER_SIZE && matches!(change, Resize::Table(..)) {
+            return Err(refusal());
+        }
         let end = base
-            .checked_add(*used)
+            .checked_add(total)
             .filter(|&id| id <= MAX_SPID)
             .ok_or_else(refusal)?;
+        // A table larger than one cluster starts at the end of the directory.
+        // All its cells have consecutive IDs, even across cluster boundaries.
+        *used = total.min(CLUSTER_SIZE);
+        let mut remaining = total.saturating_sub(CLUSTER_SIZE);
+        while remaining > 0 {
+            let band = remaining.min(CLUSTER_SIZE);
+            group.clusters.push((drawing_id, band));
+            remaining -= band;
+        }
         group.spid_max = group.spid_max.max(end);
     }
     group.csp_saved = group
