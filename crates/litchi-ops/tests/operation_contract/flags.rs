@@ -400,7 +400,7 @@ impl Checks {
 
     fn slides(&mut self, f: &File) {
         let deck = add(f, "/", "slide", &["layout=Blank"]);
-        self.check("slide", &deck, "/", &["layout=Blank"], "hidden=true");
+        let two_slides = self.check("slide", &deck, "/", &["layout=Blank"], "hidden=true");
         let rect = &["width=2in", "height=1in", "text=Hello"];
         let shape = self.check("shape", &deck, S, rect, "text=Changed");
         self.check(
@@ -496,6 +496,7 @@ impl Checks {
             );
             return;
         }
+        self.check("zoom", &two_slides, S, &["target=2"], "name=Details");
         let thread = self.check(
             "modernComment",
             &deck,
