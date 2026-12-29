@@ -248,6 +248,11 @@ list definition or a boundary where the original formatting cannot be
 restored is refused. Explicitly tracked insertions also work when the
 document's Track Changes setting is on.
 
+In a document with several authors, Word 2024 can leave a paragraph
+formatting revision pending after Reject All removes the inserted text.
+If that happens, use Reject All again to restore the original formatting.
+Litchi rejects both together with `action=reject` on `/revision`.
+
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
