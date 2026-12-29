@@ -109,3 +109,89 @@ fn interleaved_comments_and_links_need_no_trial() {
         100,
     );
 }
+
+#[test]
+fn a_cut_inside_a_paragraph_keeps_complete_runs_and_all_plain_text() {
+    let second = r#"<text:p><text:span text:style-name="B">Keep</text:span><text:span text:style-name="I"> me</text:span></text:p>"#;
+    // The last run is just beyond the operation limit.
+    let xml = deck(1, 9990, 2, 0).replace(
+        "</text:p></d:text-box></d:frame></p:notes>",
+        &format!("</text:p>{second}</d:text-box></d:frame></p:notes>"),
+    );
+    let linked = deck(1, 9992, 0, 0).replace("Plain",
+        r#"<text:span text:style-name="B">Bold</text:span><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.org">Link</text:a>"#);
+    let blank = create(FileFormat::Odp).unwrap();
+    for (data, text, warning) in [
+        (xml, "w0 0w1 0\nKeep me", "speaker note formatting beyond"),
+        (linked, "BoldLink", "speaker note links beyond"),
+    ] {
+        let dump = open_bytes(data.into_bytes()).unwrap().dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains(warning))
+        );
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("run"))
+                .count(),
+            2
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = blank.batch(dump.items(), mode).unwrap();
+            let property = |path: &str, key: &str| {
+                result
+                    .file()
+                    .get(path)
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == key)
+                    .unwrap()
+                    .to_string()
+            };
+            assert_eq!(property("/slide[1]", "notes"), text);
+            assert_eq!(
+                property("/slide[1]/notes/paragraph[1]/run[1]", "bold"),
+                "true"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bad_comment_does_not_force_repeated_rewrites() {
+    use crate::{BatchItem, ItemResult, Props, format::odp::write::SCENE_WRITES};
+    let file = open_bytes(deck(16, 1, 0, 0).into_bytes()).unwrap();
+    let mut items = Vec::new();
+    for page in 1..=16 {
+        let path = format!("/slide[{page}]");
+        let mut set = BatchItem::new("set");
+        set.path = Some(path.clone().into());
+        set.props = Some(Props::from_wire([("transition", "dissolve")]));
+        items.push(set);
+        let mut comment = BatchItem::new("add");
+        comment.parent = Some(path.into());
+        comment.kind = Some("comment".into());
+        comment.props = Some(Props::from_wire([(
+            "author",
+            if page == 9 { "" } else { "Lee" },
+        )]));
+        items.push(comment);
+    }
+    SCENE_WRITES.set(0);
+    let best = file.batch(&items, BatchMode::BestEffort).unwrap();
+    let grouped = SCENE_WRITES.get();
+    assert!(matches!(&best.value()[17], ItemResult::Failed(e) if e.item()==Some(17)));
+    SCENE_WRITES.set(0);
+    let mut one = file;
+    for item in &items {
+        if let Ok(done) = one.apply(item) {
+            one = done.into_parts().0;
+        }
+    }
+    assert_eq!(one.to_bytes().unwrap(), best.file().to_bytes().unwrap());
+    assert!(grouped <= 2 * SCENE_WRITES.get(), "{grouped} writes");
+}
