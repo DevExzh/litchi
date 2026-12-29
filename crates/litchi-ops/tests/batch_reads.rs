@@ -246,3 +246,31 @@ fn reads_release_superseded_history_without_weakening_the_limit() {
         }
     }
 }
+
+#[cfg(feature = "xlsb")]
+#[test]
+fn mixed_xlsb_batch_explains_a_retained_patch_limit() {
+    let file = create(FileFormat::Xlsb).unwrap();
+    let commands = br#"[
+        {"command":"get","path":"/","depth":0},
+        {"command":"set","path":"/Sheet1/A1","props":{"value":"test"}}
+    ]"#;
+    let items = batch::from_bytes(commands, &Default::default()).unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let e = file
+            .batch_with_options(&items, mode, EditOptions::new().semantic_limits(limits))
+            .unwrap_err();
+        assert_eq!((e.code(), e.item()), (Code::LimitExceeded, Some(1)));
+        assert!(e.message().contains("history"), "{e}");
+        assert!(
+            e.suggestion()
+                .is_some_and(|s| s.contains("fewer reads") && s.contains("batches")),
+            "{e}"
+        );
+    }
+}

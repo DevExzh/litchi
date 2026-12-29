@@ -565,7 +565,14 @@ impl File {
             edit.check_ppt_removals()?;
             outcome
         });
-        let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
+        let commit = commit.map_err(|error| {
+            let error = warnings::skipped_before(error, &mut results);
+            if read_bytes < limits.max_snapshot_bytes() && error.code() == Code::LimitExceeded {
+                error.after_batch_read()
+            } else {
+                error
+            }
+        })?;
         let diagnostics = *commit.diagnostics();
         let (file, patch, ()) = commit.into_parts();
         Ok(BatchCommit {
