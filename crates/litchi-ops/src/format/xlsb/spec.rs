@@ -1411,7 +1411,7 @@ static GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB name indices in additional formula carriers",
-        reason: "removing a name must preserve formula indices. The error identifies the part and record when a binary formula or external name cannot be updated safely",
+        reason: "Removing a name can change indexes used by unreadable formulas, so update those formulas in Excel first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -1421,7 +1421,7 @@ static GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB name indices in additional formula carriers",
-        reason: "clearing a print area removes its defined name. The error identifies the part and record if a formula could reference a shifted index",
+        reason: "Clearing the print area can change name indexes used by unreadable formulas, so clear it in Excel.",
     },
     property_gap(
         "cell",
