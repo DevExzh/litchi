@@ -121,7 +121,13 @@ fn publish(
             continue;
         }
         let retained = new_sheet.get_cell(c.row(), c.column()).unwrap();
-        assert_eq!(retained.value(), c.value());
+        if sheet == 1 && c.is_formula() && extra_parts.contains(&"xl/workbook.bin") {
+            // The dynamic functions in this sheet have opaque inputs.
+            assert_eq!(retained.cached_value(), None);
+            assert_eq!(retained.formula_flags().unwrap() & 2, 2);
+        } else {
+            assert_eq!(retained.value(), c.value());
+        }
         assert_eq!(retained.formula_bytes(), c.formula_bytes());
         assert_eq!(retained.style_id(), c.style_id());
     }
@@ -258,7 +264,13 @@ fn native_xlsb_inserting_before_dynamic_array_anchor_keeps_cell_metadata_on_its_
     )
     .unwrap();
     let commit = edit.commit().unwrap();
-    let q = publish(&p, &commit, 1, &expected, &[(3, 2)], &[]);
+    let q = publish(&p, &commit, 1, &expected, &[(3, 2)], &["xl/workbook.bin"]);
+    assert!(
+        q.workbook()
+            .unwrap()
+            .calc()
+            .has(litchi_xlsb::calc::Opts::FULL_ON_LOAD)
+    );
     assert_eq!(value(&q, 1, 3, 2), Some(CellValue::Float(88.0)));
     assert_eq!(native(FORMULAS), bytes);
 }
