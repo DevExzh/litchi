@@ -164,6 +164,18 @@ fn note_defaults_use_writer_offsets_and_leave_section_overrides_alone() {
     let inside = r#"<text:section text:name="S"><text:p>First</text:p></text:section>"#;
     let settings = r#"<text:notes-configuration text:note-class="footnote" text:citation-style-name="Symbol" text:start-numbering-at="document" style:num-format="1" text:start-value="0"><text:note-continuation-notice-forward>continued</text:note-continuation-notice-forward></text:notes-configuration>"#;
     let flat = document(settings, inside);
+    let restarting = document(&settings.replace("document", "page"), inside);
+    let key = "FooTnotePr.numStart";
+    let refused = restarting.apply(&set("/", &[(key, "5")])).unwrap_err();
+    assert_eq!(refused.property_wire(), Some(key));
+    assert_eq!(refused.code(), Code::UnsupportedProperty);
+    let missing = document("", inside);
+    let changed = apply(&missing, &[set("/", &[(key, "5")])]);
+    assert!(
+        String::from_utf8(changed.to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"text:start-numbering-at="document""#)
+    );
     let values = [
         ("footnotePr.numFmt", "upperLetter"),
         ("footnotePr.numStart", "5"),
@@ -257,4 +269,46 @@ fn multiple_indexes_and_unusual_bindings() {
         .unwrap_err();
     assert_eq!(bad.code(), Code::UnsupportedProperty);
     assert_eq!(bad.property_wire(), Some("TITle"));
+}
+
+#[test]
+fn two_indexes_with_different_depths_share_the_right_heading_anchor() {
+    let source = document(
+        "",
+        r#"<text:h text:outline-level="2">Detail</text:h><text:h text:outline-level="1">Chapter</text:h>"#,
+    );
+    let both = apply(
+        &source,
+        &[
+            add(
+                "/body",
+                "toc",
+                &[("levels", "1-1"), ("hyperlinks", "false")],
+            ),
+            add(
+                "/body",
+                "toc",
+                &[("levels", "1-2"), ("hyperlinks", "false")],
+            ),
+        ],
+    );
+    let linked = both
+        .set(
+            litchi_ops::QueryArg::parse("/toc").unwrap(),
+            litchi_ops::Props::from_wire([("hyperlinks", "true")]),
+        )
+        .unwrap();
+    let xml = String::from_utf8(linked.to_bytes().unwrap()).unwrap();
+    let anchors = xml
+        .split("<text:bookmark text:name=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(anchors.len(), 2);
+    for (name, uses) in anchors.iter().zip([1, 2]) {
+        assert_eq!(
+            xml.matches(&format!("xlink:href=\"#{name}\"")).count(),
+            uses
+        );
+    }
 }

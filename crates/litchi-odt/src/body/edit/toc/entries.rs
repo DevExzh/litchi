@@ -66,7 +66,6 @@ impl BodyEdits {
                 }
             }
         }
-        let mut next = 0usize;
         let mut indexes = body.contents_ranges().peekable();
         for node in body.nodes().filter(|n| n.kind() == Kind::Heading) {
             while indexes.peek().is_some_and(|r| r.end <= node.range().start) {
@@ -99,7 +98,6 @@ impl BodyEdits {
             }) {
                 continue;
             }
-            next += 1;
             let text = node.text()?.replace(['\t', '\n'], " ");
             let text = text.trim();
             if text.is_empty() {
@@ -116,13 +114,12 @@ impl BodyEdits {
                 let anchor = if let Some(anchor) = old {
                     anchor.into_owned()
                 } else {
-                    let anchor = loop {
-                        let candidate = format!("_Toc{next}");
-                        if !names.contains(candidate.as_str()) {
-                            break candidate;
-                        }
-                        next += 1;
-                    };
+                    // Multiple indexes can address this heading in one edit,
+                    // each selecting a different subset of the outline.
+                    let mut anchor = format!("_Toc{at}");
+                    while names.contains(anchor.as_str()) {
+                        anchor.push('_');
+                    }
                     let marker = format!("<{t}:bookmark {t}:name=\"{anchor}\"/>");
                     self.inserts
                         .entry(at)
