@@ -35,7 +35,6 @@ pub(super) static CHARACTER: &[Pair] = &[
     ("lang.complexScript", "lang.cs"),
     ("lang.bidi", "lang.cs"),
     ("letterSpacing", "charSpacing"),
-    ("spacing", "charSpacing"),
     ("fontname", "font"),
     ("fontFamily", "font"),
     ("font.name", "font"),
@@ -45,6 +44,7 @@ pub(super) static CHARACTER: &[Pair] = &[
 
 pub(super) static RUN: &[Pair] = &[
     ("shd", "shading"),
+    ("spacing", "charSpacing"),
     ("emphasis", "em"),
     ("emphasisMark", "em"),
 ];

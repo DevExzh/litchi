@@ -2550,8 +2550,7 @@
         "charSpacing": {
           "type": "length",
           "aliases": [
-            "letterSpacing",
-            "spacing"
+            "letterSpacing"
           ],
           "unit": "emu",
           "clearable": true,
@@ -3643,10 +3642,10 @@
           "lang.complexScript": "lang.cs",
           "lang.bidi": "lang.cs",
           "letterSpacing": "charSpacing",
-          "spacing": "charSpacing",
           "fontSize": "size",
           "font.size": "size",
           "shd": "shading",
+          "spacing": "charSpacing",
           "emphasis": "em",
           "emphasisMark": "em"
         }

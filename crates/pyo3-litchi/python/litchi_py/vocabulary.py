@@ -4245,7 +4245,6 @@ ParagraphProps = TypedDict(
         "spaceBefore": Union[int, float, str, Length],
         "spaceBeforeAuto": bool,
         "spaceBeforeLines": int,
-        "spacing": Union[int, float, str, Length],
         "start": int,
         "strike": Union[bool, Literal["dblstrike", "double", "none", "nostrike", "single", "sngstrike"]],
         "strikethrough": bool,

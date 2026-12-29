@@ -2940,10 +2940,10 @@
           "lang.complexScript": "lang.cs",
           "lang.bidi": "lang.cs",
           "letterSpacing": "charSpacing",
-          "spacing": "charSpacing",
           "fontSize": "size",
           "font.size": "size",
           "shd": "shading",
+          "spacing": "charSpacing",
           "emphasis": "em",
           "emphasisMark": "em"
         }

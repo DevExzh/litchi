@@ -332,3 +332,48 @@ fn level_direction_can_be_repeated_without_disabling_other_duplicate_checks() {
         assert!(err.message().contains("one spelling"));
     }
 }
+
+#[test]
+fn spacing_for_letters_belongs_to_runs_only() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let doc = open(false);
+    for key in ["emphasis", "emphasisMark"] {
+        let err = doc
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(Key::wire(key), "dot"),
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some(key));
+    }
+    let cmds = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Added","Spacing":"12pt","keepNext":true}},
+        {"command":"set","path":"/body/p[1]","props":{"spacing":"12pt","keepNext":true}},
+        {"command":"set","path":"/body/p[1]/r[1]","props":{"spacing":"2pt"}}
+    ]"#,
+    );
+    for cmd in &cmds[..2] {
+        assert_eq!(
+            doc.apply(cmd).unwrap_err().code(),
+            Code::UnsupportedProperty
+        );
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let result = doc.batch_with(&cmds, &opts).unwrap();
+        for (n, name) in ["Spacing", "spacing"].into_iter().enumerate() {
+            assert_eq!(
+                applied(&result.value()[n]).warnings[0].property_wire(),
+                Some(name)
+            );
+        }
+        let saved = result.file();
+        assert_eq!(saved.query("p[keepNext=true]").unwrap().count(), 2);
+        assert_eq!(layout_value(saved, "/body/p[3]/r[1]", "charSpacing"), None);
+        assert_eq!(
+            layout_value(saved, "/body/p[1]/r[1]", "charSpacing").as_deref(),
+            Some("2pt")
+        );
+    }
+}
