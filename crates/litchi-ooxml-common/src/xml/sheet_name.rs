@@ -1434,10 +1434,9 @@ where
 ///
 /// `original_titles` is the immutable source catalog and `positions` contains
 /// its sorted, unique zero-based slots to remove. The `TitlesOfParts` vector
-/// and the matching `Sheet` or `Worksheets` heading count are decremented;
-/// trailing named-range entries and all surviving title elements retain their
-/// original bytes. If the optional metadata is absent, the part is left
-/// untouched.
+/// and matching heading counts shrink with the removed sheets and their
+/// local named ranges. Surviving title elements retain their original bytes.
+/// If the optional metadata is absent, the part is left untouched.
 ///
 /// # Example
 ///
@@ -1486,9 +1485,30 @@ where
     let size_span = title_vector.size.map(|(_, span)| span).ok_or_else(|| {
         invalid("extended-properties TitlesOfParts vector has no checked size attribute")
     })?;
+    let mut removed = positions.to_vec();
+    if titles.len() > original_titles.len() {
+        let sheets: BTreeSet<_> = positions
+            .iter()
+            .map(|&i| original_titles[i].to_lowercase())
+            .collect();
+        for (i, title) in titles.iter().enumerate().skip(original_titles.len()) {
+            if let Some((prefix, _)) = title.text.rsplit_once('!') {
+                let sheet = prefix
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .map_or_else(
+                        || prefix.to_lowercase(),
+                        |s| s.replace("''", "'").to_lowercase(),
+                    );
+                if sheets.contains(&sheet) {
+                    removed.push(i);
+                }
+            }
+        }
+    }
     let new_size = titles
         .len()
-        .checked_sub(positions.len())
+        .checked_sub(removed.len())
         .ok_or_else(|| invalid("extended-properties title vector removal underflow"))?;
     let catalog_pair = heading_pairs
         .iter()
@@ -1499,9 +1519,9 @@ where
         .checked_sub(positions.len())
         .ok_or_else(|| invalid("extended-properties worksheet count removal underflow"))?;
 
-    let replacement_count = positions
+    let replacement_count = removed
         .len()
-        .checked_add(2)
+        .checked_add(3)
         .ok_or_else(|| invalid("extended-properties title replacement count overflow"))?;
     let mut replacements = Vec::<Replacement>::new();
     replacements
@@ -1518,7 +1538,16 @@ where
         span: catalog_pair.span,
         bytes: new_catalog_count.to_string().into_bytes(),
     });
-    for &position in positions {
+    if removed.len() != positions.len() {
+        let pair = heading_pairs
+            .last()
+            .ok_or_else(|| invalid("missing named-range heading"))?;
+        replacements.push(Replacement {
+            span: pair.span,
+            bytes: (new_size - new_catalog_count).to_string().into_bytes(),
+        });
+    }
+    for position in removed {
         let title = titles.get(position).ok_or_else(|| {
             invalid(format!(
                 "extended-properties title removal position {position} exceeds the source catalog"
@@ -3689,7 +3718,7 @@ mod tests {
         for (positions, expected, size, count) in [
             (&[0usize][..], "Two,Three,Four", 4, 3),
             (&[1usize, 2][..], "One,Four", 3, 2),
-            (&[3usize][..], "One,Two,Three", 4, 3),
+            (&[3usize][..], "One,Two,Three", 3, 3),
         ] {
             let source = removal_source("Worksheets");
             let output = remove_titles(
@@ -3730,8 +3759,9 @@ mod tests {
                 "{text}"
             );
             assert!(text.contains(&format!("<v:i4>{count}</v:i4>")), "{text}");
-            assert!(
+            assert_eq!(
                 text.contains(r#"<v:lpstr data-range="exact">Four!Print_Area</v:lpstr>"#),
+                !positions.contains(&3),
                 "{text}"
             );
             if expected != "One,Four" {
