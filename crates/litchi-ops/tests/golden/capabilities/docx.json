@@ -12025,7 +12025,7 @@
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "paragraphs in cells and content controls are edited through proven element paths; paragraphs in w:customXml wrappers, wrapped rows or cells, or markup-compatibility content selected outside runs have no proven raw position; alternate content inside runs keeps every position"
+      "reason": "Paragraphs inside custom XML wrappers cannot be located safely, so edit a direct paragraph or unwrap the content in Word."
     },
     {
       "subject": "operation",
@@ -12034,7 +12034,7 @@
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "direct and hyperlink runs have physical ordinals; text runs in smart tags, tracked insertions and custom XML have proven source ranges; field interiors, deleted runs and other ambiguous wrappers cannot be edited by paragraph run ordinal"
+      "reason": "A wrapped run without a unique source position cannot be edited by number, so select a direct run."
     },
     {
       "subject": "operation",
@@ -12043,16 +12043,7 @@
       "context": "mixed-paragraph-run-fanout",
       "code": "unsupported_capability",
       "followUp": "homogeneous mutation fanout",
-      "reason": "one DOCX mutation admits one target kind, so a paragraph/run union is refused before staging rather than applying a descendant ordinal to the wrong leaf"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the formatting transaction has not proven edit admission and publication for execution-context-managed DOCX owners; the read projection remains available"
+      "reason": "A single edit cannot mix paragraphs and runs, so use a separate set for each kind."
     },
     {
       "subject": "operation",
@@ -12061,16 +12052,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "text-box stories",
-      "reason": "fields and other nested or unmodeled run content lack a proven raw ownership and address mapping for leaf edits; markup-compatibility alternate content in a run is one opaque object, so a text set over one whose branches hold text (a text box) is refused"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "structural insertion uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven"
+      "reason": "Replacing text across a text box would overwrite its contents, so edit the surrounding runs separately."
     },
     {
       "subject": "operation",
@@ -12079,7 +12061,7 @@
       "context": "wrapped-or-unproven-parent",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "paragraphs are added under the body, cells and block content controls; parents whose raw position is not proven are refused"
+      "reason": "A paragraph needs a block container, so add it to the body, a table cell or a block content control."
     },
     {
       "subject": "operation",
@@ -12088,16 +12070,7 @@
       "context": "wrapped-or-unproven-parent",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "runs are added beside the direct runs of any proven paragraph; insertion inside a hyperlink and under wrapped paragraphs is refused"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "structural removal uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven"
+      "reason": "A run cannot be added inside a hyperlink, so add it directly to the paragraph or edit the link text."
     },
     {
       "subject": "operation",
@@ -12106,7 +12079,7 @@
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "paragraphs, runs, hyperlinks, tables, rows, cells and content controls are removed through proven element paths; wrapped selections, the last paragraph of a cell, the last cell of a row and the last row of a table are refused"
+      "reason": "The last paragraph of a cell cannot be removed, so clear its text or remove the row."
     },
     {
       "subject": "operation",
@@ -12115,16 +12088,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "paragraph and run dependency scans refuse open ranges, field interiors, tracked changes and story references rather than dropping their relationships"
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "paragraph and direct-run movement use the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven"
+      "reason": "Removing one end of a range breaks the range, so close or remove the range first."
     },
     {
       "subject": "operation",
@@ -12133,7 +12097,7 @@
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "body paragraphs, direct runs, tables, rows and nested paragraphs move through proven anchors; nested runs and wrapped selections have no proven anchor"
+      "reason": "A paragraph inside a custom XML wrapper has no safe move target, so unwrap it in Word first."
     },
     {
       "subject": "operation",
@@ -12142,16 +12106,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "paragraph and direct-run movement preserves exact source fragments but refuses open ranges, field interiors, namespace changes, tracked changes and unmodeled dependencies"
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "paragraph and direct-run swapping compose unmanaged fragment moves; execution-context-managed owners refuse the leaf splice until managed admission is proven"
+      "reason": "A move cannot separate the ends of a range, so close or remove the range first."
     },
     {
       "subject": "operation",
@@ -12160,7 +12115,7 @@
       "context": "nested-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "only direct main-body paragraphs or direct runs can be swapped; nested and wrapped selections have no proven anchors"
+      "reason": "Nested paragraphs and runs cannot be swapped, so swap direct body paragraphs or their direct runs."
     },
     {
       "subject": "operation",
@@ -12169,7 +12124,7 @@
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "paragraph and direct-run swapping preserves exact source fragments but refuses field interiors, namespace changes, tracked changes and unmodeled dependencies"
+      "reason": "A swap cannot separate the ends of a range, so close or remove the range first."
     },
     {
       "subject": "operation",
@@ -12178,7 +12133,7 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",
-      "reason": "the DOCX creator emits Transitional packages and refuses a Strict conformance request rather than silently downgrading it"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
@@ -12187,16 +12142,7 @@
       "context": "noncore-initial-metadata",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (DOCX core properties)",
-      "reason": "initial metadata outside the DOCX core-properties part is not representable by the creator and is refused rather than dropped"
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "text-paragraph-and-soft-breaks",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "full text-output parity remains incomplete; paragraph addition splits normalized LF into paragraphs with VT inline breaks; run setters update the first literal text node and mark the owning same-paragraph cached field dirty; run addition and paragraph setters normalize controls to inline breaks"
+      "reason": "Only core properties are accepted at creation, so omit other fields such as page count."
     },
     {
       "subject": "operation",
@@ -12205,7 +12151,7 @@
       "context": "read-and-extended-commands",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "get, query, view, raw, raw-set, add-part, validate and import are not integrated into batch item results"
+      "reason": "Read commands have no batch results, so run get, query or view separately."
     },
     {
       "subject": "operation",
@@ -12214,7 +12160,7 @@
       "context": "non-v2-dump-metadata",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "dumpVersion other than explicit v2 is refused for the whole batch; absent metadata uses current semantics"
+      "reason": "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item."
     },
     {
       "subject": "operation",
@@ -12223,7 +12169,7 @@
       "context": "add-from",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "copying an add source requires typed transfer families not yet integrated into the command channel"
+      "reason": "A batch cannot copy a DOCX element with from, so add a new element with explicit properties."
     },
     {
       "subject": "operation",
@@ -12232,7 +12178,7 @@
       "context": "move-properties",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "move-time property assignments are not integrated and are never silently dropped"
+      "reason": "A move cannot set properties, so follow it with a separate set."
     },
     {
       "subject": "operation",
@@ -12241,7 +12187,7 @@
       "context": "move-parent-and-relative-anchor",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "move to a parent combined with before or after is not represented by the current placement model"
+      "reason": "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index."
     },
     {
       "subject": "view",

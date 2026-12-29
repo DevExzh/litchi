@@ -10,9 +10,10 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 
 ## The document view
 
-`document()` returns paragraphs, tables, or both in body order through
-`elements()`; Pages documents read through it too (see
-[Apple iWork](iwork.md)). Runs carry their direct formatting.
+The document view lists paragraphs and tables through `elements()`.
+DOC, DOCX and ODT keep them in body order. RTF and [Pages](iwork.md) list
+paragraphs first, then tables. The same ordering applies to `/body` in RTF.
+Runs carry their direct formatting.
 
 ```rust
 fn main() -> litchi::Result<()> {

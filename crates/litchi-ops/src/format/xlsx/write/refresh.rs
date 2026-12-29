@@ -122,7 +122,7 @@ pub(crate) fn refresh(
 // Numbers exports ordinary arithmetic, totals and conditions as arrays.
 // An output range of one cell does not imply scalar inputs. Check before
 // evaluation so dependent formulas cannot persist a partial result either.
-fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
+pub(crate) fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
     use litchi_eval::parser::Expr;
 
     let mut pending = vec![expression];
@@ -179,7 +179,7 @@ fn cache_target_is_unsupported(error: &xlsx::Error) -> bool {
     )
 }
 
-fn cache_value_bytes(value: &xlsx::Value) -> usize {
+pub(crate) fn cache_value_bytes(value: &xlsx::Value) -> usize {
     size_of::<xlsx::Value>().saturating_add(match value {
         xlsx::Value::Text(text) => text.as_str().len(),
         xlsx::Value::Number(number) => number.as_str().len(),
@@ -191,7 +191,7 @@ fn cache_value_bytes(value: &xlsx::Value) -> usize {
 
 /// The stored form of a computed value; `None` for a number a workbook
 /// cannot hold.
-fn cache_value(value: &Value) -> Option<xlsx::Value> {
+pub(crate) fn cache_value(value: &Value) -> Option<xlsx::Value> {
     Some(match value {
         Value::Empty => xlsx::Value::text(""),
         Value::Bool(value) => xlsx::Value::from(*value),

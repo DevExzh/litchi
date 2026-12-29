@@ -2127,7 +2127,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs in cells and content controls are edited through proven element paths; paragraphs in w:customXml wrappers, wrapped rows or cells, or markup-compatibility content selected outside runs have no proven raw position; alternate content inside runs keeps every position",
+                reason: "Paragraphs inside custom XML wrappers cannot be located safely, so edit a direct paragraph or unwrap the content in Word.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2137,7 +2137,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "direct and hyperlink runs have physical ordinals; text runs in smart tags, tracked insertions and custom XML have proven source ranges; field interiors, deleted runs and other ambiguous wrappers cannot be edited by paragraph run ordinal",
+                reason: "A wrapped run without a unique source position cannot be edited by number, so select a direct run.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2147,17 +2147,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "homogeneous mutation fanout",
-                reason: "one DOCX mutation admits one target kind, so a paragraph/run union is refused before staging rather than applying a descendant ordinal to the wrong leaf",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "set",
-                    element: "paragraph/run",
-                    context: "managed-transaction",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "the formatting transaction has not proven edit admission and publication for execution-context-managed DOCX owners; the read projection remains available",
+                reason: "A single edit cannot mix paragraphs and runs, so use a separate set for each kind.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2167,17 +2157,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "text-box stories",
-                reason: "fields and other nested or unmodeled run content lack a proven raw ownership and address mapping for leaf edits; markup-compatibility alternate content in a run is one opaque object, so a text set over one whose branches hold text (a text box) is refused",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "add",
-                    element: "paragraph/run",
-                    context: "managed-transaction",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "structural insertion uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven",
+                reason: "Replacing text across a text box would overwrite its contents, so edit the surrounding runs separately.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2187,7 +2167,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs are added under the body, cells and block content controls; parents whose raw position is not proven are refused",
+                reason: "A paragraph needs a block container, so add it to the body, a table cell or a block content control.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2197,17 +2177,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "runs are added beside the direct runs of any proven paragraph; insertion inside a hyperlink and under wrapped paragraphs is refused",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "remove",
-                    element: "paragraph/run",
-                    context: "managed-transaction",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "structural removal uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven",
+                reason: "A run cannot be added inside a hyperlink, so add it directly to the paragraph or edit the link text.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2217,7 +2187,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs, runs, hyperlinks, tables, rows, cells and content controls are removed through proven element paths; wrapped selections, the last paragraph of a cell, the last cell of a row and the last row of a table are refused",
+                reason: "The last paragraph of a cell cannot be removed, so clear its text or remove the row.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2227,17 +2197,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraph and run dependency scans refuse open ranges, field interiors, tracked changes and story references rather than dropping their relationships",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "move",
-                    element: "paragraph/run",
-                    context: "managed-transaction",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "paragraph and direct-run movement use the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven",
+                reason: "Removing one end of a range breaks the range, so close or remove the range first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2247,7 +2207,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "body paragraphs, direct runs, tables, rows and nested paragraphs move through proven anchors; nested runs and wrapped selections have no proven anchor",
+                reason: "A paragraph inside a custom XML wrapper has no safe move target, so unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2257,17 +2217,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraph and direct-run movement preserves exact source fragments but refuses open ranges, field interiors, namespace changes, tracked changes and unmodeled dependencies",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "swap",
-                    element: "paragraph/run",
-                    context: "managed-transaction",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "paragraph and direct-run swapping compose unmanaged fragment moves; execution-context-managed owners refuse the leaf splice until managed admission is proven",
+                reason: "A move cannot separate the ends of a range, so close or remove the range first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2277,7 +2227,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "only direct main-body paragraphs or direct runs can be swapped; nested and wrapped selections have no proven anchors",
+                reason: "Nested paragraphs and runs cannot be swapped, so swap direct body paragraphs or their direct runs.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2287,7 +2237,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraph and direct-run swapping preserves exact source fragments but refuses field interiors, namespace changes, tracked changes and unmodeled dependencies",
+                reason: "A swap cannot separate the ends of a range, so close or remove the range first.",
             },
             GapSpec {
                 subject: Subject::ViewWire("html"),

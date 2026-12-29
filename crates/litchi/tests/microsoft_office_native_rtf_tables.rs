@@ -87,24 +87,21 @@ fn catalog(file: &File, fruit: &str) {
             .as_deref(),
         Some("Merged summary\nTABLE_END")
     );
-    for subject in [
-        Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Body,
-            context: "table-order",
-        },
-        Subject::Operation {
+    // The source puts the table before AFTER_TABLE_MARKER. The RTF body
+    // returns both catalogs, with the paragraphs first.
+    let body = file.get("/body").unwrap();
+    let children = body.children().collect::<litchi::Result<Vec<_>>>().unwrap();
+    assert_eq!(
+        children[3].view().text().unwrap().as_deref(),
+        Some("AFTER_TABLE_MARKER")
+    );
+    assert_eq!(children.last().unwrap().kind(), ElementKind::Table);
+    assert!(file.capabilities().gaps().any(|gap| gap.subject()
+        == Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
             context: "nested-table-cells",
-        },
-    ] {
-        assert!(
-            file.capabilities()
-                .gaps()
-                .any(|gap| gap.subject() == subject)
-        );
-    }
+        }));
 }
 
 #[test]

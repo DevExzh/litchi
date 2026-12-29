@@ -22,6 +22,42 @@ fn has_grid(kind: WorksheetKind) -> bool {
     )
 }
 
+impl Workbook {
+    /// Count the final staged references once, even when invalidation and
+    /// a subsequent grid shift both remove shared strings.
+    pub(crate) fn reconcile_staged_strings(
+        &self,
+        staged: &mut crate::part_edit::Staged,
+    ) -> Result<()> {
+        let Some(uri) = &self.inner.shared_strings_uri else {
+            return Ok(());
+        };
+        let mut references = References::default();
+        for sheet in self.inner.sheets.iter().filter(|s| has_grid(s.kind)) {
+            references.include(raw::strings::edit::scan_references(
+                staged.blob(&sheet.part_uri)?,
+                usize::MAX,
+            )?)?;
+        }
+        let items = self
+            .inner
+            .shared_strings()?
+            .ok_or_else(|| invalid("missing shared-string table"))?;
+        let original = staged.blob(uri)?;
+        if !raw::strings::edit::counts_match(original, references.count, items.len())? {
+            let bytes = raw::strings::edit::rewrite(
+                original,
+                references.count,
+                items,
+                items.len(),
+                &self.inner.package.read_limits(),
+            )?;
+            staged.replace_blob(uri, bytes)?;
+        }
+        Ok(())
+    }
+}
+
 /// Validation of the actual appended bytes, scoped to a single candidate.
 /// A later composition that replaces this part invalidates the proof.
 pub(super) struct Appended {

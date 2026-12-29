@@ -2896,6 +2896,7 @@ CellProps = TypedDict(
         "alignment.textRotation": int,
         "alignment.vertical": Literal["bottom", "center", "distributed", "justify", "top"],
         "alignment.wrapText": bool,
+        "arrayformula": str,
         "bg": Union[str, RGBColor],
         "bgcolor": Union[str, RGBColor],
         "bidi": Literal["ltr", "rtl"],
