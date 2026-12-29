@@ -374,3 +374,19 @@ fn replay_preserves_populated_totals() {
         }
     }
 }
+
+#[test]
+fn filter_range_refusal_identifies_the_range_when_criteria_are_present() {
+    let file = book()
+        .set("/Sheet1", Props::from_wire([("autoFilter", "F1:H4")]))
+        .unwrap();
+    for pair in [
+        [("rAnge", "A1:C4"), ("criteria0.equals", "5")],
+        [("criteria0.equals", "5"), ("rAnge", "A1:C4")],
+    ] {
+        let err = file
+            .set("/Sheet1/autofilter", Props::from_wire(pair))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("rAnge"));
+    }
+}

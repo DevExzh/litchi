@@ -207,9 +207,11 @@ pub(super) fn check_filter(layout: &super::Sheet, bytes: &[u8], area: super::Are
                     u16_at(p, 33),
                 )))
         {
-            return Err(unsupported(
+            return Err(super::Error::Refused(litchi_core::edit::Refusal::new(
+                super::RefusalKind::UnsupportedProperty,
+                "range",
                 "choose a worksheet filter range outside the table",
-            ));
+            )));
         }
     }
     Ok(())
