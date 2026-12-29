@@ -416,3 +416,26 @@ fn moving_a_sort_row_changes_relative_addresses_outside_the_sorted_columns() {
         assert_eq!(cached(&sorted, &format!("/Sheet1/{a}")), None, "{a}");
     }
 }
+
+#[test]
+fn known_indirect_addresses_offset_ranges_and_inline_lambda_inputs() {
+    let f = book(
+        r#"<row r="1"><c r="A1"><v>5</v></c></row>
+    <row r="2"><c r="B2"><f>SUM(INDIRECT("Sheet1!A1:A3"))</f><v>5</v></c>
+    <c r="C2"><f>INDIRECT("A"&amp;ROW(A2)-1)</f><v>5</v></c></row>
+    <row r="3"><c r="C3"><f>SUM(A1:OFFSET(A1,2,0))</f><v>5</v></c>
+    <c r="D3"><f>SUM(_xlfn.LAMBDA(_xlpm.a, _xlpm.a * 2)(A1:A2))</f><v>10</v></c></row>"#,
+        "",
+        "",
+    );
+    for (at, keep) in [("Z100", true), ("A1", false)] {
+        let edited = set(&f, &format!("/Sheet1/{at}"));
+        for name in ["B2", "C2", "C3", "D3"] {
+            assert_eq!(
+                cached(&edited, &format!("/Sheet1/{name}")).is_some(),
+                keep,
+                "{at} {name}"
+            );
+        }
+    }
+}

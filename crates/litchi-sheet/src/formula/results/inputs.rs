@@ -110,13 +110,17 @@ impl Scan<'_> {
         }
         self.names_left -= 1;
         let Ok(expr) = text::parse(formula) else {
-            // Excel invokes an inline lambda by appending its argument list.
-            // Check both expressions independently, including captured cells.
-            if formula.starts_with("_xlfn.LAMBDA(")
-                && let Some(i) = formula.rfind(")(")
-            {
-                return self.expression(&formula[..=i], scope, usage, depth + 1, named)
-                    || self.expression(&formula[i + 1..], scope, usage, depth + 1, named);
+            // For a directly invoked lambda the body and actual arguments
+            // are both inputs. Treat the invocation as another argument list
+            // to capture omitted arguments and nested calls as well.
+            if formula.contains("_xlfn.LAMBDA(") && formula.contains(")(") {
+                return self.expression(
+                    &formula.replace(")(", ","),
+                    scope,
+                    usage,
+                    depth + 1,
+                    named,
+                );
             }
             return true;
         };
@@ -214,7 +218,10 @@ impl Scan<'_> {
                 })
             },
             Expr::Name(n) => {
-                if n.name.starts_with("_xlpm.") {
+                if n.name.starts_with("_xlpm.")
+                    || n.name.starts_with("_xlop.")
+                    || n.name.starts_with("_xleta.")
+                {
                     return false;
                 }
                 let (where_, global) = match &n.scope {
@@ -263,9 +270,22 @@ impl Scan<'_> {
                     "SUM" | "COUNT" | "COUNTA" | "AVERAGE" | "MIN" | "MAX" | "PRODUCT" => {
                         Usage::Aggregate
                     },
-                    "INDIRECT" | "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY"
-                    | "CELL" | "INFO" => return true,
-                    "OFFSET" => return self.offset(args, usage),
+                    "INDIRECT" => {
+                        let Some((tab, area)) = self.indirect(args, named) else {
+                            return true;
+                        };
+                        // An address built as text does not follow a shift.
+                        return self.event.translation(tab, area) != Some(0)
+                            || self.reference(tab, area, usage);
+                    },
+                    "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" | "CELL" | "INFO" => {
+                        return true;
+                    },
+                    "OFFSET" => {
+                        return self
+                            .offset(args, named)
+                            .is_none_or(|(s, r)| self.reference(s, r, usage));
+                    },
                     "SUMIF" | "AVERAGEIF" | "LOOKUP"
                         if args.len() == 3 && implied_range(&args[0], &args[2]) =>
                     {
@@ -294,7 +314,14 @@ impl Scan<'_> {
                 args.iter()
                     .any(|a| self.visit(a, scope, use_args, depth, named))
             },
-            Expr::Binary(BinaryOp::Range, ..) => true,
+            Expr::Binary(BinaryOp::Range, a, b) => {
+                let Some(((first, lo), (last, hi))) =
+                    self.fixed(a, named).zip(self.fixed(b, named))
+                else {
+                    return true;
+                };
+                first != last || self.reference(first, lo.union(hi), usage)
+            },
             Expr::Binary(_, a, b) => {
                 self.visit(a, scope, Usage::Value, depth, named)
                     || self.visit(b, scope, Usage::Value, depth, named)
@@ -338,39 +365,97 @@ impl Scan<'_> {
                 && area != Rect::single(area.start())
                 && !matches!(usage, Usage::Aggregate | Usage::Visible)
     }
-    fn offset(&mut self, args: &[Expr], usage: Usage) -> bool {
-        let [Expr::Reference(r), dr, dc, rest @ ..] = args else {
-            return true;
-        };
-        let Some(base) = area(r.target) else {
-            return true;
-        };
-        let sheet = match &r.scope {
-            SheetScope::Local => self.owner.0,
-            SheetScope::Sheet(name) => match self.source.sheet(name) {
-                Some(s) => s,
-                None => return true,
+
+    fn fixed(&self, e: &Expr, named: bool) -> Option<(usize, Rect)> {
+        match e {
+            Expr::Reference(r) if !named || !relative(r.target) => {
+                let sheet = match &r.scope {
+                    SheetScope::Local => self.owner.0,
+                    SheetScope::Sheet(s) => self.source.sheet(s)?,
+                    _ => return None,
+                };
+                Some((sheet, area(r.target)?))
             },
-            _ => return true,
+            Expr::Structured(name) => self.source.table(self.owner, name),
+            Expr::Call(Function::Named(name), args) if name == "OFFSET" => self.offset(args, named),
+            _ => None,
+        }
+    }
+
+    // A literal address, or a column caption joined to a known row
+    // number, can be resolved without evaluating any worksheet values.
+    fn indirect(&self, args: &[Expr], named: bool) -> Option<(usize, Rect)> {
+        if matches!(self.event, Event::Sheets) {
+            return None;
+        }
+        match args {
+            [Expr::Text(address)] => {
+                let expr = text::parse(address).ok()?;
+                if !matches!(expr, Expr::Reference(_)) {
+                    return None;
+                }
+                self.fixed(&expr, false)
+            },
+            [Expr::Binary(BinaryOp::Concat, column, r)] if matches!(self.event, Event::Values) => {
+                let Expr::Text(column) = column.as_ref() else {
+                    return None;
+                };
+                let col = crate::Column::from_a1(column).ok()?;
+                let (call, delta) = match r.as_ref() {
+                    Expr::Binary(BinaryOp::Sub, call, n) => {
+                        (call.as_ref(), integer(n)?.checked_neg()?)
+                    },
+                    Expr::Binary(BinaryOp::Add, call, n) => (call.as_ref(), integer(n)?),
+                    call => (call, 0),
+                };
+                let Expr::Call(Function::Named(name), args) = call else {
+                    return None;
+                };
+                if name != "ROW" {
+                    return None;
+                }
+                let row = match args.as_slice() {
+                    [] => self.owner.1.row().get(),
+                    [input] => {
+                        let (_, range) = self.fixed(input, named)?;
+                        if range.rows() != 1 {
+                            return None;
+                        }
+                        range.start().row().get()
+                    },
+                    _ => return None,
+                };
+                let at = crate::Cell::at(row.checked_add_signed(delta)?, col.get()).ok()?;
+                Some((self.owner.0, Rect::single(at)))
+            },
+            _ => None,
+        }
+    }
+
+    fn offset(&self, args: &[Expr], named: bool) -> Option<(usize, Rect)> {
+        let [base @ Expr::Reference(_), dr, dc, rest @ ..] = args else {
+            return None;
         };
-        let Some((row, col)) = integer(dr)
-            .and_then(|d| base.start().row().get().checked_add_signed(d))
-            .zip(integer(dc).and_then(|d| base.start().column().get().checked_add_signed(d)))
-        else {
-            return true;
-        };
+        let (sheet, base) = self.fixed(base, named)?;
+        let row = base.start().row().get().checked_add_signed(integer(dr)?)?;
+        let col = base
+            .start()
+            .column()
+            .get()
+            .checked_add_signed(integer(dc)?)?;
         let size = |i, default| match rest.get(i) {
             None | Some(Expr::Missing) => Some(default),
-            Some(v) => integer(v).and_then(|n| u32::try_from(n).ok()),
+            Some(v) => u32::try_from(integer(v)?).ok(),
         };
-        let Some((h, w)) = size(0, base.rows()).zip(size(1, base.columns())) else {
-            return true;
-        };
-        let Ok(target) = Rect::at(row, col, row.saturating_add(h), col.saturating_add(w)) else {
-            return true;
-        };
-        self.event.translation(sheet, base) != self.event.translation(sheet, target)
-            || self.reference(sheet, target, usage)
+        let target = Rect::at(
+            row,
+            col,
+            row.checked_add(size(0, base.rows())?)?,
+            col.checked_add(size(1, base.columns())?)?,
+        )
+        .ok()?;
+        let translated = self.event.translation(sheet, base)?;
+        (self.event.translation(sheet, target) == Some(translated)).then_some((sheet, target))
     }
 }
 
