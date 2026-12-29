@@ -422,4 +422,10 @@ fn one_comment_among_plain_paragraphs_needs_no_trial() {
     let dump = added.file.dump().unwrap();
     assert_eq!(trial::REPLAYS.get(), 0);
     assert_eq!(dump.items().iter().filter(|i| comment(i)).count(), 1);
+    let h = history(&mut dump.items().iter());
+    let blank = create(FileFormat::Doc).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        assert!(h.atomic + h.file * 4 * 3 >= done.diagnostics().snapshot_bytes());
+    }
 }

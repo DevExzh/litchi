@@ -31,8 +31,19 @@ pub(in crate::batch::dump) fn settle(
         // Best effort retains the first and last edits of each group of
         // up to 256 plain appends. These short commands fit its MiB buffer.
         let limits = SemanticLimits::default();
+        // The blank document already has a paragraph. Its initial set
+        // has its own charge in both modes, included in the atomic bound.
+        let first = if dump
+            .items
+            .get(1)
+            .is_some_and(|item| item.path.as_deref() == Some("/body/p[1]"))
+        {
+            2
+        } else {
+            1
+        };
         if within_limits(&dump.items, limits)
-            && dump.items[1..at].iter().all(|item| {
+            && dump.items[first..at].iter().all(|item| {
                 item.kind.as_deref() == Some("paragraph")
                     && item.parent.as_deref() == Some("/body")
                     && item
