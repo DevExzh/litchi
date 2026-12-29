@@ -283,3 +283,20 @@ fn image_metadata_exposes_the_full_odf_writer() {
     assert_eq!(read(&file, "/metadata/language")["language"], "en-US");
     assert_eq!(read(&file, "/metadata")["lastModifiedBy"], "Kim");
 }
+
+#[test]
+fn integral_custom_numbers_keep_their_storage_on_read_back() {
+    for format in [Doc, Docx, Ppt, Pptx, Xls, Xlsx, Xlsb] {
+        let key = Key::wire("custom.Score");
+        let file = create(format)
+            .unwrap()
+            .set("/metadata", props! {key.clone()=>1.0})
+            .unwrap();
+        let score = read(&file, "/metadata")["custom.Score"].as_i64().unwrap();
+        let before = file.to_bytes().unwrap();
+        let same = file.set("/metadata", props! {key.clone()=>score}).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before, "{format:?}");
+        let changed = file.set("/metadata", props! {key=>2_i64}).unwrap();
+        assert_eq!(read(&changed, "/metadata")["custom.Score"], 2);
+    }
+}

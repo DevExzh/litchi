@@ -402,6 +402,23 @@ impl Assignments {
         for (name, value) in &self.custom {
             match value {
                 Some(value) => {
+                    // The JSON view prints an integral float as an integer.
+                    // Preserve the original native type on a read-back set.
+                    use custom::Value as V;
+                    let same = match (props.get(name), value) {
+                        (Some(V::F64(n)), V::I32(i)) => *n == f64::from(*i),
+                        (Some(V::F64(n)), V::I64(i)) => crate::node::integral(*n) == Some(*i),
+                        (Some(V::F32(n)), V::I32(i)) => f64::from(*n) == f64::from(*i),
+                        (Some(V::F32(n)), V::I64(i)) => {
+                            crate::node::integral(f64::from(*n)) == Some(*i)
+                        },
+                        (Some(V::F32(n)), V::F64(x)) => f64::from(*n) == *x,
+                        (Some(V::I64(n)), V::I32(i)) => *n == i64::from(*i),
+                        _ => false,
+                    };
+                    if same {
+                        continue;
+                    }
                     props
                         .insert(name.clone(), value.clone())
                         .map_err(|_| invalid(&format!("{CUSTOM_PREFIX}{name}"), format))?;

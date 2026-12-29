@@ -257,6 +257,16 @@ fn apply_custom(
         PropValue::Text(text) => Value::Lpstr(text.to_string()),
         _ => return Err(wrong_kind(key, format)),
     };
+    // An integral R8 is printed as an integer. Retain its wire type
+    // when the caller passes back the value of the current property.
+    if let Value::I4(integer) = &typed
+        && let Some((_, Value::R8(stored))) = properties
+            .user_defined_properties()
+            .and_then(|section| section.find_named(name))
+        && *stored == f64::from(*integer)
+    {
+        return Ok(());
+    }
     properties
         .set_user_defined(name, typed)
         .map_err(|_| invalid(key, format))

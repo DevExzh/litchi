@@ -122,6 +122,8 @@ pub mod raw {
     }
 }
 pub use serialize::SerializeError;
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+pub(crate) use value::integral;
 pub use value::{Key, Value};
 pub(crate) use view::Project;
 // The query engine's fake format and the format adapters read
