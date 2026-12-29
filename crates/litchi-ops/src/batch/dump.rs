@@ -471,6 +471,8 @@ struct Out {
     charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "ods")]
+    omitted_date_types: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
     #[cfg(feature = "rtf")]
@@ -567,6 +569,8 @@ impl Out {
             charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "ods")]
+            omitted_date_types: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
             #[cfg(feature = "rtf")]
@@ -2593,6 +2597,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     {
         out.skip_sheet_format(index, "ODS rich text formatting");
     }
+    #[cfg(feature = "ods")]
+    if std::mem::take(&mut out.omitted_date_types) {
+        out.skip_sheet_format(
+            index,
+            "ODS date or time types that cannot be restored from the displayed text",
+        );
+    }
     #[cfg(feature = "xlsb")]
     if xlsb_layout {
         out.warnings.push(Error::new(
@@ -2819,9 +2830,13 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         }
         #[cfg(feature = "ods")]
         if matches!(kind.as_deref(), Some("Date" | "Time"))
-            && cell.as_ods().is_some_and(|node| node.dump_date(&text))
+            && let Some(node) = cell.as_ods()
         {
-            content.push(crate::Key::wire("type"), "date");
+            if node.dump_date(&text) {
+                content.push(crate::Key::wire("type"), "date");
+            } else {
+                out.omitted_date_types = true;
+            }
         }
         #[cfg(feature = "xlsb")]
         if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {

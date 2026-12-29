@@ -819,13 +819,13 @@ fn per_target_charge(operation: &CellAssignments, limits: &SemanticLimits) -> Re
                 .map_or(0, |value| value.len()),
         )
         .and_then(|bytes| {
-            bytes.checked_add(
-                operation
-                    .number_format
-                    .as_ref()
-                    .and_then(Option::as_ref)
-                    .map_or(0, |value| value.len()),
-            )
+            bytes.checked_add(match &operation.number_format {
+                Some(Some(code)) => code.len(),
+                None if operation.cell_type == Some(CellType::Date) => {
+                    DateFormat::staged_bytes(operation.date)
+                },
+                _ => 0,
+            })
         })
         .and_then(|bytes| {
             let has_fill = operation.fill.is_some()

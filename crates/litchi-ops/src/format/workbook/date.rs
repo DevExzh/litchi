@@ -36,6 +36,12 @@ impl DateFormat {
             .eq_ignore_ascii_case("General")
             .then_some(self.code())
     }
+
+    /// A retype can encounter all three kinds after range admission.
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    pub(crate) fn staged_bytes(kind: Option<Self>) -> usize {
+        kind.unwrap_or(Self::DateTime).code().len()
+    }
 }
 
 /// Short ISO clocks omit whole seconds.

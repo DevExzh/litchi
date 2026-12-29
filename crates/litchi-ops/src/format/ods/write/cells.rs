@@ -403,7 +403,10 @@ impl CellAssignments {
                         .with_property_wire("type"),
                 );
             }
-            if matches!(cell.value, CellValue::Empty) {
+            if matches!(cell.value, CellValue::Empty)
+                || kind == CellType::Date
+                    && matches!(cell.value, CellValue::Time(_) | CellValue::Date(_))
+            {
                 None
             } else {
                 Some(typed::convert(&cell.value, kind)?)

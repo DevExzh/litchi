@@ -1355,11 +1355,17 @@ fn cell_assignments(
     limits: &SemanticLimits,
 ) -> Result<CellAssignments> {
     let mut assignments = admit_cell_properties(props, limits)?;
+    let needs_format = assignments.format.number_format.is_none();
     if assignments.retype == Some(CellType::Date)
         && let Some(value) = assignments.value.take()
     {
         assignments.value = Some(date::convert(file, value, &mut assignments.date)?);
         assignments.retype = None;
+    }
+    if needs_format && (assignments.date.is_some() || assignments.retype == Some(CellType::Date)) {
+        assignments.staged_bytes = assignments
+            .staged_bytes
+            .saturating_add(DateFormat::staged_bytes(assignments.date));
     }
     Ok(assignments)
 }
