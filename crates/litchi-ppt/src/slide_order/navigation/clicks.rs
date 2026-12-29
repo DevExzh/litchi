@@ -58,6 +58,7 @@ impl Transaction {
         let mut binding = None;
         let tooltip = click.tooltip.as_deref();
         let definition = match &click.target {
+            Target::CustomShow(_) => return Err(invalid("named-show clicks can only be read")),
             Target::Jump(InteractionJump::None | InteractionJump::LastSlideViewed) => {
                 return Err(invalid("the jump is not a hyperlink target"));
             },
