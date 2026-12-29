@@ -440,6 +440,8 @@ struct Out {
     xlsx_verified: bool,
     #[cfg(feature = "xlsx")]
     omitted_arrays: bool,
+    #[cfg(feature = "xlsx")]
+    arrays: Vec<xlsx::arrays::Array>,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -539,6 +541,8 @@ impl Out {
             xlsx_verified: false,
             #[cfg(feature = "xlsx")]
             omitted_arrays: false,
+            #[cfg(feature = "xlsx")]
+            arrays: Vec::new(),
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -2463,6 +2467,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             pivots.emit(out, file, room);
             xlsx::Drawings::emit_attachments(out);
         }
+        if !out.arrays.is_empty() {
+            xlsx::arrays::finish(out, file);
+        }
     }
     Ok(())
 }
@@ -2725,7 +2732,15 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     // of a cell it covers cannot be one assignment.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     const EXCLUDE_MERGES: &[&str] = &[
-        "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
+        "value",
+        "formula",
+        "arrayformula",
+        "type",
+        "clear",
+        "display",
+        "link",
+        "tooltip",
+        "merge",
     ];
     let exclude = match cell {
         #[cfg(feature = "xlsb")]
@@ -2756,7 +2771,16 @@ fn cell_content(_out: &mut Out, cell: &Node<'_>) -> Result<(Option<String>, Opti
     }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
-        return node.dump_content(&mut _out.omitted_arrays, _out.xlsx_core);
+        let mut omitted = false;
+        let content = node.dump_content(&mut omitted, _out.xlsx_core)?;
+        if omitted {
+            if let Some(array) = node.dump_array()? {
+                _out.arrays.push(array);
+            } else {
+                _out.omitted_arrays = true;
+            }
+        }
+        return Ok(content);
     }
     let mut kind = None;
     let mut formula = None;
