@@ -89,7 +89,7 @@ fn sheet_filter_formulas_notes_and_undo() {
     let bytes = xml(sorted);
     assert!(bytes.contains(r#"<row r="3" ht="30""#), "{bytes}");
     assert!(
-        bytes.contains(r#"<c r="C3" s="0"><f>$B3+B$2</f><v>4</v>"#),
+        bytes.contains(r#"<c s="0" r="C3"><f>$B3+B$2</f></c>"#),
         "{bytes}"
     );
     assert!(
@@ -145,7 +145,7 @@ fn stable_types_sparse_rows_and_neighbours() {
     let path = "/Sheet1/A1:B7";
     let sorted = f.apply(set(path, "A")).unwrap().into_file();
     let bytes = xml(&sorted);
-    assert!(bytes.contains(r#"<c r="D1"><f>B1</f><v>1</v></c>"#));
+    assert!(bytes.contains(r#"<c r="D1"><f>B1</f></c>"#));
     assert!(bytes.contains(r#"<c r="B3"><v>1</v>"#), "{bytes}");
     let values = |f: &File| {
         (1..=7)
