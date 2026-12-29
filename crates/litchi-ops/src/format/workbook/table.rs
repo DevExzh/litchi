@@ -4,6 +4,8 @@ use crate::error::{Code, Error, Result};
 use crate::format::workbook::spec;
 use crate::node::spec::PropSpec;
 use crate::props::Props;
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+use crate::registry::PropAlias;
 use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
 use crate::value::{Scalar, ValueType};
 
@@ -139,4 +141,42 @@ impl Change {
         }
         Ok(c)
     }
+}
+
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+const fn alias(alias: &'static str, entry: usize) -> PropAlias {
+    PropAlias {
+        alias,
+        name: PROPS[entry].name,
+    }
+}
+
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+pub(crate) static ALIASES: &[PropAlias] = &[
+    alias("range", 2),
+    alias("tableStyle", 3),
+    alias("tableStyleId", 3),
+    alias("showRowStripes", 4),
+    alias("showBandedRows", 4),
+    alias("bandRows", 4),
+    alias("showColumnStripes", 5),
+    alias("showBandedColumns", 5),
+    alias("bandedColumns", 5),
+    alias("showColStripes", 5),
+    alias("bandCols", 5),
+    alias("showFirstColumn", 6),
+    alias("firstColumn", 6),
+    alias("showLastColumn", 7),
+    alias("lastColumn", 7),
+    alias("showHeader", 8),
+    alias("totalsRow", 9),
+    alias("showTotals", 9),
+];
+
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+pub(crate) fn canonical(spelling: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|p| p.alias.eq_ignore_ascii_case(spelling))
+        .map_or(spelling, |p| p.name)
 }
