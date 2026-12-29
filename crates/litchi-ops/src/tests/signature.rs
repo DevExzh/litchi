@@ -1876,9 +1876,7 @@ fn invalid_intermediate_signed_edits_return_their_typed_error_without_publicatio
     }
 }
 
-/// Encrypted packages keep their encryption profile through `unsign`: the
-/// unsigned copy would publish them in the clear, so the builder refuses, as
-/// every edit of an unlocked encrypted package is refused.
+/// Removing a signature authorizes edits while retaining the password.
 #[cfg(all(feature = "encryption", feature = "docx"))]
 #[test]
 fn an_unlocked_signed_package_is_not_unsigned_into_the_clear() {
@@ -1890,7 +1888,7 @@ fn an_unlocked_signed_package_is_not_unsigned_into_the_clear() {
         &litchi_crypto::ooxml::Limits::default(),
     )
     .unwrap();
-    let File::Locked(locked) = crate::open_bytes(encrypted).unwrap() else {
+    let File::Locked(locked) = crate::open_bytes(encrypted.clone()).unwrap() else {
         panic!("an encrypted package opens locked");
     };
     let file = locked
@@ -1900,15 +1898,27 @@ fn an_unlocked_signed_package_is_not_unsigned_into_the_clear() {
         panic!("the unlocked package is signed");
     };
     let signed_noop = file.edit(|_| Ok(())).unwrap();
-    let error = signed_noop.patch().apply(&file).unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+    let replayed = signed_noop.patch().apply(&file).unwrap();
+    assert!(replayed.is_signed());
+    assert_eq!(replayed.to_bytes().unwrap(), encrypted);
     assert_signed_refusal(
         &builder_refusal(signed.file()),
         FileFormat::Docx,
         "unlocked",
     );
-    let error = builder_refusal(&signed.clone().unsign());
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+    let edited = change(&signed.clone().unsign(), MARKER).unwrap();
+    let File::Locked(locked) = crate::open_bytes(edited.to_bytes().unwrap()).unwrap() else {
+        panic!("the unsigned copy must still be encrypted");
+    };
+    let reopened = locked
+        .unlock(crate::Password::new("signed".into()))
+        .unwrap();
+    assert!(!reopened.is_signed());
+    assert_eq!(
+        reopened.metadata().unwrap().unwrap().title.as_deref(),
+        Some(MARKER)
+    );
+    assert_eq!(file.to_bytes().unwrap(), encrypted);
 }
 
 /// The signature disposition of the tier 1 or tier 2 handle of `file`.
