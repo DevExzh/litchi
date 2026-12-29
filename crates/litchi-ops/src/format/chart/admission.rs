@@ -207,7 +207,7 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
                 }
                 true
             },
-            F::Detail(i) => super::points::supports(spec, i),
+            F::Detail(i) => super::points::supports(spec, i)?,
             F::Axis(axis::Key::AxisFont) => axes,
             F::Axis(axis::Key::AxisNumFmt) | F::AxisMin | F::AxisMax | F::MajorUnit => numeric,
             F::Gridlines => numeric || spec.appearance().hide_gridlines,

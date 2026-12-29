@@ -274,3 +274,6 @@ fn a_blank_cell_is_not_a_zero_valued_point() {
             .unwrap();
     }
 }
+
+#[path = "chart_points/inheritance.rs"]
+mod inheritance;

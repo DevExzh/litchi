@@ -185,7 +185,9 @@ impl Update<'_> {
                     .ok_or_else(invalid);
             }
         }
-        Err(invalid())
+        Err(Error::Invalid(
+            "the series has no value at this position".into(),
+        ))
     }
 
     fn patch(

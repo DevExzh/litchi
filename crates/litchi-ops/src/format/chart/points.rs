@@ -59,13 +59,16 @@ pub(super) fn add(i: u8, value: Option<Scalar<'_>>) -> Result<F> {
     parse(i, value, u32::from(i.saturating_sub(SERIES)))
 }
 
-pub(super) fn supports(spec: &Spec, i: u8) -> bool {
+pub(super) fn supports(spec: &Spec, i: u8) -> Result<bool> {
     let pos = position(i);
     let Some(series) = spec.series().get(pos) else {
-        return false;
+        return Ok(false);
     };
     if i < SERIES && usize::from(i / 4) >= series.values.len() {
-        return false;
+        return Err(admission::unsupported(
+            NAMES[usize::from(i)],
+            "the first series has no value at this position",
+        ));
     }
     let variant = spec.variant();
     let kind = if variant.kind == Kind::Combo {
@@ -75,7 +78,7 @@ pub(super) fn supports(spec: &Spec, i: u8) -> bool {
     };
     let markers = !variant.three_d && matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar);
     let slices = matches!(kind, Kind::Pie | Kind::Doughnut);
-    match i {
+    Ok(match i {
         SERIES.. => markers,
         _ if i % 4 == 3 => markers,
         _ if i % 4 == 2 => slices,
@@ -85,7 +88,7 @@ pub(super) fn supports(spec: &Spec, i: u8) -> bool {
                 || matches!(kind, Kind::Column | Kind::Bar | Kind::Bubble)
                 || (kind == Kind::Area && !variant.three_d)
         },
-    }
+    })
 }
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
