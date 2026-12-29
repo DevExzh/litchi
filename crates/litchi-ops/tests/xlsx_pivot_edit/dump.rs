@@ -94,16 +94,27 @@ fn restored(file: &File, pivots: usize, views: usize, charts: usize) {
         );
     }
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        let out = litchi_ops::create(FileFormat::Xlsx)
+        let replay = litchi_ops::create(FileFormat::Xlsx)
             .unwrap()
             .batch(dump.items(), mode)
-            .unwrap()
-            .into_file();
+            .unwrap();
+        assert!(
+            !replay
+                .value()
+                .iter()
+                .any(|r| matches!(r, ItemResult::Failed(_))),
+            "{mode:?}"
+        );
+        let out = replay.into_file();
         assert_eq!(out.query("pivottable").unwrap().count(), pivots);
         assert_eq!(out.query("slicer").unwrap().count(), views);
         assert_eq!(out.query("chart").unwrap().count(), charts);
         assert_eq!(parts(&out, "/pivotCache/pivotCacheDefinition").len(), 1);
         assert_eq!(cells(&out, "B3:D8"), cells(file, "B3:D8"));
+        assert_eq!(
+            prop(&out, "/Report/H4", "display"),
+            prop(file, "/Report/H4", "display")
+        );
     }
 }
 
@@ -120,7 +131,9 @@ fn formatted_source_keeps_the_slicer() {
 
 #[test]
 fn a_conservative_estimate_cannot_discard_a_report() {
-    let f = report(600, false, false);
+    let f = report(600, false, false)
+        .set("/Report/H4", props! {Key::wire("value")=>"outside"})
+        .unwrap();
     restored(&f, 1, 0, 0);
     restored(&with_slicer(&f), 1, 1, 0);
 }

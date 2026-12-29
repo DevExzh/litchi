@@ -56,10 +56,13 @@ impl Node<'_> {
         for item in items {
             let Some(p) = &item.props else { continue };
             if item.kind.as_deref() == Some("cells")
-                && item
-                    .path
-                    .as_deref()
-                    .is_some_and(|s| s == source_sheet || s == target)
+                && item.path.as_deref() == Some(source_sheet)
+                && p.iter().any(|(k, _)| {
+                    k.as_str().split_once('.').is_some_and(|(at, key)| {
+                        matches!(key, "formula" | "runs")
+                            && Address::from_a1(at).is_ok_and(|at| range.contains(at))
+                    })
+                })
             {
                 return None;
             }

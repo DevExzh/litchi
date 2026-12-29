@@ -687,7 +687,7 @@ impl Sheets {
                 // of magnitude. Keep the grid intact if blocks do not fit.
                 let mut short = Out::new(out.format);
                 short.items = out.items.clone();
-                blocks::pack_styled(&mut short);
+                blocks::pack(&mut short);
                 let packed = history::estimate(&short.items);
                 if packed.fits() {
                     out.items = short.items;
@@ -697,7 +697,7 @@ impl Sheets {
             let modes = bound.check(out);
             // A conservative bound can miss a grid accepted in both modes.
             // Keep the trial result and price the additions in the full batch.
-            if controls && modes == Some(trial::Modes::Both) {
+            if controls && !compact && modes == Some(trial::Modes::Both) {
                 room = Some(Room {
                     book: bound.endpoint,
                     free: if bound.fits() {

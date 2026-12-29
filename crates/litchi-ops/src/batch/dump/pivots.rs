@@ -335,6 +335,14 @@ fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
             return true;
         };
         if path == p.prefix {
+            if item.kind.as_deref() == Some("cells") {
+                // Keep assignments outside the report, even in the same import.
+                props.retain(&mut |key, _| {
+                    !key.split_once('.')
+                        .is_some_and(|(at, _)| Address::from_a1(at).is_ok_and(|at| p.contains(at)))
+                });
+                return !props.is_empty();
+            }
             return xlsx::keep_merges(props, p.area);
         }
         !path[p.prefix.len()..]
