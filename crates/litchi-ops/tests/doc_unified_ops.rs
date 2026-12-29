@@ -506,8 +506,9 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
     }
     let comment = capabilities
         .element_named("comment")
-        .expect("DOC read element");
-    assert!(comment.operations().get && !comment.operations().set);
+        .expect("DOC comment capability");
+    let writes = comment.operations();
+    assert!(writes.get && writes.set && writes.add && writes.remove);
     assert!(capabilities.gaps().any(|gap| {
         gap.subject()
             == Subject::Operation {
