@@ -10,6 +10,14 @@ use crate::format::chart::defaults::Notices;
 // A transaction keeps its original failure until the isolated attempt
 // rolls back. Restore the wire spelling after that rollback, before retry.
 pub(super) fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
+    if error.property_wire() == Some("content_type")
+        && let Some(props) = &item.props
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("contentType"))
+    {
+        return error.with_property_wire(key.as_str());
+    }
     if let Some(name @ ("latex" | "omml" | "mtef" | "progId")) = error.property_wire()
         && let Some(props) = &item.props
         && let Some((key, _)) = props

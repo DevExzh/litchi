@@ -9,6 +9,11 @@ fn create_and_read_metadata() {
     for ext in ["rtf", "docx", "xlsb", "pptx"] {
         let path = dir.path().join(format!("file.{ext}"));
         let file = arg(&path);
+        let unsupported = if ext == "rtf" {
+            "ApPLicAtion"
+        } else {
+            "ConTentType"
+        };
         let report = expect(
             9,
             [
@@ -17,14 +22,14 @@ fn create_and_read_metadata() {
                 "--prop",
                 "title=Report",
                 "--prop",
-                "Unrecognized=skip",
+                &format!("{unsupported}=skip"),
                 "--unsupported",
                 "warn",
                 "--json",
             ],
         )
         .json();
-        assert_eq!(report["warnings"][0]["property"], "Unrecognized");
+        assert_eq!(report["warnings"][0]["property"], unsupported);
         let before = std::fs::read(&path).unwrap();
         for verb in ["get", "view"] {
             let view = expect(0, [verb, file, "/metadata/title", "--json"]).json();
