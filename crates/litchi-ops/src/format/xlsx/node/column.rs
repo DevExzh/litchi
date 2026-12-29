@@ -17,7 +17,11 @@ impl Grid {
             },
         };
         let number = format.number_format();
-        if number.is_general() {
+        if number.is_general()
+            || number
+                .code()
+                .is_some_and(|code| code.eq_ignore_ascii_case("General"))
+        {
             return None;
         }
         Some(number.code()?.to_owned())

@@ -1,6 +1,8 @@
 //! XLSX table, column and picture details and DOCX document defaults.
 #![cfg(all(feature = "docx", feature = "xlsx"))]
 
+#[path = "ooxml_details/columns.rs"]
+mod columns;
 #[path = "ooxml_details/totals.rs"]
 mod totals;
 
