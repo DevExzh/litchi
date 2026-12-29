@@ -80,7 +80,8 @@ fn gif_end(data: &[u8]) -> Option<()> {
 
 /// Prepare a bitmap for an OfficeArt host. PNG and JPEG retain their
 /// encoding. A 32-bit or top-down DIB and the first frame of a GIF become
-/// PNG. Other BMP files lose their file header. Validate TIFF strips before returning the original TIFF.
+/// PNG. Other BMP files lose their file header. PNG rows and TIFF strips
+/// must decode under the image limits.
 /// Returns `None` for an unreadable image or a limit violation.
 #[must_use]
 pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
@@ -93,7 +94,9 @@ pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_,
         complete(data).then_some(image::ImageFormat::Gif)?
     } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
         image::ImageFormat::Tiff
-    } else if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") {
+    } else if data.starts_with(b"\x89PNG") {
+        complete(data).then_some(image::ImageFormat::Png)?
+    } else if data.starts_with(b"\xff\xd8") {
         return (dimensions(data).is_some() && complete(data)).then_some(Cow::Borrowed(data));
     } else {
         let bare = if data.starts_with(b"BM") {
@@ -123,7 +126,7 @@ pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_,
     bound.max_image_height = Some(limits.max_height);
     reader.limits(bound);
     let bitmap = reader.decode().ok()?;
-    if format == image::ImageFormat::Tiff {
+    if format != image::ImageFormat::Gif {
         return Some(Cow::Borrowed(data));
     }
     as_png(&bitmap, maximum)

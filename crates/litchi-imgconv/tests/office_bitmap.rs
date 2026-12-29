@@ -57,3 +57,20 @@ fn top_down_keeps_scanline_order() {
     let normal = bitmap(40, 24, false);
     assert_eq!(&*office_bitmap(&normal, 1024).unwrap(), &normal[14..]);
 }
+
+#[test]
+fn png_needs_decodable_rows_matching_its_header() {
+    let mut output = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2, 2)
+        .write_to(&mut output, image::ImageFormat::Png)
+        .unwrap();
+    let mut png = output.into_inner();
+    assert_eq!(&*office_bitmap(&png, 1024).unwrap(), &png);
+    // Claim more rows and repair the checksum. Framing alone passes.
+    png[23] = 3;
+    let mut crc = flate2::Crc::new();
+    crc.update(&png[12..29]);
+    png[29..33].copy_from_slice(&crc.sum().to_be_bytes());
+    assert!(litchi_imgconv::frame::complete(&png));
+    assert!(office_bitmap(&png, 1024).is_none());
+}
