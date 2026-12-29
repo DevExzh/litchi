@@ -88,12 +88,11 @@ impl File {
                 })?;
                 let verb = Verb::for_file(self, &item);
                 #[cfg(feature = "odp")]
-                if !coalesce
-                    && matches!(self, File::Odp(_))
+                if matches!(self, File::Odp(_))
                     && edit.supports_coalesced_add()
-                    && super::odp::candidate(&item)
+                    && let Some(group) = super::odp::starts(&item, coalesce, edit.odp_replay)
                 {
-                    super::odp::adds(&mut items, item, edit, options, results)?;
+                    super::odp::apply_group(group, &mut items, item, edit, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "ods")]
