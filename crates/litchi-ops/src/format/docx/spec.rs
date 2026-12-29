@@ -2208,7 +2208,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "runs are added beside the direct runs of any proven paragraph; insertion inside a hyperlink and under wrapped paragraphs is refused",
+                reason: "add runs under a paragraph or hyperlink, or beside a run inside inline custom XML or a smart tag. Unproven paragraph positions and revision interiors remain restricted",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2218,7 +2218,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs, runs, hyperlinks, tables, rows, cells and content controls are removed through proven element paths; wrapped selections, the last paragraph of a cell, the last cell of a row and the last row of a table are refused",
+                reason: "removing a run from a hyperlink, smart tag or inline custom XML keeps its wrapper. Unproven owners and the last required paragraph, cell or row cannot be removed",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2238,7 +2238,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "nested runs including hyperlink runs can move relative to another run. Some relative anchors, numeric positions and wrapped selections have no proven destination",
+                reason: "relative run anchors include hyperlinks, inline custom XML and smart tags. Moving by numeric position or into a different container requires a supported parent and physical position",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2258,7 +2258,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "only direct main-body paragraphs or direct runs can be swapped; nested and wrapped selections have no proven anchors",
+                reason: "paragraphs and runs in cells and rich text controls can be swapped, including runs in hyperlinks, smart tags and inline custom XML. Unproven block, row and cell positions remain restricted",
             },
             GapSpec {
                 subject: Subject::OperationWire {
