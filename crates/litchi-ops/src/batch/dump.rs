@@ -2469,13 +2469,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 self::workbook(&mut core, root, file, format).ok()?;
                 Some(core)
             });
-        if !out.xlsx_core {
+        let growth = if out.xlsx_core {
+            0
+        } else {
             std::mem::take(&mut out.charts).emit(out, 0);
-            let growth = pivots.emit(out, file, room);
+            pivots.emit(out, file, room)
+        };
+        if !out.arrays.is_empty() && xlsx::arrays::finish(out, file) {
+            formats.keep_array_results(out);
+        } else if !out.xlsx_core {
             formats.apply(out, growth, false);
-        }
-        if !out.arrays.is_empty() {
-            xlsx::arrays::finish(out, file);
         }
     }
     Ok(())

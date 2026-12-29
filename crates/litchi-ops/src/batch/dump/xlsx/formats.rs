@@ -28,6 +28,29 @@ impl Formats {
         }
     }
 
+    /// The array command writes results after the individual cell commands.
+    /// Their General assignments cannot override a column default at that
+    /// point. Keep the exact plan whose calculated results were verified.
+    pub(in crate::batch::dump) fn keep_array_results(self, out: &mut Out) {
+        if self.replacements.is_empty() {
+            self.omitted.emit(out);
+        } else {
+            let mut sheets = self
+                .replacements
+                .values()
+                .map(|parts| parts[0].sheet)
+                .collect::<Vec<_>>();
+            sheets.sort_unstable();
+            sheets.dedup();
+            for sheet in sheets {
+                out.skip_sheet_format(
+                    sheet,
+                    "XLSX column number formats to preserve array results",
+                );
+            }
+        }
+    }
+
     pub(super) fn discard(&mut self) {
         self.replacements.clear();
     }

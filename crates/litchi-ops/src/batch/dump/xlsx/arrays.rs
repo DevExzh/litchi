@@ -6,9 +6,10 @@ use litchi_xlsx::{Address, Rect, formula::ResultRanges};
 
 pub(in crate::batch::dump) type Array = (usize, Rect, String);
 
-pub(in crate::batch::dump) fn finish(out: &mut Out, file: &crate::File) {
+pub(in crate::batch::dump) fn finish(out: &mut Out, file: &crate::File) -> bool {
     let mut arrays = std::mem::take(&mut out.arrays);
-    if !restore(out, file, &mut arrays) {
+    let kept = restore(out, file, &mut arrays);
+    if !kept {
         for group in arrays.chunk_by(|a, b| a.0 == b.0) {
             out.skip_sheet_format(
                 group[0].0,
@@ -16,6 +17,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, file: &crate::File) {
             );
         }
     }
+    kept
 }
 
 fn empty(item: &BatchItem<'_>) -> bool {

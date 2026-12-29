@@ -478,3 +478,56 @@ fn a_full_width_layout_can_keep_the_default_and_general_together() {
     assert_eq!(code("/sheet[1]/col[B]"), Some("0.0%"));
     assert_eq!(code("/sheet[1]/B36"), Some("General"));
 }
+
+#[cfg(feature = "eval")]
+#[test]
+fn an_array_written_after_its_cells_keeps_general() {
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>3})
+        .unwrap()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>5})
+        .unwrap()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap()
+        .set(
+            "/Sheet1/C1",
+            props! {Key::wire("value")=>0.5,Key::wire("numberformat")=>"0.0%"},
+        )
+        .unwrap();
+    let mut pkg =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let sheet = pkg
+        .get_part_mut(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(sheet.blob()).unwrap().replace(
+        "<sheetData>",
+        r#"<cols><col min="2" max="2" width="14" style="1"/></cols><sheetData>"#,
+    );
+    sheet.set_blob(xml.into_bytes());
+    let file = litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    assert_eq!(
+        prop(&file, "/Sheet1/col[B]", "numberformat").as_deref(),
+        Some("0.0%")
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("preserve array results"))
+    );
+    for mode in MODES {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(
+            prop(replay.file(), "/Sheet1/B1", "arrayref").as_deref(),
+            Some("B1:B2")
+        );
+        compare_cells(&file, replay.file());
+    }
+}

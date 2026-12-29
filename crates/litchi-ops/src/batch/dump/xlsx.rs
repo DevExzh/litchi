@@ -712,6 +712,7 @@ impl Sheets {
             // the original widths and cells before any reduction.
             let modes = if !bound.fits()
                 && !controls
+                && out.arrays.is_empty()
                 && !out.charts.has_commands()
                 && std::mem::take(&mut self.formats).apply(out, 0, true)
             {
