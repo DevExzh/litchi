@@ -3960,7 +3960,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-closing tab removal",
-      "reason": "A sheet still used by a name, formula or drawing cannot be removed, so remove its dependencies first."
+      "reason": "A sheet that a name, formula or drawing uses or has used cannot be removed, so hide it instead."
     },
     {
       "subject": "operation",

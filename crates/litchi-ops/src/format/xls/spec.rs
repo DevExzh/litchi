@@ -596,7 +596,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "sheet",
         "native-dependency-closure",
         "XLS dependency-closing tab removal",
-        "A sheet still used by a name, formula or drawing cannot be removed, so remove its dependencies first.",
+        "A sheet that a name, formula or drawing uses or has used cannot be removed, so hide it instead.",
     ),
     operation_gap(
         Code::DocumentProtected,

@@ -5219,7 +5219,7 @@
       "context": "shared-text-ruler",
       "code": "unsupported_property",
       "followUp": "Set marginLeft and indent on the containing shape to update all paragraphs",
-      "reason": "Paragraphs at the same level share ruler settings, so change their margins together or use separate levels."
+      "reason": "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels."
     },
     {
       "subject": "operation",

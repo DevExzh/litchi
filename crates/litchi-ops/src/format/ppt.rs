@@ -252,7 +252,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedProperty,
         follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
-        reason: "Paragraphs at the same level share ruler settings, so change their margins together or use separate levels.",
+        reason: "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
     },
     GapSpec {
         subject: Subject::OperationWire {

@@ -1998,7 +1998,7 @@ fn pptx_reports_selection_and_structural_writes() {
         (
             "dependency-topology",
             "PPTX dependency-aware shape removal",
-            "A connector or animation still targets this shape, so disconnect it or remove the animation first.",
+            "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
         ),
         (
             "master-or-layout",

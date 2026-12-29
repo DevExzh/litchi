@@ -3897,7 +3897,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 14] = [
         },
         code: Code::UnsupportedType,
         follow_up: "PPTX dependency-aware shape removal",
-        reason: "A connector or animation still targets this shape, so disconnect it or remove the animation first.",
+        reason: "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::Operation {
