@@ -94,6 +94,9 @@ pub struct ListEdits<'a> {
     records: ListRecords,
     fonts: Fonts,
     changes: usize,
+    // Positions at the time of each removal. New records always append.
+    removed_instances: Vec<usize>,
+    removed_definitions: Vec<usize>,
     property: Option<&'static str>,
 }
 
@@ -105,6 +108,8 @@ impl Edit {
             fonts: Fonts::new(self)?,
             edit: Some(self),
             changes: 0,
+            removed_instances: Vec::new(),
+            removed_definitions: Vec::new(),
             property: None,
         })
     }
@@ -122,6 +127,8 @@ impl ListEdits<'_> {
             records: ListRecords::parse(&[], &[], &[], None).map_err(Error::Invalid)?,
             fonts: Fonts::detached(),
             changes: 0,
+            removed_instances: Vec::new(),
+            removed_definitions: Vec::new(),
             property: None,
         })
     }
@@ -393,6 +400,55 @@ impl ListEdits<'_> {
         Ok(true)
     }
 
+    /// Remove the instance at a zero-based position. Its paragraphs lose
+    /// their numbering, and later instances retain their own paragraphs.
+    ///
+    /// # Errors
+    /// Refuses an absent instance or an edit over the operation limit.
+    pub fn remove_instance(&mut self, index: usize) -> Result<()> {
+        if index >= self.instances() {
+            return Err(INVALID);
+        }
+        self.admit(1)?;
+        self.records.instances.remove(index);
+        self.removed_instances.push(index);
+        self.changes += 1;
+        Ok(())
+    }
+
+    /// Remove the definition at a zero-based position and all its instances.
+    ///
+    /// # Errors
+    /// Refuses an absent definition or an edit over the operation limit.
+    pub fn remove_definition(&mut self, index: usize) -> Result<()> {
+        if index >= self.definitions() {
+            return Err(INVALID);
+        }
+        self.admit(1)?;
+        // An instance names the first definition with the stored identifier.
+        if let Some(id) = self.records.unique(index) {
+            let mut kept = 0;
+            self.records.instances.retain(|instance| {
+                if instance.list_id() == id {
+                    self.removed_instances.push(kept);
+                    false
+                } else {
+                    kept += 1;
+                    true
+                }
+            });
+        }
+        self.records.definitions.remove(index);
+        if let Some(names) = &mut self.records.names
+            && index < names.len()
+        {
+            names.remove(index);
+        }
+        self.removed_definitions.push(index);
+        self.changes += 1;
+        Ok(())
+    }
+
     /// Check that the document accepts `operations` more changes.
     ///
     /// # Errors
@@ -420,7 +476,13 @@ impl ListEdits<'_> {
             && let Some(edit) = self.edit
         {
             self.fonts.publish(edit)?;
-            (edit.editor.publish_lists(&self.records)).map_err(Error::Invalid)?;
+            edit.editor
+                .publish_lists(
+                    &self.records,
+                    &self.removed_instances,
+                    &self.removed_definitions,
+                )
+                .map_err(Error::Invalid)?;
             edit.auxiliary_changed = true;
             edit.auxiliary_operations += self.changes;
         }
