@@ -1396,7 +1396,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "tr",
 ];
 
-/// Canonical element names `remove` deletes (rows without vertical merges).
+/// Canonical element names `remove` deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
     "bookmark",
     "comment",
@@ -1438,7 +1438,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         "remove",
         "cell",
@@ -1459,13 +1459,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "table-grid",
         "ODT table grid edits",
         "cells move only with their row",
-    ),
-    operation_gap(
-        "remove",
-        "row",
-        "vertical-merge",
-        "ODT table grid edits",
-        "a row holding vertically merged or covered cells cannot leave the table",
     ),
     operation_gap(
         "add",

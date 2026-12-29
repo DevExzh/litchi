@@ -1,9 +1,10 @@
-//! Preserve untouched ZIP members for a paragraph layout edit in content.xml.
+//! Preserve untouched ZIP members for layout edits in content.xml.
 use super::{NodeEdit, Splice};
 use litchi_odf_common::package::edit::MAX_CONTENT_REPLACEMENT_BYTES;
 
 pub(super) fn changes_layout(edit: &NodeEdit) -> bool {
-    edit.numbering.is_some()
+    edit.update_merges
+        || edit.numbering.is_some()
         || edit.paragraph_properties.as_ref().is_some_and(|p| {
             !p.edges.is_empty()
                 || p.tab_stops.is_some()

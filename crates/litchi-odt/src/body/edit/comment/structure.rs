@@ -289,7 +289,7 @@ fn refusal() -> litchi_core::Error {
 
 /// A safe legacy move keeps the expanded name of every element and
 /// attribute, including producer extensions, inside the copied block.
-fn check_copy(xml: &str, range: Range<usize>, to: usize) -> Result<()> {
+pub(in crate::body::edit) fn check_copy(xml: &str, range: Range<usize>, to: usize) -> Result<()> {
     use quick_xml::{events::Event, name::NamespaceResolver};
     fn context(xml: &str, at: usize) -> Result<NamespaceResolver> {
         let mut scope = NamespaceResolver::default();
