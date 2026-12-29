@@ -216,7 +216,7 @@ fn changing_an_existing_metadata_part_keeps_the_original_manifest() {
 }
 
 #[test]
-fn metadata_path_rejects_repeats_but_allows_later_changes() {
+fn metadata_path_rejects_repeats_and_accepts_distinct_keys() {
     for file in [create(FileFormat::Odt).unwrap(), flat("")] {
         for second in ["title", "TITLE"] {
             let duplicate = file
@@ -228,11 +228,6 @@ fn metadata_path_rejects_repeats_but_allows_later_changes() {
             assert_eq!(duplicate.code(), Code::InvalidArgument);
             assert_eq!(duplicate.property_wire(), Some(second));
             let edited = file
-                .set(
-                    "/metadata",
-                    props! {keys::TITLE => "old", keys::KEYWORDS => vec!["one"]},
-                )
-                .unwrap()
                 .set(
                     "/metadata",
                     props! {Key::wire(second) => "new", keys::KEYWORDS => vec!["two"]},

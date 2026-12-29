@@ -1,6 +1,6 @@
 //! XLS metadata: initial metadata at creation and the `/metadata` set path.
 
-use litchi_core::FileFormat;
+use litchi_core::{FileFormat, Metadata};
 use litchi_xls::Package;
 use std::mem::size_of;
 

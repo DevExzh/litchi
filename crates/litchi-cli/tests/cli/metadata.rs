@@ -40,3 +40,30 @@ fn create_and_read_metadata() {
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }
+
+#[test]
+fn initial_properties_on_a_template_copy_leave_the_template_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let template = dir.path().join("report.dotx");
+    let doc = dir.path().join("report.docx");
+    let saved = expect(
+        0,
+        ["create", arg(&template), "--prop", "title=Base", "--json"],
+    );
+    assert_eq!(saved.json()["type"], "dotx");
+    let original = std::fs::read(&template).unwrap();
+    expect(
+        0,
+        [
+            "create",
+            arg(&doc),
+            "--from",
+            arg(&template),
+            "--prop",
+            "title=Copy",
+        ],
+    );
+    assert_eq!(std::fs::read(&template).unwrap(), original);
+    let read = expect(0, ["get", arg(&doc), "/metadata/title", "--json"]);
+    assert_eq!(read.json()["format"]["title"], "Copy");
+}
