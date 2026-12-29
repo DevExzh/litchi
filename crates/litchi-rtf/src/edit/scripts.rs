@@ -277,6 +277,15 @@ impl RunFormatPatch {
     pub(super) fn for_run(mut self, source: &Package, f: &Formatting) -> Self {
         if self.style.is_some() && self.style != f.character_style.and_then(super::slot) {
             self = self.style_defaults(source);
+            if let Some(old) = f.character_style.and_then(super::slot) {
+                let mut prior = Self::new();
+                prior.style = Some(old);
+                let mut defaults = prior.style_defaults(source);
+                defaults.style = None;
+                let plain = super::run_format::plain(source);
+                let restore = Self::from_format(&plain, defaults).restyle(defaults, f);
+                self = self.over(restore);
+            }
         }
         if self.scripts.themes != 0 {
             let fonts = source.model().font_table();

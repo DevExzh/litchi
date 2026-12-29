@@ -397,10 +397,6 @@ impl ParagraphLayoutPatch {
                 self.automatic_after == Some(false) && !before.automatic_after,
                 r"\saauto0",
             ),
-            (
-                self.contextual_spacing == Some(false) && !before.contextual_spacing,
-                r"\contextualspace0",
-            ),
         ] {
             if reset {
                 out.extend_from_slice(word.as_bytes());

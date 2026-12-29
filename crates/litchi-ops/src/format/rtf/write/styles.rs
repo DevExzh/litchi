@@ -178,6 +178,7 @@ fn parse<'a>(
     let mut run = RunFormatPatch::new();
     let mut name = None;
     let mut seen = 0u128;
+    let mut unchanged = existing.is_some();
     for (key, value) in props.iter() {
         let wire = key.as_str();
         let Some((i, field)) = spec::STYLE_PROPS
@@ -204,18 +205,23 @@ fn parse<'a>(
                 "choose a writable RTF style property",
             ));
         }
-        // A value read through the parent is already effective. Do not
-        // freeze it in the child. Keep dependent controls together.
-        if props.len() == 1
-            && let Some(before) = existing.as_ref().and_then(|s| s.get(i))
-            && matches!(
-                value.with_coerced(field.ty, |v| Ok(
-                    v.is_some_and(|v| crate::node::Value::from(v) == before)
-                )),
-                Ok(true)
-            )
-        {
-            continue;
+        // Compare the whole request against the same original declarations.
+        // Writing an inherited value locally would freeze it in the child.
+        if unchanged {
+            unchanged = existing
+                .as_ref()
+                .and_then(|s| s.get(i))
+                .is_some_and(|before| {
+                    matches!(
+                        value.with_coerced(field.ty, |v| Ok(
+                            v.is_some_and(|v| crate::node::Value::from(v) == before)
+                        )),
+                        Ok(true)
+                    )
+                });
+            if unchanged && props.len() == 1 {
+                continue;
+            }
         }
         if i == 0 {
             name = Some(value.as_text().ok_or_else(|| {
@@ -249,6 +255,9 @@ fn parse<'a>(
         }
         Some(p)
     };
+    if unchanged {
+        return Ok((None, None, RunFormatPatch::new()));
+    }
     Ok((name, layout, run))
 }
 

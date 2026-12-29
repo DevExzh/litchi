@@ -138,7 +138,75 @@ impl Package {
             controls.extend_from_slice(br"\uc1 ");
             controls.extend(super::escape(name).as_bytes());
         }
-        let after = edit::splice_body(bytes, offset..end, &controls, self.limits())?;
+        let mut edits = Vec::new();
+        if let (Some(old), Some(new)) = (&style.paragraph, &expected.paragraph)
+            && old != new
+        {
+            use crate::lexer::ControlWord as C;
+            let mut border = false;
+            for (token, span) in source.direct_tokens(entry.open + 1..entry.close) {
+                if span.start >= offset {
+                    break;
+                }
+                let Token::Control(word) = token else {
+                    continue;
+                };
+                let raw = bytes.get(span.clone()).ok_or_else(invalid)?;
+                let name = super::control_name(raw);
+                let replace = match word {
+                    C::BorderTop
+                    | C::BorderLeft
+                    | C::BorderRight
+                    | C::BorderBottom
+                    | C::BorderBox
+                    | C::BorderBar
+                    | C::BorderBetween => {
+                        border = old.borders != new.borders;
+                        border
+                    },
+                    _ if border && (name.starts_with(b"brdr") || name == b"brsp") => true,
+                    C::ForegroundPattern(_)
+                    | C::BackgroundPattern(_)
+                    | C::Shading(_)
+                    | C::ParagraphShadingPattern(..) => old.shading != new.shading,
+                    C::RightToLeftParagraph | C::LeftToRightParagraph => {
+                        new.direction.is_none() && old.direction.is_some()
+                    },
+                    C::ContextualSpacing(_) => !new.spacing_policy.contextual_spacing,
+                    C::ListOverrideIndex(_) | C::ListLevelIndex(_) => {
+                        new.list_override.is_none() && old.list_override.is_some()
+                    },
+                    _ => old.tab_stops != new.tab_stops && super::tabs::is_tab_control(name),
+                };
+                if replace {
+                    edits.push((
+                        span.clone(),
+                        if raw.ends_with(b" ") {
+                            vec![b' ']
+                        } else {
+                            Vec::new()
+                        },
+                    ));
+                } else {
+                    border = false;
+                }
+            }
+            for (prop, clear) in [
+                (P::Contextual, !new.spacing_policy.contextual_spacing),
+                (P::Tabs, new.tab_stops.is_empty()),
+                (P::Borders, !new.borders.has_any_border()),
+                (P::Shading, !new.shading.is_present()),
+                (P::Direction, new.direction.is_none()),
+                (P::ListOverride, new.list_override.is_none()),
+                (P::ListLevel, new.list_level.is_none()),
+            ] {
+                if clear {
+                    mask &= !prop.bit();
+                }
+            }
+        }
+        edits.push((offset..end, controls));
+        let after = edit::splice_body_ranges(bytes, &edits, self.limits())?;
         let candidate = Package::from_bytes_with_options(&after, self.options())?;
         if self.styles().len() != candidate.styles().len()
             || self.styles().iter().enumerate().any(|(i, old)| {

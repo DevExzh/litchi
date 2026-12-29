@@ -252,6 +252,7 @@ fn existing_list_and_vendor_content_survive() {
 fn inherited_defaults_are_not_frozen_or_ignored() {
     let src = br"{\rtf1{\stylesheet{\s1\qc\b\li360 Base;}{\s2\sbasedon1 Child;}}\pard Text\par}";
     let f = open_bytes(src.as_slice()).unwrap();
+    assert_eq!(f.set("/styles/Child",props!{Key::wire("align")=>"center",Key::wire("bold")=>true,Key::wire("indent")=>"18pt"}).unwrap().to_bytes().unwrap(),src);
     for (key, old, new) in [
         ("align", "center", "left"),
         ("bold", "true", "false"),
@@ -313,4 +314,37 @@ fn editing_a_label_keeps_words_template_id() {
             .unwrap(),
         bytes
     );
+}
+
+#[test]
+fn changing_a_style_never_resets_unrelated_inheritance() {
+    let file=open_bytes(br"{\rtf1{\stylesheet{\s0\qc Base;}{\s1\sbasedon0\tqr\tx720\brdrt\brdrs\brdrw10\contextualspace{\*\extension intact} Demo;}}\pard Text\par}".as_slice()).unwrap();
+    let f=file.set("/styles/Demo",props!{Key::wire("tabs")=>"1440",Key::wire("border.top")=>"double;8;;0",Key::wire("contextualSpacing")=>false}).unwrap();
+    assert_eq!(value(&f, "/styles/Demo", "align"), "center");
+    assert_eq!(value(&f, "/styles/Demo", "border.top"), "double;8;;0");
+    assert_eq!(value(&f, "/styles/Demo", "tabs"), "1440");
+    assert!(String::from_utf8_lossy(&f.to_bytes().unwrap()).contains(r"{\*\extension intact}"));
+}
+
+#[test]
+fn switching_styles_in_one_batch_restores_the_first_style() {
+    let source =
+        br"{\rtf1{\stylesheet{\*\cs2\additive\i Ink;}{\*\cs3\additive\b Strong;}}\pard Alpha\par}";
+    let path = "/body/p[1]/r[1]";
+    let f = open_bytes(source.as_slice())
+        .unwrap()
+        .set(path, Props::from_wire([("rStyle", "Ink")]))
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = ["Strong", "Ink"].map(|name| {
+            let mut change = litchi_ops::BatchItem::new("set");
+            change.path = Some(path.into());
+            change.props = Some(Props::from_wire([("rStyle", name)]));
+            change
+        });
+        let edited = f.batch(items, mode).unwrap().into_file();
+        assert_eq!(value(&edited, path, "rStyle"), "Ink");
+        assert_eq!(value(&edited, path, "italic"), "true");
+        assert_eq!(value(&edited, path, "bold"), "false");
+    }
 }

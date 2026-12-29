@@ -31,7 +31,7 @@ fn tab_controls(stop: &TabStop) -> String {
 }
 
 /// Whether a control word name is one of a tab stop's controls.
-fn is_tab_control(name: &[u8]) -> bool {
+pub(super) fn is_tab_control(name: &[u8]) -> bool {
     matches!(
         name,
         b"tx"

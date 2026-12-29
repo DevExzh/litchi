@@ -54,6 +54,27 @@ impl ParagraphAppearance {
         p: &mut Paragraph,
     ) -> Result<Vec<u8>, Error> {
         let (after, _) = self.apply(source, p, None)?;
+        // A stylesheet reset would declare every paragraph default locally
+        // and cut off inheritance. The editor replaces these controls in place.
+        if p.tab_stops != after.tab_stops {
+            p.tab_stops = Default::default();
+        }
+        if p.borders != after.borders {
+            p.borders = Default::default();
+        }
+        if p.shading != after.shading {
+            p.shading = Default::default();
+        }
+        if after.direction.is_none() {
+            p.direction = None;
+        }
+        if after.list_override.is_none() {
+            p.list_override = None;
+            p.list_level = None;
+        }
+        if !after.spacing_policy.contextual_spacing {
+            p.spacing_policy.contextual_spacing = false;
+        }
         let mut resets = Vec::new();
         self.layout
             .style_resets(ParagraphLayout::from_raw(p), &mut resets);
