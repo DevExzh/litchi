@@ -219,3 +219,14 @@ fn row_exceptions_report_only_different_layout() {
         assert_eq!(lost.len(), count, "{jc} {spacing} {lost:?}");
     }
 }
+
+#[test]
+fn whole_table_is_not_a_cell_region() {
+    let style = r#"<w:tblStylePr w:type="wholeTable"><w:tblPr><w:tblBorders><w:top w:val="single"/></w:tblBorders></w:tblPr>
+        <w:tcPr><w:shd w:val="clear" w:fill="CCFFCC"/></w:tcPr></w:tblStylePr>"#;
+    let (t, lost) = table(style, "", "<w:tr><w:tc><w:p/></w:tc></w:tr>");
+    assert!(lost.is_empty(), "{lost:?}");
+    let props = t.rows[0].cells[0].props;
+    assert!(props.borders.is_empty());
+    assert_eq!(props.shading.unwrap().fill.unwrap().r, 255);
+}
