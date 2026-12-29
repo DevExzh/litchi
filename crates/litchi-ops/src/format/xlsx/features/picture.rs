@@ -74,13 +74,17 @@ impl super::Node<'_> {
         let Item::Feature(feature) = self.item() else {
             return Ok(None);
         };
-        let Data::Drawing(drawing) = &feature.data else {
-            return Ok(None);
+        let uri = match &feature.data {
+            Data::Drawing(drawing) => drawing
+                .image
+                .as_ref()
+                .map(|image| litchi_opc::PackURI::new(&image.part))
+                .transpose()
+                .map_err(litchi_opc::OpcError::from)?,
+            Data::Ole(item) => item.content.as_ref().map(|part| part.name.clone()),
+            _ => None,
         };
-        let Some(image) = &drawing.image else {
-            return Ok(None);
-        };
-        let uri = litchi_opc::PackURI::new(&image.part).map_err(litchi_opc::OpcError::from)?;
+        let Some(uri) = uri else { return Ok(None) };
         let owner = &self.file().0.owner;
         owner.finish(|| {
             match owner {

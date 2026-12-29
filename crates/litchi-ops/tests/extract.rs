@@ -180,3 +180,26 @@ fn a_legacy_slide_contains_a_native_workbook() {
     assert_eq!(result[0].extension().unwrap(), "xlsx");
     assert!(fs::read(&result[0]).unwrap().starts_with(b"PK"));
 }
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn sheet_objects_keep_the_file_inside_each_package() {
+    for (book, name, signature) in [
+        ("WithEmbeded.xlsx", "c.xls.zip", b"PK".as_slice()),
+        (
+            "bug64512_embed.xlsx",
+            "Apache_POI_project_logo_(2018).pdf",
+            b"%PDF",
+        ),
+    ] {
+        let file =
+            litchi_ops::open(format!("../../test-data/poi/test-data/spreadsheet/{book}")).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let paths = file.extract("ole", out.path(), Overwrite::Refuse).unwrap();
+        assert_eq!(paths.len(), 2);
+        let first = out.path().join(name);
+        assert!(paths.contains(&first));
+        assert!(fs::read(first).unwrap().starts_with(signature));
+        assert_ne!(paths[0], paths[1]);
+    }
+}

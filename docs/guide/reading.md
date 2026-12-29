@@ -200,7 +200,7 @@ doc.extract("/body/p[1]/ole[1]", Path::new("budget.xlsx"), Overwrite::Refuse)?;
 
 - Pictures are available in DOCX, PPTX, XLSX, XLSB, DOC, PPT, XLS, RTF,
   ODT, ODS and ODP. Extraction preserves the picture format.
-- DOCX, PPTX, PPT and ODP can expose embedded files as `ole` nodes. Office
+- DOCX, PPTX, XLSX, PPT and ODP can expose embedded files as `ole` nodes. Office
   files keep their bytes. Windows Package objects yield the enclosed file.
   Other compound files use `.cfb` when their type is unknown. Links and
   OpenDocument objects stored as directories have no single file to save.

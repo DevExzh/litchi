@@ -9,7 +9,13 @@ use litchi_core::atomic;
 use crate::node::Node;
 use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 
-#[cfg(any(feature = "docx", feature = "pptx", feature = "ppt", feature = "odp"))]
+#[cfg(any(
+    feature = "docx",
+    feature = "pptx",
+    feature = "ppt",
+    feature = "odp",
+    feature = "xlsx"
+))]
 mod package;
 
 impl File {
@@ -235,7 +241,13 @@ fn payload(
             ),
         )
     })?;
-    #[cfg(any(feature = "docx", feature = "pptx", feature = "ppt", feature = "odp"))]
+    #[cfg(any(
+        feature = "docx",
+        feature = "pptx",
+        feature = "ppt",
+        feature = "odp",
+        feature = "xlsx"
+    ))]
     if node.kind() == ElementKind::Ole {
         return package::unpack(data);
     }
@@ -266,7 +278,8 @@ impl Content {
     feature = "xls",
     feature = "odp",
     feature = "docx",
-    feature = "pptx"
+    feature = "pptx",
+    feature = "xlsx"
 ))]
 pub(crate) fn damaged(error: impl std::fmt::Display) -> Error {
     Error::new(Code::CorruptFile, error.to_string())

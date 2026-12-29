@@ -498,9 +498,6 @@ pub(crate) struct Pictures {
 impl super::Node<'_> {
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
         use crate::extract::Content;
-        use litchi_opc::constants::relationship_type::{
-            IMAGE, OLE_OBJECT, PACKAGE, STRICT_IMAGE, STRICT_OLE_OBJECT, STRICT_PACKAGE,
-        };
         let Item::Tree(tree) = self.item() else {
             return Ok(None);
         };
@@ -512,25 +509,19 @@ impl super::Node<'_> {
         let id = payload.relationship_id().map_err(crate::extract::damaged)?;
         let file = self.file();
         file.finish(|| {
-            let Some(rel) = file
-                .picture_relationships(tree.container)
-                .and_then(|r| r.get(&id))
-            else {
+            let Some(rels) = file.picture_relationships(tree.container) else {
                 return Ok(None);
             };
-            if rel.is_external()
-                || !(if tree.kind == Kind::Picture {
-                    matches!(rel.reltype(), IMAGE | STRICT_IMAGE)
-                } else {
-                    matches!(
-                        rel.reltype(),
-                        OLE_OBJECT | PACKAGE | STRICT_PACKAGE | STRICT_OLE_OBJECT
-                    )
-                })
-            {
-                return Ok(None);
-            }
-            let uri = rel.target_partname()?;
+            let uri = if tree.kind == Kind::Picture {
+                use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
+                rels.get(&id)
+                    .filter(|r| !r.is_external() && matches!(r.reltype(), IMAGE | STRICT_IMAGE))
+                    .map(|r| r.target_partname())
+                    .transpose()?
+            } else {
+                litchi_ooxml_common::embedded::target(rels, &id)
+            };
+            let Some(uri) = uri else { return Ok(None) };
             match &file.0.owner {
                 super::PptxOwner::Eager(p) => Content::eager(p.opc()?, &uri),
                 super::PptxOwner::Source(p) => Content::source(p.source_backed_package(), &uri),
