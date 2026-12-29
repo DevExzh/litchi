@@ -310,3 +310,44 @@ fn a_table_of_contents_beside_plain_paragraphs_needs_no_trial() {
     assert_eq!(plain.count(), 700);
     check_charge(&blank, dump.items(), "toc");
 }
+
+#[test]
+fn outline_replay_charges_its_publications_without_trials() {
+    use crate::batch::dump::trial::REPLAYS;
+    let blank = create(FileFormat::Odt).unwrap();
+    for (n, bold) in [(250, false), (600, true), (1500, false)] {
+        let mut xml = String::from(
+            r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles/><office:automatic-styles><style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:text>"#,
+        );
+        for i in 0..n {
+            xml.push_str(&format!(
+                r#"<text:h text:outline-level="1">Head {i}</text:h>"#
+            ));
+            if bold {
+                xml.push_str(&format!(
+                    r#"<text:p>t <text:span text:style-name="B">b{i}</text:span> u</text:p>"#
+                ));
+            } else {
+                xml.push_str(&format!("<text:p>text {i}</text:p>"));
+            }
+        }
+        xml.push_str("</office:text></office:body></office:document>");
+        let file = crate::open_bytes(xml.into_bytes()).unwrap();
+        let mut add = crate::BatchItem::new("add");
+        add.kind = Some("toc".into());
+        add.parent = Some("/body".into());
+        add.index = Some(0);
+        let source = file.apply(add).unwrap();
+        REPLAYS.set(0);
+        let dump = source.file().dump().unwrap();
+        assert_eq!(REPLAYS.get(), 0, "{n} headings");
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("heading"))
+                .count(),
+            n
+        );
+        check_charge(&blank, dump.items(), "headings");
+    }
+}

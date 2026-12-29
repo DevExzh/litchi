@@ -127,6 +127,7 @@ impl Run {
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         index: usize,
+        replay: bool,
     ) -> Result<Option<Path<'static>>> {
         let kind = super::add_kind(node.kind_name());
         if self.operations >= MAX_RUN_OPERATIONS
@@ -147,7 +148,7 @@ impl Run {
             return Ok(None);
         }
         if kind == Some(Kind::Heading) {
-            return self.outline_heading(parent, node, index);
+            return self.outline_heading(parent, node, index, replay);
         }
         if kind == Some(Kind::AbstractNum) {
             let cost = node.props().iter().fold(16384usize, |n, (_, v)| {
@@ -329,7 +330,7 @@ impl Run {
                     && (target.kind() == LeafKind::Paragraph
                         || (kind == Kind::Bookmark
                             && target.kind() == LeafKind::Heading
-                            && body.contents_ranges().len() > 0))
+                            && (replay || body.contents_ranges().len() > 0)))
                     && target.admits(new.kind())
                     && !self.appends_to(NodeId::BODY) =>
             {
@@ -376,6 +377,7 @@ impl Run {
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         index: usize,
+        replay: bool,
     ) -> Result<Option<Path<'static>>> {
         if self.operations > 0 && self.outline.is_none()
             || node
@@ -392,7 +394,7 @@ impl Run {
             return Ok(None);
         }
         let body = self.base.body()?;
-        if body.contents_ranges().len() == 0 {
+        if !replay && body.contents_ranges().len() == 0 {
             return Ok(None);
         }
         let (placement, at) = match node.placement() {
@@ -723,4 +725,50 @@ pub(super) fn append_node(
         style,
         properties: Box::new((format.text_properties, format.paragraph_properties)),
     })
+}
+
+// The same small add commands share a publication on replay in either
+// mode. Bound each best-effort window well below the staging and XML
+// limits, including the markup of every escaped character.
+pub(crate) const REPLAY_WINDOW: usize = 128;
+
+pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
+    if item.command != "add" || item.after.is_some() || item.index.is_some() {
+        return None;
+    }
+    let parent = item.parent.as_deref()?;
+    let kind = match item.kind.as_deref()? {
+        "paragraph" if parent == "/body" => Kind::Paragraph,
+        "run" | "hyperlink" if parent.starts_with("/body/p[") => Kind::Run,
+        "heading" if parent == "/body" => Kind::Heading,
+        "bookmark" if parent.starts_with("/body/h[") => Kind::Bookmark,
+        _ => return None,
+    };
+    if item.before.is_some() && kind != Kind::Heading {
+        return None;
+    }
+    let mut bytes = 0;
+    if let Some(props) = &item.props {
+        for (key, value) in props {
+            let simple = match kind {
+                Kind::Paragraph => key.as_str() == "text",
+                Kind::Heading => matches!(key.as_str(), "text" | "level"),
+                Kind::Run => matches!(
+                    key.as_str(),
+                    "text" | "bold" | "italic" | "underline" | "url"
+                ),
+                _ => key.as_str() == "name",
+            };
+            if !simple || matches!(value, crate::PropValue::List(_)) {
+                return None;
+            }
+            // Whitespace and references can expand to whole XML elements.
+            let text = value.as_text().unwrap_or_default();
+            bytes += text.len();
+            if bytes > 1024 || text.len() > 256 && text.contains(['\t', '\n', '\r', '\x0b']) {
+                return None;
+            }
+        }
+    }
+    Some(kind)
 }

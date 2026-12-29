@@ -1,6 +1,7 @@
 //! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
 use crate::batch::dump::trial;
+use crate::format::odt::write::coalesce::{REPLAY_WINDOW, replay_group};
 
 pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
     // A history check can have moved body inlines past the document set.
@@ -58,7 +59,10 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
 /// The new suffix is in dependency order. Keep a replayable prefix
 /// under the same trial policy as other optional dump content.
 pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
-    if certainly_fits(&out.items) {
+    let limit = SemanticLimits::default().max_operations();
+    // settle cuts the optional suffix at the wire limit before any trial.
+    let near = !certainly_fits(&out.items[..out.items.len().min(limit)]);
+    if !near && out.items.len() <= limit {
         return;
     }
     let mut ranks = vec![0; required];
@@ -67,7 +71,7 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
         out.format,
         &mut out.items,
         &mut ranks,
-        true,
+        near,
         &|items, _| retained(items),
         &mut |_, _, _| {},
     );
@@ -81,10 +85,9 @@ fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
         && retained(&mut items.iter()) <= limits.max_snapshot_bytes()
 }
 
-/// Allow for the entire compressed package before and after each command.
-/// This also covers a separate formatting step on a paragraph or table.
-/// Best effort can keep a snapshot for every run, including the images
-/// already written. Only a real replay can decide to omit anything.
+/// Charge the entire growing package twice per publication, including
+/// a separate formatting step on a paragraph or table. Only small,
+/// compatible adds join a window in both replay modes.
 fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     // The empty package is under 2 KiB. Keep room for the first styles,
     // namespace declarations, archive headers and compression variation.
@@ -92,7 +95,23 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut file = EMPTY;
     let mut total = 0usize;
     let mut blank = false;
+    let mut replay = false;
+    let mut previous = None;
+    let mut window = 0;
     for item in items {
+        replay |= item.command == "meta";
+        let group = if replay { replay_group(item) } else { None };
+        // A different parent kind can require an isolated add before the
+        // next native run. Charge both, also at a best-effort buffer edge.
+        if group.is_none() || group != previous || window == REPLAY_WINDOW {
+            total = total.saturating_add(file.saturating_mul(2));
+        }
+        window = if group.is_none() {
+            0
+        } else {
+            window % REPLAY_WINDOW + 1
+        };
+        previous = group;
         let kind = item.kind.as_deref();
         let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
         let (mut rows, mut cols) = (0usize, 0usize);
@@ -122,6 +141,7 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             // Charge even repeated tags in full, plus one byte for packing.
             // This covers publishing every run separately as well as groups.
             Some("paragraph") if empty => "<text:p></text:p>".len() + 1,
+            Some("paragraph") if group.is_some() => 32,
             Some("paragraph") => 96 + 64 * count,
             Some("run")
                 if matches!(props, [(key, PropValue::Text(text))]
@@ -130,13 +150,16 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
                 "<text:span></text:span>".len() + 1
             },
             // A run carries its text and may name a shared automatic style.
+            Some("run") if group.is_some() && count > 1 => 256 + 64 * count,
             Some("run") => 32 + 48 * count.saturating_sub(1),
             // Both markers and their name, metadata and paragraph. A large
             // field may also hit the XML event or patch limit after escaping.
             // Only a trial can clear it, even in an otherwise tiny document.
             Some("toc" | "heading") if payload > 64 * 1024 => return usize::MAX,
             Some("toc") => 6144 + 16 * payload,
-            Some("heading") => 128 + 16 * payload,
+            Some("heading") => 64,
+            Some("bookmark") if group.is_some() => 64,
+            Some("hyperlink") if group.is_some() => 256 + 128 * count.saturating_sub(2),
             Some("comment") if payload > 64 * 1024 => return usize::MAX,
             Some("comment") => 160 + 48 * count,
             // A standalone break set creates a derived paragraph style.
@@ -153,14 +176,26 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         blank = empty;
         // Extra room for escaped text. Pictures are already charged above
         // their stored length and reuse contributes only a member path.
-        let bytes = if kind == Some("picture") {
+        let bytes = if group.is_some() || kind == Some("heading") {
+            props
+                .iter()
+                .filter_map(|(_, v)| v.as_text())
+                .fold(0usize, |n, text| {
+                    let size = if super::super::literal(text) {
+                        text.len()
+                    } else {
+                        text.len().saturating_mul(24)
+                    };
+                    n.saturating_add(size)
+                })
+        } else if kind == Some("picture") {
             payload
         } else {
             payload.saturating_add(payload / 4)
         };
         file = file.saturating_add(overhead).saturating_add(bytes);
-        total = total.saturating_add(file.saturating_mul(2));
     }
+    total = total.saturating_add(file.saturating_mul(2));
     if file > SemanticLimits::default().max_staged_bytes() {
         usize::MAX
     } else {

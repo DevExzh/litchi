@@ -1652,14 +1652,14 @@ impl Edit {
         let path = if let RunState::Odt(run) = &mut self.pending
             && run.has_appends()
         {
-            run.append(parent, node, index)?
+            run.append(parent, node, index, self.odt_replay)?
         } else {
             self.flush_pending()?;
             let File::Odt(handle) = &self.current else {
                 return Err(pending());
             };
             let mut run = crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
-            let path = run.append(parent, node, index)?;
+            let path = run.append(parent, node, index, self.odt_replay)?;
             if path.is_some() {
                 self.begin(RunState::Odt(run))?;
             }
