@@ -45,6 +45,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
 | `markdown FILE [-o PATH] [--hard-breaks] [--keep-equation-previews]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
+| `get FILE TARGET --save PATH [--force]` | [Save a picture or embedded file](#saving-pictures-and-embedded-files) by node path or selector. |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
 | `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
@@ -92,6 +93,21 @@ or `view FILE issues` to list findings in a package that opens.
 When a chart has no readable uniform font size, `get` and `query` omit
 `font.size` from its properties and warn once on standard error. The other
 properties and nodes remain in the output.
+
+## Saving pictures and embedded files
+
+Use a node path to choose the output file. A selector saves every match in
+a directory, creating it if needed.
+
+```sh
+litchi get slides.pptx '/slide[1]/picture[1]' --save photo.jpg
+litchi get report.docx ole --save attachments
+litchi get budget.xlsx picture --save images --json
+```
+
+The command prints each saved path or, with `--json`, an array of paths.
+Only `--force` replaces existing files. Use a private folder for untrusted
+documents. See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
 
 ## Markdown
 

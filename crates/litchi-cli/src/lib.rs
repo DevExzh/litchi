@@ -10,6 +10,7 @@
 //! |---|---|
 //! | `create <file> [--type T] [--force]` | `create`, then `File::save_with` (refusing an existing file unless `--force`) |
 //! | `get <file> [<path>] [--depth N]` | `open`, `File::get`, `Node::view_with` |
+//! | `get <file> <target> --save <path> [--force]` | `File::extract` |
 //! | `query <file> <selector> [--limit N] [--depth N]` | `File::query`, `Matches::limit` |
 //! | `view <file> [<mode> \| --mode M]` | `File::view` or `File::view_json` |
 //! | `set <file> <path> --prop k=v... [--find T] [--replace T] [--unsupported P]` | `File::apply_with` with a `set` item (`--find T` is `--prop find=T`, `--replace T` is `--prop replace=T`) |

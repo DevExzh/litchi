@@ -338,6 +338,22 @@ fn view_warning(file: &File) {
 
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
+    if let Some(path) = &args.save {
+        let mode = if args.force {
+            Overwrite::Replace
+        } else {
+            Overwrite::Refuse
+        };
+        let saved = file.extract(&args.path, path, mode)?;
+        if json {
+            render::json(out, &saved)?;
+        } else {
+            for path in saved {
+                writeln!(out, "saved {}", path.display()).map_err(|e| render::io(&e))?;
+            }
+        }
+        return Ok(exit::OK);
+    }
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
