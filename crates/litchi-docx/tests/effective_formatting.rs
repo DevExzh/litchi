@@ -357,6 +357,43 @@ fn transformed_colors_match_words_saved_rgb() {
 }
 
 #[test]
+fn normal_table_discards_run_formatting_by_name_only() {
+    use litchi_docx::properties::HalfPoints;
+    let t = table("0600");
+    let cell = Cell {
+        table: &t,
+        row: (0, 1),
+        column: (0, 1),
+        headers: (false, 0),
+    };
+    for (name, default, kept) in [
+        ("Normal Table", 1, false),
+        ("normal table", 0, false),
+        ("Another Table", 1, true),
+    ] {
+        let r = resolver(
+            "",
+            &format!(
+                r#"
+            <w:style w:type="table" w:styleId="TN" w:default="{default}">
+              <w:name w:val="{name}"/><w:rPr><w:b/><w:sz w:val="56"/></w:rPr>
+            </w:style>
+            <w:style w:type="table" w:styleId="T"><w:basedOn w:val="TN"/>
+              <w:rPr><w:i/></w:rPr></w:style>"#
+            ),
+            "",
+        );
+        let result = r.resolve(&Paragraph::default(), None, Some(cell), None);
+        assert_eq!(result.bold, kept.then_some((true, Source::Style("TN"))));
+        assert_eq!(
+            result.size,
+            kept.then_some((HalfPoints(56), Source::Style("TN")))
+        );
+        assert_eq!(result.italic, Some((true, Source::Style("T"))));
+    }
+}
+
+#[test]
 fn named_table_look_switches_override_the_legacy_mask() {
     let r = resolver(
         "",

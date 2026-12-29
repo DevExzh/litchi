@@ -114,6 +114,9 @@ To see where DOCX text gets its formatting, use `get` or `find` on the
 paragraph or run at the default depth. Child listings and depth-zero views
 show local formatting only. For example, `effective.size` might be `14pt`
 and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
+When the document supplies no size, both keys are absent. Word can still
+display a fallback size. Word ignores run formatting on the built-in
+Normal Table style and honors it on custom table styles.
 A paragraph uses its first run or, if empty, its mark. Direct formatting
 appears under the ordinary key on the run. Only `effective.rtl` also
 reports a direct value and its path.

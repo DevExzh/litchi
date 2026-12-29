@@ -269,12 +269,22 @@ impl Resolver {
     fn layer(&self, c: &Catalog, i: usize) -> &Defaults {
         self.styles[i].props.get_or_init(|| {
             let e = &c.entries[i];
+            // Word discards run properties on the built-in Normal Table
+            // by name. A custom default table style keeps its formatting.
+            let normal_table = e.kind() == Some(Type::Table)
+                && e.name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("Normal Table"));
             Box::new(Defaults {
                 paragraph: c.paragraph_properties(e).unwrap_or_default(),
-                run: c
-                    .run_properties_xml(e)
-                    .and_then(|(xml, bindings)| properties::parse_style_run(&xml, &bindings).ok())
-                    .unwrap_or_default(),
+                run: if normal_table {
+                    properties::Run::default()
+                } else {
+                    c.run_properties_xml(e)
+                        .and_then(|(xml, bindings)| {
+                            properties::parse_style_run(&xml, &bindings).ok()
+                        })
+                        .unwrap_or_default()
+                },
             })
         })
     }
