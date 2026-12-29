@@ -88,6 +88,7 @@ fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
+#[cfg(any(feature = "docx", feature = "pptx"))]
 pub(super) fn content_type(text: &str) -> Result<String> {
     if ObjectContent::accepts_content_type(text) {
         Ok(text.to_owned())

@@ -121,9 +121,9 @@ impl crate::Package {
                         return Err(unsupported("src"));
                     }
                     if opc.get_part(&old.name)?.blob() != file.bytes()
-                        || !links
+                        || links
                             .get(rid)
-                            .is_some_and(|r| r.reltype() == relationship(&file))
+                            .is_none_or(|r| r.reltype() != relationship(&file))
                         || old.content_type != file.content_type()
                     {
                         let new = store(opc, &file)?;
