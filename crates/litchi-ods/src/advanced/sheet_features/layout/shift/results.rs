@@ -95,7 +95,8 @@ pub(super) struct Results {
     target: usize,
     moved: bool,
     inserted_data: bool,
-    writes: Vec<(Area, bool)>,
+    writes: Vec<(Area, bool, usize)>,
+    supplied: HashMap<(usize, [u32; 2]), usize>,
     aliases: bool,
     tabs: Option<changes::Tabs>,
     removed: Vec<(u32, u32)>,
@@ -725,15 +726,23 @@ impl Results {
         for (area, index) in inputs {
             readers.add(area, index);
         }
-        for (area, formula) in self.writes {
-            readers.visit(area, &mut pending);
-            if formula {
-                expressions.visit(area, &mut pending);
-            }
-        }
+        // Visit the newest input first. Once a result is reached, every
+        // remaining cause is older, so each reader still needs one visit.
+        let mut order = self.writes.last().map_or(0, |w| w.2);
         let mut followers = Vec::new();
         let mut seen = vec![false; self.formulas.len()];
-        while let Some(i) = pending.pop() {
+        loop {
+            let Some(i) = pending.pop() else {
+                let Some((area, formula, position)) = self.writes.pop() else {
+                    break;
+                };
+                order = position;
+                readers.visit(area, &mut pending);
+                if formula {
+                    expressions.visit(area, &mut pending);
+                }
+                continue;
+            };
             if std::mem::replace(&mut seen[i], true) {
                 continue;
             }
@@ -741,7 +750,12 @@ impl Results {
             if let Some(next) = links.remove(&i) {
                 pending.extend(next);
             }
-            if grid.spans[f.span].local != "table-cell" {
+            if grid.spans[f.span].local != "table-cell"
+                || self
+                    .supplied
+                    .get(&(f.at.sheet, f.at.lo))
+                    .is_some_and(|&at| at >= order)
+            {
                 continue;
             }
             pending.append(&mut dynamic);

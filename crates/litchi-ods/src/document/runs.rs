@@ -39,6 +39,8 @@ impl Edit {
                 sheet: tab,
                 at: [at.0, at.1],
                 formula: false,
+                order: 0,
+                supplied: false,
             };
             results::refresh(&after, &[input], None, self.before.limits.package_bytes)?
                 .unwrap_or_else(|| after.into_bytes())

@@ -19,7 +19,7 @@ use litchi_ods::{
     advanced::sheet_features::{DrawingKind, drawing::Assignment},
 };
 
-use super::{CellAssignments, Commit, Target, finish, stage_cells};
+use super::{CellAssignments, Commit, Target, finish, stage_ordered_cells};
 use crate::error::{Error, Result};
 use crate::format::ods::{Nav, Ods};
 use crate::props::Props;
@@ -119,6 +119,7 @@ pub(crate) struct Run {
     operations: usize,
     staged_bytes: usize,
     dates: bool,
+    supplied: bool,
     limits: SemanticLimits,
 }
 
@@ -138,6 +139,7 @@ impl Run {
             operations: 0,
             staged_bytes: 0,
             dates: false,
+            supplied: false,
             limits: *limits,
         })
     }
@@ -174,7 +176,9 @@ impl Run {
     /// Whether `plan` must start a new run: its coordinate was planned
     /// already, or it would exceed the staging budget.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-        (plan.uses_cache && !self.cells.is_empty())
+        (plan.uses_cache
+            && !self.cells.is_empty()
+            && plan.cell.as_ref().is_none_or(|c| c.formula.is_none()))
             || (self.operations > 0
                 && self.drawing_sheet != plan.drawing.as_ref().map(|_| plan.sheet))
             || self
@@ -214,6 +218,7 @@ impl Run {
         }
         let changed = plan.cell.is_some();
         if let Some(cell) = plan.cell {
+            self.supplied |= plan.uses_cache;
             self.dates |= matches!(
                 cell.value,
                 litchi_ods::CellValue::Date(_) | litchi_ods::CellValue::Time(_)
@@ -235,7 +240,7 @@ impl Run {
         if self.dates {
             super::date::format(&self.base, &mut edit, &mut cells)?;
         }
-        stage_cells(&mut edit, cells)?;
+        stage_ordered_cells(&mut edit, cells, self.supplied.then_some(&self.planned))?;
         finish(&self.base, edit, operations, &self.limits)
     }
 

@@ -731,9 +731,32 @@ fn a_supplied_result_belongs_to_its_place_in_the_batch() {
         let change = set("/Data/A1", "value", 3);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let forward = file.batch([&change, &supplied], mode).must();
+            if mode == BatchMode::Atomic {
+                assert_eq!(forward.diagnostics().commits(), 1);
+            }
             assert_eq!(cache(forward.file(), "/Refs/A1").as_deref(), Some("6"));
             let reverse = file.batch([&supplied, &change], mode).must();
             assert_eq!(cache(reverse.file(), "/Refs/A1"), None);
         }
     }
+}
+
+#[test]
+fn many_supplied_results_share_one_edit_across_sheets() {
+    use litchi_ops::Key;
+    let file = sheet("<table:table-row/>", "");
+    let mut items = vec![set("/Data/A1", "value", 7)];
+    for r in 1..=200 {
+        let mut item = set("/Refs/A1", "formula", "[Data.A1]*2");
+        item.path = Some(format!("/Refs/A{r}").into());
+        item.props.as_mut().unwrap().push(Key::wire("value"), 14);
+        items.push(item);
+    }
+    let batch = file.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(cache(batch.file(), "/Refs/A200").as_deref(), Some("14"));
+    items.rotate_left(1);
+    let batch = file.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(cache(batch.file(), "/Refs/A200"), None);
 }

@@ -18,13 +18,28 @@ pub struct CellChange {
     row: usize,
     column: usize,
     cell: Cell,
+    order: usize,
 }
 
 impl CellChange {
     /// Create one logical-cell replacement.
     #[must_use]
     pub const fn new(row: usize, column: usize, cell: Cell) -> Self {
-        Self { row, column, cell }
+        Self {
+            row,
+            column,
+            cell,
+            order: 0,
+        }
+    }
+
+    /// Record the order of this change in a sequence of worksheet writes.
+    /// A supplied formula result supersedes earlier input changes. By
+    /// default all replacements are simultaneous.
+    #[must_use]
+    pub const fn with_order(mut self, order: usize) -> Self {
+        self.order = order;
+        self
     }
 
     /// Zero-based logical row coordinate.
@@ -311,6 +326,7 @@ impl Edit {
                 [change.row as u32, change.column as u32],
                 old,
                 Some(&change.cell),
+                change.order,
             ));
         });
         let changed = effective.len();
@@ -473,7 +489,7 @@ impl Edit {
         operation(&mut candidate[index])?;
         let old = self.draft[index].cell(row, column);
         let new = candidate[index].cell(row, column);
-        let changed = Input::changed(index, [row as u32, column as u32], old, new);
+        let changed = Input::changed(index, [row as u32, column as u32], old, new, 0);
         self.publish(candidate)?;
         self.writes.extend(changed);
         Ok(Some(()))

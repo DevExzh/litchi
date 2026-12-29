@@ -10,6 +10,8 @@ pub(crate) struct Input {
     pub sheet: usize,
     pub at: [u32; 2],
     pub formula: bool,
+    pub order: usize,
+    pub supplied: bool,
 }
 
 impl Input {
@@ -18,11 +20,19 @@ impl Input {
         at: [u32; 2],
         old: Option<&crate::Cell>,
         new: Option<&crate::Cell>,
+        order: usize,
     ) -> Option<Self> {
         let formula = old.and_then(|c| c.formula.as_ref()) != new.and_then(|c| c.formula.as_ref());
         let empty = crate::CellValue::Empty;
-        (formula || old.map_or(&empty, |c| &c.value) != new.map_or(&empty, |c| &c.value))
-            .then_some(Self { sheet, at, formula })
+        (formula || old.map_or(&empty, |c| &c.value) != new.map_or(&empty, |c| &c.value)).then_some(
+            Self {
+                sheet,
+                at,
+                formula,
+                order,
+                supplied: new.is_some_and(|cell| cell.formula.is_some() && cell.value != empty),
+            },
+        )
     }
 }
 
@@ -158,6 +168,9 @@ pub(crate) fn refresh(
     }
     for w in writes {
         if let Some(&sheet) = tables.get(w.sheet) {
+            if w.supplied {
+                tracker.supplied.insert((sheet, w.at), w.order);
+            }
             tracker.writes.push((
                 Area {
                     sheet,
@@ -165,8 +178,12 @@ pub(crate) fn refresh(
                     hi: w.at,
                 },
                 w.formula,
+                w.order,
             ));
         }
+    }
+    if !tracker.supplied.is_empty() {
+        tracker.writes.sort_unstable_by_key(|w| w.2);
     }
     tracker.moved = !writes.is_empty();
     if let Some(before) = previous {
