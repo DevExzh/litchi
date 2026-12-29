@@ -591,6 +591,13 @@ rollback rules as writes. Protection, I/O, cancellation, internal errors
 and resource limits abort either mode. The snapshot limit separately
 bounds the total bytes retained for read results.
 
+Reading between writes can require a native commit to make the changes
+visible. When a new full snapshot replaces an intermediate one, the batch
+can reuse its history budget. Each edit still has to fit alongside the
+retained undo data. If that limit is reached, group more writes between
+reads or split the work into separate batches. Each batch has its own undo
+patch.
+
 ```rust
 use litchi::{BatchMode, FileFormat, ItemResult, batch};
 

@@ -188,3 +188,61 @@ fn history_exhaustion_names_the_write_after_reads() {
     }
     assert_eq!(file.to_bytes().unwrap(), original);
 }
+
+#[test]
+fn reads_release_superseded_history_without_weakening_the_limit() {
+    for (format, path, key, setup) in [
+        (
+            FileFormat::Docx,
+            "/body/p[1]",
+            "text",
+            json!([{"op":"add","parent":"/body","type":"paragraph","props":{"text":"seed"}}]),
+        ),
+        (FileFormat::Xlsx, "/Sheet1/A1", "value", json!([])),
+        #[cfg(feature = "xlsb")]
+        (FileFormat::Xlsb, "/Sheet1/A1", "value", json!([])),
+        #[cfg(feature = "ods")]
+        (FileFormat::Ods, "/Sheet1/A1", "value", json!([])),
+    ] {
+        let file = execute(&create(format).unwrap(), &setup, BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let original = file.to_bytes().unwrap();
+        let mut commands = Vec::new();
+        for i in 0..12 {
+            commands.push(json!({"op":"set","path":path,"props":{(key):format!("value{i}")}}));
+            commands.push(json!({"op":"get","path":path,"depth":0}));
+        }
+        let text = json!(commands).to_string();
+        let items = batch::from_bytes(text.as_bytes(), &Default::default()).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let run = |bytes| {
+                let limits = litchi_ops::transaction::SemanticLimits::builder()
+                    .max_snapshot_bytes(bytes)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                file.batch_with_options(&items, mode, EditOptions::new().semantic_limits(limits))
+            };
+            let first = file
+                .batch(&items[..2], mode)
+                .unwrap()
+                .diagnostics()
+                .snapshot_bytes();
+            let commit = run(5 * first).unwrap_or_else(|e| panic!("{format:?} {mode:?}: {e}"));
+            assert_eq!(commit.diagnostics().operations(), 12);
+            assert!(commit.diagnostics().snapshot_bytes() <= 5 * first);
+            for (i, pair) in commit.value().chunks_exact(2).enumerate() {
+                assert_eq!(output(&pair[1])["text"], format!("value{i}"));
+            }
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), original);
+            assert_eq!(
+                commit.patch().apply(&restored).unwrap().to_bytes().unwrap(),
+                commit.file().to_bytes().unwrap()
+            );
+            let e = run(first - 1).unwrap_err();
+            assert_eq!((e.code(), e.item()), (Code::LimitExceeded, Some(0)));
+        }
+    }
+}

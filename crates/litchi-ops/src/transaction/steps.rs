@@ -30,7 +30,11 @@ pub(super) enum Leaf {
     #[cfg(feature = "pptx")]
     Pptx(Box<PptxLeaf>),
     #[cfg(feature = "docx")]
-    Docx(Box<litchi_docx::document::Changes>),
+    Docx {
+        parts: Box<litchi_docx::document::Changes>,
+        /// Charge for a complete main-part replacement, excluding insert deltas.
+        main: usize,
+    },
     #[cfg(any(
         feature = "rtf",
         feature = "odt",
@@ -215,6 +219,60 @@ impl super::Edit {
     }
 }
 
+/// The last full publication at a read boundary. `Steps::append` drops
+/// intermediate endpoints, keeping only the original and current proof.
+#[derive(Default)]
+pub(crate) struct ReadHistory {
+    commits: usize,
+    replaceable: usize,
+}
+
+impl super::Edit {
+    pub(crate) fn batch_revision(&mut self, history: &mut ReadHistory) -> Result<&File> {
+        self.read_candidate()?;
+        if self.steps.count > history.commits
+            && let Some(last) = &self.steps.last
+        {
+            history.commits = self.steps.count;
+            // Keep the initial proof. Only a subsequent full publication
+            // can replace a charge, never a no-op or a delta-only edit.
+            let full = match &last.leaf {
+                #[cfg(feature = "docx")]
+                Leaf::Docx { main, .. } => *main,
+                #[cfg(feature = "xlsx")]
+                Leaf::Xlsx(pair) => {
+                    // The native transition buffers have been dropped. Data
+                    // bars may have charged just the growth of the workbook.
+                    self.snapshot_bytes = self.snapshot_bytes.min(
+                        pair.source
+                            .retained_bytes()
+                            .saturating_add(pair.target.retained_bytes()),
+                    );
+                    0
+                },
+                #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
+                Leaf::Ends(_) => last.snapshot_bytes,
+                #[cfg(any(feature = "rtf", feature = "ods"))]
+                Leaf::Direct { .. }
+                    if matches!(
+                        self.current.format(),
+                        Some(litchi_core::FileFormat::Rtf | litchi_core::FileFormat::Ods)
+                    ) =>
+                {
+                    last.snapshot_bytes
+                },
+                #[allow(unreachable_patterns, reason = "format variants depend on features")]
+                _ => 0,
+            };
+            if self.steps.count > 1 && full != 0 {
+                self.snapshot_bytes -= history.replaceable;
+                history.replaceable = full;
+            }
+        }
+        Ok(&self.current)
+    }
+}
+
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
         #[cfg(feature = "xls")]
@@ -257,9 +315,9 @@ impl Steps {
                 ))]
                 (Leaf::Direct { .. }, end) => end,
                 #[cfg(feature = "docx")]
-                (Leaf::Docx(mut first), Leaf::Docx(end)) => {
-                    first.append(*end);
-                    Leaf::Docx(first)
+                (Leaf::Docx { mut parts, .. }, Leaf::Docx { parts: end, main }) => {
+                    parts.append(*end);
+                    Leaf::Docx { parts, main }
                 },
                 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
                 (first, end) => {
@@ -330,7 +388,7 @@ impl Steps {
                 Ok(!pair.source.same_content(&pair.target, resumed)?)
             },
             #[cfg(feature = "docx")]
-            Leaf::Docx(parts) => {
+            Leaf::Docx { parts, .. } => {
                 Ok(parts.changed() || docx_metadata_changed(&last.before, &last.after)?)
             },
             #[cfg(feature = "xlsx")]

@@ -43,6 +43,7 @@ impl File {
         let coalesce = mode == BatchMode::Atomic;
         let mut results = Vec::new();
         let mut read_bytes = limits.max_snapshot_bytes();
+        let mut history = crate::transaction::ReadHistory::default();
         #[cfg(not(feature = "xlsx"))]
         let mut items = source.peekable();
         let mut execute = |edit: &mut Edit| {
@@ -91,7 +92,7 @@ impl File {
                 if let Verb::Read(command) = verb {
                     // Publish before checking the read envelope. Deferred
                     // write failures already carry the earlier wire index.
-                    let file = edit.read_candidate()?;
+                    let file = edit.batch_revision(&mut history)?;
                     results.push(
                         match super::read::run(file, command, &item, index, &mut read_bytes) {
                             Ok(output) => ItemResult::Read(output),
