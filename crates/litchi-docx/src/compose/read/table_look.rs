@@ -167,6 +167,7 @@ impl Regions {
 
 #[derive(Default)]
 struct Definition {
+    has_parent: bool,
     own: Regions,
     resolved: Option<Regions>,
 }
@@ -190,6 +191,7 @@ impl Styles {
             self.default.get_or_insert(index);
         }
         let mut entry = Box::<Definition>::default();
+        entry.has_parent = node.child("basedOn").is_some();
         let own = &mut entry.own;
         own.bands.read(node.child("tblPr"));
         let mut root = Format::read(node, false, context);
@@ -221,6 +223,7 @@ impl Styles {
     fn resolve(&mut self, styles: &[Style], index: Option<usize>) -> Option<&Regions> {
         let index = index.or(self.default)?;
         if self.entries.get(index)?.as_ref()?.resolved.is_none() {
+            let mut result = Regions::default();
             let mut chain = Vec::new();
             let mut next = Some(index);
             while let Some(i) = next {
@@ -228,12 +231,15 @@ impl Styles {
                     || chain.contains(&i)
                     || self.entries.get(i).is_none_or(Option::is_none)
                 {
+                    result.unknown = true;
                     break;
                 }
                 chain.push(i);
                 next = styles[i].based_on;
+                if next.is_none() && self.entries[i].as_ref()?.has_parent {
+                    result.unknown = true;
+                }
             }
-            let mut result = Regions::default();
             for &i in chain.iter().rev() {
                 let own = &self.entries[i].as_ref()?.own;
                 result.bands.overlay(own.bands);
@@ -310,6 +316,16 @@ impl Reader<'_, '_> {
         nodes: &[Node<'_>],
         rows: &mut [Row],
     ) {
+        if properties.is_some_and(|p| p.child("tblStyle").is_some())
+            && table
+                .style
+                .and_then(|i| self.model.styles.get(i))
+                .is_none_or(|style| style.table.is_none())
+        {
+            self.ids
+                .unread
+                .note(Aspect::Tables, "unresolved table style");
+        }
         let Some(style) = self.table_styles.resolve(&self.model.styles, table.style) else {
             return;
         };

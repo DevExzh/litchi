@@ -377,3 +377,14 @@ fn table_theme_colours_use_the_palette_instead_of_stale_literals() {
         Some(Some(accent))
     );
 }
+
+#[test]
+fn broken_table_ancestry_is_not_silently_treated_as_a_complete_style() {
+    let row = "<w:tr><w:tc><w:p/></w:tc></w:tr>";
+    let (_, notices) = table(
+        r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="00FF00"/></w:tcPr></w:tblStylePr>"#,
+        r#"<w:tblStyle w:val="Unknown"/>"#,
+        row,
+    );
+    assert!(!notices.is_empty());
+}
