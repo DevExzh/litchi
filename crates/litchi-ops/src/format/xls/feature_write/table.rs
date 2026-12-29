@@ -400,14 +400,29 @@ impl Xls {
                 area.last_row.checked_sub(1)
             }
             .ok_or_else(|| unsupported(key(9), "no room for a totals row"))?;
-            if total
-                && (area.first_column..=area.last_column).any(|c| {
-                    grid.get_cell(area.last_row.into(), c.into())
-                        .is_some_and(|v| v.is_formula() || !matches!(v.value(), CellValue::Empty))
-                })
-            {
-                return Err(unsupported(key(9), "the row below the table is occupied"));
-            }
+        }
+        // An explicit range already includes its totals row. Only the
+        // current totals cells may be occupied, in either key order.
+        if total
+            && (area.first_column..=area.last_column).any(|c| {
+                !old.is_some_and(|t| {
+                    t.has_totals_row()
+                        && t.range().last_row() == area.last_row
+                        && (t.range().first_column()..=t.range().last_column()).contains(&c)
+                }) && grid
+                    .get_cell(area.last_row.into(), c.into())
+                    .is_some_and(|v| v.is_formula() || !matches!(v.value(), CellValue::Empty))
+            })
+        {
+            let field = if old.is_none_or(|t| !t.has_totals_row()) {
+                key(9)
+            } else {
+                key(2)
+            };
+            return Err(unsupported(
+                field,
+                "the totals row would take over occupied cells",
+            ));
         }
         let range = ListObjectRange::try_new(
             area.first_row,

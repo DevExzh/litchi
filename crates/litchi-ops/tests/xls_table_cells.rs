@@ -212,3 +212,17 @@ fn headers_follow_text_runs_and_reject_a_late_duplicate_in_a_batch() {
     assert_eq!(read(best.file(), TABLE, "columns"), "Price,Qty");
     assert_eq!(read(&f, TABLE, "columns"), "Item,Qty");
 }
+
+#[test]
+fn totals_do_not_take_over_a_populated_row() {
+    let file = book()
+        .set("/Sheet1/B4", Props::from_wire([("value", "42")]))
+        .unwrap();
+    for fields in [
+        [("ref", "A1:B4"), ("showTotals", "true")],
+        [("showTotals", "true"), ("ref", "A1:B4")],
+    ] {
+        let e = file.set(TABLE, Props::from_wire(fields)).unwrap_err();
+        assert_eq!(e.property_wire(), Some("showTotals"));
+    }
+}
