@@ -221,7 +221,7 @@ impl Shift<'_> {
                 && if table.is_some() {
                     matches!(key, b"calculatedColumnFormula" | b"totalsRowFormula")
                 } else {
-                    key == b"f" && uri.ends_with(b"/chart")
+                    matches!(key, b"f" | b"sqref") && uri.ends_with(b"/chart")
                 }
             {
                 let pos = bytes.len() - reader.get_ref().len();
@@ -321,6 +321,21 @@ mod tests {
             insert: false,
             live: &[],
         }
+    }
+
+    #[test]
+    fn filtered_series_move_visible_full_and_hidden_references_together() {
+        let source=br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c:f>Data!$B$2:$B$8</c:f><c15:fullRef><c15:sqref>Data!$B$2:$B$8</c15:sqref></c15:fullRef><c15:formulaRef><c15:sqref>Data!$B$6:$B$8</c15:sqref></c15:formulaRef><c15:f>Data!$B$6</c15:f><c15:sqref>Other!$B$8</c15:sqref></c:chartSpace>"#;
+        let shift = Shift {
+            at: 2,
+            count: 1,
+            band: Some(Rect::from_a1("B3").unwrap()),
+            ..up()
+        };
+        let output = String::from_utf8(shift.references(source, "Data", None).unwrap()).unwrap();
+        assert_eq!(output.matches("$B$2:$B$7").count(), 2, "{output}");
+        assert!(output.contains("$B$5:$B$7") && output.contains("$B$5</c15:f>"));
+        assert!(output.contains("Other!$B$8"));
     }
 
     #[test]
