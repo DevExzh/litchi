@@ -12,7 +12,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
     }
     let mut seen = 0_u64;
     let mut claimed = 0_u64;
-    let mut shading_alias = false;
+    let mut aliases = 0_u64;
     for (key, input) in props.iter() {
         let found = match kind {
             Kind::Table => TABLE_REGISTRY.lookup(key.as_str()),
@@ -24,13 +24,32 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             continue;
         };
         let mask = 1u64 << index;
+        if !key.eq_ignore_ascii_case(entry.spec.name) {
+            aliases |= mask;
+        }
+        if seen & aliases & mask != 0
+            && entry.spec.name != "fill"
+            && !matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(Setter::TableLayout(
+                    super::super::setters::LayoutKey::Flag(_)
+                ))
+            )
+        {
+            let names = if kind == Kind::Cell {
+                super::super::CELL_ALIASES
+            } else {
+                super::super::TABLE_ALIASES
+            };
+            return Err(super::super::aliases::duplicate(
+                props,
+                names,
+                entry.spec.name,
+            ));
+        }
         let overlaps = match (kind, entry.spec.name) {
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
-            (Kind::Cell, "fill") => {
-                shading_alias |= !key.eq_ignore_ascii_case("fill");
-                0
-            },
             (Kind::Cell, "colspan") => {
                 1 << const { index_of(CELL_PROPS, "width") }
                     | 1 << const { index_of(CELL_PROPS, "vmerge") }
@@ -41,7 +60,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         // Existing setters accept repeated keys in wire order. Only a
         // newly writable property can introduce a new conflict.
         if seen & mask != 0
-            && !(entry.spec.name == "fill" && shading_alias)
+            && !(entry.spec.name == "fill" && aliases & mask != 0)
             && !matches!(
                 (kind, entry.spec.name),
                 (
@@ -64,6 +83,16 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             continue;
         }
         if claimed & (mask | overlaps) != 0 {
+            // A span cannot displace an explicit width or merge. Retry
+            // without the shorthand even when it came first.
+            if kind == Kind::Cell
+                && matches!(entry.spec.name, "width" | "colspan" | "vmerge" | "hmerge")
+                && let Some((span, _)) = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("gridspan"))
+            {
+                return Err(unsupported(span.as_str(), "conflicting table properties"));
+            }
             // A syntactically invalid value must fail even when it also
             // overlaps another assignment in a warning-mode command.
             let mut entry = *entry;
@@ -208,7 +237,8 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
     if let Some(a) = assignments.iter().rev().find(|a| {
         matches!(
             a.setter(),
-            Setter::CellVerticalMerge
+            Setter::CellSpan
+                | Setter::CellVerticalMerge
                 | Setter::CellHorizontalMerge
                 | Setter::RowGridBefore
                 | Setter::RowGridAfter
@@ -216,7 +246,11 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
     }) {
         return unsupported(
             a.key.as_str(),
-            "the requested merge or grid offset is incompatible with this table",
+            if a.setter() == Setter::CellSpan {
+                error.message()
+            } else {
+                "the requested merge or grid offset is incompatible with this table"
+            },
         );
     }
     error

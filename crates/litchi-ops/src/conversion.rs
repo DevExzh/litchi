@@ -147,6 +147,13 @@ fn target_for_path(path: &Path) -> Result<FileFormat> {
             )
         })?;
     litchi_convert::format_for_extension(extension).ok_or_else(|| {
+        if crate::Flavor::template_for_extension(extension).is_some() {
+            return Error::new(
+                Code::InvalidArgument,
+                format!("convert cannot write a .{extension} template"),
+            )
+            .with_suggestion("convert to a document, then save it as a template in Office");
+        }
         Error::new(
             Code::InvalidArgument,
             format!("unsupported export extension `{extension}`"),

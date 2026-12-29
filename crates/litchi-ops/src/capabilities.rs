@@ -1717,21 +1717,11 @@ static PDF_GAP: GapSpec = view_gap_spec(
     "visual rendering is outside the unified layer",
 );
 
-/// DOC creator options that the canonical ordinary-document builder cannot
+/// DOC creator options that the canonical document builder cannot
 /// honor. They remain visible in the report so callers can discover the
 /// accepted flavor, conformance and metadata policy before calling create.
 #[cfg(feature = "doc")]
-static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Create,
-            element: ElementKind::Document,
-            context: "template",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "CreateOptions::flavor(Flavor::Document)",
-        reason: "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    },
+static DOC_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Create,
@@ -1794,12 +1784,7 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 /// separate follow-up, because creation and publication are already exposed
 /// by the canonical package owner.
 #[cfg(feature = "ppt")]
-static PPT_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    ppt_creation_gap(
-        "template",
-        "use Flavor::Document; PPT template creation",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
+static PPT_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     ppt_creation_gap(
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
@@ -1883,13 +1868,7 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
 
 /// XLSX creation options not represented by its native minimal creator.
 #[cfg(feature = "xlsx")]
-static XLSX_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    xlsx_creation_gap(
-        Code::UnsupportedCapability,
-        "template",
-        "use Flavor::Document; XLSX template creation",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
+static XLSX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     xlsx_creation_gap(
         Code::UnsupportedCapability,
         "strict-conformance",
@@ -1906,12 +1885,7 @@ static XLSX_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 
 /// XLS creation options not represented by its native minimal creator.
 #[cfg(feature = "xls")]
-static XLS_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    xls_creation_gap(
-        "template",
-        "use Flavor::Document; XLS template creation",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
+static XLS_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     xls_creation_gap(
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
@@ -3381,7 +3355,11 @@ impl Element {
             self.adapter.family(),
             self.data().canonical,
         )
-        .filter(move |(_, key)| element.property(crate::Key::wire(*key)).is_some())
+        .filter(move |(_, key)| {
+            element
+                .property(crate::Key::wire(*key))
+                .is_some_and(|p| element.adapter.format() != FileFormat::Docx || p.get())
+        })
     }
 
     /// Whether a selector's keys that are not properties name table header
@@ -3587,7 +3565,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 13] = [
+static PPTX_WRITE_GAPS: [GapSpec; 12] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3598,11 +3576,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 13] = [
         follow_up: "File::metadata()",
         reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
     },
-    pptx_create_gap(
-        Code::UnsupportedCapability,
-        "template",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
     pptx_create_gap(
         Code::UnsupportedCapability,
         "strict",
