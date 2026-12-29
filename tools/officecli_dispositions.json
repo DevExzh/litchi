@@ -185,7 +185,8 @@
     {"keys": ["excel/pivot-tables.sh", "excel/slicers.sh"], "tier": "P2", "basis": "priority P2: pivot tables and slicers"},
     {"keys": ["excel/sparklines.sh"], "tier": "P2", "basis": "not in the priority tiers: analysis objects, scheduled with P2"},
     {"keys": ["ppt/animations.sh", "ppt/transitions/*"], "tier": "P2", "basis": "priority P2: animations/transitions"},
-    {"keys": ["ppt/3d-model.sh", "ppt/video.sh", "ppt/ole/*"], "tier": "P2", "basis": "priority P2: 3D models, audio/video media, OLE embedding"},
+    {"keys": ["ppt/3d-model.sh", "ppt/video.sh"], "tier": "P2", "basis": "priority P2: 3D models and audio/video media"},
+    {"keys": ["ppt/ole/*"], "tier": "P2", "basis": "Embedded Office files and their preview images"},
     {"keys": ["word/revisions.sh"], "tier": "P2", "basis": "priority P2: tracked-changes workflows"}
   ]
 }

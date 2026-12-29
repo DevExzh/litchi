@@ -92,6 +92,10 @@ pub(super) const REPLACEMENT_RULES: &[Rules] = &[
         ],
     },
     Rules {
+        kinds: &[Kind::Ole],
+        rules: &[Rule::Retain("src", "progId")],
+    },
+    Rules {
         kinds: &[Kind::Table],
         rules: &[
             Rule::Covers("width", &["colWidths"], Code::InvalidArgument),
