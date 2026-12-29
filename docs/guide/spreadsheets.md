@@ -536,7 +536,8 @@ change. Cells with a different number format keep it. Fonts, fills and
 other formatting stay in place. Use `General` or `null` to reset the
 column and the cells that follow it. When `set` or `add` creates a
 value in the column, an explicit cell format takes precedence, followed
-by a custom row style and then the column number format.
+by a custom row style and then the column number format. A blank cell
+with its own style keeps its number format, including General.
 
 On a worksheet picture, `anchoredTo` gives the cell or range path
 from the drawing markers. Absolute positions have no cell address. Set `src` to replace the image file.

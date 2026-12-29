@@ -201,15 +201,11 @@ pub(super) fn inherit(
         if actions.number_formats.contains_key(&at) {
             continue;
         }
-        if let Some(cell) = store.entry(at) {
-            if !matches!(cell.cell, Cell::Empty) {
-                continue;
-            }
-            if let Some(local) = cell.style
-                && !book.inner.format(local)?.number_format().is_general()
-            {
-                continue;
-            }
+        // A stored cell style takes priority even when it says General.
+        if let Some(cell) = store.entry(at)
+            && (cell.style.is_some() || !matches!(cell.cell, Cell::Empty))
+        {
+            continue;
         }
         let row = store
             .row_entry(at.row())

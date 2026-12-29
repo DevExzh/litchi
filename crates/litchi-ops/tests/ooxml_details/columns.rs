@@ -200,3 +200,39 @@ fn declared_general_is_also_an_unformatted_column() {
     let file = litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
     assert_eq!(prop(&file, "/Sheet1/col[B]", "numberformat"), None);
 }
+
+#[test]
+fn a_styled_blank_keeps_general_when_a_value_is_written() {
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/B:C",
+            props! {Key::wire("width")=>12, Key::wire("numberformat")=>"0.00%"},
+        )
+        .unwrap()
+        .set("/Sheet1/B1", props! {Key::wire("bold")=>true})
+        .unwrap()
+        .set("/Sheet1/B2", props! {Key::wire("bold")=>true})
+        .unwrap();
+    assert_eq!(prop(&file, "/Sheet1/B1", "numberformat"), None);
+    for mode in MODES {
+        let changed = file
+            .batch(
+                &[
+                    set("/Sheet1/B1:C1", &[("value", "5")]),
+                    set("/Sheet1/B2", &[("formula", "B1*2")]),
+                ],
+                mode,
+            )
+            .unwrap();
+        let after = changed.file();
+        assert_eq!(
+            prop(after, "/Sheet1/C1", "numberformat").as_deref(),
+            Some("0.00%")
+        );
+        for path in ["/Sheet1/B1", "/Sheet1/B2"] {
+            assert_eq!(prop(after, path, "font.bold").as_deref(), Some("true"));
+            assert_eq!(prop(after, path, "numberformat"), None);
+        }
+    }
+}
