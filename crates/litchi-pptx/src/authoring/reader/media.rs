@@ -19,7 +19,7 @@ pub fn read_slide_content_with_media(
     package: &crate::Package,
 ) -> crate::Result<(crate::authoring::Deck, crate::authoring::MediaAssets)> {
     let mut shared = crate::authoring::MediaAssets::default();
-    let deck = super::read_deck(package, true, Some(&mut shared))?;
+    let deck = super::read_deck(package, true, Some(&mut shared), None)?;
     Ok((deck, shared))
 }
 
@@ -77,9 +77,9 @@ impl SlideMedia<'_> {
             _ => return None,
         };
         let key = if media.name == "wavAudioFile" {
-            "embed"
+            "r:embed"
         } else {
-            "link"
+            "r:link"
         };
         let extension = nv.descendant("media");
         if kind == Kind::Audio
@@ -112,9 +112,9 @@ impl SlideMedia<'_> {
             owner,
             package::Reference {
                 kind,
-                id: relationship(media, key)?,
-                embed: extension.and_then(|e| relationship(e, "embed")),
-                link: extension.and_then(|e| relationship(e, "link")),
+                id: media.attr(key)?,
+                embed: extension.and_then(|e| e.attr("r:embed")),
+                link: extension.and_then(|e| e.attr("r:link")),
             },
         )?;
         let bytes = if let Some(shared) = &mut self.shared {
@@ -136,13 +136,6 @@ impl SlideMedia<'_> {
             target: Some(resource.part_name),
         })
     }
-}
-
-fn relationship<'a>(element: &'a Element, local: &str) -> Option<&'a str> {
-    element.attributes.iter().find_map(|(key, value)| {
-        let (prefix, name) = key.split_once(':')?;
-        (prefix != "xmlns" && name == local).then_some(value.as_str())
-    })
 }
 
 impl crate::authoring::MediaAssets {
@@ -175,7 +168,7 @@ impl crate::authoring::MediaAssets {
                 },
                 _ => SoundTrigger::Unsupported,
             };
-            let target = relationship(child, "embed").and_then(|id| {
+            let target = child.attr("r:embed").and_then(|id| {
                 let slide = opc.get_part(owner).ok()?;
                 let rel = slide.rels().get(id)?;
                 if rel.is_external()
@@ -203,7 +196,7 @@ impl crate::authoring::MediaAssets {
                 .attr("name")
                 .filter(|name| !name.is_empty())
                 .or_else(|| target.as_deref()?.rsplit('/').next())
-                .or_else(|| relationship(child, "embed"))
+                .or_else(|| child.attr("r:embed"))
                 .unwrap_or("sound")
                 .to_owned();
             let cues = self.cues.entry((slide, shape)).or_default();
@@ -217,10 +210,7 @@ impl crate::authoring::MediaAssets {
                 })
             };
             if trigger == SoundTrigger::Hover
-                && let Some(action) = node
-                    .attr("action")
-                    .filter(|a| !a.is_empty())
-                    .or_else(|| relationship(node, "id").filter(|id| !id.is_empty()))
+                && let Some(action) = super::drawing_details::action_target(node)
             {
                 unsupported(action);
             }

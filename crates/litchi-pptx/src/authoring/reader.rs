@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use litchi_core::RGBColor;
 use litchi_opc::{OpcPackage, PackURI};
 
+use super::ClickSite;
 use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color,
     ColorScheme, Comment, Container, Crop, CustomShow, Dash, Deck, Direction, Effect, FieldKind,
@@ -20,6 +21,9 @@ use super::model::{
     TransitionEffect, Xfrm,
 };
 use super::tree::Element;
+mod drawing_details;
+mod navigation;
+pub use navigation::DrawingActions;
 mod media;
 pub use media::read_slide_content_with_media;
 mod table_style;
@@ -46,7 +50,7 @@ fn read_error(message: impl Into<String>) -> Error {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read(package: &crate::Package) -> Result<Deck> {
-    read_deck(package, false, None)
+    read_deck(package, false, None, None)
 }
 
 /// Read slides with their masters and the contents of their selected layouts.
@@ -57,17 +61,33 @@ pub fn read(package: &crate::Package) -> Result<Deck> {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read_slide_content(package: &crate::Package) -> Result<Deck> {
-    read_deck(package, true, None)
+    read_deck(package, true, None, None)
+}
+
+/// Read slide actions with their source positions and conversion diagnostics.
+///
+/// # Errors
+/// Returns an error when the presentation part cannot be read.
+pub fn read_for_conversion(
+    package: &crate::Package,
+    media: &mut super::MediaAssets,
+    actions: &mut DrawingActions,
+) -> Result<Deck> {
+    *actions = DrawingActions::default();
+    *media = super::MediaAssets::default();
+    read_deck(package, true, Some(media), Some(actions))
 }
 
 fn read_deck(
     package: &crate::Package,
     used_layouts_only: bool,
     shared: Option<&mut super::MediaAssets>,
+    actions: Option<&mut DrawingActions>,
 ) -> Result<Deck> {
     let opc = package.opc()?;
     let mut reader = Reader {
         opc,
+        actions,
         issues: Vec::new(),
         images: HashMap::new(),
         media: media::SlideMedia {
@@ -77,6 +97,9 @@ fn read_deck(
         deck_images: Vec::new(),
         theme: Theme::default(),
         slide_parts: Vec::new(),
+        show_ids: HashMap::new(),
+        next_shape: 0,
+        output_slide: 0,
         table_styles: None,
     };
     let mut deck = reader.deck(used_layouts_only)?;
@@ -142,12 +165,16 @@ struct MasterContext {
 
 struct Reader<'p> {
     opc: &'p OpcPackage,
+    actions: Option<&'p mut DrawingActions>,
     issues: Vec<Issue>,
     images: HashMap<String, Option<ImageRef>>,
     media: media::SlideMedia<'p>,
     deck_images: Vec<Image>,
     theme: Theme,
     slide_parts: Vec<String>,
+    show_ids: HashMap<u32, Option<usize>>,
+    next_shape: usize,
+    output_slide: usize,
     table_styles: Option<table_style::Styles>,
 }
 
@@ -248,26 +275,25 @@ impl Reader<'_> {
             ..Deck::default()
         };
 
-        // Slides in order.
-        let slide_names: Vec<PackURI> = root
+        // Keep a slot even for an unresolved presentation relationship:
+        // numeric slide actions address the original list.
+        let slide_names: Vec<_> = root
             .child("sldIdLst")
-            .map(|list| {
-                list.children_named("sldId")
-                    .filter_map(|id| id.attr("r:id"))
-                    .filter_map(|id| self.target(&main_name, id))
-                    .filter(|(_, external, _)| !external)
-                    .filter_map(|(target, ..)| PackURI::new(target).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flat_map(|list| list.children_named("sldId"))
+            .map(|slide| self.slide_part(&main_name, slide))
+            .collect();
         self.slide_parts = slide_names
             .iter()
-            .map(|name| name.as_str().to_owned())
+            .map(|name| name.as_ref().map_or("", PackURI::as_str).to_owned())
             .collect();
-
+        self.read_shows(root, &main_name, &mut deck);
         let slide_layouts: Vec<_> = slide_names
             .iter()
-            .map(|slide| self.related(slide, REL_LAYOUT).into_iter().next())
+            .map(|name| {
+                name.as_ref()
+                    .and_then(|slide| self.related(slide, REL_LAYOUT).into_iter().next())
+            })
             .collect();
         let used_layouts =
             used_layouts_only.then(|| slide_layouts.iter().flatten().collect::<HashSet<_>>());
@@ -438,8 +464,13 @@ impl Reader<'_> {
         }
 
         let authors = self.comment_authors(&main_name);
+        let mut retained = Vec::with_capacity(slide_names.len());
         for (index, name) in slide_names.iter().enumerate() {
-            let Some(slide) = self.load(name) else {
+            let Some(slide) = name
+                .as_ref()
+                .and_then(|name| self.load(name))
+                .filter(|part| part.root.is_slide())
+            else {
                 self.issue(
                     Subject::Text,
                     Effect::Unreadable,
@@ -447,7 +478,11 @@ impl Reader<'_> {
                 );
                 continue;
             };
-            self.media.read_slide(self.opc, name, index, &slide.root);
+            let name = &slide.name;
+            retained.push(index);
+            self.output_slide = deck.slides.len();
+            let output = deck.slides.len();
+            self.media.read_slide(self.opc, name, output, &slide.root);
             let (master, layout, mut inherited) = slide_layouts[index]
                 .as_ref()
                 .and_then(|layout| layout_index.get(layout.as_str()))
@@ -557,26 +592,7 @@ impl Reader<'_> {
             });
         }
 
-        if let Some(list) = root.child("custShowLst") {
-            for show in list.children_named("custShow") {
-                let slides = show
-                    .child("sldLst")
-                    .map(|list| {
-                        list.children_named("sld")
-                            .filter_map(|sld| sld.attr("r:id"))
-                            .filter_map(|id| self.target(&main_name, id))
-                            .filter_map(|(target, ..)| {
-                                self.slide_parts.iter().position(|name| *name == target)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                deck.custom_shows.push(CustomShow {
-                    name: show.attr("name").unwrap_or_default().to_owned(),
-                    slides,
-                });
-            }
-        }
+        self.remap_slides(&mut deck, retained);
         if !self.related(&main_name, "/handoutMaster").is_empty() {
             self.issue(
                 Subject::Handouts,
@@ -645,7 +661,7 @@ impl Reader<'_> {
                 let text = if modern {
                     comment
                         .child("txBody")
-                        .map(|body| self.body(body, None, None).text())
+                        .map(|body| self.body(body, None, None, None).text())
                         .unwrap_or_default()
                 } else {
                     comment
@@ -701,7 +717,7 @@ impl Reader<'_> {
         for shape in tree.children_named("sp") {
             let ph = shape.path(&["nvSpPr", "nvPr", "ph"]);
             if ph.and_then(|ph| ph.attr("type")) == Some("body") {
-                let body = self.body(shape.child("txBody")?, None, None);
+                let body = self.body(shape.child("txBody")?, None, None, None);
                 return (!body.is_empty()).then_some(body);
             }
         }
@@ -756,8 +772,12 @@ impl Reader<'_> {
         context: &MasterContext,
     ) -> Result<Vec<Shape>> {
         let mut shapes = Vec::new();
-        for (index, element) in tree.children.iter().enumerate() {
-            let location = Location::Shape { container, index };
+        self.next_shape = 0;
+        for element in &tree.children {
+            let location = Location::Shape {
+                container,
+                index: self.next_shape,
+            };
             if let Some(shape) = self.shape(element, owner, location, inherited, context, 0)? {
                 shapes.push(shape);
             }
@@ -782,6 +802,18 @@ impl Reader<'_> {
             self.issue(Subject::Shapes, Effect::Unreadable, location);
             return Ok(None);
         }
+        if !matches!(
+            element.name.as_str(),
+            "sp" | "grpSp" | "pic" | "cxnSp" | "graphicFrame"
+        ) {
+            if element.is("contentPart") {
+                self.issue(Subject::Ink, Effect::NotRead, location);
+            } else if !matches!(element.name.as_str(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
+                self.issue(Subject::Other, Effect::NotRead, location);
+            }
+            return Ok(None);
+        }
+        self.next_shape += 1;
         let nv = element
             .children
             .iter()
@@ -800,6 +832,7 @@ impl Reader<'_> {
             (Some(kind), Some(inherited)) => inherited.find(kind, ph_index).cloned(),
             _ => None,
         };
+        let site = self.click_site(location);
         let mut shape = match element.name.as_str() {
             "sp" => Shape::new(
                 id,
@@ -857,17 +890,23 @@ impl Reader<'_> {
                 } else {
                     match image {
                         Some(image) => Shape::new(id, ShapeKind::Picture { image, crop }),
-                        None => return Ok(None),
+                        None => {
+                            if let Some(props) = c_nv_pr {
+                                self.click_details(owner, props, None, location, site);
+                            }
+                            self.omit_drawing(location);
+                            return Ok(None);
+                        },
                     }
                 }
             },
             "grpSp" => {
                 let mut children = Vec::new();
-                for (child_index, child) in element.children.iter().enumerate() {
+                for child in &element.children {
                     let child_location = match location {
                         Location::Shape { container, .. } => Location::Shape {
                             container,
-                            index: child_index,
+                            index: self.next_shape,
                         },
                         other => other,
                     };
@@ -892,19 +931,19 @@ impl Reader<'_> {
                     .unwrap_or((0, 0, 0, 0));
                 let mut group = Shape::new(id, ShapeKind::Group { children, child });
                 group.xfrm = xfrm.and_then(xfrm_of);
-                group.name = c_nv_pr.and_then(|c| c.attr("name")).map(str::to_owned);
-                return Ok(Some(group));
+                group
             },
-            "graphicFrame" => return self.graphic_frame(element, owner, location, id, context),
-            "contentPart" => {
-                self.issue(Subject::Ink, Effect::NotRead, location);
-                return Ok(None);
+            "graphicFrame" => {
+                let Some(frame) = self.graphic_frame(element, owner, location, id, context)? else {
+                    self.omit_drawing(location);
+                    if let Some(props) = c_nv_pr {
+                        self.click_details(owner, props, None, location, site);
+                    }
+                    return Ok(None);
+                };
+                frame
             },
-            "nvGrpSpPr" | "grpSpPr" | "extLst" => return Ok(None),
-            _ => {
-                self.issue(Subject::Other, Effect::NotRead, location);
-                return Ok(None);
-            },
+            _ => unreachable!("drawing families checked above"),
         };
         shape.name = c_nv_pr.and_then(|c| c.attr("name")).map(str::to_owned);
         shape.description = c_nv_pr.and_then(|c| c.attr("descr")).map(str::to_owned);
@@ -912,6 +951,15 @@ impl Reader<'_> {
         shape.click = c_nv_pr
             .and_then(|c| c.child("hlinkClick"))
             .and_then(|link| self.link(link, owner));
+        if self.media.shared.is_some() {
+            self.drawing_effects(element, location);
+        }
+        if let Some(props) = c_nv_pr {
+            self.click_details(owner, props, shape.click.as_ref(), location, site);
+        }
+        if matches!(element.name.as_str(), "grpSp" | "graphicFrame") {
+            return Ok(Some(shape));
+        }
         let properties = element.child("spPr");
         shape.xfrm = properties
             .and_then(|p| p.child("xfrm"))
@@ -963,7 +1011,12 @@ impl Reader<'_> {
         }
         if let Some(body) = element.child("txBody") {
             let level_style = self.effective_style(ph_type.as_deref(), from.as_ref(), context);
-            let mut text = self.body(body, Some(&level_style), Some(owner));
+            let mut text = self.body(
+                body,
+                Some(&level_style),
+                Some(owner),
+                Some((location, site)),
+            );
             if body
                 .child("bodyPr")
                 .is_some_and(|b| b.attributes.is_empty() && b.children.is_empty())
@@ -1007,10 +1060,6 @@ impl Reader<'_> {
     ) -> Result<Option<Shape>> {
         let _ = context;
         let xfrm = element.child("xfrm").and_then(xfrm_of);
-        let name = element
-            .path(&["nvGraphicFramePr", "cNvPr"])
-            .and_then(|c| c.attr("name"))
-            .map(str::to_owned);
         let Some(data) = element.path(&["graphic", "graphicData"]) else {
             return Ok(None);
         };
@@ -1035,7 +1084,13 @@ impl Reader<'_> {
                     cells.push(Cell {
                         text: cell
                             .child("txBody")
-                            .map(|body| self.body(body, None, Some(owner)))
+                            .map(|body| {
+                                let site = self.click_site(location).map(|site| ClickSite {
+                                    cell: Some((converted.rows.len(), cells.len())),
+                                    ..site
+                                });
+                                self.body(body, None, Some(owner), Some((location, site)))
+                            })
                             .unwrap_or_default(),
                         fill: properties.and_then(|p| self.fill_of(p, owner)),
                         grid_span: if cell.attr_bool("hMerge") == Some(true) {
@@ -1062,7 +1117,6 @@ impl Reader<'_> {
             }
             let mut shape = Shape::new(id, ShapeKind::Table(converted));
             shape.xfrm = xfrm;
-            shape.name = name;
             return Ok(Some(shape));
         }
         if let Some(chart) = data.child("chart")
@@ -1076,7 +1130,6 @@ impl Reader<'_> {
         {
             let mut shape = Shape::new(id, ShapeKind::Chart(Box::new(spec)));
             shape.xfrm = xfrm;
-            shape.name = name;
             return Ok(Some(shape));
         }
         let what = if uri.ends_with("/chart") || uri.contains("chartex") {
@@ -1110,7 +1163,6 @@ impl Reader<'_> {
                     },
                 );
                 group.xfrm = xfrm;
-                group.name = name;
                 return Ok(Some(group));
             }
         }
@@ -1158,7 +1210,6 @@ impl Reader<'_> {
             shape.ole_icon = ole.attr_bool("showAsIcon").unwrap_or(false);
         }
         shape.xfrm = xfrm;
-        shape.name = name;
         Ok(Some(shape))
     }
 
@@ -1193,6 +1244,13 @@ impl Reader<'_> {
         };
         let mut shapes = Vec::new();
         for element in &tree.children {
+            let location = match location {
+                Location::Shape { container, .. } => Location::Shape {
+                    container,
+                    index: self.next_shape,
+                },
+                other => other,
+            };
             if let Some(shape) = self.shape(element, &drawing.name, location, None, context, 1)? {
                 shapes.push(shape);
             }
@@ -1232,33 +1290,6 @@ impl Reader<'_> {
         };
         self.images.insert(target, result);
         Ok(result)
-    }
-
-    fn link(&self, element: &Element, owner: &PackURI) -> Option<Link> {
-        let action = element.attr("action").unwrap_or_default();
-        if let Some(jump) = action.strip_prefix("ppaction://hlinkshowjump?jump=") {
-            return Some(match jump {
-                "nextslide" => Link::NextSlide,
-                "previousslide" => Link::PreviousSlide,
-                "firstslide" => Link::FirstSlide,
-                "lastslide" | "lastslideviewed" => Link::LastSlide,
-                "endshow" => Link::EndShow,
-                _ => return None,
-            });
-        }
-        let id = element.attr("r:id").filter(|id| !id.is_empty())?;
-        let (target, external, _) = self.target(owner, id)?;
-        if external {
-            return Some(Link::Url(target));
-        }
-        if action.starts_with("ppaction://hlinksldjump") || action.is_empty() {
-            return self
-                .slide_parts
-                .iter()
-                .position(|name| *name == target)
-                .map(Link::Slide);
-        }
-        None
     }
 
     fn geometry(&mut self, properties: &Element, location: Location) -> Option<Geometry> {
@@ -1715,10 +1746,11 @@ impl Reader<'_> {
     /// A text body; `style` supplies inherited per-level formatting that
     /// fills what runs and paragraphs leave unstated.
     fn body(
-        &self,
+        &mut self,
         element: &Element,
         style: Option<&ListStyle>,
         owner: Option<&PackURI>,
+        target: Option<(Location, Option<ClickSite>)>,
     ) -> TextBody {
         let mut body = TextBody {
             props: element
@@ -1750,10 +1782,24 @@ impl Reader<'_> {
                     "fld" => (false, field_kind(run.attr("type").unwrap_or_default())),
                     _ => continue,
                 };
-                let mut run_props = run
-                    .child("rPr")
+                let local_props = run.child("rPr");
+                let mut run_props = local_props
                     .map(|r| self.run_props(r, owner))
                     .unwrap_or_default();
+                if let Some((location, site)) = target
+                    && let Some(props) = local_props
+                {
+                    self.click_details(
+                        owner.expect("drawing text has a part"),
+                        props,
+                        run_props.link.as_ref(),
+                        location,
+                        site.map(|site| ClickSite {
+                            run: Some((body.paragraphs.len(), runs.len())),
+                            ..site
+                        }),
+                    );
+                }
                 fill_run(&mut run_props, &level_run);
                 runs.push(Run {
                     text: run.child("t").map(|t| t.text.clone()).unwrap_or_default(),

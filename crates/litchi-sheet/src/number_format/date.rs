@@ -1,3 +1,31 @@
+/// Excel serial number from days since 1970-01-01 and seconds since
+/// midnight, or `None` for a day before the workbook epoch.
+#[must_use]
+pub fn serial(days: i64, seconds: f64, date1904: bool) -> Option<f64> {
+    // 1899-12-30 and 1904-01-01 as days from 1970-01-01.
+    const EXCEL_1900_BASE: i64 = -25_569;
+    const EXCEL_1904_BASE: i64 = -24_107;
+    // 1900-01-01 and 1900-03-01 as days from 1970-01-01.
+    const FIRST_1900: i64 = -25_567;
+    const LEAP_BUG: i64 = -25_508;
+    let whole = if date1904 {
+        let serial = days.checked_sub(EXCEL_1904_BASE)?;
+        if serial < 0 {
+            return None;
+        }
+        serial
+    } else if days < FIRST_1900 {
+        return None;
+    } else if days < LEAP_BUG {
+        // Excel counts the non-existent 1900-02-29, so January and
+        // February 1900 are one day lower than the true day count.
+        days - EXCEL_1900_BASE - 1
+    } else {
+        days.checked_sub(EXCEL_1900_BASE)?
+    };
+    Some(whole as f64 + seconds / 86_400.0)
+}
+
 // Calendar conversion adapted from calamine (MIT License).
 pub(crate) fn calendar(serial: u64, date_1904: bool) -> (u64, usize, u64) {
     // Excel shows serial 0 of the 1900 system, and so any time without a

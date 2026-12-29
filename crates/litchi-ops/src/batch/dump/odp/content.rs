@@ -16,7 +16,9 @@ pub(super) struct Content {
     notes: Vec<BatchItem<'static>>,
     paragraphs: Vec<BatchItem<'static>>,
     runs: Vec<BatchItem<'static>>,
-    format_start: Option<usize>,
+    // Each paragraph cleared by a set needs all its replacement runs.
+    replacements: Vec<(usize, std::ops::Range<usize>)>,
+    format_start: usize,
     comments: Option<Vec<litchi_odp::annotation::Info>>,
     comment: usize,
 }
@@ -233,6 +235,16 @@ impl Content {
             } else {
                 let mut edits = out.items.drain(first..);
                 if let Some(set) = edits.next() {
+                    let count = edits
+                        .as_slice()
+                        .iter()
+                        .take_while(|item| item.kind.as_deref() == Some("run"))
+                        .count();
+                    if count != 0 {
+                        let start = self.runs.len();
+                        self.replacements
+                            .push((self.paragraphs.len(), start..start + count));
+                    }
                     self.paragraphs.push(set);
                     self.runs.extend(edits);
                 }
@@ -256,8 +268,12 @@ impl Content {
     // formatted runs. Each pass addresses nodes created by the previous one.
     pub(super) fn finish(&mut self) {
         self.items.append(&mut self.notes);
-        if !self.runs.is_empty() {
-            self.format_start = Some(self.items.len());
+        self.format_start = self.items.len();
+        let runs = self.format_start + self.paragraphs.len();
+        for (clear, range) in &mut self.replacements {
+            *clear += self.items.len();
+            range.start += runs;
+            range.end += runs;
         }
         self.items.append(&mut self.paragraphs);
         self.items.append(&mut self.runs);
@@ -277,14 +293,13 @@ impl Content {
         }
         let required = out.items.len();
         let drawings_only = self.items.is_empty();
-        let full = required + self.items.len();
         let mut ranks = vec![0; header];
         out.items.extend(self.items);
         ranks.extend(1..=(out.items.len() - header) as u32);
         let limits = SemanticLimits::default();
         let near =
             near && drawings_only || super::replay::bound(&out.items) > limits.max_snapshot_bytes();
-        let mut lost = [false; 5];
+        let mut lost = [false; 7];
         trial::settle(
             out.format,
             &mut out.items,
@@ -297,13 +312,15 @@ impl Content {
                 }
                 match item.kind.as_deref() {
                     Some("comment") => lost[0] = true,
-                    Some("notes" | "run" | "hyperlink") => lost[1] = true,
+                    Some("notes") => lost[1] = true,
+                    Some("hyperlink") => lost[5] = true,
+                    Some("run") => lost[6] = true,
                     _ if item
                         .path
                         .as_deref()
                         .is_some_and(|path| path.contains("/notes/")) =>
                     {
-                        lost[1] = true
+                        lost[6] = true
                     },
                     _ => {
                         if let Some(props) = item.props {
@@ -319,19 +336,56 @@ impl Content {
                 }
             },
         );
-        // A partial formatting pass could leave a cleared paragraph without
-        // its text. In that case keep the original plain note instead.
-        if out.items.len() < full
-            && let Some(first) = self.format_start
+        // Only the last paragraph can have a partial run list. Discard
+        // that fragment and its clear, leaving the original note text.
+        // Links follow their runs and may be omitted independently.
+        let kept = out.items.len().saturating_sub(required);
+        let complete = self
+            .replacements
+            .partition_point(|(_, runs)| runs.end <= kept);
+        let mut incomplete = self.replacements[complete..].iter().peekable();
+        if let Some((clear, runs)) = incomplete.peek()
+            && *clear < kept
         {
-            out.items.truncate(required + first);
+            out.items.truncate(required + runs.start);
+            let mut index = 0;
+            out.items.retain(|_| {
+                let remove = incomplete
+                    .next_if(|(at, _)| required + at == index)
+                    .is_some();
+                index += 1;
+                !remove
+            });
+            // Plain text can cost more than a partial replacement. Recheck
+            // only when retaining earlier formatting could approach a limit.
+            let plain = required + self.format_start;
+            if out.items.len() > plain
+                && near
+                && super::replay::bound(&out.items) > limits.max_snapshot_bytes()
+            {
+                ranks.truncate(out.items.len());
+                ranks.fill(0);
+                if !trial::settle_with(
+                    out.format,
+                    &mut out.items,
+                    &mut ranks,
+                    true,
+                    true,
+                    weigh,
+                    &mut |_, _, _| {},
+                ) {
+                    out.items.truncate(plain);
+                }
+            }
         }
         for (skip, name) in lost.into_iter().zip([
             "comments",
-            "speaker notes or their formatting",
+            "speaker notes",
             "layout",
             "transition",
             "placeholder roles",
+            "speaker note links",
+            "speaker note formatting",
         ]) {
             if skip {
                 warn(out, &format!("{name} beyond replay limits"), "/");
