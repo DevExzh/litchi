@@ -507,6 +507,17 @@ const WRITER_TOC: Recipe = Recipe {
     start: false,
 };
 
+const fn worksheet_table(format: &'static str) -> Recipe {
+    Recipe {
+        format,
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    }
+}
+
 const RECIPES: &[Recipe] = &[
     WRITER_TOC,
     Recipe {
@@ -707,14 +718,6 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
-        element: "table",
-        fixture: "create()",
-        parent: "/sheet[1]",
-        props: &[("ref", "A1:B3")],
-        start: false,
-    },
-    Recipe {
-        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
@@ -722,14 +725,9 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     // A table names its range, a header row included.
-    Recipe {
-        format: "xlsx",
-        element: "table",
-        fixture: "create()",
-        parent: "/sheet[1]",
-        props: &[("ref", "A1:B3")],
-        start: false,
-    },
+    worksheet_table("xls"),
+    worksheet_table("xlsb"),
+    worksheet_table("xlsx"),
     Recipe {
         format: "xlsx",
         element: "pivottable",

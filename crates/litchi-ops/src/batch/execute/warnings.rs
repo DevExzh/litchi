@@ -106,7 +106,8 @@ pub(super) fn apply_item(
         feature = "xls",
         feature = "xlsb",
         feature = "ods",
-        feature = "odt"
+        feature = "odt",
+        feature = "rtf"
     ))]
     if result.changed
         && let Some(warning) = step_warning(edit)
@@ -217,7 +218,8 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
     feature = "xls",
     feature = "xlsb",
     feature = "ods",
-    feature = "odt"
+    feature = "odt",
+    feature = "rtf"
 ))]
 fn step_warning(edit: &Edit) -> Option<Error> {
     #[cfg(feature = "odt")]
@@ -227,6 +229,12 @@ fn step_warning(edit: &Edit) -> Option<Error> {
             "The index settings changed. Update the table of contents in LibreOffice Writer to refresh the displayed entries.",
         ));
     }
+
+    #[cfg(feature = "rtf")]
+    if let Some(warning) = edit.bookmark_warning() {
+        return Some(warning.clone());
+    }
+
     #[cfg(feature = "ods")]
     if let Some(displaced) = edit.calc_only_rule() {
         let message = if displaced.is_empty() {
