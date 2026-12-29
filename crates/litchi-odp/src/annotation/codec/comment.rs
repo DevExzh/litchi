@@ -33,7 +33,50 @@ fn field(annotation: &Annotation, child: &Element) -> Option<usize> {
     }
 }
 
+fn formatted<'a>(el: &'a Element, scope: &mut Bindings<'a>) -> bool {
+    use litchi_odf_common::annotation::Node;
+    let mark = scope.0.len();
+    for (key, uri) in el.attributes() {
+        if let Some(prefix) = key.strip_prefix("xmlns:") {
+            scope.0.push((prefix, uri));
+        } else if key == "xmlns" {
+            scope.0.push(("", uri));
+        }
+    }
+    let (prefix, local) = el.name().split_once(':').unwrap_or(("", el.name()));
+    let rich = scope.uri(prefix) == Some(TEXT)
+        && (matches!(local, "list" | "h" | "a")
+            || el.attributes().keys().any(|key| {
+                scope.matches(key, TEXT, "style-name") || scope.matches(key, TEXT, "class-names")
+            }))
+        || el
+            .children()
+            .iter()
+            .any(|n| matches!(n, Node::Element(e) if formatted(e,scope)));
+    scope.0.truncate(mark);
+    rich
+}
+
 impl Info {
+    /// Resolved state, reply parent and rich text that plain slide
+    /// comment insertion cannot carry.
+    #[must_use]
+    pub fn review_details(&self) -> [bool; 3] {
+        let resolved = self
+            .attribute(LOEXT, "resolved")
+            .is_some_and(|s| !matches!(s, "false" | "0"));
+        let reply = ["parent-name", "parent-id"]
+            .iter()
+            .any(|key| self.attribute(LOEXT, key).is_some_and(|s| !s.is_empty()));
+        let mut scope = Bindings::from_map(self.annotation.namespaces());
+        let rich = self
+            .annotation
+            .children()
+            .iter()
+            .any(|el| field(&self.annotation, el) == Some(BODY) && formatted(el, &mut scope));
+        [resolved, reply, rich]
+    }
+
     /// Plain paragraphs of this comment, excluding application-specific children.
     #[must_use]
     pub fn body_text(&self) -> String {

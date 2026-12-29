@@ -114,26 +114,73 @@ pub(crate) fn find(content: &str, name: &str, limits: &XmlStreamLimits) -> Resul
         .find(|item| item.annotation.name() == Some(name)))
 }
 
-/// Replace known comment fields with independent splices so that opaque
-/// children, whitespace and unedited metadata keep their source bytes.
-pub(crate) fn comment_splice(
+/// All comment splices in a scene edit use the same source offsets.
+pub(crate) struct Comments<'a> {
+    xml: &'a str,
+    limits: &'a XmlStreamLimits,
+    parsed: Option<Box<Scan>>,
+}
+
+impl<'a> Comments<'a> {
+    pub(crate) fn new(xml: &'a str, limits: &'a XmlStreamLimits) -> Self {
+        Self {
+            xml,
+            limits,
+            parsed: None,
+        }
+    }
+
+    /// Replace known fields independently so opaque children and unedited
+    /// metadata keep their source bytes.
+    pub(crate) fn splice(
+        &mut self,
+        page: usize,
+        index: Option<usize>,
+        annotations: &[Annotation],
+    ) -> Result<Vec<(std::ops::Range<usize>, Fragment)>> {
+        let xml = self.xml;
+        let limits = self.limits;
+        let parsed = match &mut self.parsed {
+            Some(parsed) => parsed,
+            None => {
+                let mut parsed = scan(xml, limits)?;
+                // structural_kind assigns page indices in opening tag order.
+                parsed
+                    .sites
+                    .retain(|s| matches!(s.position, Position::Page { .. }));
+                self.parsed.insert(Box::new(parsed))
+            },
+        };
+        comment_splice(parsed, xml, page, index, annotations, limits)
+    }
+}
+
+fn comment_splice(
+    parsed: &Scan,
     xml: &str,
     page: usize,
     index: Option<usize>,
-    annotation: &Annotation,
+    annotations: &[Annotation],
+    limits: &XmlStreamLimits,
 ) -> Result<Vec<(std::ops::Range<usize>, Fragment)>> {
-    let limits = XmlStreamLimits::default();
-    let parsed = scan(xml, &limits)?;
     if let Some(i) = index {
         return parsed
             .records
             .get(i)
             .ok_or_else(|| bounds(i, parsed.records.len()))?
-            .patch(xml, annotation, &limits);
+            .patch(xml, &annotations[0], limits);
     }
-    let fragment = serialize_like(annotation, &limits, parsed.records.first())?;
-    validate_new_name(&parsed, annotation.name())?;
-    let site = site_for(&parsed, &Position::Page { index: page })?;
+    let mut fragment = String::new();
+    for annotation in annotations {
+        validate_new_name(parsed, annotation.name())?;
+        fragment.push_str(&serialize_like(annotation, limits, parsed.records.first())?);
+    }
+    let site = parsed.sites.get(page).ok_or_else(|| {
+        invalid_error(format!(
+            "presentation annotation anchor {:?} was not found",
+            Position::Page { index: page }
+        ))
+    })?;
     if let Some(at) = site.span.close_start {
         return Ok(vec![(at..at, Fragment::Markup(fragment))]);
     }

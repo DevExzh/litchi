@@ -251,6 +251,8 @@ pub enum HyperlinkTarget {
     FirstSlide,
     /// Last slide
     LastSlide,
+    /// Last slide in viewing history.
+    LastSlideViewed,
     /// End show
     EndShow,
     /// Custom show by name
@@ -359,6 +361,7 @@ impl Hyperlink {
             | HyperlinkTarget::PrevSlide
             | HyperlinkTarget::FirstSlide
             | HyperlinkTarget::LastSlide
+            | HyperlinkTarget::LastSlideViewed
             | HyperlinkTarget::EndShow => None,
         }
     }
@@ -377,6 +380,10 @@ impl Hyperlink {
             HyperlinkTarget::PrevSlide => InteractiveInfoAtom::prev_slide(),
             HyperlinkTarget::FirstSlide => InteractiveInfoAtom::first_slide(),
             HyperlinkTarget::LastSlide => InteractiveInfoAtom::last_slide(),
+            HyperlinkTarget::LastSlideViewed => InteractiveInfoAtom {
+                jump: JumpAction::LastViewed as u8,
+                ..InteractiveInfoAtom::end_show()
+            },
             HyperlinkTarget::EndShow => InteractiveInfoAtom::end_show(),
             HyperlinkTarget::CustomShow(_) => InteractiveInfoAtom {
                 action: HyperlinkAction::CustomShow as u8,
@@ -396,6 +403,9 @@ impl Hyperlink {
 pub struct HyperlinkCollection {
     hyperlinks: Vec<Hyperlink>,
     next_id: u32,
+    pub(super) slide_ids: bool,
+    pub(super) cache_omitted: bool,
+    pub(super) tips: Vec<(u32, Option<String>, bool)>,
 }
 
 impl HyperlinkCollection {
@@ -405,6 +415,7 @@ impl HyperlinkCollection {
         Self {
             hyperlinks: Vec::new(),
             next_id: 1,
+            ..Self::default()
         }
     }
 
@@ -417,10 +428,27 @@ impl HyperlinkCollection {
         id
     }
 
+    pub(super) fn screen_tips(&self) -> Result<Option<Vec<u8>>, super::WriteError> {
+        if self.tips.is_empty() {
+            return Ok(None);
+        }
+        let limits = crate::SourceLimits::default();
+        use super::records::{RecordBuilder, record_type};
+        let mut blob = RecordBuilder::new(0, 0, record_type::BINARY_TAG_DATA);
+        for (id, tip, named) in &self.tips {
+            blob.write_child(
+                &crate::hyperlink::edit::screen_tip_record(*id, tip.as_deref(), *named, &limits)
+                    .map_err(|e| super::WriteError::InvalidData(e.to_string()))?,
+            );
+        }
+        super::smart_tags::binary_tag_with_data("___PPT9", &blob).map(Some)
+    }
+
     /// Get hyperlink by ID
     #[must_use]
     pub fn get(&self, id: u32) -> Option<&Hyperlink> {
-        self.hyperlinks.iter().find(|h| h.id == id)
+        let first = self.hyperlinks.first()?.id;
+        self.hyperlinks.get(id.checked_sub(first)? as usize)
     }
 
     /// Get number of hyperlinks
@@ -454,7 +482,7 @@ impl HyperlinkCollection {
     pub(crate) fn build_ex_hyperlink_records(&self) -> Result<Vec<Vec<u8>>, std::io::Error> {
         self.hyperlinks
             .iter()
-            .map(Self::build_ex_hyperlink)
+            .map(|link| self.build_ex_hyperlink(link))
             .collect()
     }
 
@@ -481,7 +509,7 @@ impl HyperlinkCollection {
 
         // ExHyperlink for ALL hyperlinks (per POI, all hyperlinks need ExHyperlink)
         for hyperlink in &self.hyperlinks {
-            let ex_hyperlink = Self::build_ex_hyperlink(hyperlink)?;
+            let ex_hyperlink = self.build_ex_hyperlink(hyperlink)?;
             children.push(ex_hyperlink);
         }
 
@@ -499,9 +527,39 @@ impl HyperlinkCollection {
         Ok(container)
     }
 
+    // Both the ExObjList and the Office cache use this spelling. CString
+    // instance 1 is an external address and instance 3 an internal location.
+    pub(super) fn details(&self, link: &Hyperlink) -> (String, String, u16) {
+        let jump = |name: &str| (name.to_owned(), format!("-1,-1,{name}"), 0x30);
+        match &link.target {
+            HyperlinkTarget::Url(target) | HyperlinkTarget::File(target) => (
+                link.display_text.as_ref().unwrap_or(target).clone(),
+                target.clone(),
+                0x10,
+            ),
+            HyperlinkTarget::Slide(num) => {
+                let id = if self.slide_ids {
+                    num.saturating_add(255)
+                } else {
+                    1
+                };
+                let alias = format!("Slide {num}");
+                let location = format!("{id},{num},{alias}");
+                (alias, location, 0x30)
+            },
+            HyperlinkTarget::NextSlide => jump("NEXT"),
+            HyperlinkTarget::PrevSlide => jump("PREV"),
+            HyperlinkTarget::FirstSlide => jump("FIRST"),
+            HyperlinkTarget::LastSlide => jump("LAST"),
+            HyperlinkTarget::LastSlideViewed => jump("LASTVIEWED"),
+            HyperlinkTarget::EndShow => jump("ENDSHOW"),
+            HyperlinkTarget::CustomShow(name) => jump(name),
+        }
+    }
+
     /// Build `ExHyperlink` container for a single hyperlink
     /// Per POI `ExHyperlink`: contains `ExHyperlinkAtom` + 2 `CStrings` (title, URL)
-    fn build_ex_hyperlink(hyperlink: &Hyperlink) -> Result<Vec<u8>, std::io::Error> {
+    fn build_ex_hyperlink(&self, hyperlink: &Hyperlink) -> Result<Vec<u8>, std::io::Error> {
         let mut container = Vec::new();
         let mut children = Vec::new();
 
@@ -511,36 +569,7 @@ impl HyperlinkCollection {
         atom.extend_from_slice(&hyperlink.id.to_le_bytes());
         children.push(atom);
 
-        // Get title and URL based on hyperlink type (per POI HSLFHyperlink)
-        let (title, url, link_options) = match &hyperlink.target {
-            HyperlinkTarget::Url(u) => {
-                let t = hyperlink.display_text.as_deref().unwrap_or(u);
-                (t.to_string(), u.clone(), 0x10u16) // URL links: options=0x10
-            },
-            HyperlinkTarget::File(f) => {
-                let t = hyperlink.display_text.as_deref().unwrap_or(f);
-                (t.to_string(), f.clone(), 0x10u16)
-            },
-            HyperlinkTarget::Slide(num) => {
-                // Per POI: linkToDocument(sheetNumber, slideNumber, alias, 0x30)
-                // URL format: "sheetNumber,slideNumber,alias"
-                let alias = format!("Slide {num}");
-                let url = format!("1,{num},{alias}"); // sheetNumber=1 for main presentation
-                (alias.clone(), url, 0x30u16) // Slide links: options=0x30
-            },
-            HyperlinkTarget::NextSlide => {
-                // Per POI: linkToDocument(1, -1, "NEXT", 0x10)
-                ("NEXT".to_string(), "1,-1,NEXT".to_string(), 0x10u16)
-            },
-            HyperlinkTarget::PrevSlide => ("PREV".to_string(), "1,-1,PREV".to_string(), 0x10u16),
-            HyperlinkTarget::FirstSlide => ("FIRST".to_string(), "1,-1,FIRST".to_string(), 0x10u16),
-            HyperlinkTarget::LastSlide => ("LAST".to_string(), "1,-1,LAST".to_string(), 0x10u16),
-            HyperlinkTarget::EndShow => {
-                ("End Show".to_string(), "1,-1,End Show".to_string(), 0x10u16)
-            },
-            HyperlinkTarget::CustomShow(name) => (name.clone(), name.clone(), 0x10u16),
-        };
-
+        let (title, url, link_options) = self.details(hyperlink);
         // CString records per POI ExHyperlink structure:
         // 1. linkDetailsA (title) with options=0x00 (instance=0)
         // 2. linkDetailsB (URL) with options=link_options

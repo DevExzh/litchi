@@ -10,11 +10,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC users can accept or reject changes across stories by position, author or type, identify notes with deleted references, and remove whole headers, footers and notes with their tracked text.
 - XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
 - PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Changing a zoom’s target replaces the old slide preview with a neutral tile and preserves custom covers.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
+- ODP dumps preserve formatted speaker notes, slide comments, layout names, text placeholder roles and supported transitions, and warn about omitted details. Comment edits work alongside long slide text. ODP edits resolve layouts by name or number and report unchanged slide settings.
 - XLSX extended charts support chart and plot fills and borders, title formatting on existing Excel charts, and dump replay for reproducible charts with inline data.
 - DOCX and PPTX pictures report the embedded image’s content type and byte size. DOCX also reports the drawing ID. PPTX identifies pictures, audio and video, and reports clip details separately from the poster image.
 - XLS cell formulas can reference other sheets, use workbook and sheet names, and call newer Excel functions such as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`. Dumps keep stored values when a formula cannot be replayed.
@@ -587,6 +589,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
@@ -956,6 +959,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, theme colours and font size. Strict conversion reports circular styles and row layout differences.
 - XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
@@ -966,6 +970,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - ODS layout edits and page breaks preserve local XML prefixes without leaving empty break styles. LibreOffice Calc applies changed validation formulas from the first cell in the range, and damaged validation rules no longer block unrelated edits. Picture batches handle repeated rows and cells together, so dumps can retain more pictures for replay.
+- PPTX and PPT conversions keep links, screen tips and slide actions on text boxes, placeholders, pictures, grouped shapes and table cell text. PPTX slides and links survive changes to XML namespace prefixes. Converting to PPT preserves drawing names and warns about missing destinations, omitted custom show members, lost drawing properties and clicks PowerPoint may discard on whole groups or tables.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.

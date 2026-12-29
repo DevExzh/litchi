@@ -50,6 +50,7 @@ enum Frame {
     Body,
     /// `draw:page`.
     Page,
+    Comment,
     /// `presentation:notes`.
     Notes,
     /// A page's `office:forms`, which precedes its drawing objects.
@@ -208,6 +209,7 @@ struct ParagraphBuilder {
     item: Option<usize>,
     /// Inline content that is not text.
     objects: Vec<(usize, String)>,
+    has_fields: bool,
 }
 
 struct RunBuilder {
@@ -311,6 +313,7 @@ struct Scanner<'x> {
     reader: NsReader<&'x [u8]>,
     frames: Vec<Frame>,
     pages: Vec<Page>,
+    direct: Option<Vec<Range<usize>>>,
     page: Option<PageBuilder>,
     objects: Vec<ObjectBuilder>,
     stories: Vec<StoryBuilder>,
@@ -348,6 +351,7 @@ fn read(xml: &str, inline: Option<Index>) -> Result<Scene> {
         reader,
         frames: Vec::new(),
         pages: Vec::new(),
+        direct: Some(Vec::new()),
         page: None,
         objects: Vec::new(),
         stories: Vec::new(),
@@ -367,6 +371,7 @@ fn read(xml: &str, inline: Option<Index>) -> Result<Scene> {
     Ok(Scene {
         inline: scanner.inline.map_or_else(Vec::new, |index| index.pieces),
         pages: scanner.pages,
+        direct: scanner.direct,
         prefixes: scanner.prefixes,
         body_end: scanner.body_end,
         settings_tag: scanner.settings_tag,
@@ -567,6 +572,13 @@ impl Scanner<'_> {
             && let Some(page) = &mut self.page
         {
             page.comments = true;
+            if parent == Some(Frame::Page) {
+                if let Some(ranges) = &mut self.direct {
+                    ranges.push(start..end);
+                }
+                return Ok(Frame::Comment);
+            }
+            self.direct = None;
         }
         // Inside a paragraph: runs, controls and opaque inline content.
         match parent {
@@ -913,6 +925,7 @@ impl Scanner<'_> {
             wrappers,
             item,
             objects: Vec::new(),
+            has_fields: false,
         });
         Ok(())
     }
@@ -1051,6 +1064,11 @@ impl Scanner<'_> {
     ) -> Result<()> {
         match frame {
             Frame::Other => {},
+            Frame::Comment => {
+                if let Some(range) = self.direct.as_mut().and_then(|r| r.last_mut()) {
+                    range.end = end;
+                }
+            },
             Frame::AutomaticStyles => {
                 if !empty {
                     self.styles_insertion = StylesInsertion::Before(content_end);
@@ -1301,6 +1319,7 @@ impl Scanner<'_> {
                 removal: range,
                 item: None,
                 objects: paragraph.objects,
+                has_fields: paragraph.has_fields,
             },
         );
         if let Some(item) = paragraph.item
