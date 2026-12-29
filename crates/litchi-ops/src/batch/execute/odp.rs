@@ -9,30 +9,71 @@ use super::xlsx::Input;
 #[cfg(not(feature = "xlsx"))]
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
-fn note_paragraph(path: Option<&str>) -> bool {
-    path.and_then(|p| p.strip_suffix(']')?.rsplit_once("/notes/paragraph["))
-        .is_some_and(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    Drawings,
+    Groups,
+    Settings,
+    Notes,
+    Paragraphs,
+    Runs,
 }
 
-pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
+fn paragraph(path: &str) -> Option<(usize, usize)> {
+    let (page, paragraph) = path
+        .strip_prefix("/slide[")?
+        .split_once("]/notes/paragraph[")?;
+    Some((
+        page.parse().ok()?,
+        paragraph.strip_suffix(']')?.parse().ok()?,
+    ))
+}
+
+fn candidate(item: &BatchItem<'_>) -> Option<Group> {
     if Verb::of(item) == Verb::Set {
-        return note_paragraph(item.path.as_deref())
-            || item.props.as_ref().is_some_and(|props| {
-                props.len() == 1 && props.as_slice()[0].0.as_str() == "placeholderType"
-                    || (1..=2).contains(&props.len())
-                        && props
-                            .iter()
-                            .all(|(key, _)| matches!(key.as_str(), "layout" | "transition"))
-            });
+        if paragraph(item.path.as_deref()?).is_some() {
+            return Some(Group::Paragraphs);
+        }
+        let props = item.props.as_ref()?;
+        return (props.len() == 1 && props.as_slice()[0].0.as_str() == "placeholderType"
+            || (1..=2).contains(&props.len())
+                && props
+                    .iter()
+                    .all(|(k, _)| matches!(k.as_str(), "layout" | "transition")))
+        .then_some(Group::Settings);
     }
-    (matches!(
-        item.kind.as_deref(),
-        Some("shape" | "connector" | "group" | "comment" | "notes")
-    ) || item.kind.as_deref() == Some("run") && note_paragraph(item.parent.as_deref()))
-        && Verb::of(item) == Verb::Add
+    if Verb::of(item) != Verb::Add {
+        return None;
+    }
+    Some(match item.kind.as_deref()? {
+        "shape" | "connector" => Group::Drawings,
+        "group" => Group::Groups,
+        "comment" => Group::Settings,
+        "notes" => Group::Notes,
+        "run" if paragraph(item.parent.as_deref()?).is_some() => Group::Runs,
+        "hyperlink" if linked_paragraph(item).is_some() => Group::Runs,
+        _ => return None,
+    })
 }
 
-pub(super) fn adds<'i>(
+fn linked_paragraph(item: &BatchItem<'_>) -> Option<(usize, usize)> {
+    let (parent, run) = item.parent.as_deref()?.rsplit_once("/run[")?;
+    run.strip_suffix(']')?.parse::<usize>().ok()?;
+    paragraph(parent)
+}
+
+pub(super) fn starts(item: &BatchItem<'_>, atomic: bool, replay: bool) -> Option<Group> {
+    let group = candidate(item)?;
+    // Atomic batches already stage ordinary sets and appends. Buffer the
+    // interleaved passes of a dump and the additions that need a retry.
+    (!atomic
+        || replay && !matches!(group, Group::Drawings | Group::Groups)
+        || matches!(item.kind.as_deref(), Some("comment" | "hyperlink")))
+    .then_some(group)
+}
+
+pub(super) fn apply_group<'i>(
+    group: Group,
     source: &mut Input<'_, 'i>,
     first: BatchItem<'i>,
     edit: &mut Edit,
@@ -42,16 +83,26 @@ pub(super) fn adds<'i>(
     let limits = options.edit.semantic_limits_value();
     let mut items = vec![first];
     let mut left = limits.max_staged_bytes();
+    let mut linked = if group == Group::Runs {
+        linked_paragraph(&items[0])
+    } else {
+        None
+    };
     while let Some((index, next)) = source.peek() {
         if *index >= limits.max_operations()
-            || next.parent != items[0].parent
-                && !(next.kind == items[0].kind
-                    && matches!(next.kind.as_deref(), Some("notes" | "run")))
-            || (next.kind.as_deref() == Some("group"))
-                != (items[0].kind.as_deref() == Some("group"))
-            || !candidate(next)
+            || candidate(next) != Some(group)
+            || matches!(group, Group::Drawings | Group::Groups) && next.parent != items[0].parent
         {
             break;
+        }
+        // A link can split its span. Never move a later append ahead of a
+        // link on the same paragraph (or let it supply a missing target).
+        if group == Group::Runs {
+            if let Some(pos) = linked_paragraph(next) {
+                linked = linked.max(Some(pos));
+            } else if paragraph(next.parent.as_deref().unwrap_or_default()) <= linked {
+                break;
+            }
         }
         let mut size = size_of::<BatchItem<'_>>();
         if let Some(props) = &next.props {
@@ -70,6 +121,8 @@ pub(super) fn adds<'i>(
     results
         .try_reserve(items.len())
         .map_err(|source| TransactionError::Allocation { source })?;
+    edit.flush_pending()?;
+    super::report_changes(edit, results);
     apply(edit, &items, options, results)
 }
 
@@ -85,33 +138,37 @@ fn apply(
             // Empty slides and unsupported properties use ordinary dispatch.
             // A publication failure rolls back this attempt before splitting.
             let grouped = edit.isolated(|tx| {
+                let mut delayed = Vec::new();
                 for item in items {
+                    let at = results.len();
+                    let mut path = None;
+                    let mut changed = true;
                     if Verb::of(item) == Verb::Set {
-                        let Ok((path, props)) = super::set_fields(item) else {
+                        let Ok((target, props)) = super::set_fields(item) else {
                             break;
                         };
-                        let Ok(Some(changed)) = tx.coalesce_set(path, props, results.len()) else {
+                        let Ok(Some(value)) = tx.coalesce_set(target, props, at) else {
                             break;
                         };
-                        results.push(ItemResult::Applied(Applied {
-                            changed,
-                            path: None,
-                            found: 0,
-                            warnings: Box::default(),
-                        }));
-                        continue;
+                        changed = value;
+                    } else if matches!(item.kind.as_deref(), Some("comment" | "hyperlink")) {
+                        // Comments do not change slide settings. Resolve links
+                        // only once the preceding runs have been published.
+                        delayed.push((at, item));
+                    } else {
+                        let Ok(BatchOp::Add { parent, node }) =
+                            admit(Verb::Add, item, Some(FileFormat::Odp))
+                        else {
+                            break;
+                        };
+                        let Some(added) = tx.coalesce_add(parent, node, at)? else {
+                            break;
+                        };
+                        path = Some(Box::new(added));
                     }
-                    let Ok(BatchOp::Add { parent, node }) =
-                        admit(Verb::Add, item, Some(FileFormat::Odp))
-                    else {
-                        break;
-                    };
-                    let Some(path) = tx.coalesce_add(parent, node, results.len())? else {
-                        break;
-                    };
                     results.push(ItemResult::Applied(Applied {
-                        changed: true,
-                        path: Some(Box::new(path)),
+                        changed,
+                        path,
                         found: 0,
                         warnings: Box::default(),
                     }));
@@ -120,6 +177,19 @@ fn apply(
                 // unchanged. Collect its answers before isolation ends.
                 tx.flush_pending()?;
                 super::report_changes(tx, results);
+                for (at, item) in delayed {
+                    let BatchOp::Add { parent, node } =
+                        admit(Verb::Add, item, Some(FileFormat::Odp))?
+                    else {
+                        unreachable!("admitted add")
+                    };
+                    let Some(path) = tx.coalesce_add(parent, node, at)? else {
+                        return Err(super::invalid("ODP addition needs individual dispatch"));
+                    };
+                    if let ItemResult::Applied(applied) = &mut results[at] {
+                        applied.path = Some(Box::new(path));
+                    }
+                }
                 Ok(())
             });
             if grouped.is_err() {
@@ -145,7 +215,9 @@ fn apply(
         );
         results.push(match outcome {
             Ok(applied) => ItemResult::Applied(applied),
-            Err(e) if !fatal(&e) => ItemResult::Failed(e.with_item(at)),
+            Err(e) if options.mode == super::BatchMode::BestEffort && !fatal(&e) => {
+                ItemResult::Failed(e.with_item(at))
+            },
             Err(e) => return Err(e.with_item(at)),
         });
         items = rest;
