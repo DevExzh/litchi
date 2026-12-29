@@ -3,6 +3,8 @@
 use super::support::two_sheet_workbook;
 use crate::{Cell, Package, WorksheetKind};
 
+mod strings;
+
 fn with_cell(body: &str) -> Package {
     let source = two_sheet_workbook(WorksheetKind::Worksheet);
     let mut opc = source.inner.package.clone();

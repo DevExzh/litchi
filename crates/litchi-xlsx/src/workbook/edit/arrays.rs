@@ -26,8 +26,8 @@ pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, names: bool) -> Res
         return Ok(false);
     }
     let stale = Inputs::new(book, edits).stale()?;
-    let changed = !stale.is_empty();
-    for (position, cells) in stale {
+    let changed = !stale.sheets.is_empty();
+    for (position, cells) in stale.sheets {
         let targets = &mut edits.entry(position).or_default().cells;
         for at in cells {
             let action = targets.entry(at).or_insert(Action::Update {
@@ -41,6 +41,12 @@ pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, names: bool) -> Res
         }
     }
     Ok(changed)
+}
+
+#[derive(Default)]
+struct Stale {
+    sheets: Vec<(usize, Vec<Address>)>,
+    removes_shared_strings: bool,
 }
 
 struct Inputs<'a> {
@@ -60,8 +66,8 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    fn stale(mut self) -> Result<Vec<(usize, Vec<Address>)>> {
-        let mut result = Vec::new();
+    fn stale(mut self) -> Result<Stale> {
+        let mut result = Stale::default();
         for sheet in self.book.sheets() {
             if sheet.kind() != WorksheetKind::Worksheet
                 || !*sheet.data.has_arrays.get_or_init(|| {
@@ -116,12 +122,13 @@ impl<'a> Inputs<'a> {
                     if matches!(cell.cell, Cell::Value(_))
                         || cell.address == entry.address && formula.cached().is_some()
                     {
+                        result.removes_shared_strings |= cell.shared_string.is_some();
                         cells.push(cell.address);
                     }
                 }
             }
             if !cells.is_empty() {
-                result.push((sheet.position(), cells));
+                result.sheets.push((sheet.position(), cells));
             }
         }
         Ok(result)
@@ -225,8 +232,11 @@ pub(crate) fn invalidate_region(
     let mut inputs = Inputs::new(book, &edits);
     inputs.moved = Some((position, moved));
     let stale = inputs.stale()?;
-    let changed = !stale.is_empty();
-    for (position, cells) in stale {
+    if stale.removes_shared_strings {
+        staged.request_string_census();
+    }
+    let changed = !stale.sheets.is_empty();
+    for (position, cells) in stale.sheets {
         let Some(sheet) = book.sheet(position)? else {
             continue;
         };
