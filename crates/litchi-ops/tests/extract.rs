@@ -416,3 +416,40 @@ fn drawing_labels_are_not_file_names() {
         assert!(dir.path().join("image1.jpg").is_file(), "{label}");
     }
 }
+
+#[test]
+fn extracted_names_are_visible_short_and_distinct() {
+    use std::collections::HashSet;
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = litchi_ops::create(FileFormat::Docx).unwrap();
+    for name in [
+        "café.txt",
+        "cafe\u{301}.txt",
+        "abc\u{202e}\u{200b}def.txt",
+        &format!("{}.txt", "é".repeat(108)),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, name).unwrap();
+        doc = doc
+            .add(
+                "/body",
+                NewNode::wire("ole").prop(Key::wire("src"), path.to_str().unwrap()),
+            )
+            .unwrap()
+            .into_file();
+    }
+    let out = dir.path().join("out");
+    doc.extract("ole", &out, Overwrite::Replace).unwrap();
+    let names: HashSet<_> = fs::read_dir(out)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 4);
+    assert!(names.contains("abc__def.txt"));
+    assert!(
+        names
+            .iter()
+            .any(|s| s.starts_with("2-cafe") || s.starts_with("2-café"))
+    );
+    assert!(names.iter().all(|n| n.len() <= 200 && n.ends_with(".txt")));
+}

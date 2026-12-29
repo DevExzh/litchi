@@ -56,7 +56,7 @@ impl File {
                 let name = data.filename(&node);
                 let mut candidate = name.clone();
                 let mut number = names.len();
-                while !names.insert(candidate.to_lowercase()) {
+                while !names.insert(crate::path::vocabulary::caseless_key(&candidate)) {
                     number += 1;
                     candidate = format!("{number}-{name}");
                 }
@@ -184,7 +184,7 @@ impl Content {
 
 fn basename(name: &str) -> Option<String> {
     let name = name.rsplit(['/', '\\']).next()?.trim_matches([' ', '.']);
-    if name.is_empty() || name.len() > 200 {
+    if name.is_empty() {
         return None;
     }
     let stem = name.split('.').next()?.trim_end().to_ascii_uppercase();
@@ -197,8 +197,22 @@ fn basename(name: &str) -> Option<String> {
         .is_some_and(|n| {
             n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || matches!(n, "¹" | "²" | "³")
         });
-    let safe = name.replace(|c: char| c.is_control() || "<>:\"|?*".contains(c), "_");
-    Some(if device { format!("_{safe}") } else { safe })
+    let mut safe = name.replace(|c:char| {
+        c.is_control() || "<>:\"|?*".contains(c)
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    }, "_");
+    if device {
+        safe.insert(0, '_');
+    }
+    if safe.len() > 200 {
+        let suffix = safe
+            .rfind('.')
+            .filter(|&i| safe.len() - i <= 32)
+            .unwrap_or(safe.len());
+        let end = safe.floor_char_boundary(200 - (safe.len() - suffix));
+        safe.replace_range(end..suffix, "");
+    }
+    Some(safe.trim_end_matches([' ', '.']).to_owned())
 }
 
 fn extension(bytes: &[u8]) -> &'static str {
