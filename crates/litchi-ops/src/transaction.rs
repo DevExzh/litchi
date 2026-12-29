@@ -555,11 +555,18 @@ impl RunState {
                     .and_then(|(base, commit)| wrap_object(&base, commit, ())),
             ),
             #[cfg(feature = "odp")]
-            Self::Odp(run) => published(
-                run.first_index(),
-                run.commit(_limits)
-                    .and_then(|(base, commit)| wrap_odp(&base, commit, ())),
-            ),
+            Self::Odp(run) => {
+                let mut reported = Vec::new();
+                let mut result = published(
+                    run.first_index(),
+                    run.commit(_limits, &mut reported)
+                        .and_then(|(base, commit)| wrap_odp(&base, commit, ())),
+                )?;
+                if let Some(step) = &mut result {
+                    step.reported = reported;
+                }
+                Ok(result)
+            },
         }
     }
 }
@@ -626,6 +633,8 @@ pub struct Edit {
     /// Document defaults in ODT dumps are independent script declarations.
     #[cfg(feature = "odt")]
     pub(crate) odt_replay: bool,
+    #[cfg(feature = "odp")]
+    pub(crate) odp_replay: bool,
     /// As with a coalesced run, report a final story failure at the
     /// first item in the group requiring readback.
     #[cfg(feature = "docx")]
@@ -765,6 +774,8 @@ impl File {
                 rtf_replay: false,
                 #[cfg(feature = "odt")]
                 odt_replay: false,
+                #[cfg(feature = "odp")]
+                odp_replay: false,
                 steps: Steps::default(),
                 limits,
                 failure: None,
@@ -993,6 +1004,8 @@ impl Edit {
             let doc_replay = self.doc_replay;
             #[cfg(feature = "odt")]
             let odt_replay = self.odt_replay;
+            #[cfg(feature = "odp")]
+            let odp_replay = self.odp_replay;
             #[cfg(feature = "ppt")]
             let removals = self.ppt_removals.take();
             let result = self.execute(|file| match file {
@@ -1005,7 +1018,7 @@ impl Edit {
                 #[cfg(feature = "odp")]
                 File::Odp(handle) => wrap_odp(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_limits(target, props, &operation_limits, odp_replay)?,
                     (),
                 ),
                 #[cfg(feature = "docx")]
@@ -1330,6 +1343,8 @@ impl Edit {
         );
         #[cfg(feature = "rtf")]
         let replay = self.rtf_replay;
+        #[cfg(feature = "odp")]
+        let odp_replay = self.odp_replay;
         self.execute(|file| match file {
             #[cfg(feature = "docx")]
             File::Docx(handle) => {
@@ -1448,10 +1463,12 @@ impl Edit {
             },
             #[cfg(feature = "odp")]
             File::Odp(handle) => {
-                let (commit, path) = handle.add_with_limits(
+                let (commit, path) = crate::format::odp::write::add_with_limits(
+                    handle,
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
+                    odp_replay,
                 )?;
                 wrap_odp(handle, commit, path)
             },
@@ -1518,10 +1535,10 @@ impl Edit {
             let parent = parent.into_path()?;
             let node = node.into_node()?;
             let path = if let RunState::Odp(run) = &mut self.pending {
-                run.append(&parent, &node, &self.limits, _item)
+                run.append(&parent, &node, &self.limits, _item, self.odp_replay)
             } else {
                 let mut run = crate::format::odp::write::coalesce::Run::new(handle);
-                let path = run.append(&parent, &node, &self.limits, _item);
+                let path = run.append(&parent, &node, &self.limits, _item, self.odp_replay);
                 if path.is_some() {
                     self.begin(RunState::Odp(run))?;
                 }
@@ -3356,8 +3373,11 @@ impl Edit {
             // Sets resolve against the pending run's base: the run holds
             // only sets that do not change any positional address.
             let planned = match &self.pending {
-                RunState::Odp(run) => run.base().set_plan(_target, _props, &self.limits),
-                _ => handle.set_plan(_target, _props, &self.limits),
+                RunState::Odp(run) => {
+                    run.base()
+                        .set_plan(_target, _props, &self.limits, self.odp_replay)
+                },
+                _ => handle.set_plan(_target, _props, &self.limits, self.odp_replay),
             };
             let planned = if planned.is_err() && matches!(&self.pending, RunState::Odp(_)) {
                 // An earlier set of the run may have removed the reason for
@@ -3367,7 +3387,7 @@ impl Edit {
                 let File::Odp(handle) = &self.current else {
                     return Err(pending());
                 };
-                handle.set_plan(_target, _props, &self.limits)
+                handle.set_plan(_target, _props, &self.limits, self.odp_replay)
             } else {
                 planned
             };
@@ -3390,24 +3410,27 @@ impl Edit {
                 let File::Odp(handle) = &self.current else {
                     return Err(pending());
                 };
-                let Some(replanned) = handle.set_plan(_target, _props, &self.limits)? else {
+                let Some(replanned) =
+                    handle.set_plan(_target, _props, &self.limits, self.odp_replay)?
+                else {
                     return Ok(None);
                 };
                 plan = replanned;
             }
-            match &mut self.pending {
-                RunState::Odp(run) => run.stage(plan, _index),
+            let changed = match &mut self.pending {
+                RunState::Odp(run) => run.stage(plan, _index)?,
                 _ => {
                     let File::Odp(handle) = &self.current else {
                         return Err(pending());
                     };
                     let mut run = crate::format::odp::write::coalesce::Run::new(handle);
-                    run.stage(plan, _index);
+                    let changed = run.stage(plan, _index)?;
                     self.begin(RunState::Odp(run))?;
+                    changed
                 },
-            }
+            };
             self.operations += 1;
-            return Ok(Some(true));
+            return Ok(Some(changed));
         }
         #[cfg(odf_objects)]
         if let Some(handle) = self.current.odf_tree() {

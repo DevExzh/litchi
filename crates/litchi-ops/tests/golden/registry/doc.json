@@ -3090,6 +3090,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "referenceDeleted": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -3278,6 +3284,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "referenceDeleted": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -7684,6 +7696,10 @@
         "remove": false
       },
       "paths": {
+        "stable": [
+          "/revision",
+          "/revision[@type=X]"
+        ],
         "positional": [
           "/revision[N]"
         ]

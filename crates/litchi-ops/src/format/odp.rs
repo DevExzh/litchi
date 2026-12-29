@@ -30,8 +30,10 @@ pub(crate) mod write;
 
 pub(crate) use graphic::outline::dump_graphic;
 pub(crate) use nav::Nav;
+pub(crate) use node::Item;
 pub use node::Node;
 pub(crate) use node::Props;
+pub(crate) use parts::check_url;
 pub(crate) use registry::{ADDABLE, REMOVABLE, SETTABLE, WRITE_GAPS, capability_props};
 pub use spec::Kind;
 pub(crate) use spec::SPEC;
@@ -78,6 +80,7 @@ struct OdpState {
     masters: OnceLock<Vec<litchi_odp::master::Summary>>,
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
     annotations: OnceLock<Vec<litchi_odp::annotation::Info>>,
+    presentation_names: OnceLock<bool>,
     /// The formula objects and charts, read on first use.
     parts: OnceLock<parts::Index>,
     /// The package a source-backed owner materializes for its first write.
@@ -209,6 +212,7 @@ impl Odp {
             masters: OnceLock::new(),
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
+            presentation_names: OnceLock::new(),
             parts: OnceLock::new(),
             materialized: OnceLock::new(),
         }))
@@ -253,6 +257,7 @@ impl Odp {
                 masters: OnceLock::new(),
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),
+                presentation_names: OnceLock::new(),
                 parts: OnceLock::new(),
                 materialized: OnceLock::new(),
             },
@@ -613,6 +618,7 @@ impl Odp {
             target,
             props,
             &crate::transaction::SemanticLimits::default(),
+            false,
         )
     }
 
@@ -622,8 +628,9 @@ impl Odp {
         target: crate::TargetArg<'p>,
         props: impl crate::IntoProps<'v>,
         limits: &crate::transaction::SemanticLimits,
+        replay: bool,
     ) -> Result<write::WriteCommit> {
-        write::set_with_limits(self, target, props, limits)
+        write::set_with_limits(self, target, props, limits, replay)
     }
 
     /// Add a slide, text box, picture or paragraph.
@@ -642,7 +649,7 @@ impl Odp {
         node: crate::NewNode<'n>,
         limits: &crate::transaction::SemanticLimits,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        write::add_with_limits(self, parent, node, limits)
+        write::add_with_limits(self, parent, node, limits, false)
     }
 
     /// Remove the selected slides, objects, paragraphs or runs.

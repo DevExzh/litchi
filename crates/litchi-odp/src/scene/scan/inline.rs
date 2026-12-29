@@ -110,6 +110,9 @@ impl Scanner<'_> {
         };
         let direct = self.parent() == Some(Frame::Run);
         let field = !(span || link || control || is_opaque(ns, local));
+        if field && let Some(paragraph) = self.paragraph.as_mut() {
+            paragraph.has_fields = true;
+        }
         if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut()) {
             run.protected |= !(link || span || control);
             if link {
@@ -260,6 +263,7 @@ impl Scanner<'_> {
             (RunKind::Field, Link::default())
         };
         if let Some(paragraph) = &mut self.paragraph {
+            paragraph.has_fields |= kind == RunKind::Field;
             let mut run = RunBuilder::new(kind, start, end, end);
             run.style_name = attrs.style;
             run.href = attrs.href;
