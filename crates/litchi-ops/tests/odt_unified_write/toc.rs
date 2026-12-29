@@ -736,3 +736,28 @@ fn cached_links_and_rich_runs_count_towards_the_operation_limit() {
         }
     }
 }
+
+#[test]
+fn packed_paragraphs_replay_soft_breaks_before_other_runs() {
+    let file = document(
+        "",
+        &format!(
+            r#"{SIMPLE_INDEX}<text:p>A<text:line-break/>B</text:p><text:p>C<text:line-break/>D<text:span>E</text:span></text:p>"#
+        ),
+    );
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|v| matches!(v, ItemResult::Applied(_)))
+        );
+        assert_eq!(text(result.file(), "/body/p[1]"), "A\nB");
+        assert_eq!(text(result.file(), "/body/p[2]"), "C\nDE");
+    }
+}

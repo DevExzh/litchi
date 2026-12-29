@@ -243,11 +243,13 @@ pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
         && run.kind.as_deref() == Some(ElementKind::Run.as_str())
         && let Some(props) = &run.props
         && props.len() == 1
-        && let Some(text) = props.get(crate::Key::wire("text"))
+        // A paragraph takes literal newlines. Decode the run's soft
+        // breaks before moving its text out of the run command.
+        && let Some(text) = crate::batch::inline_text_props(props).get(crate::keys::TEXT)
     {
         set.props
             .get_or_insert_default()
-            .push(crate::Key::wire("text"), text.clone());
+            .push(crate::Key::wire("text"), text.clone().into_owned());
         out.items.remove(first + 1);
     }
 }
