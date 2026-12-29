@@ -4,6 +4,8 @@
 //! [`litchi_ods::Cell`] run it reads, a sheet node the
 //! [`litchi_ods::Sheet`], so a walk copies no cell payload.
 
+mod dump;
+
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::OnceLock;
@@ -397,22 +399,6 @@ impl<'f> Node<'f> {
         self.project_props(None, false)
     }
 
-    pub(crate) fn dump_props(&self, omitted: &mut bool) -> Result<Format<'f>> {
-        self.file.finish(|| self.project_props(Some(omitted), true))
-    }
-
-    pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>) {
-        if let Item::Cell(item) = &self.item
-            && let Some(cell) = item.cell
-        {
-            return (
-                cell_type(&cell.value).map(str::to_owned),
-                cell.formula.clone(),
-            );
-        }
-        (None, None)
-    }
-
     /// With `resolve_style`, a cell's style is read here, inside the caller's
     /// source check. Without it, the first formatting property reads it.
     fn project_props(&self, dump: Option<&mut bool>, resolve_style: bool) -> Result<Format<'f>> {
@@ -450,7 +436,13 @@ impl<'f> Node<'f> {
                 };
                 let table = if let Some(omitted) = dump {
                     if !*omitted {
-                        *omitted = style.get().is_some_and(|s| s.has_extended_properties());
+                        *omitted = style.get().is_some_and(|s| {
+                            let code = cell
+                                .cell
+                                .and_then(|c| super::write::date::kind(&c.value))
+                                .map(|kind| kind.code());
+                            s.has_extended_properties_except(code)
+                        });
                     }
                     &CELL_PROPS[..16]
                 } else {

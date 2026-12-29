@@ -153,16 +153,15 @@ pub(crate) fn import(
                     text,
                 } => match serial(*days, *seconds, date1904) {
                     Some(serial) => {
+                        let kind = super::DateFormat::excel_calendar(table.text(text), *time);
+                        let format = super::date::resolve(&package, &mut edit, reference, kind)?;
                         edit.set_scalar(reference, NativeScalar::Number(serial))
                             .map_err(native_error)?;
-                        let code = if *time {
-                            "yyyy-mm-dd hh:mm:ss"
-                        } else {
-                            "yyyy-mm-dd"
-                        };
-                        let mut format = NativeFormat::default();
-                        format.number_format = Some(code.to_owned());
-                        edit.set_format(reference, &format).map_err(native_error)?;
+                        if let Some(code) = format.apply {
+                            let mut format = NativeFormat::default();
+                            format.number_format = Some(code.to_owned());
+                            edit.set_format(reference, &format).map_err(native_error)?;
+                        }
                         Written::Date
                     },
                     None => {
