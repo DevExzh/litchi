@@ -143,12 +143,16 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     });
     let compound = bytes.starts_with(OLE2_SIGNATURE);
     let zip = bytes.starts_with(ZIP_SIGNATURE);
-    // A slide can carry a ZIP package under a legacy extension. Keep its
-    // bytes intact even when a replay hint describes a compound object.
-    let package = (format == FileFormat::Pptx && zip)
-        || hints
+    // A ZIP signature alone also matches OpenDocument and ordinary archives.
+    // Check for an Office main part even when the file has been renamed.
+    let probe = format == FileFormat::Pptx && zip && hints.package != Some(true);
+    let package = if probe {
+        crate::detect::ooxml::detect_zip_format(&bytes, &Default::default()).is_some()
+    } else {
+        hints
             .package
-            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
+            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4))
+    };
     if package && !compound && !zip {
         return Err(
             invalid("the file to embed is not the Office file that its type says")
@@ -163,6 +167,19 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
             .as_deref()
             .is_some_and(|stated| stated.eq_ignore_ascii_case(OBJECT_TYPE));
     let raw = compound && (office.is_some() || object_part);
+    // A successful catalog probe already checked the directory. Preserve
+    // errors for damaged Office files but allow opaque attachments as-is.
+    let check_directory = if probe {
+        !package && office.is_some()
+    } else {
+        package || raw
+    };
+    if check_directory && !readable(&bytes, compound) {
+        return Err(
+            invalid("the file to embed is damaged: its directory cannot be read")
+                .with_property_wire("src"),
+        );
+    }
     if !package && !raw {
         let name =
             name.unwrap_or_else(|| format!("embedded.{}", extension.as_deref().unwrap_or("bin")));
@@ -170,12 +187,6 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
             content: ObjectContent::compound_file(wrap(&name, &bytes)?, OBJECT_TYPE, "bin"),
             prog_id: PACKAGE,
         });
-    }
-    if !readable(&bytes, compound) {
-        return Err(
-            invalid("the file to embed is damaged: its directory cannot be read")
-                .with_property_wire("src"),
-        );
     }
     let content_type = hints
         .content_type

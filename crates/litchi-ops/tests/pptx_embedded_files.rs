@@ -755,3 +755,138 @@ fn replacing_the_same_file_repairs_a_forced_package_relationship() {
         );
     }
 }
+
+const ZIP: &[u8] =
+    include_bytes!("../../../test-data/zip/python-zip64/zip32-signed-store-deflate.zip");
+
+fn archive_uri(mime: &str, bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{encoded}")
+}
+
+fn check_wrapped(file: &File, name: &str, bytes: &[u8]) {
+    let package = litchi_pptx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let part = embedding(&package, 0, &value(file, "relId"));
+    assert!(
+        part.partname()
+            .as_str()
+            .starts_with("/ppt/embeddings/oleObject"),
+        "{name}"
+    );
+    assert_embedding(
+        file,
+        part.blob(),
+        "bin",
+        "Package",
+        "application/vnd.openxmlformats-officedocument.oleObject",
+        litchi_opc::constants::relationship_type::OLE_OBJECT,
+    );
+    let mut compound = litchi_cfb::OleFile::open_slice(part.blob(), Default::default()).unwrap();
+    let stream = compound.open_stream(&["\u{1}Ole10Native"]).unwrap();
+    assert!(stream[6..].starts_with(format!("{name}\0").as_bytes()));
+    let size = 6 + 3 * (name.len() + 1) + 8;
+    assert_eq!(&stream[size..size + 4], &(bytes.len() as u32).to_le_bytes());
+    assert_eq!(&stream[size + 4..size + 4 + bytes.len()], bytes);
+}
+
+fn check_archive(name: &str, mime: &str, bytes: &[u8]) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let uri = archive_uri(mime, bytes);
+    for (src, stored) in [
+        (path.to_str().unwrap(), name),
+        (uri.as_str(), "embedded.bin"),
+    ] {
+        let replace = |f: &File| f.set(OBJECT, Props::from_wire([("src", src)])).unwrap();
+        for file in [add(&slide(), src), replace(&add(&slide(), &workbook().0))] {
+            check_wrapped(&file, stored, bytes);
+            assert!(replace(&file).to_bytes().unwrap() == file.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn ordinary_zips_keep_their_names_and_bytes_on_add_and_set() {
+    for name in ["files.zip", "archive", "archive.txt", "archive.xlsx"] {
+        check_archive(name, "application/zip", ZIP);
+    }
+    for (name, typ, fixture) in [
+        ("s.odt", "text", "unified-ops/acceptance-fixtures/parts.odt"),
+        ("s.ods", "spreadsheet", "odf/corpus/calc-formulas.ods"),
+        (
+            "s.odp",
+            "presentation",
+            "unified-ops/acceptance-fixtures/parts.odp",
+        ),
+    ] {
+        let path = format!("{}/../../test-data/{fixture}", env!("CARGO_MANIFEST_DIR"));
+        check_archive(
+            name,
+            &format!("application/vnd.oasis.opendocument.{typ}"),
+            &std::fs::read(path).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn a_truncated_zip_is_an_opaque_attachment() {
+    check_archive("broken.zip", "application/zip", &ZIP[..12]);
+    let src = archive_uri(XLSX, &ZIP[..12]);
+    let err = add(&slide(), TEXT)
+        .set(OBJECT, Props::from_wire([("src", src.as_str())]))
+        .expect_err("a damaged Office file must still be refused");
+    assert_eq!(err.code(), Code::InvalidValue);
+}
+
+#[test]
+fn only_an_explicit_package_hint_stores_an_ordinary_zip_directly() {
+    let src = archive_uri("application/zip", ZIP);
+    let insert = |kind| {
+        slide()
+            .add(
+                "/slide[1]",
+                NewNode::wire("ole")
+                    .prop(Key::wire("src"), src.as_str())
+                    .prop(Key::wire("oleKind"), kind)
+                    .prop(Key::wire("embedExt"), "zip")
+                    .prop(Key::wire("contentType"), "application/zip"),
+            )
+            .unwrap()
+            .file
+    };
+    check_wrapped(&insert("object"), "embedded.zip", ZIP);
+    assert_embedding(
+        &insert("package"),
+        ZIP,
+        "zip",
+        "Package",
+        "application/zip",
+        litchi_opc::constants::relationship_type::PACKAGE,
+    );
+}
+
+#[test]
+fn office_packages_are_recognized_under_an_unrelated_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.zip");
+    let (_, bytes) = workbook();
+    std::fs::write(&path, &bytes).unwrap();
+    let uri = archive_uri("application/zip", &bytes);
+    for src in [path.to_str().unwrap(), uri.as_str()] {
+        let changed = add(&slide(), TEXT)
+            .set(OBJECT, Props::from_wire([("src", src)]))
+            .unwrap();
+        for file in [add(&slide(), src), changed] {
+            assert_embedding(
+                &file,
+                &bytes,
+                "bin",
+                "Package",
+                "application/vnd.openxmlformats-officedocument.package",
+                litchi_opc::constants::relationship_type::PACKAGE,
+            );
+        }
+    }
+}

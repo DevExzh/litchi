@@ -130,8 +130,9 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in
 `src` (also `path`). Word, Excel and PowerPoint files keep their native
 format, including older binary files, macro-enabled files and templates.
-Other files go inside an OLE Package. Supply a `preview` image for the
-slide or keep the neutral page icon. The file, preview and other properties
+Other files, including ZIP archives and OpenDocument files, go inside an
+OLE Package with their file name. Supply a `preview` image for the slide
+or keep the neutral page icon. The file, preview and other properties
 share the default 16 MiB staging limit. A Package also needs space for its
 compound-file wrapper.
 
@@ -144,10 +145,11 @@ litchi set deck.pptx "/slide[1]/ole[1]" --prop src=summary.docx
 Changing the file updates the program and replaces the old preview. Use
 `progId` to specify a program explicitly. For a data URI without a useful
 media type, `embedExt`, `contentType` and `oleKind` (`package` or `object`)
-describe the part on insertion. PowerPoint needs the relationship to match
-the file's bytes. A ZIP package uses `package` and a compound file uses
-`oleObject`, even for a password-protected workbook with an `.xlsx`
-extension. These rules take precedence over `oleKind`.
+describe the part on insertion. For a ZIP archive, `oleKind=package`
+stores the archive directly. PowerPoint uses a `package` relationship for
+an Office ZIP package and `oleObject` for a compound file, including a
+password-protected workbook with an `.xlsx` extension. The stored bytes
+determine the relationship even when `oleKind` suggests another type.
 Reads show `objectType`, `progId`,
 `relId`, `contentType` and `fileSize` in bytes. Pass `relId` to the PPTX
 slide's `embedded_part` method to read or export the embedded part.
