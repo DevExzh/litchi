@@ -26,6 +26,10 @@ pub(crate) struct ShiftFormula {
     implicit: Vec<usize>,
     pub alias: bool,
     pub indirect: bool,
+    // Direct operands of FORMULATEXT and ISFORMULA read the expression,
+    // not its cached value. A computed reference can select any formula.
+    pub text: Vec<(usize, bool)>,
+    pub computed_text: bool,
 }
 
 impl ShiftFormula {
@@ -34,6 +38,7 @@ impl ShiftFormula {
         vertical: bool,
         origin: Option<(u16, u16)>,
         average_if: &dyn Fn(Option<u16>, u32) -> bool,
+        observer: &dyn Fn(Option<u16>, u32) -> Option<bool>,
     ) -> Option<Self> {
         if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return None;
@@ -91,6 +96,26 @@ impl ShiftFormula {
                 let kind = function.map_or(Sensitivity::General, |f| sensitivity(f.name, vertical));
                 match (id, args) {
                     _ if kind == Sensitivity::Offset => result.offset(tokens, args, at, vertical),
+                    (255, &[name, arg]) => {
+                        if let Ok(i) = result.names.binary_search_by_key(&name, |n| n.0)
+                            && let (_, xti, n) = result.names[i]
+                            && let Some(presence) = observer(xti, n)
+                        {
+                            if direct_base(&tokens[arg..at]).is_some() {
+                                result.text.push((arg, presence));
+                            } else {
+                                result.computed_text = true;
+                            }
+                        }
+                    },
+                    // The formula and formula-presence forms of GET.CELL.
+                    (185, &[info, arg]) if matches!(tokens[info..arg], [0x1e, 6 | 48, 0]) => {
+                        if direct_base(&tokens[arg..at]).is_some() {
+                            result.text.push((arg, tokens[info + 1] == 48));
+                        } else {
+                            result.computed_text = true;
+                        }
+                    },
                     // SUMIF takes its shape from the criteria, LOOKUP from
                     // the search vector. AVERAGEIF starts with a name operand.
                     (28, &[_, start, base]) => {

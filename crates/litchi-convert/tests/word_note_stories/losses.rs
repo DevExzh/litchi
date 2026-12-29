@@ -216,6 +216,17 @@ fn header_and_footer_losses_are_distinct_from_unused_definitions() {
         section.footers.default = Some(vec![paragraph(vec![text("Footer"), citation(kind, 0)])]);
         model.sections.push(section);
         let input = docx(&model);
+        for part in ["/word/header1.xml", "/word/footer1.xml"] {
+            let broken = replace_part(&input, part, r#"w:id="1""#, r#"w:id="42""#);
+            let result = convert(&broken, FileFormat::Doc, &Options::new()).unwrap();
+            assert!(
+                result
+                    .report
+                    .findings_in(litchi_convert::Category::FootnotesEndnotes)
+                    .any(|f| f.reason == litchi_convert::Reason::UnreadableSource),
+                "{part}"
+            );
+        }
         for target in [
             FileFormat::Doc,
             #[cfg(feature = "rtf")]

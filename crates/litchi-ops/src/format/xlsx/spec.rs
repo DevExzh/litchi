@@ -334,11 +334,11 @@ pub(crate) enum CellSetter {
     Type,
     /// Rich-text runs, a JSON array.
     Runs,
-    /// The address of an added cell; add-only.
+    /// The address of an added cell or the result range of an array.
     Ref,
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
+pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 55, 42> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -695,9 +695,15 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
         },
         Entry {
             spec: write_only("ref", ValueType::Text),
-            access: Access::Add(CellSetter::Ref),
+            access: Access::SetAndAdd(CellSetter::Ref),
             constraint: Constraint::None,
             clear: false,
+        },
+        Entry {
+            spec: write_only("arrayformula", ValueType::Text),
+            access: Access::SetAndAdd(CellSetter::Formula),
+            constraint: Constraint::None,
+            clear: true,
         },
     ],
     [
@@ -1370,10 +1376,9 @@ const fn removed_gap_count() -> usize {
     count
 }
 
-/// The shared gaps XLSX keeps, plus its gradient-fill gap and its element
-/// gaps.
+/// The shared gaps XLSX keeps, plus its element gaps.
 const XLSX_GAP_COUNT: usize =
-    workbook::SPEC.gaps.len() - removed_gap_count() + 1 + XLSX_ELEMENT_GAPS.len();
+    workbook::SPEC.gaps.len() - removed_gap_count() + XLSX_ELEMENT_GAPS.len();
 
 const XLSX_ELEMENT_GAPS: [GapSpec; 1] = [GapSpec {
     subject: Subject::ElementWire("smartart"),
@@ -1395,19 +1400,9 @@ const fn xlsx_gaps() -> [GapSpec; XLSX_GAP_COUNT] {
         }
         source_index += 1;
     }
-    result[result_index] = GapSpec {
-        subject: Subject::OperationWire {
-            verb: "get",
-            element: "cell",
-            context: "gradient-fill-projection",
-        },
-        code: crate::error::Code::UnsupportedCapability,
-        follow_up: "XLSX lossless scalar gradient property projection",
-        reason: "ordinary fill readback follows OfficeCLI RGB stop text and integer degrees; complete geometry, stop positions and native colors remain available through Node::cell_format",
-    };
     let mut extra = 0;
     while extra < XLSX_ELEMENT_GAPS.len() {
-        result[result_index + 1 + extra] = XLSX_ELEMENT_GAPS[extra];
+        result[result_index + extra] = XLSX_ELEMENT_GAPS[extra];
         extra += 1;
     }
     result

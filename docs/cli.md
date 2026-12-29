@@ -320,9 +320,11 @@ Text format. To write text, use `type=string` with the value. In JSON batches,
 In Numbers, writing the same numeric value back in JSON preserves a date,
 while `type=number` turns a date into a number of seconds.
 
-Cell types include `string`, `number` and `boolean`. XLSX, XLS and ODS
-accept ISO dates with `type=date`. XLS writes the corresponding serial
-and date format. For XLSB supply the serial and a date number format.
+Cell types include `string`, `number` and `boolean`. XLSX, XLSB, XLS and ODS
+accept ISO dates and times with `type=date`. For example,
+`litchi set book.xlsx /Sheet1/A1 --prop value=2024-03-05 --prop type=date`
+displays the date in a cell that had General formatting. An explicit
+`numberformat` takes precedence. See [dates and times](guide/spreadsheets.md#dates-and-times).
 Excel formats also accept `type=error` for values such as `#N/A`.
 Numbers rejects decimal values that would lose precision, as it
 does on import. Use `type=string` for long identifiers in any format.

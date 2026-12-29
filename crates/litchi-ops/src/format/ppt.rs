@@ -165,9 +165,9 @@ const fn stacking_gap(element: &'static str) -> GapSpec {
             element,
             context: "stacking-order",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "Set zorder separately on one top-level drawing object",
-        reason: "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning.",
+        reason: "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record.",
     }
 }
 
@@ -181,7 +181,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Set title separately using one nonempty line without outer whitespace",
-        reason: "Changing the title requires an exclusive first outline body matching its placeholder, layout, master and text role. Inline titles return unsupported_property. Title text must fit 65,534 encoded bytes or 32,767 UTF-16 units.",
+        reason: "A slide without an editable title placeholder cannot accept a title, so edit a text shape or add one.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -191,7 +191,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedProperty,
         follow_up: "Use a direct fill on a page with a unique background rectangle",
-        reason: "Reads show the local paint. A change to the visible fill overrides master background inheritance. Use none to follow the master again.",
+        reason: "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint.",
     },
     stacking_gap("shape"),
     stacking_gap("placeholder"),
@@ -212,7 +212,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Supply one nonempty text line without surrounding whitespace",
-        reason: "A new notes page needs an existing notes master, an unused notes identifier and at most 32,767 UTF-16 units. Use set for an existing page. A newly attached notes page supports in-memory undo only.",
+        reason: "Adding notes requires a notes master, so start with a presentation that has one and use set for existing notes.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -222,7 +222,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Select one notes page",
-        reason: "A page with a shared or unresolved slide reference cannot be detached. Removing the reference retains the original revision history.",
+        reason: "Notes shared by slides or missing a slide reference cannot be detached, so repair the references in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -232,7 +232,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use a compatible layout and a masterId from this presentation",
-        reason: "Layout changes keep existing shapes in place. Positioned placeholders must fit the new layout and inherited shapes need matching master placeholders. Slides with a PowerPoint 2007 layout binding require editing in PowerPoint.",
+        reason: "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -240,9 +240,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "slide",
             context: "layout-placeholders",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::InvalidValue,
         follow_up: "Use a binary layout name, type or number with matching master placeholders",
-        reason: "Title and text default to Title and Content. A slide without content defaults to Blank. Use duplicateFrom alone to copy a self-contained slide.",
+        reason: "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -250,9 +250,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "paragraph",
             context: "shared-text-ruler",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
-        reason: "A ruler edit requires a nonempty text body. A PPT text ruler stores one margin and first-line position per level. A paragraph cannot change offsets shared with unselected paragraphs. Both the margin and the resulting first-line position must fit nonnegative native coordinates.",
+        reason: "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -262,7 +262,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Set all five properties together to create print settings",
-        reason: "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes.",
+        reason: "A presentation without print settings needs all five print properties together, so supply what, colorMode, hiddenSlides, scaleToFitPaper and frameSlides under print.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -272,17 +272,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use separate set operations in one transaction",
-        reason: "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "picture",
-            context: "media-frame-name",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Set the description with alt",
-        reason: "Media frame names are replaced on import, including when selected as pictures.",
+        reason: "Metadata cannot be combined with presentation preferences, so set them separately.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -290,9 +280,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "ole",
             context: "object-storage",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "PPT OLE object writes",
-        reason: "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; existing OLE frame bounds can be edited separately",
+        reason: "Embedded objects cannot be added to PPT, so insert the object in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -300,9 +290,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "ole",
             context: "object-storage",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "PPT OLE object writes",
-        reason: "the native writer can move the OLE picture frame but cannot replace its embedded object",
+        reason: "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -310,9 +300,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "media",
             context: "media-objects",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "PPT media writes",
-        reason: "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; the native writer can move existing media frames",
+        reason: "Movies and sounds cannot be added to PPT, so insert the media in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -320,9 +310,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "media",
             context: "media-objects",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedProperty,
         follow_up: "PPT media writes",
-        reason: "the media element edits frame bounds; playback settings require the external media record",
+        reason: "Playback settings cannot be changed through the media frame, so edit playback in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -332,7 +322,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT theme writes",
-        reason: "editing legacy colors requires a deck without embedded round-trip themes or color mappings",
+        reason: "An embedded theme or color mapping prevents legacy color edits, so edit the theme in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -342,7 +332,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT chart series and axes",
-        reason: "Only standalone Microsoft Graph chart settings can change. The slide preview stays unchanged until the object is refreshed. Excel and package charts, shared objects and series data cannot be edited.",
+        reason: "Linked or rich chart titles cannot be replaced, so edit a plain Microsoft Graph title or use the chart application.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -350,9 +340,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "run",
             context: "text-positions",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "PPT run and line-break insertion and removal",
-        reason: "removing a run changes the text length that the body's position-dependent records hold",
+        reason: "Runs cannot be removed individually, so replace the paragraph text.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -360,9 +350,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "linebreak",
             context: "text-positions",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "PPT run and line-break insertion and removal",
-        reason: "a line break is a vertical-tab character of the text atom; inserting one changes the text length that the body's position-dependent records hold",
+        reason: "A line break cannot be inserted as a separate object, so include it in the text.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -372,7 +362,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Insert at a grid edge outside merged cells",
-        reason: "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell.",
+        reason: "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -382,7 +372,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Insert at a grid edge outside merged cells",
-        reason: "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell.",
+        reason: "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -392,7 +382,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Select a single row or column that leaves a visible grid",
-        reason: "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal.",
+        reason: "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -402,7 +392,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Select a single row or column that leaves a visible grid",
-        reason: "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal.",
+        reason: "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -412,7 +402,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Set rowspan and colspan on one top-left cell",
-        reason: "Merging requires empty covered cells in a plain rectangular table. Each grid edge must remain identifiable. Set content and formatting separately.",
+        reason: "Merging would discard covered cell contents, so clear those cells before merging.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -422,7 +412,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
-        reason: "cell text follows the shape-text closure rules (formatting runs follow the minimal edit of the text, and a changed length refuses where it would cut a field, bookmark or hyperlink range); tables inside groups and merged-away cells are refused",
+        reason: "A covered cell cannot hold independent text, so edit the first cell of the merged range.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -430,9 +420,9 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             element: "metadata",
             context: "path-read",
         },
-        code: Code::UnsupportedCapability,
-        follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        reason: "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()",
+        code: Code::InvalidPath,
+        follow_up: "File::metadata()",
+        reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -442,7 +432,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT dependency-preserving slide removal",
-        reason: "slide removal requires native closure admission; unsupported dependent records refuse atomically",
+        reason: "A slide with unresolved dependencies cannot be removed, so remove references to it in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -452,7 +442,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use one valid timing record per slide",
-        reason: "Missing slide timing is created when needed. Duplicate or malformed timing records cannot be edited. A speed requires a transition effect.",
+        reason: "A transition speed needs an effect, so set the effect before or alongside the speed.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -462,17 +452,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested shape and dependent text edits",
-        reason: "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "batch",
-            element: "presentation",
-            context: "native-write-coalescing",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPT broader native edit runs and performance qualification",
-        reason: "distinct direct shape text/geometry sets share native transactions; selectors, repeated shapes, reads and structural edits close the run; broader coalescing and frozen-harness qualification remain open",
+        reason: "A shape inside a group cannot be edited independently, so ungroup it in PowerPoint first.",
     },
 ];
 

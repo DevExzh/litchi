@@ -820,7 +820,9 @@ fn write_cell(output: &mut Vec<u8>, source: &[u8], cell: &CellSlot, action: &Act
         return Ok(());
     }
     match content {
-        Some(Payload::Cache(value)) => write_cache(output, source, cell, cell_name, value)?,
+        Some(Payload::Cache(value)) => {
+            write_cache(output, source, cell, cell_name, value.as_ref())?
+        },
         Some(content) => write_payload(output, cell_name, content)?,
         None => {},
     }
@@ -902,7 +904,8 @@ fn content_type(content: &Content) -> Option<&'static str> {
         Content::Value(Value::Text(_)) => Some("inlineStr"),
         Content::Value(Value::Date(_)) => Some("d"),
         Content::Value(Value::Error(_)) => Some("e"),
-        Content::Value(Value::Number(_)) | Content::Formula(_) => None,
+        Content::Value(Value::Number(_)) => None,
+        Content::Formula(f) => f.cached().and_then(|c| cache_type(c.value())),
     }
 }
 
@@ -912,14 +915,18 @@ fn payload_type(payload: &Payload) -> Option<&'static str> {
         Payload::SharedString { .. } => Some("s"),
         Payload::Rich(_) => Some("inlineStr"),
         Payload::SharedFormula { .. } => None,
-        Payload::Cache(value) => match value {
-            Value::Bool(_) => Some("b"),
-            Value::Text(_) => Some("str"),
-            Value::Date(_) => Some("d"),
-            Value::Error(_) => Some("e"),
-            Value::Number(_) => None,
-        },
+        Payload::Cache(value) => value.as_ref().and_then(cache_type),
         Payload::Clear | Payload::ClearIfPresent => None,
+    }
+}
+
+fn cache_type(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Bool(_) => Some("b"),
+        Value::Text(_) => Some("str"),
+        Value::Date(_) => Some("d"),
+        Value::Error(_) => Some("e"),
+        Value::Number(_) => None,
     }
 }
 
@@ -947,23 +954,26 @@ fn write_cache(
     source: &[u8],
     cell: &CellSlot,
     cell_name: &str,
-    value: &Value,
+    value: Option<&Value>,
 ) -> Result<()> {
-    let formula = cell
-        .primary
-        .as_slice()
-        .iter()
-        .find(|span| {
-            let bytes = &source[span.start..span.end];
-            let name_end = bytes[1..]
-                .iter()
-                .position(|byte| matches!(*byte, b' ' | b'>' | b'/' | b'\t' | b'\n' | b'\r'))
-                .map_or(bytes.len(), |offset| offset + 1);
-            let name = &bytes[1..name_end];
-            name == b"f" || name.ends_with(b":f")
-        })
-        .ok_or_else(|| invalid("a formula cache needs a stored formula"))?;
-    output.extend_from_slice(&source[formula.start..formula.end]);
+    let formula = cell.primary.as_slice().iter().find(|span| {
+        let bytes = &source[span.start..span.end];
+        let name_end = bytes[1..]
+            .iter()
+            .position(|byte| matches!(*byte, b' ' | b'>' | b'/' | b'\t' | b'\n' | b'\r'))
+            .map_or(bytes.len(), |offset| offset + 1);
+        let name = &bytes[1..name_end];
+        name == b"f" || name.ends_with(b":f")
+    });
+    if let Some(formula) = formula {
+        output.extend_from_slice(&source[formula.start..formula.end]);
+    } else if value.is_some() {
+        return Err(invalid("a formula cache needs a stored formula"));
+    }
+    value.map_or(Ok(()), |value| write_result(output, cell_name, value))
+}
+
+fn write_result(output: &mut Vec<u8>, cell_name: &str, value: &Value) -> Result<()> {
     match value {
         Value::Bool(value) => {
             write_text_element(output, cell_name, "v", if *value { "1" } else { "0" });
@@ -977,8 +987,8 @@ fn write_cache(
             write_text_element(output, cell_name, "v", &escape_xml(&encoded));
         },
         Value::Date(value) => {
-            require_xml_text(value)?;
-            write_text_element(output, cell_name, "v", &escape_xml(value));
+            let date = value.excel_text()?;
+            write_text_element(output, cell_name, "v", &escape_xml(&date));
         },
         Value::Error(value) => {
             write_text_element(output, cell_name, "v", &escape_xml(value.as_str()));
@@ -1040,8 +1050,8 @@ fn write_content(output: &mut Vec<u8>, cell_name: &str, content: &Content) -> Re
             output.extend_from_slice(b">");
         },
         Content::Value(Value::Date(value)) => {
-            require_xml_text(value)?;
-            write_text_element(output, cell_name, "v", &escape_xml(value));
+            let date = value.excel_text()?;
+            write_text_element(output, cell_name, "v", &escape_xml(&date));
         },
         Content::Value(Value::Error(value)) => {
             require_xml_text(value.as_str())?;
@@ -1049,7 +1059,21 @@ fn write_content(output: &mut Vec<u8>, cell_name: &str, content: &Content) -> Re
         },
         Content::Formula(formula) => {
             require_xml_text(formula.text())?;
-            write_text_element(output, cell_name, "f", &escape_xml(formula.text()));
+            if let crate::formula::Kind::Array { range: Some(range) } = formula.kind() {
+                let name = sibling_name(cell_name, "f");
+                output.push(b'<');
+                output.extend_from_slice(name.as_bytes());
+                write_attribute(output, "t", "array");
+                write_attribute(output, "ref", range);
+                output.push(b'>');
+                output.extend_from_slice(escape_xml(formula.text()).as_bytes());
+                write_close(output, &name);
+                if let Some(cache) = formula.cached() {
+                    write_result(output, cell_name, cache.value())?;
+                }
+            } else {
+                write_text_element(output, cell_name, "f", &escape_xml(formula.text()));
+            }
         },
     }
     Ok(())

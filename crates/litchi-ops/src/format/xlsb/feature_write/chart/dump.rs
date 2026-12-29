@@ -69,7 +69,7 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
     let mut built = build(&props)?;
     let variant = chart.summary().ok()?.variant;
     let matches = |rebuilt: &[u8]| match variant {
-        Some(v) => v.kind.matches_rebuild(xml, rebuilt),
+        Some(v) => crate::format::chart::layout::replays(v.kind, xml, rebuilt),
         None => xml == rebuilt,
     };
     if !matches(&built.xml) {
@@ -138,7 +138,7 @@ fn differences(chart: &ChartItem, plain: &ChartItem, props: &mut Props<'static>)
     for (index, spec) in CHART_TABLE.props.iter().enumerate() {
         let known = matches!(spec.name, "categories" | "legend");
         if known
-            || spec.name == "plotLayout"
+            || matches!(spec.name, "plotLayout" | "titleLayout" | "legendLayout")
             || !(spec.access.add && spec.access.get)
             || props.get(Key::wire(spec.name)).is_some()
         {

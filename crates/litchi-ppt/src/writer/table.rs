@@ -105,7 +105,8 @@ pub struct Table {
     row_heights: Vec<i32>,
     /// Cell texts in row-major order (`rows * columns` entries).
     cells: Vec<String>,
-    paragraphs: BTreeMap<usize, Vec<Paragraph>>,
+    paragraphs: BTreeMap<usize, (Vec<Paragraph>, Vec<crate::TextInteraction>)>,
+    frame: Option<Box<crate::writer::shape_options::GroupFrame>>,
     spans: Vec<(usize, usize)>,
     /// Cell fills and borders in row-major order.
     styles: Vec<CellStyle>,
@@ -136,6 +137,7 @@ impl Table {
             row_heights: vec![pt_to_emu_i32(DEFAULT_ROW_HEIGHT_PT); rows],
             cells: vec![String::new(); rows * columns],
             paragraphs: BTreeMap::new(),
+            frame: None,
             spans: vec![(1, 1); rows * columns],
             styles: vec![CellStyle::default(); rows * columns],
         })
@@ -151,6 +153,12 @@ impl Table {
     #[must_use]
     pub const fn columns(&self) -> usize {
         self.columns
+    }
+
+    /// Whether this position emits its own cell, including the origin of a merge.
+    #[must_use]
+    pub fn has_cell(&self, row: usize, column: usize) -> bool {
+        row < self.rows && column < self.columns && self.spans[row * self.columns + column].0 != 0
     }
 
     /// Text of the cell at (`row`, `column`), or `None` if out of range.
@@ -192,6 +200,21 @@ impl Table {
         column: usize,
         paragraphs: Vec<Paragraph>,
     ) -> Result<(), WriteError> {
+        self.set_cell_content(row, column, paragraphs, Vec::new())
+    }
+
+    /// Set the cell paragraphs together with actions on UTF-16 text ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the cell is outside the grid.
+    pub fn set_cell_content(
+        &mut self,
+        row: usize,
+        column: usize,
+        paragraphs: Vec<Paragraph>,
+        actions: Vec<crate::TextInteraction>,
+    ) -> Result<(), WriteError> {
         if row >= self.rows || column >= self.columns {
             return Err(invalid("table cell is outside the grid"));
         }
@@ -206,8 +229,13 @@ impl Table {
             }
         }
         self.cells[index] = text;
-        self.paragraphs.insert(index, paragraphs);
+        self.paragraphs.insert(index, (paragraphs, actions));
         Ok(())
+    }
+
+    /// Set the properties and action owned by the table frame.
+    pub fn set_frame(&mut self, frame: super::shape_options::GroupFrame) {
+        self.frame = Some(Box::new(frame));
     }
 
     /// Merge a rectangle of previously unmerged cells at its upper-left cell.
@@ -461,6 +489,9 @@ pub(crate) fn build_table_spgr_container(
     );
     header.add_data(&sp.build()?);
 
+    if let Some(frame) = &table.frame {
+        header.add_data(&super::escher::frame_properties(frame)?);
+    }
     header.add_data(&build_table_properties(&table.row_heights)?);
 
     let left = emu_to_master_i32(placed.x);
@@ -509,6 +540,9 @@ pub(crate) fn build_table_spgr_container(
     anchor.add_data(&bottom_short.to_le_bytes());
     header.add_data(&anchor.build()?);
 
+    if let Some(click) = table.frame.as_ref().and_then(|f| f.click.as_ref()) {
+        header.add_data(&super::escher::interaction_data(click)?);
+    }
     group.add_data(&header.build()?);
 
     let coordinates = |sizes: &[i32]| {
@@ -538,7 +572,7 @@ pub(crate) fn build_table_spgr_container(
         group.add_data(&build_cell_container(
             spid,
             &table.cells[index],
-            table.paragraphs.get(&index).map(Vec::as_slice),
+            table.paragraphs.get(&index),
             bounds,
             style,
         )?);
@@ -597,7 +631,7 @@ fn build_table_properties(row_heights_emu: &[i32]) -> Result<Vec<u8>, Error> {
 fn build_cell_container(
     spid: u32,
     text: &str,
-    paragraphs: Option<&[Paragraph]>,
+    paragraphs: Option<&(Vec<Paragraph>, Vec<crate::TextInteraction>)>,
     bounds: ChildAnchor,
     style: CellStyle,
 ) -> Result<Vec<u8>, Error> {
@@ -648,8 +682,12 @@ fn build_cell_container(
     }
 
     let body = match paragraphs {
-        Some(paragraphs) => {
-            super::escher::build_client_textbox_formatted(paragraphs, CELL_TEXT_TYPE)?
+        Some((paragraphs, actions)) => {
+            super::escher::build_client_textbox_formatted_with_interactions(
+                paragraphs,
+                CELL_TEXT_TYPE,
+                actions,
+            )?
         },
         None => build_client_textbox(text, CELL_TEXT_TYPE)?,
     };

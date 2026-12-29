@@ -726,6 +726,27 @@ macro_rules! text_inputs {
     };
 }
 
+/// A boolean presence flag on read, with a text expression as its input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FormulaFlag {}
+
+impl PropType for FormulaFlag {
+    type Value = bool;
+    fn from_view(value: &Value<'_>) -> Option<bool> {
+        bool::from_view(value)
+    }
+    fn from_prop(value: &PropValue<'_>) -> Option<bool> {
+        bool::from_prop(value)
+    }
+}
+
+text_inputs!(FormulaFlag);
+impl<'a> Accepts<'a, FormulaFlag> for Clear {
+    fn into_prop_value(self) -> PropValue<'a> {
+        PropValue::Null
+    }
+}
+
 text_inputs!(Text);
 text_inputs!(AnyScalar);
 
