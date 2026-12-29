@@ -770,3 +770,125 @@ fn horizontal_index_returns_a_row_until_a_column_is_selected() {
         cell_moves::caches(edit.file(), &[], &[("/Refs/I4", "600")]);
     }
 }
+
+fn implied_ranges() -> Vec<u8> {
+    let mut data = Sheet::new("Data");
+    let mut refs = Sheet::new("Refs");
+    let number = |row, column, value| Cell {
+        row,
+        column,
+        xf: 0,
+        value: Value::Number(value),
+        formula: None,
+    };
+    for i in 0..12 {
+        let value = f64::from(1 << i);
+        data.cells.push(number(i, 1, value));
+        data.cells.push(number(12, i, value));
+        refs.cells.push(number(i, 15, f64::from(i + 1)));
+        refs.cells.push(number(14, i, f64::from(i + 1)));
+    }
+    for i in 0..8 {
+        refs.cells.push(number(i, 3, 1.));
+    }
+    refs.cells.extend([
+        formula(8, 3, "INDEX(Data!B1:B9,6)", 32.),
+        formula(0, 0, r#"SUMIF(P1:P10,">0",Data!B1:B4)"#, 1023.),
+        formula(1, 0, r#"AVERAGEIF(A15:J15,">0",Data!A13)"#, 102.3),
+        formula(2, 0, "LOOKUP(9,P1:P10,Data!B1:B4)", 256.),
+        formula(3, 0, r#"SUMIF(Criteria,">0",Amounts)"#, 1023.),
+        formula(4, 0, "A1+1", 1024.),
+        formula(5, 0, r#"SUMIF(P1:P10,">0",D1:D4)"#, 40.),
+        formula(6, 0, "AverageAmount", 102.3),
+        formula(7, 0, r#"SUMIF(P1:P4,">0",Data!$B$1:$B$4)"#, 15.),
+        formula(8, 0, r#"AVERAGEIF(P1:P4,">0",Data!B1:B4)"#, 3.75),
+        formula(9, 0, "LOOKUP(3,P1:P4,Data!B1:B4)", 4.),
+        formula(10, 0, r#"SUMIFS(Data!B1:B4,P1:P4,">0")"#, 15.),
+        formula(11, 0, r#"SUMIF(P1:P10,">0")"#, 55.),
+    ]);
+    data.cells.sort_by_key(|c| (c.row, c.column));
+    refs.cells.sort_by_key(|c| (c.row, c.column));
+    source(
+        data,
+        refs,
+        &[
+            ("Criteria", "Refs!$P$1:$P$10"),
+            ("Amounts", "Data!$B$1:$B$2"),
+            (
+                "AverageAmount",
+                r#"AVERAGEIF(Refs!$P$1:$P$10,">0",Data!$B$1)"#,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn implied_sum_range_follows_inserted_rows() {
+    let bytes = implied_ranges();
+    let file = open_owner(&bytes, true);
+    let edit = file.apply(insert("row", 6)).unwrap();
+    cell_moves::caches(
+        edit.file(),
+        &["/Refs/A1"],
+        &[
+            ("/Refs/A8", "15"),
+            ("/Refs/A9", "3.75"),
+            ("/Refs/A10", "4"),
+            ("/Refs/A11", "15"),
+        ],
+    );
+    check_results(edit.file(), 1, &[(0, 0, 511.)]);
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn implied_average_range_follows_inserted_columns() {
+    let file = open_owner(&implied_ranges(), true);
+    for item in [insert("column", 6), cell_moves::shift("/Data/G13", "right")] {
+        let edit = file.apply(item).unwrap();
+        cell_moves::caches(edit.file(), &["/Refs/A2"], &[("/Refs/A12", "55")]);
+        check_results(edit.file(), 1, &[(1, 0, 511. / 9.)]);
+    }
+}
+
+#[test]
+fn implied_lookup_range_follows_cell_insertions_and_removals() {
+    let file = open_owner(&implied_ranges(), true);
+    for (direction, sum, lookup) in [("down", 255., 64.), ("up", 3903., 1024.)] {
+        let edit = file
+            .apply(cell_moves::shift("/Data/B7:B8", direction))
+            .unwrap();
+        cell_moves::caches(edit.file(), &["/Refs/A3", "/Refs/A1"], &[]);
+        check_results(edit.file(), 1, &[(2, 0, lookup), (0, 0, sum)]);
+    }
+}
+
+#[test]
+fn implied_ranges_follow_names_and_named_calls() {
+    let file = open_owner(&implied_ranges(), true);
+    let edit = file.apply(insert("row", 6)).unwrap();
+    cell_moves::caches(edit.file(), &["/Refs/A4", "/Refs/A7"], &[]);
+}
+
+#[test]
+fn implied_range_invalidates_the_dependent() {
+    let file = open_owner(&implied_ranges(), true);
+    let edit = file.apply(cell_moves::shift("/Data/B7", "down")).unwrap();
+    cell_moves::caches(edit.file(), &["/Refs/A5"], &[]);
+}
+
+#[test]
+fn implied_range_observes_an_emptied_result_on_an_unmoved_sheet() {
+    let file = open_owner(&implied_ranges(), true);
+    let edit = file.apply(cell_moves::shift("/Data/B2", "down")).unwrap();
+    cell_moves::caches(edit.file(), &["/Refs/D9", "/Refs/A6"], &[]);
+    check_results(edit.file(), 1, &[(5, 0, 24.)]);
+}

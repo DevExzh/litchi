@@ -16,7 +16,7 @@ pub(crate) struct ShiftFormula {
     pub three: Vec<Formula3dSpan>,
     pub origin: bool,
     pub dynamic: bool,
-    // A direct OFFSET base is local or supplies an EXTERNSHEET index.
+    // OFFSET and implied ranges have a local base or an EXTERNSHEET index.
     pub offset_bases: Vec<(Option<u16>, Option<usize>)>,
     pub names: Vec<(usize, Option<u16>, u32)>,
     addresses: Vec<Range<usize>>,
@@ -28,7 +28,12 @@ pub(crate) struct ShiftFormula {
 }
 
 impl ShiftFormula {
-    pub(crate) fn scan(tokens: &[u8], vertical: bool, origin: Option<(u16, u16)>) -> Option<Self> {
+    pub(crate) fn scan(
+        tokens: &[u8],
+        vertical: bool,
+        origin: Option<(u16, u16)>,
+        average_if: &dyn Fn(Option<u16>, u32) -> bool,
+    ) -> Option<Self> {
         if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return None;
         }
@@ -81,8 +86,28 @@ impl ShiftFormula {
                 if id == 64 {
                     matches.push(args[0]..decoder.pos);
                 }
-                if id == 78 {
-                    result.offset(tokens, args, at, vertical);
+                match (id, args) {
+                    (78, _) => result.offset(tokens, args, at, vertical),
+                    // SUMIF takes its shape from the criteria, LOOKUP from
+                    // the search vector. AVERAGEIF starts with a name operand.
+                    (28, &[_, start, base]) => {
+                        result.implied(&tokens[start..base], &tokens[base..at])
+                    },
+                    (345, &[start, end, base]) => {
+                        result.implied(&tokens[start..end], &tokens[base..at]);
+                    },
+                    (255, &[name, start, end, base])
+                        if result
+                            .names
+                            .binary_search_by_key(&name, |n| n.0)
+                            .is_ok_and(|i| {
+                                let (_, xti, n) = result.names[i];
+                                average_if(xti, n)
+                            }) =>
+                    {
+                        result.implied(&tokens[start..end], &tokens[base..at]);
+                    },
+                    _ => {},
                 }
                 if let Some(&start) = args.first()
                     && result.returned.last().is_some_and(|&pos| pos >= start)
@@ -161,27 +186,28 @@ impl ShiftFormula {
         self.returned.truncate(from);
     }
 
-    fn offset(&mut self, tokens: &[u8], args: &[usize], at: usize, vertical: bool) {
-        let base = &tokens[args[0]..args[1]];
-        let len = match base[0] & 31 {
-            4 | 12 => 5,
-            5 | 13 => 9,
-            26 => 7,
-            27 => 11,
-            _ => 0,
-        };
-        if len == 0 || base[0] < 0x20 || !base.get(len..).is_some_and(parentheses) {
+    fn implied(&mut self, range: &[u8], base: &[u8]) {
+        let Some((xti, coords)) = direct_base(base) else {
             self.dynamic = true;
             return;
+        };
+        if !direct_base(range).is_some_and(|(_, other)| extent(other) == extent(coords)) {
+            self.offset_bases.push((xti, None));
         }
-        let xti = matches!(len, 7 | 11).then(|| u16::from_le_bytes([base[1], base[2]]));
+    }
+
+    fn offset(&mut self, tokens: &[u8], args: &[usize], at: usize, vertical: bool) {
+        let Some((xti, coords)) = direct_base(&tokens[args[0]..args[1]]) else {
+            self.dynamic = true;
+            return;
+        };
         // OFFSET can return a range even with a single-cell base.
         let dimension = if vertical { 3 } else { 4 };
         let multiple = match args.get(dimension) {
             Some(&start) => {
                 tokens[start..args.get(dimension + 1).copied().unwrap_or(at)] != [0x1e, 1, 0]
             },
-            None => matches!(len, 9 | 11),
+            None => coords.len() == 8,
         };
         if multiple {
             self.returned.push(at);
@@ -203,6 +229,40 @@ impl ShiftFormula {
 
     pub(crate) fn aggregate(&self, at: usize) -> bool {
         contains(&self.aggregates, at)
+    }
+}
+
+// A direct cell or area, optionally qualified by a sheet and parenthesized.
+fn direct_base(tokens: &[u8]) -> Option<(Option<u16>, &[u8])> {
+    let op = *tokens.first()?;
+    let len = match op & 31 {
+        4 | 12 => 5,
+        5 | 13 => 9,
+        26 => 7,
+        27 => 11,
+        _ => return None,
+    };
+    if op < 0x20 || !parentheses(tokens.get(len..)?) {
+        return None;
+    }
+    if matches!(len, 7 | 11) {
+        Some((
+            Some(u16::from_le_bytes([tokens[1], tokens[2]])),
+            &tokens[3..len],
+        ))
+    } else {
+        Some((None, &tokens[1..len]))
+    }
+}
+
+// Distances between endpoints, ignoring the relative flags in the column words.
+fn extent(coords: &[u8]) -> (u16, u8) {
+    match *coords {
+        [a, b, c, d, x, _, y, _] => (
+            u16::from_le_bytes([a, b]).abs_diff(u16::from_le_bytes([c, d])),
+            x.abs_diff(y),
+        ),
+        _ => (0, 0),
     }
 }
 

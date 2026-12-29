@@ -134,7 +134,19 @@ impl Results {
         // Workbook certification admits relative offsets only in templates.
         let ordinary =
             self.whole_lines && matches!(self.owner, Some(Source::Cell(..) | Source::Name(_)));
-        let formula = ShiftFormula::scan(tokens, band.vertical, (!ordinary).then_some((0, 0)))?;
+        let local_name = |index: Option<u16>| {
+            index.is_none_or(|i| {
+                xti.entries
+                    .get(usize::from(i))
+                    .is_some_and(|e| Some(e.0) == xti.self_book)
+            })
+        };
+        let formula = ShiftFormula::scan(
+            tokens,
+            band.vertical,
+            (!ordinary).then_some((0, 0)),
+            &|index, n| local_name(index) && xti.average_if_names.binary_search(&n).is_ok(),
+        )?;
         let Some(owner) = self.owner else {
             return Some(formula);
         };
@@ -194,11 +206,7 @@ impl Results {
                 || (formula.returned(at) && (!named || tokens[at] & 0x60 == 0x60))
         };
         for &(at, index, n) in &formula.names {
-            if index.is_some_and(|i| {
-                xti.entries
-                    .get(usize::from(i))
-                    .is_none_or(|e| Some(e.0) != xti.self_book)
-            }) {
+            if !local_name(index) {
                 continue;
             }
             self.links.push((Source::Name(n), owner));
@@ -467,8 +475,8 @@ impl Results {
                 if !self.dynamic.is_empty() {
                     pending.append(&mut self.dynamic);
                 }
-                // OFFSET can observe a cleared result anywhere on its
-                // base sheet. Visit that sheet's readers only once.
+                // OFFSET and implied ranges can observe a cleared result
+                // outside their written references. Visit each sheet once.
                 if let Some(readers) = self.offsets.remove(&sheet) {
                     pending.extend(readers);
                 }
