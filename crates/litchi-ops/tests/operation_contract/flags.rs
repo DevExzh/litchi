@@ -527,7 +527,7 @@ impl Checks {
             &deck,
             S,
             &["src=data:text/plain;base64,aGVsbG8="],
-            "name=Object",
+            "src=data:text/plain;base64,Ynll",
         );
         let lines = add(
             &deck,
