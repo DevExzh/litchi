@@ -39,9 +39,12 @@ mod tests;
 
 pub use model::*;
 pub(crate) use reader::placeholder_family;
-pub use reader::{adjust_hsl, read, read_slide_content, read_slide_content_with_media};
-pub use sounds::{MediaAssets, SoundCue, SoundTrigger};
-pub use writer::{assemble, assemble_with_media, write};
+pub use reader::{
+    DrawingActions, adjust_hsl, read, read_for_conversion, read_slide_content,
+    read_slide_content_with_media,
+};
+pub use sounds::{ClickSite, MediaAssets, SoundCue, SoundTrigger};
+pub use writer::{assemble, assemble_with_media, assemble_with_tips, write};
 
 /// DrawingML chart data and appearance for native chart frames.
 pub use litchi_drawingml::chart::{authoring as chart, types::LegendPosition};

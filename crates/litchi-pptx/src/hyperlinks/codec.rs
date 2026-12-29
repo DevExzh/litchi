@@ -31,12 +31,7 @@ pub(super) fn parse(target: &str, tooltip: Option<String>) -> Result<Hyperlink> 
             tooltip,
         });
     }
-    if let Some(value) = target.strip_prefix("ppaction://hlinksldjump") {
-        let slide_number = value
-            .split_once("sldNum=")
-            .and_then(|(_, value)| value.split('&').next())
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(1);
+    if let Some(slide_number) = slide_number(target) {
         return Ok(Hyperlink::Slide {
             slide_number,
             tooltip,
@@ -62,4 +57,9 @@ pub(super) fn parse(target: &str, tooltip: Option<String>) -> Result<Hyperlink> 
         url: target.to_owned(),
         tooltip,
     })
+}
+
+pub(crate) fn slide_number(action: &str) -> Option<usize> {
+    let value = action.strip_prefix("ppaction://hlinksldjump?sldNum=")?;
+    value.parse().ok()
 }
