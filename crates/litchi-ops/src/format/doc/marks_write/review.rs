@@ -81,26 +81,24 @@ pub(super) fn set(
         selected.len(),
         limits.max_operations(),
     )?;
-    let fib = doc.parsed().fib();
-    if [fib.get_textbox_range(), fib.get_header_textbox_range()]
-        .into_iter()
-        .flatten()
-        .any(|(start, end)| {
-            selected
-                .iter()
-                .any(|r| start < r.end_cp && r.start_cp < end)
-        })
-    {
-        return Err(unsupported_property(
-            key,
-            "DOC text box revisions are read-only",
-        ));
-    }
     let mut edit = doc.native_edit(limits)?;
     match selected.as_slice() {
         [one] => edit.dispose_revision_range(one, action),
         many => edit.dispose_revision_ranges(many, action),
     }
-    .map_err(|e| section::state_error(e.into(), key))?;
+    .map_err(|e| {
+        let error = section::state_error(e.into(), key);
+        if error.code() != Code::UnsupportedProperty {
+            return error;
+        }
+        let fib = doc.parsed().fib();
+        let boxes = [fib.get_textbox_range(), fib.get_header_textbox_range()];
+        if boxes.into_iter().flatten().any(|(start, end)| {
+            selected.iter().any(|r| start < r.end_cp && r.start_cp < end)
+        }) {
+            return unsupported_property(key, "the selected DOC revisions include a text box and cannot be reviewed together across structural boundaries");
+        }
+        error
+    })?;
     doc.publish(edit, selected.len(), limits)
 }

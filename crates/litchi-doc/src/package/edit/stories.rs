@@ -13,7 +13,7 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     ///
     /// # Errors
     ///
-    /// Returns an error for stale ranges, text boxes or edits that would
+    /// Returns an error for stale ranges or edits that would
     /// split a structural element or discard another change.
     pub fn dispose_revision_ranges(
         &mut self,

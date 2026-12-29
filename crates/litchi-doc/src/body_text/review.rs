@@ -66,10 +66,15 @@ impl Edit {
         }
         let count = selected.len();
         self.ensure_operations(count)?;
+        if !self.editor.distinct_text_pieces().map_err(Error::Invalid)? {
+            return Err(Error::Refused(Refusal::FormattingDependency));
+        }
         let mut candidate = self.editor.clone();
         let mut splices = Splices::default();
         let mut shortened = false;
         for slot in [
+            StorySlot::HeaderTextbox,
+            StorySlot::Textbox,
             StorySlot::Endnote,
             StorySlot::Comment,
             StorySlot::Header,

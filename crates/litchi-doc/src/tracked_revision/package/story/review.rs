@@ -5,6 +5,14 @@ use super::super::{
 use crate::body_text::RevisionDisposition;
 
 impl RevisionEditor {
+    // A physical formatting change would reach every logical copy of
+    // shared text, even one in a different story.
+    pub(crate) fn distinct_text_pieces(&self) -> Result<bool> {
+        let mut spans = self.fc_intervals(0, self.pieces.last().map_or(0, |p| p.end))?;
+        spans.sort_unstable();
+        Ok(spans.windows(2).all(|w| w[0].1 <= w[1].0))
+    }
+
     pub(crate) fn referenced_note(&self, cp: u32) -> Option<(super::StorySlot, usize)> {
         use super::StorySlot;
         let mut found = None;

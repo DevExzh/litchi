@@ -29,6 +29,8 @@ pub(crate) enum StorySlot {
     Header = 2,
     Comment = 4,
     Endnote = 5,
+    Textbox = 6,
+    HeaderTextbox = 7,
 }
 
 impl StorySlot {
@@ -41,17 +43,14 @@ impl StorySlot {
             Self::Header => &[(PLCFHDD, 0), (17, 2), (41, 26)],
             Self::Comment => &[(5, 0), (19, 2)],
             Self::Endnote => &[(47, 0), (48, 2)],
+            // FTXBXS range, field markers and Tbkd break ranges.
+            Self::Textbox => &[(56, 22), (57, 2), (75, 6)],
+            Self::HeaderTextbox => &[(58, 22), (59, 2), (76, 6)],
         }
     }
 
-    const fn bounds(self) -> Option<usize> {
-        match self {
-            Self::Main => None,
-            Self::Footnote => Some(3),
-            Self::Header => Some(PLCFHDD),
-            Self::Comment => Some(5),
-            Self::Endnote => Some(47),
-        }
+    fn bounds(self) -> Option<usize> {
+        self.tables().first().map(|&(index, _)| index)
     }
 
     /// The table of the references to the notes of the story.
@@ -70,6 +69,8 @@ impl StorySlot {
             Self::Header => 17,
             Self::Comment => 19,
             Self::Endnote => 48,
+            Self::Textbox => 57,
+            Self::HeaderTextbox => 59,
         }
     }
 }
@@ -221,10 +222,10 @@ impl RevisionEditor {
     /// The bounds of the parts of a story, relative to its first CP; empty
     /// when the story has none.
     pub(crate) fn story_bounds(&self, slot: StorySlot) -> Result<Vec<u32>> {
-        let Some(index) = slot.bounds() else {
+        let Some(&(index, size)) = slot.tables().first() else {
             return Ok(Vec::new());
         };
-        Ok(parse_cp_table(&self.word, &self.table, index, 0)?.map_or(Vec::new(), |t| t.cps))
+        Ok(parse_cp_table(&self.word, &self.table, index, size)?.map_or(Vec::new(), |t| t.cps))
     }
 
     fn story_table<'a>(
@@ -427,8 +428,19 @@ impl RevisionEditor {
                 continue;
             };
             let (from, to) = (start - first, end - first);
-            if Some(index) == slot.bounds() {
-                for cp in table.cps.iter_mut().skip(part + 1) {
+            if Some(index) == slot.bounds() || matches!(index, 75 | 76) {
+                // A chain can have more breaks than boxes. Shift only
+                // boundaries after the edited range, leaving Tbkd intact.
+                let next = if matches!(index, 75 | 76) {
+                    let next = table.cps.partition_point(|&cp| cp <= from);
+                    if next == 0 || table.cps.get(next).is_none_or(|&cp| cp < to) {
+                        return Err(corrupted("the edit would split an anchored text box"));
+                    }
+                    next
+                } else {
+                    part + 1
+                };
+                for cp in table.cps.iter_mut().skip(next) {
                     *cp = cp
                         .checked_sub(removed)
                         .and_then(|cp| cp.checked_add(added))

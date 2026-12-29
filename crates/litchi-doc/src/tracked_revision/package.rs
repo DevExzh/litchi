@@ -1407,9 +1407,9 @@ impl RevisionEditor {
         self.decode_text_range(0, self.main_ccp)
     }
 
-    /// Returns one of the seven FIB story ranges in global piece-table CPs.
+    /// Returns a FIB story slot range in global piece-table CPs.
     pub(crate) fn story_range(&self, story_index: usize) -> Result<(u32, u32)> {
-        if story_index >= 7 {
+        if story_index >= 8 {
             return Err(corrupted("story index is out of range"));
         }
         let mut start = 0u32;

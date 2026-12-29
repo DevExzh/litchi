@@ -13,10 +13,10 @@ const HIDDEN: &str = "del😀";
 const STORIES: [&str; 4] = ["/header[1]", "/footer[1]", "/footnote[1]", "/endnote[1]"];
 
 fn source(left: &str, right: &str) -> Vec<u8> {
-    marked(left, right, "del", true)
+    marked(left, right, "del")
 }
 
-fn marked(left: &str, right: &str, kind: &str, textbox: bool) -> Vec<u8> {
+fn marked(left: &str, right: &str, kind: &str) -> Vec<u8> {
     let body = format!("{left}{HIDDEN}{right}");
     let mut writer = Builder::new();
     let change = TextRevision::new("Ada").with_timestamp(DateTime {
@@ -53,15 +53,13 @@ fn marked(left: &str, right: &str, kind: &str, textbox: bool) -> Vec<u8> {
     writer.add_footnote(FootnoteEntry::new(5, &body, 1));
     writer.add_endnote(FootnoteEntry::new(6, &body, 1));
     writer.add_comment(CommentEntry::new(7, &body, "Amy", "A"));
-    if textbox {
-        writer
-            .insert_floating_text_box(
-                Shape::new(Kind::Rectangle, 2000, 1000).unwrap(),
-                FloatingPosition::new(1440, 1440),
-                &body,
-            )
-            .unwrap();
-    }
+    writer
+        .insert_floating_text_box(
+            Shape::new(Kind::Rectangle, 2000, 1000).unwrap(),
+            FloatingPosition::new(1440, 1440),
+            &body,
+        )
+        .unwrap();
     let mut bytes = writer.build().unwrap().to_bytes().unwrap();
     // The builder writes revision properties in the body only. Copy the
     // seed's CHPX to the marked text in the other stories on the same page.
@@ -346,18 +344,20 @@ fn removing_a_note_reference_run_names_the_tracked_text() {
     assert!(err.message().contains("tracked text"), "{err}");
     assert_eq!(file.to_bytes().unwrap(), NOTE);
 }
-const TARGETS: [&str; 5] = [
+
+const TARGETS: [&str; 6] = [
     "/footnote[1]",
     "/header[1]",
     "/footer[1]",
     "/comments/comment[1]",
     "/endnote[1]",
+    "/body/textbox[1]",
 ];
 
 #[test]
 fn review_one_story_preserves_body_and_other_stories() {
     for kind in ["del", "ins", "format"] {
-        let original = marked("😀", "b", kind, true);
+        let original = marked("😀", "b", kind);
         for action in ["accept", "reject"] {
             let keeps = kind == "format" || (action == "accept") == (kind == "ins");
             for (i, path) in TARGETS.iter().enumerate() {
@@ -393,8 +393,8 @@ fn review_one_story_preserves_body_and_other_stories() {
 }
 
 #[test]
-fn review_all_uses_the_original_ranges_and_refuses_text_boxes_atomically() {
-    let original = marked("a", "b", "del", false);
+fn review_all_uses_the_original_ranges() {
+    let original = source("a", "b");
     for path in [
         "/revision",
         "/revision[@author=ada][@type=del]",
@@ -408,17 +408,6 @@ fn review_all_uses_the_original_ranges_and_refuses_text_boxes_atomically() {
         for story in TARGETS {
             assert_eq!(text(&saved, story), "ab");
         }
-    }
-    let original = source("a", "b");
-    let file = open_bytes(original.clone()).unwrap();
-    for path in ["/revision[7]", "/revision", "/revision[@author=Ada]"] {
-        let err = file
-            .set(path, Props::from_wire([("AcTion", "reject")]))
-            .unwrap_err();
-        assert_eq!(err.property_wire(), Some("AcTion"));
-        assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
-        assert!(err.message().contains("text box"));
-        assert_eq!(file.to_bytes().unwrap(), original);
     }
 }
 
