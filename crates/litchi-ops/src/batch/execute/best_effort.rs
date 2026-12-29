@@ -193,6 +193,9 @@ fn stage(
             if format == FileFormat::Pptx && !crate::find::requested(&props) =>
         {
             match edit.plan_pptx(&target, &props) {
+                Ok(Some(plan)) if unsupported == Unsupported::Warn && plan.mixed_key.is_some() => {
+                    None
+                },
                 Ok(Some(plan)) => edit
                     .stage_pptx(plan, &target, &props, index)?
                     .map(|changed| (changed, None)),

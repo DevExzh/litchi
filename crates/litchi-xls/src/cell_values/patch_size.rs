@@ -5,6 +5,7 @@ use super::{
     change_is_effective,
 };
 use crate::error::{Error, LimitKind};
+use litchi_core::patch::{JsonLimitKind, PatchError, PatchOperation};
 
 /// Refuses changes whose texts alone fill more than one patch holds.
 ///
@@ -57,4 +58,46 @@ fn text_len(value: &Value) -> usize {
         Value::Text(text) => text.len(),
         _ => 0,
     }
+}
+
+pub(super) fn inverse_error(error: PatchError, has_results: bool) -> Error {
+    if has_results
+        && matches!(
+            error,
+            PatchError::JsonLimit {
+                kind: JsonLimitKind::OutputBytes | JsonLimitKind::PayloadBytes,
+                ..
+            }
+        )
+    {
+        return Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedOperation,
+            "edit cells",
+            "too many formula results change for one XLS undo patch. Make this edit in Excel",
+        );
+    }
+    super::patch_error(error)
+}
+
+// The JSON envelope has a smaller budget than the in-memory undo patch.
+pub(super) fn export_error(error: PatchError, operations: &[PatchOperation]) -> Error {
+    if matches!(
+        error,
+        PatchError::JsonLimit {
+            kind: JsonLimitKind::OutputBytes,
+            ..
+        }
+    ) && operations.iter().any(|op| {
+        matches!(
+            op.op.as_str(),
+            "rows.insert" | "rows.delete" | "columns.insert" | "columns.delete"
+        )
+    }) {
+        return Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedOperation,
+            "export XLS patch",
+            "the XLS patch exceeds the JSON size limit. Apply it in memory",
+        );
+    }
+    super::patch_error(error)
 }

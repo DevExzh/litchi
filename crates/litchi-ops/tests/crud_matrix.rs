@@ -743,6 +743,14 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "xlsx",
+        element: "slicer",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[("pivotTable", "PivotTable1"), ("field", "Status")],
+        start: false,
+    },
+    Recipe {
         format: "xlsb",
         element: "pivottable",
         fixture: "microsoft-office/excel/excel-pivot-controls.xlsb",
@@ -1589,6 +1597,17 @@ const RECIPES: &[Recipe] = &[
     // its image and a legacy comment its author, both on a producer's
     // slide; an XLSB defined name needs its name and a sheet-qualified
     // reference.
+    Recipe {
+        format: "pptx",
+        element: "ole",
+        fixture: "ooxml/pptx/shapes.pptx",
+        parent: "/slide[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("embedExt", "txt"),
+        ],
+        start: false,
+    },
     Recipe {
         format: "pptx",
         element: "picture",

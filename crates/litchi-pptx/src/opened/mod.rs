@@ -17,6 +17,7 @@ mod geometry;
 mod group_bounds;
 mod insert;
 mod limit;
+mod mixed;
 mod model;
 mod new_slide;
 mod patch;
@@ -112,7 +113,7 @@ pub(crate) use text_format::{
 pub(crate) use transaction::inserted_location;
 pub use transaction::{
     BackgroundEdit, Commit, Diagnostics, Edit, InsertedKind, MediaFile, MediaPlayback,
-    MediaPlaybackChange, ModernCommentChange, PresentationSettings, SmartArtParts,
+    MediaPlaybackChange, ModernCommentChange, OleFrameChange, PresentationSettings, SmartArtParts,
 };
 
 pub(crate) use chunks::{

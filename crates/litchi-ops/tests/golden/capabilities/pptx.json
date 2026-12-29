@@ -5361,7 +5361,7 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -5375,37 +5375,37 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -5432,6 +5432,64 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "progId": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "relId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "oleKind": {
+          "type": "enum",
+          "values": [
+            "package",
+            "object"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "embedExt": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -6777,25 +6835,83 @@
       "element": "zoom",
       "parent": "slide",
       "elementAliases": [
+        "slide-zoom",
         "slidezoom"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/slide[N]/zoom[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "properties": {
+        "target": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "x": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "returnToParent": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "transitionDur": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -6821,7 +6937,7 @@
       "gap": {
         "code": "unsupported_capability",
         "followUp": "not supported yet",
-        "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+        "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
       }
     },
     {
@@ -8177,17 +8293,10 @@
   "gaps": [
     {
       "subject": "element",
-      "element": "zoom",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
-    },
-    {
-      "subject": "element",
       "element": "model3d",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
     },
     {
       "subject": "element",
@@ -8334,15 +8443,6 @@
       "code": "unsupported_capability",
       "followUp": "PPTX master and layout text-frame editing",
       "reason": "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "ole",
-      "context": "markup-compatibility",
-      "code": "unsupported_capability",
-      "followUp": "PPTX OLE frame editing across Choice and Fallback",
-      "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
     },
     {
       "subject": "operation",

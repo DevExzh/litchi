@@ -80,6 +80,7 @@ macro_rules! native_feature_commit {
 
 native_feature_commit!(xlsx::workbook::comments::edit::Commit);
 native_feature_commit!(xlsx::drawing::edit::Commit);
+native_feature_commit!(xlsx::slicer::Commit);
 native_feature_commit!(xlsx::conditional_formatting::edit::Commit);
 native_feature_commit!(xlsx::data_validation::edit::Commit);
 native_feature_commit!(xlsx::auto_filter::edit::Commit);
@@ -93,6 +94,7 @@ pub(crate) use drawing::{batch_drawing_keys, drawing_batch};
 mod equations;
 mod picture;
 pub(super) mod pivot;
+pub(super) mod slicer;
 pub(super) mod sparkline;
 
 /// Reserve both package endpoints before admitting a part-family patch. The
@@ -332,6 +334,9 @@ impl Xlsx {
                 Some(node.props()),
                 limits,
             ),
+            Kind::Slicer if parent.reference.is_none() => {
+                self.write_slicer(parent.sheet, None, node.props(), limits)
+            },
             Kind::PivotTable if parent.reference.is_none() => {
                 self.add_pivot(parent.sheet, node.props(), limits)
             },
@@ -535,6 +540,7 @@ impl Xlsx {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::Slicer => self.write_slicer(sheet, Some(feature), props, limits)?.0,
             Kind::PivotTable => self.set_pivot(sheet, feature.index as usize, props, limits)?,
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
@@ -652,6 +658,13 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
+            Data::Slicer(_) => split(source.edit_slicer(
+                sheet,
+                feature.index as usize,
+                None,
+                None,
+                part_edit_options(&source, limits.max_snapshot_bytes()),
+            )?),
             Data::Pivot(_) => {
                 let maximum = limits.max_snapshot_bytes();
                 return self

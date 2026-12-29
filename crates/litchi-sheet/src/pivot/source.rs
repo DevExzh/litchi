@@ -124,6 +124,28 @@ impl Source {
     /// Automatic sorting puts calendar items after errors. Manual pivot
     /// items still compare numeric dates with other worksheet numbers.
     pub(super) fn sorted(&self, field: usize, sort: Order, scores: &[f64]) -> Vec<u32> {
+        Self::order_members(
+            &self.cache.cache_fields[field].shared_items,
+            self.key,
+            &self.serials[field],
+            sort,
+            scores,
+        )
+    }
+
+    /// Order the members of an unused cache field as a new pivot would.
+    #[doc(hidden)]
+    pub fn member_order(items: &[Item], key: fn(&str) -> Box<str>) -> Vec<u32> {
+        Self::order_members(items, key, &[], Order::Manual, &[])
+    }
+
+    fn order_members(
+        items: &[Item],
+        key: fn(&str) -> Box<str>,
+        serials: &[Option<(f64, u32)>],
+        sort: Order,
+        scores: &[f64],
+    ) -> Vec<u32> {
         // The bits of a float in the order of `f64::total_cmp`.
         let bits = |n: f64| {
             let bits = n.to_bits().cast_signed();
@@ -132,15 +154,11 @@ impl Source {
         // A heap yields the order with far less code than another sort.
         let automatic = sort != Order::Manual;
         let mut order = BinaryHeap::new();
-        for (item, index) in self.cache.cache_fields[field]
-            .shared_items
-            .iter()
-            .zip(0u32..)
-        {
+        for (item, index) in items.iter().zip(0u32..) {
             let (rank, number, text) = match item {
                 Item::Number(n) => (0, bits(*n), None),
                 Item::DateTime(d) if automatic => (5, 0, Some(d)),
-                Item::DateTime(d) => match self.serials[field].get(index as usize) {
+                Item::DateTime(d) => match serials.get(index as usize) {
                     Some(Some((n, _))) => (0, bits(*n), None),
                     _ => (1, 0, Some(d)),
                 },
@@ -160,7 +178,7 @@ impl Source {
                 _ => number,
             };
             let score = scores.get(index as usize).map_or(0, |n| bits(*n));
-            let text = text.map_or_else(Box::default, |text| (self.key)(text));
+            let text = text.map_or_else(Box::default, |text| key(text));
             order.push(Reverse((score, rank, number, text, index)));
         }
         std::iter::from_fn(|| order.pop().map(|item| item.0.4)).collect()

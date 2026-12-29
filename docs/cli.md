@@ -163,7 +163,27 @@ when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
 In XLSX, `remove book.xlsx /Sheet1/B2:C4` erases the stored values,
 formulas and cell formatting. Use `--shift left` or `--shift up` to close
-the gap within those rows or columns. Cell shifts leave formulas, hyperlinks, conditional formatting and validation ranges unchanged.
+the gap within those rows or columns. For example, after
+`litchi remove book.xlsx /Sheet1/A2 --shift up`, a formula `=A4*10`
+becomes `=A3*10`. A direct reference to A2 becomes `#REF!`, and
+`SUM(A1:A4)` becomes `SUM(A1:A3)`. Excel recalculates the workbook on open.
+
+References on other sheets follow the moved cells too. A hyperlink moves
+with its cell and keeps its destination. For a filter covering A1:C6,
+shifting B3 up leaves the filter in place. Moving only part of the
+filter header fails without changing the file.
+
+Litchi also refuses to split an array or table, delete a table header,
+totals row or last data row, or split a rule that would need different
+formulas for different cells. With `--unsupported warn`, the command
+reports the skipped shift and leaves those cells intact.
+
+This also applies to rules on other sheets. For example, a conditional
+format that compares each cell in A1:C5 with the corresponding cell on
+another sheet may need separate formulas after just column A moves.
+Revision history, web publishing settings and unknown workbook or
+worksheet extensions can also prevent a shift when Litchi cannot
+check their references.
 
 In XLS, `add book.xls /Sheet1/B2:C4 --type cell --prop shift=down`
 opens a gap in columns B and C. Use `shift=right` to move cells in rows
@@ -261,6 +281,21 @@ and cache records stay unchanged until the spreadsheet application refreshes
 the report. You can also
 [change the source, fields, values and position](guide/editing.md#changing-or-removing-a-pivot-table-in-xlsx-or-xlsb)
 or remove the pivot. These changes write the saved cells again.
+
+### XLSX pivot slicers
+
+```sh
+litchi add sales.xlsx /Report --type slicer --prop 'pivotTable=/Report/pivottable[1]' \
+  --prop field=Region --prop caption='Sales region' --prop name=Regions --prop position=H2
+litchi set sales.xlsx '/Report/slicer[1]' --prop columnCount=2 --prop rowHeight=250000
+litchi get sales.xlsx '/Report/slicer[1]'
+```
+
+`pivotTable` also accepts a pivot name on the same sheet. Its aliases are
+`pivot`, `source` and `tableName`. Use `field` or `column` when adding the
+slicer. The caption defaults to the field name. The button grid defaults
+to one column and a row height of 225425 EMU. `get` reports the cache name,
+extension `pivotCacheId` and `itemCount` for a tabular pivot slicer.
 
 ### Spreadsheet cell values
 
@@ -361,8 +396,8 @@ or retain only their fallback text or picture.
 PowerPoint refuses to open after an equation is added, even when
 LibreOffice Impress displays the preview.
 
-On a PPTX slide, add equations last. Once a slide contains one, adding
-other shapes, pictures or tables to it can be refused.
+On a PPTX slide, you can add or edit other drawings alongside an equation.
+Use the equation path to change the formula. Its fallback shape is read-only.
 
 To include all formats and OLE equation objects, install with
 `cargo install --git https://github.com/DevExzh/litchi --features equation litchi-cli`.

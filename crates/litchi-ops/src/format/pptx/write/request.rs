@@ -58,6 +58,54 @@ pub(in crate::format::pptx) fn frame_key(key: &str) -> &str {
     }
 }
 
+/// Only the owning setter knows which keys are still being applied.
+/// A whole drawing can move even when none of its properties are writable.
+/// A direct shape with alternate text can still change its frame and paint.
+pub(super) fn alternate<'a>(
+    mut keys: impl Iterator<Item = &'a str>,
+    err: crate::Error,
+) -> crate::Error {
+    let crate::error::Source::Pptx(litchi_pptx::Error::Refused(r)) = err.leaf() else {
+        return err;
+    };
+    if err.property_wire().is_some() {
+        return err;
+    }
+    let body = match r.operation() {
+        "edit_alternate_content" => false,
+        "edit_alternate_text" => true,
+        _ => return err,
+    };
+    let rejected = |key: &str| {
+        if super::super::stacking::key(key) {
+            return false;
+        }
+        if !body {
+            return true;
+        }
+        match SHAPE_WRITE_TABLE.lookup(key).map(|(_, e)| e.access) {
+            Some(Access::Set(s) | Access::SetAndAdd(s)) => match s {
+                ShapeSetter::Text => true,
+                ShapeSetter::Format(f) => !matches!(
+                    f,
+                    TextSetter::Style(_)
+                        | TextSetter::Drawing(_)
+                        | TextSetter::ShapeFill
+                        | TextSetter::Geometry
+                        | TextSetter::Adjustments
+                        | TextSetter::Picture(_)
+                ),
+                _ => false,
+            },
+            _ => true,
+        }
+    };
+    let Some(key) = keys.find(|k| rejected(k)) else {
+        return err;
+    };
+    error(Code::UnsupportedProperty, r.reason()).with_property_wire(key)
+}
+
 /// A warning can only remove an assignment if it names the supplied key.
 pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
     if let Some(key) = err.property_wire()
@@ -102,6 +150,7 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Paragraph => lookup!(PARAGRAPH_WRITE_TABLE),
         Kind::Table => TABLE_WRITE_TABLE.name(key),
         Kind::Picture => lookup!(PICTURE_WRITE_TABLE),
+        Kind::Ole => lookup!(frame::ole::TABLE),
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
         Kind::Presentation => lookup!(SETTINGS),
@@ -435,6 +484,7 @@ impl Request {
             kind,
             Kind::Shape
                 | Kind::Connector
+                | Kind::Ole
                 | Kind::Picture
                 | Kind::Table
                 | Kind::Media
@@ -487,6 +537,7 @@ impl Request {
             }
             match field.key {
                 "src" if kind == Kind::Picture => {},
+                "src" | "preview" if kind == Kind::Ole => {},
                 "x" | "y" | "width" | "height" => {},
                 "link" | "tooltip" => self.add(Owner::Hyperlink, bytes),
                 "name" | "alt" => self.add(Owner::Frame, bytes),
@@ -596,7 +647,9 @@ impl Request {
             } else if kind == Kind::Table && k == "colWidths" {
                 let n = field.with_text(|v| Ok(v.map_or(0, |v| v.split([',', ';']).count())))?;
                 self.add(Owner::Body, n.saturating_mul(size_of::<i64>()));
-            } else if kind == Kind::Picture && k == "src" {
+            } else if (kind == Kind::Picture && k == "src")
+                || (kind == Kind::Ole && matches!(k, "src" | "preview"))
+            {
                 // The payload reader charges the decoded file against the balance.
             } else {
                 self.add(Owner::Body, bytes);

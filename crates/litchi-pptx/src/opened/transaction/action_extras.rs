@@ -477,12 +477,8 @@ impl Edit {
         let xml = owner.blob().to_vec();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(&xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(refused(
-                "action edits do not select markup-compatibility branches",
-            ));
-        }
-        let shape = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, &xml)?;
+        let shape = targets.direct(scene.shape(key)?, OPERATION)?;
         if !matches!(
             shape,
             crate::shape::Shape::Auto(_)
@@ -690,7 +686,7 @@ fn same_audio(package: &litchi_opc::OpcPackage, slide: &PackURI, data: &[u8]) ->
 }
 
 /// `xml` with each range replaced by its bytes.
-fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, Vec<u8>)>) -> Result<Vec<u8>> {
+pub(super) fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, Vec<u8>)>) -> Result<Vec<u8>> {
     edits.sort_by_key(|(range, _)| (range.start, range.end));
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(invalid("action edits overlap"));

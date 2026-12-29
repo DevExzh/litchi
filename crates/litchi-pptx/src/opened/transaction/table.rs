@@ -343,14 +343,8 @@ impl Edit {
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(crate::Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_table_properties",
-                "table edits do not select markup-compatibility branches",
-            ));
-        }
-        let target_shape = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, xml)?;
+        let target_shape = targets.direct(scene.shape(key)?, "set_table_properties")?;
         let crate::shape::Shape::Table(_) = target_shape else {
             return Err(invalid("the selected shape is not a table"));
         };
@@ -454,7 +448,8 @@ impl Edit {
             next.splice(range, replacement);
         }
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
-        let after = staged.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&staged, &next)?;
+        let after = targets.direct(staged.shape(key)?, "edit_table")?;
         let read = frame_table(&next, after.common().span()?.range(next.len())?)?.layout()?;
         if staged.len() != scene.len()
             || read.style_id != target.style_id
@@ -496,14 +491,8 @@ impl Edit {
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(crate::Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "table_column",
-                "table column edits do not select markup-compatibility branches",
-            ));
-        }
-        let shape = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, xml)?;
+        let shape = targets.direct(scene.shape(key)?, "table_column")?;
         let crate::shape::Shape::Table(_) = shape else {
             return Err(invalid("the selected shape is not a table"));
         };
@@ -561,7 +550,8 @@ impl Edit {
             | Change::Remove { .. }
             | Change::RowHeight { .. } => {},
         }
-        let shape = staged.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&staged, &next)?;
+        let shape = targets.direct(staged.shape(key)?, "edit_table")?;
 
         let grid = crate::table::columns::edit_grid(
             &next,

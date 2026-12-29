@@ -1473,7 +1473,7 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
     XLSX_SERIES,
     XLSX_AXIS,
     feature(12, super::feature_write::pivot::PROPS),
-    feature(13, crate::format::workbook::objects::SLICER),
+    feature(13, super::feature_write::slicer::PROPS),
     feature(14, crate::format::workbook::objects::sparkline::PROPS),
     feature(15, super::features::VALIDATION_PROPS),
     feature(16, super::features::CF_PROPS),

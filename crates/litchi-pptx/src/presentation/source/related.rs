@@ -710,6 +710,25 @@ pub(super) fn layout_for_target(
 }
 
 impl SourceSlide {
+    /// The file of an embedded object. Metadata needs no decompression.
+    /// Use `stream_to` on the returned part to export its original bytes.
+    ///
+    /// # Errors
+    /// Returns source and relationship errors. Links and controls return `None`.
+    pub fn embedded_part(&self, id: &str) -> Result<Option<litchi_opc::PartView<'_>>> {
+        with_fences(&self.owner, || {
+            let slide = self.owner.package.part(&self.data.part_uri)?;
+            let Some(name) = litchi_ooxml_common::embedded::target(slide.rels(), id) else {
+                return Ok(None);
+            };
+            match self.owner.package.part(&name) {
+                Ok(part) => Ok(Some(part)),
+                Err(OpcError::PartNotFound(_)) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+
     /// Whether the slide is authored as hidden.
     ///
     /// # Errors
