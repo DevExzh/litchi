@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use litchi_crypto::ooxml::{self, Limits, Profile};
 use litchi_opc::atomic;
@@ -22,12 +22,12 @@ struct Policy {
     revision: Option<Arc<crate::options::one_shot::Revision>>,
 }
 
-/// Only the original snapshot and its exact undo may reuse ciphertext.
-/// Edits share the zeroizing password and never cache another clear package.
+/// Each immutable snapshot publishes stable ciphertext, so a reopened copy can
+/// prove its identity to an inverse patch. A changed package gets a fresh slot.
 #[derive(Clone)]
 pub(crate) struct Protection {
     policy: Arc<Policy>,
-    original: Option<Arc<Vec<u8>>>,
+    ciphertext: Arc<OnceLock<Vec<u8>>>,
 }
 
 impl Protection {
@@ -56,7 +56,13 @@ impl Protection {
                 revision: options.one_shot.clone(),
                 origin,
             }),
-            original: options.retain_source.then(|| Arc::new(bytes)),
+            ciphertext: Arc::new(
+                if options.retain_source && bytes.len() <= limits.max_output_bytes {
+                    OnceLock::from(bytes)
+                } else {
+                    OnceLock::new()
+                },
+            ),
         };
         inner.protect(protection)
     }
@@ -68,21 +74,16 @@ impl Protection {
     pub(crate) fn edited(&self) -> Self {
         Self {
             policy: self.policy.clone(),
-            original: None,
+            ciphertext: Arc::default(),
         }
-    }
-
-    pub(crate) fn same_policy(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.policy, &other.policy)
     }
 
     pub(crate) fn output(&self, file: &File, options: &SaveOptions) -> Result<Cow<'_, [u8]>> {
         let policy = &self.policy;
-        if !options.remove_password
-            && let Some(bytes) = &self.original
+        let ordinary = !options.remove_password
             && options.reencrypt.is_none()
-            && bytes.len() <= policy.limits.max_output_bytes
-        {
+            && options.xlsx_xml_attribute_limit.is_none();
+        if ordinary && let Some(bytes) = self.ciphertext.get() {
             return Ok(Cow::Borrowed(bytes));
         }
         let password = options.reencrypt.as_ref().unwrap_or(&policy.password);
@@ -101,11 +102,13 @@ impl Protection {
         if options.remove_password {
             return Ok(Cow::Owned(package));
         }
-        Ok(Cow::Owned(policy.profile.encrypt(
-            package,
-            password.as_str(),
-            &policy.limits,
-        )?))
+        let encrypted = policy
+            .profile
+            .encrypt(package, password.as_str(), &policy.limits)?;
+        if ordinary {
+            return Ok(Cow::Borrowed(self.ciphertext.get_or_init(|| encrypted)));
+        }
+        Ok(Cow::Owned(encrypted))
     }
 
     pub(crate) fn save(&self, file: &File, path: &Path, options: &SaveOptions) -> Result<u64> {

@@ -4600,10 +4600,8 @@ fn same_security_disposition(left: &File, right: &File) -> bool {
         return false;
     }
     #[cfg(encrypted_ooxml)]
-    match (left.protection(), right.protection()) {
-        (Some(a), Some(b)) => return a.same_policy(b),
-        (None, None) => {},
-        _ => return false,
+    if left.protection().is_some() != right.protection().is_some() {
+        return false;
     }
     match (left, right) {
         #[cfg(all(feature = "pptx", feature = "encryption"))]

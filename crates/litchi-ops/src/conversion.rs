@@ -182,7 +182,8 @@ impl File {
             return Err(Error::new(
                 Code::DocumentProtected,
                 "conversion would remove the document password",
-            ).with_suggestion("explicitly save a plaintext copy before converting"));
+            )
+            .with_suggestion("explicitly save a plaintext copy before converting"));
         }
         // Only the explicit upgrade can reserialize a legacy source as XLS.
         #[cfg(feature = "xls")]

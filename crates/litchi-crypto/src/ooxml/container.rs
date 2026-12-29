@@ -161,7 +161,8 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
     // Agile dataIntegrity. Public authoring never reaches this path with such
     // a descriptor: `agile::build_info` always emits authenticated metadata.
     let mode =
-        super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?.mode;
+        super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?
+            .mode;
     let data_spaces_limits = spaces_limits(limits);
     let map = spaces::write_map(&expected_map(), &data_spaces_limits)
         .map_err(|error| map_spaces_error(&error))?;
