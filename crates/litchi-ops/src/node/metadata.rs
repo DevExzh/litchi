@@ -94,7 +94,7 @@ pub struct MetadataNode {
     format: FileFormat,
     fields: &'static [PropSpec],
     values: Vec<Option<Value<'static>>>,
-    custom: Vec<(String, Value<'static>)>,
+    pub(crate) custom: super::properties::Custom,
     single: bool,
 }
 
@@ -103,7 +103,7 @@ impl MetadataNode {
     /// from the file and cannot be keys in the static property vocabulary.
     #[must_use]
     pub fn custom_properties(&self) -> &[(String, Value<'static>)] {
-        &self.custom
+        &self.custom.values
     }
 
     pub(crate) fn find<'f>(file: &'f File, key: Option<&str>) -> Result<Option<Node<'f>>> {
@@ -112,7 +112,7 @@ impl MetadataNode {
         };
         let mut fields = fields(format);
         let mut values = Vec::new();
-        let mut custom = Vec::new();
+        let mut custom = super::properties::Custom::default();
         if native(format) {
             let Some(key) = key else {
                 return Ok(None);
@@ -161,13 +161,28 @@ impl MetadataNode {
             if let Some(key) = key
                 && fields.is_empty()
             {
-                custom.retain(|(name, _)| name.eq_ignore_ascii_case(key));
-                if custom.is_empty() {
+                custom
+                    .values
+                    .retain(|(name, _)| name.eq_ignore_ascii_case(key));
+                if custom
+                    .unsupported
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(key))
+                {
+                    return Err(crate::Error::new(
+                        crate::Code::UnsupportedProperty,
+                        "the custom property's native type has no settable scalar value",
+                    )
+                    .with_property_wire(key)
+                    .with_format(format));
+                }
+                if custom.values.is_empty() {
                     return Ok(None);
                 }
             }
             values.reserve(fields.len());
-            for slot in index..index + fields.len() {
+            for (offset, _) in fields.iter().enumerate() {
+                let slot = index + offset;
                 let i = if matches!(format, FileFormat::Keynote | FileFormat::Numbers) {
                     IWORK_INDEX[slot]
                 } else {
@@ -328,7 +343,7 @@ impl<'f> Project<'f> for MetadataNode {
             .fields
             .first()
             .map(|s| s.name)
-            .or_else(|| self.custom.first().map(|(k, _)| k.as_str()));
+            .or_else(|| self.custom.values.first().map(|(k, _)| k.as_str()));
         NodePath::short(
             PathStep::new("metadata"),
             key.filter(|_| self.single).map(PathStep::new),

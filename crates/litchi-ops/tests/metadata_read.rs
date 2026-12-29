@@ -247,3 +247,39 @@ fn conflicting_spellings_do_not_win_by_order() {
         }
     }
 }
+
+#[test]
+fn metadata_does_not_clear_restored_array_results() {
+    use litchi_ops::BatchMode;
+    let file = litchi_ops::open("../../test-data/microsoft-office/excel/excel-formula-owners.xlsx")
+        .unwrap();
+    let dump = file.dump().unwrap();
+    let title = read(&file, "/metadata")["author"].clone();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = create(Xlsx).unwrap().batch(dump.items(), mode).unwrap();
+        assert_eq!(read(commit.file(), "/metadata")["author"], title);
+        for (cell, number) in [("C4", 20), ("C5", 60), ("C6", 120), ("C7", 200)] {
+            let node = commit
+                .file()
+                .get(format!("/sheet[1]/{cell}").as_str())
+                .unwrap();
+            assert_eq!(
+                node.view().text().unwrap().as_deref(),
+                Some(number.to_string().as_str())
+            );
+        }
+    }
+}
+
+#[test]
+fn image_metadata_exposes_the_full_odf_writer() {
+    let file = create(Odi)
+        .unwrap()
+        .set(
+            "/metadata",
+            props! {Key::wire("language")=>"en-US",Key::wire("lastModifiedBy")=>"Kim"},
+        )
+        .unwrap();
+    assert_eq!(read(&file, "/metadata/language")["language"], "en-US");
+    assert_eq!(read(&file, "/metadata")["lastModifiedBy"], "Kim");
+}

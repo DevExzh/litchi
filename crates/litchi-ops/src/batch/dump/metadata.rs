@@ -22,18 +22,35 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
     let Node::Metadata(fields) = &node else {
         return;
     };
+    if let Some(key) = fields.custom.unsupported.first() {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped custom properties with unsupported native types",
+            )
+            .with_property_wire(key.as_str())
+            .with_format(format),
+        );
+    }
     let Ok(mut props) = out.props(&node, ElementKind::Metadata, Command::Set, &[]) else {
         warn(out, "dump skipped unreadable document properties");
         return;
     };
     // Do not add a command to re-author the creator's own defaults.
     props.retain(&mut |key, value| {
-        !matches!((key, value.as_text()), ("application", Some("litchi")))
-            && !(format == FileFormat::Docx
-                && matches!(
-                    (key, value.as_text()),
-                    ("template", Some("Normal.dotm")) | ("company", Some(""))
-                ))
+        !matches!(
+            (format, key, value.as_text()),
+            (
+                FileFormat::Docx
+                    | FileFormat::Doc
+                    | FileFormat::Ppt
+                    | FileFormat::Pptx
+                    | FileFormat::Xlsb,
+                "application",
+                Some("litchi")
+            ) | (FileFormat::Docx, "template", Some("Normal.dotm"))
+                | (FileFormat::Docx | FileFormat::Xlsb, "company", Some(""))
+        )
     });
     // Keep the existing DOC and XLS root assignments. Their writers
     // already reserved the space for them and checked their values.
@@ -85,9 +102,25 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         return;
     }
     let before = out.items.len();
+    // An XLSX package edit invalidates cached formula results. Verified
+    // array formulas must remain the last edits that populate their ranges.
+    let mut position = before;
+    if format == FileFormat::Xlsx {
+        while position > 0
+            && out.items[position - 1]
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire("arrayformula")).is_some())
+        {
+            position -= 1;
+        }
+    }
     // Account for both property images, any new relationships and content
     // types, escaped XML, and the command itself before adding the edit.
-    let reserve = size.saturating_mul(32).saturating_add(256 * 1024);
+    let reserve = size
+        .saturating_mul(32)
+        .saturating_add(256 * 1024)
+        .saturating_mul(1 + before - position);
     let near = match format {
         #[cfg(feature = "doc")]
         FileFormat::Doc => {
@@ -128,11 +161,12 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         _ => return,
     };
     out.set("/metadata", props);
+    out.items[position..].rotate_right(1);
     if near || size > 64 * 1024 {
         // Only one item is optional. A failure drops it as a whole.
 
-        let mut ranks = vec![0; before];
-        ranks.push(1);
+        let mut ranks = vec![0; out.items.len()];
+        ranks[position] = 1;
         trial::settle(
             format,
             &mut out.items,

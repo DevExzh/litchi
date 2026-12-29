@@ -5,7 +5,11 @@ use litchi_core::Metadata;
 use super::Value;
 use crate::{File, Result};
 
-pub(crate) type Custom = Vec<(String, Value<'static>)>;
+#[derive(Default)]
+pub(crate) struct Custom {
+    pub(super) values: Vec<(String, Value<'static>)>,
+    pub(crate) unsupported: Vec<String>,
+}
 
 pub(super) fn read(file: &File, data: &mut Metadata, custom: &mut Custom) -> Result<()> {
     match file {
@@ -67,9 +71,12 @@ pub(crate) fn ole_fields(data: &mut Metadata, custom: &mut Custom, bytes: &[u8])
                 V::I4(n) => Value::from(*n),
                 V::R8(n) if n.is_finite() => Value::Number(*n),
                 V::Bool(b) => Value::Bool(*b),
-                _ => continue,
+                _ => {
+                    custom.unsupported.push(format!("custom.{name}"));
+                    continue;
+                },
             };
-            custom.push((format!("custom.{name}"), value));
+            custom.values.push((format!("custom.{name}"), value));
         }
     }
     Ok(())
@@ -86,8 +93,11 @@ pub(crate) fn ooxml(custom: &mut Custom, props: &litchi_ooxml_common::custom::Pr
             V::F32(n) => Value::Number((*n).into()),
             V::F64(n) => Value::Number(*n),
             V::Bool(b) => Value::Bool(*b),
-            V::Time(_) | V::ExtendedTime(_) | V::Empty => continue,
+            V::Time(_) | V::ExtendedTime(_) | V::Empty => {
+                custom.unsupported.push(format!("custom.{name}"));
+                continue;
+            },
         };
-        custom.push((format!("custom.{name}"), value));
+        custom.values.push((format!("custom.{name}"), value));
     }
 }

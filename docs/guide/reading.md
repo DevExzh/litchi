@@ -84,6 +84,10 @@ accepted by `set`. Use `/metadata/title` to select just the title. A missing
 property gives no match in `find` or `query`. A file without any properties
 still has a metadata node.
 
+In a workbook with a sheet called `metadata`, use its position to select
+the sheet itself, for example `/sheet[2]`. Cell paths such as
+`/metadata/A1` still select that sheet's cells.
+
 ```rust
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/documentProperties.docx")?;
