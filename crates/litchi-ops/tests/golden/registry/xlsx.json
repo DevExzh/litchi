@@ -7057,7 +7057,7 @@
       "context": "number-format-input-repair",
       "code": "invalid_value",
       "followUp": "XLSX explicit number-format compatibility input policy",
-      "reason": "A missing closing quote can be restored on a simple unit suffix. For other formats, close each quoted string."
+      "reason": "Litchi can restore a missing closing quote only after a simple unit suffix."
     },
     {
       "subject": "operation",
@@ -7075,7 +7075,7 @@
       "context": "border-color-without-line",
       "code": "unsupported_property",
       "followUp": "XLSX explicit invisible-border color authoring policy",
-      "reason": "Set a visible border line before or alongside the color. Warning mode skips the color if a side has no line."
+      "reason": "Set a visible line before or alongside its border color, or warning mode will skip the color."
     },
     {
       "subject": "operation",

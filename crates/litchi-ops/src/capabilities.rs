@@ -2399,7 +2399,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 14] = [
         },
         code: Code::InvalidValue,
         follow_up: "XLSX explicit number-format compatibility input policy",
-        reason: "A missing closing quote can be restored on a simple unit suffix. For other formats, close each quoted string.",
+        reason: "Litchi can restore a missing closing quote only after a simple unit suffix.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2419,7 +2419,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 14] = [
         },
         code: Code::UnsupportedProperty,
         follow_up: "XLSX explicit invisible-border color authoring policy",
-        reason: "Set a visible border line before or alongside the color. Warning mode skips the color if a side has no line.",
+        reason: "Set a visible line before or alongside its border color, or warning mode will skip the color.",
     },
     GapSpec {
         subject: Subject::Operation {
