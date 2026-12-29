@@ -9,9 +9,10 @@ pub(in crate::batch::dump) fn emit(
     book: &Xls,
     filters: Vec<(usize, PropValue<'static>)>,
     source: usize,
-) {
+) -> Vec<Option<litchi_xls::sheet_features::Area>> {
+    let mut emitted = Vec::new();
     if filters.is_empty() {
-        return;
+        return emitted;
     }
     let start = out.items.len();
     let mut estimate = out.xls_runs.estimate.take();
@@ -27,7 +28,7 @@ pub(in crate::batch::dump) fn emit(
         for (sheet, _) in filters {
             out.skip_sheet_format(sheet, "XLS filter beyond replay limits");
         }
-        return;
+        return emitted;
     }
     let reader = book.owner().sheet_feature_reader().ok();
     let mut pictures = vec![0; filters.last().map_or(0, |f| f.0) + 1];
@@ -102,10 +103,13 @@ pub(in crate::batch::dump) fn emit(
             // differ from what the criteria select.
             props.push(Key::wire("reapply"), false);
         }
+        emitted.resize(sheet + 1, None);
+        emitted[sheet] = Some(area);
         out.add(&format!("/sheet[{sheet}]"), ElementKind::AutoFilter, props);
         slots -= 1;
         budget -= cost;
         size += growth;
     }
     out.items[before..].rotate_left(start - before);
+    emitted
 }
