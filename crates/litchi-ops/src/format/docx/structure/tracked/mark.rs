@@ -42,6 +42,7 @@ impl Properties {
             blocked: None,
         };
         let mut depth = 0;
+        let mut in_mark = false;
         loop {
             let start = origin
                 .offset(reader.buffer_position())
@@ -77,7 +78,12 @@ impl Properties {
                     } else if word {
                         let child = match (depth, name.as_ref()) {
                             (2, b"rPr") => {
-                                result.mark = Some(start..end);
+                                if result.mark.replace(start..end).is_some() {
+                                    return Err(refusal(
+                                        "the paragraph has multiple mark property sets. Insert before that paragraph",
+                                    ));
+                                }
+                                in_mark = !empty;
                                 None
                             },
                             (2, b"pPrChange") => Some(&mut result.history),
@@ -87,8 +93,14 @@ impl Properties {
                                 );
                                 None
                             },
-                            (3, b"rPrChange") => Some(&mut result.mark_history),
-                            (3, b"ins") if result.mark.is_some() => Some(&mut result.inserted),
+                            (3, b"rPrChange") if in_mark => Some(&mut result.mark_history),
+                            (3, b"ins") if in_mark => Some(&mut result.inserted),
+                            (3, b"ins" | b"numberingChange") => {
+                                result.blocked = Some(
+                                    "the preceding paragraph has a numbering revision. Review it before appending",
+                                );
+                                None
+                            },
                             (3, b"del" | b"moveFrom" | b"moveTo") => {
                                 result.blocked = Some(
                                     "the preceding paragraph mark has a pending deletion or move. Review it before appending",
@@ -117,7 +129,7 @@ impl Properties {
                         depth += 1;
                     }
                 },
-                Event::End(e) => {
+                Event::End(_) => {
                     depth -= 1;
                     if depth == 0 {
                         break;
@@ -127,7 +139,7 @@ impl Properties {
                         break;
                     }
                     if depth == 2
-                        && e.local_name().as_ref() == b"rPr"
+                        && std::mem::take(&mut in_mark)
                         && let Some(r) = &mut result.mark
                     {
                         r.end = end;

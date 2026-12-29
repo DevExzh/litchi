@@ -218,3 +218,18 @@ fn a_tracked_heading_can_be_followed_by_a_tracked_body_paragraph() {
         }
     }
 }
+
+#[test]
+fn a_numbering_insertion_does_not_belong_to_the_paragraph_mark() {
+    for props in [
+        r#"<w:rPr/><w:numPr><w:ins w:id="5" w:author="Sam"/></w:numPr>"#,
+        r#"<w:numPr><w:ins w:id="5" w:author="Sam"/></w:numPr>"#,
+        "<w:rPr><w:b/></w:rPr><w:rPr/>",
+    ] {
+        let file = open(&format!("<w:p><w:pPr>{props}</w:pPr></w:p>"));
+        let err = file
+            .add("/body", tracked())
+            .expect_err("ambiguous or pending formatting");
+        assert_eq!(err.property_wire(), Some("revision.author"));
+    }
+}
