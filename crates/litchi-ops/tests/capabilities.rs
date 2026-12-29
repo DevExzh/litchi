@@ -1009,6 +1009,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     property.name(),
                     "value"
                         | "formula"
+                        | "arrayformula"
                         | "clear"
                         | "font.bold"
                         | "font.italic"
@@ -1120,7 +1121,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 );
             assert_eq!(
                 property.set(),
-                sort || (cell_write && property.name() != "ref")
+                sort || cell_write
                     || sheet_write
                     || dimension_write
                     || autofit

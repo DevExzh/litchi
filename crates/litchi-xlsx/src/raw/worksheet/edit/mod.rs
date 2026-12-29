@@ -29,7 +29,7 @@ pub(crate) use model::{
 pub(crate) use package::route;
 pub(crate) use package::{
     MAX_REPLACEMENT_SPANS, OmittedCells, ValueOnlyRewrite, reduced_readback, rewrite,
-    rewrite_merges, rewrite_value_only_with_provenance,
+    rewrite_merges, rewrite_range, rewrite_value_only_with_provenance,
 };
 
 /// Apply ordinary edit-layout validation to the row-header/metadata projection.

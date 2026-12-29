@@ -60,11 +60,11 @@ impl Formula {
     /// This formula with `value` as its stored result cache, as a package
     /// that holds it reads back.
     #[must_use]
-    pub(crate) fn with_cache(&self, value: Value) -> Self {
+    pub(crate) fn with_cache(&self, value: Option<Value>) -> Self {
         Self {
             text: self.text.clone(),
             kind: self.kind.clone(),
-            cached: Some(Cache::stored(value)),
+            cached: value.map(Cache::stored),
         }
     }
 
