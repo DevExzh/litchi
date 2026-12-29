@@ -211,7 +211,9 @@ impl File {
                 #[cfg(feature = "rtf")]
                 if verb == Verb::Add
                     && (edit.rtf_replay
-                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
+                        || matches!(self, File::Rtf(_))
+                            && (coalesce && rtf::paragraph_add(&item)
+                                || !coalesce && rtf::bookmark_add(&item)))
                 {
                     let mut budget = limits.max_staged_bytes();
                     let room = buffer::fits(&item, &mut budget);
@@ -219,7 +221,12 @@ impl File {
                     while let Some((_, next)) = items.next_if(|(n, next)| {
                         room && *n < limits.max_operations()
                             && Verb::of(next) == Verb::Add
-                            && (edit.rtf_replay || rtf::paragraph_add(next))
+                            && (edit.rtf_replay
+                                || if coalesce {
+                                    rtf::paragraph_add(next)
+                                } else {
+                                    rtf::bookmark_add(next)
+                                })
                             && buffer::fits(next, &mut budget)
                     }) {
                         group.push(next);
@@ -390,7 +397,12 @@ impl File {
                                 return Err(error.with_item(index));
                             },
                         };
-                        match edit.coalesce_set_with_policy(path, props, index, unsupported) {
+                        let result = edit.coalesce_set_with_policy(path, props, index, unsupported);
+                        match if unsupported == Unsupported::Warn {
+                            result.map_err(Error::in_warning_mode)
+                        } else {
+                            result
+                        } {
                             Ok(joined) => joined,
                             // A closing prior run already carries its originating
                             // wire index. Do not reattribute it to the next item.

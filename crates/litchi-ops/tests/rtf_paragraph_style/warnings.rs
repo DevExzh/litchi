@@ -121,6 +121,12 @@ fn an_item_that_fails_at_publication_names_its_skipped_properties() {
 #[test]
 fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
+    check(
+        br"{\rtf1\ansi\pard A{\field{\*\fldinst PAGE}{\fldrslt 1}}B\par}",
+        P,
+        align,
+        ("TeXt", "new"),
+    );
     let fill = ("FiLl", "FF0000");
     check(
         br"{\rtf1{\stylesheet{\s1\outl Heading;}}\pard X\par}",
@@ -142,7 +148,10 @@ fn warn_keeps_the_supported_subset_and_the_original_spelling() {
         ("font.ascii", "Arial"),
         ("Font.Latin", "Times"),
     );
-    check(b"{\\rtf1\\ansi\\pard A\xe9\\par B\\par}", P, align, fill);
+    let source = open_bytes(b"{\\rtf1\\ansi\\pard A\xe9\\par B\\par}".as_slice()).unwrap();
+    let edited = source.apply(set(P, &[align, fill])).unwrap();
+    assert_eq!(value(edited.file(), P, "fill"), "#FF0000");
+    assert_eq!(value(edited.file(), P, "align"), "right");
     check(
         br"{\rtf1\pard A\par B\sect\sectd C\par}",
         "/body/p[2]",
@@ -473,4 +482,34 @@ fn pagination_before_a_refused_style_preserves_its_key_and_index() {
         assert_eq!(item.warnings[0].property_wire(), Some("sTyLeNaMe"));
         assert_eq!(item.warnings[0].item(), Some(1));
     }
+}
+
+#[test]
+fn an_entry_can_keep_its_text_and_take_the_requested_emphasis() {
+    check(
+        br"{\rtf1\ansi\pard {\xe idx}Tail\par}",
+        "/body/p[1]/r[1]",
+        ("bold", "true"),
+        ("TeXt", "New"),
+    );
+}
+
+#[test]
+fn a_stray_table_boundary_blocks_replacement_but_keeps_emphasis() {
+    check(
+        br"{\rtf1\ansi\pard One\cell two\par}",
+        "/body/p[1]/r[1]",
+        ("italic", "true"),
+        ("TexT", "New"),
+    );
+}
+
+#[test]
+fn entry_text_does_not_block_the_paragraph_alignment() {
+    check(
+        br"{\rtf1\ansi\pard {\tcn Head}\par}",
+        "/body/p[1]",
+        ("align", "center"),
+        ("TeXT", "New"),
+    );
 }

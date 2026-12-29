@@ -39,6 +39,12 @@ impl Fields {
     pub(super) fn visible(&self) -> bool {
         self.stack.iter().all(|f| f.result)
     }
+    pub(super) fn in_link(&self) -> bool {
+        self.stack
+            .iter()
+            .any(|f| f.wrapper.as_ref().is_some_and(|w| w.tag == "text:a"))
+    }
+
     pub(super) fn scalar(&self) -> bool {
         self.stack
             .iter()

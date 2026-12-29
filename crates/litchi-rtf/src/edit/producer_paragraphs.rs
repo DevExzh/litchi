@@ -138,6 +138,20 @@ enum Slot<'a> {
     Styled(usize, &'a crate::types::Paragraph, &'a style::Characters),
 }
 
+/// The control syntax is ASCII. For an 8-bit source, use one placeholder
+/// per high byte to locate boundaries, then copy from the original bytes.
+fn syntax(bytes: &[u8]) -> Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(input) => Cow::Borrowed(input),
+        Err(_) => Cow::Owned(
+            bytes
+                .iter()
+                .map(|&b| if b.is_ascii() { char::from(b) } else { '?' })
+                .collect(),
+        ),
+    }
+}
+
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
@@ -147,11 +161,8 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
             "producer paragraph splicing refuses compressed RTF",
         ));
     }
-    let input = std::str::from_utf8(source_bytes).map_err(|_error| {
-        Error::unsupported_source(
-            "producer paragraph splicing requires an ASCII or UTF-8 transport",
-        )
-    })?;
+    let view = syntax(source_bytes);
+    let input = view.as_ref();
     // A formatting group that holds several paragraphs is first rewritten
     // as one group per paragraph (the result is then value-exact, not
     // byte-exact); the readback below proves the rewrite kept every run.
@@ -159,7 +170,8 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
         Ok(cut) => (Cow::Borrowed(source_bytes), cut),
         Err(error @ Error::Refused(refusal))
             if refusal.kind() == super::RefusalKind::UnsupportedContent
-                && refusal.reason() == GROUP_CONTINUES =>
+                && refusal.reason() == GROUP_CONTINUES
+                && matches!(view, Cow::Borrowed(_)) =>
         {
             let normalized = split_paragraph_groups(source, input)?.ok_or(error)?;
             let cut = segments(source, &normalized)?;
@@ -296,10 +308,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
         let delta = semantic_changes(std::slice::from_ref(operation), &[]);
         return Ok(Commit::new(source, snapshot, 1, delta));
     }
-    let candidate_input = std::str::from_utf8(&bytes).map_err(|_error| {
-        Error::unsupported_source("the spliced paragraph segments are not UTF-8")
-    })?;
-    if segments(&snapshot, candidate_input)?.ranges.len() != snapshot.paragraph_count() {
+    if segments(&snapshot, &syntax(&bytes))?.ranges.len() != snapshot.paragraph_count() {
         return Err(Error::unsupported_source(
             "the spliced paragraphs would not be delimited by root-level \\par controls",
         ));
@@ -345,27 +354,8 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
             "producer paragraph splicing refuses compressed RTF",
         ));
     }
-    // RTF syntax is ASCII: an 8-bit transport is cut on a view whose
-    // non-ASCII bytes are one `?` each, which keeps every byte offset and
-    // cannot join a control word; the output is spliced from the source
-    // bytes.
-    let view;
-    let input = match std::str::from_utf8(source_bytes) {
-        Ok(input) => input,
-        Err(_) => {
-            view = source_bytes
-                .iter()
-                .map(|byte| {
-                    if byte.is_ascii() {
-                        char::from(*byte)
-                    } else {
-                        '?'
-                    }
-                })
-                .collect::<String>();
-            view.as_str()
-        },
-    };
+    let view = syntax(source_bytes);
+    let input = view.as_ref();
     let cut = segments_with(&source, input, true)?;
     // Before the first table row or section break the cut and the reader
     // agree paragraph for paragraph; the readback below proves the match.
@@ -404,7 +394,7 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
                 Error::unsupported_source("the edited paragraph segment does not parse as RTF")
             })
             .and_then(|snapshot| {
-                check_replaced_paragraph(&snapshot, position, after)?;
+                check_replaced_paragraph(&snapshot, position, after, plan.has_entry)?;
                 verify(&source, &snapshot, &order, None)?;
                 Ok(snapshot)
             });
@@ -770,23 +760,8 @@ pub(super) fn commit_properties(
             "producer paragraph splicing refuses compressed RTF",
         ));
     }
-    let view;
-    let input = match std::str::from_utf8(source_bytes) {
-        Ok(input) => input,
-        Err(_) => {
-            view = source_bytes
-                .iter()
-                .map(|byte| {
-                    if byte.is_ascii() {
-                        char::from(*byte)
-                    } else {
-                        '?'
-                    }
-                })
-                .collect::<String>();
-            view.as_str()
-        },
-    };
+    let view = syntax(source_bytes);
+    let input = view.as_ref();
     let cut = segments_with(&source, input, true)?;
     if cut.ranges.len() != source.paragraph_count()
         && cut.paragraph_blocks.get(position) != Some(&position)
@@ -1110,7 +1085,7 @@ pub(super) fn commit_properties(
     // in effect there and the state a `\pard` replay restores there.
     let mut restores: Vec<(usize, Vec<Range<usize>>, Vec<Range<usize>>)> = Vec::new();
     let mut stops: Vec<usize> = vec![range.end; changes.len()];
-    let mut crosses_row = false;
+    let mut cell = None;
     if change_depth >= 1 && depth >= change_depth {
         restores.push((
             range.end,
@@ -1150,11 +1125,8 @@ pub(super) fn commit_properties(
                 },
                 _ => {},
             }
-            if matches!(
-                token,
-                Token::Control(ControlWord::TableRowDefaults | ControlWord::InTable)
-            ) {
-                crosses_row = true;
+            if matches!(token, Token::Control(ControlWord::InTable)) {
+                cell.get_or_insert(span.start);
             }
             rtl |= is_right_to_left(raw);
             if close_all {
@@ -1182,23 +1154,22 @@ pub(super) fn commit_properties(
             .take_while(|(_, next)| next.start < *stop)
             .map(|(index, _)| index)
             .collect();
-        if inheritors.is_empty() {
+        // A following cell can inherit state even if no more body
+        // paragraphs follow. Restore it before the row starts.
+        let cell = cell.filter(|start| start < stop);
+        if inheritors.is_empty() && cell.is_none() {
             continue;
         }
         let property = change.property;
-        if crosses_row && property != Property::Alignment {
-            return Err(Error::unsupported_source(
-                "a table row inherits the paragraph property being set",
-            ));
-        }
         for ((at, level, _), plan) in restores.iter().zip(&mut plans) {
             // A point no inheriting paragraph starts at or after restores
             // nothing.
-            let reaches = inheritors.iter().any(|&index| {
-                cut.ranges
-                    .get(index)
-                    .is_some_and(|next| next.start >= *at || next.end > *at)
-            });
+            let reaches = cell.is_some_and(|start| start >= *at)
+                || inheritors.iter().any(|&index| {
+                    cut.ranges
+                        .get(index)
+                        .is_some_and(|next| next.start >= *at || next.end > *at)
+                });
             if *at > *stop || !reaches {
                 continue;
             }
@@ -2066,7 +2037,12 @@ const MAX_TEXT_PLACEMENTS: usize = 8;
 
 /// Check that paragraph `position` of `candidate` reads back as `text` in
 /// visible runs that no tracked change covers.
-fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) -> Result<(), Error> {
+fn check_replaced_paragraph(
+    candidate: &Package,
+    position: usize,
+    text: &str,
+    has_entry: bool,
+) -> Result<(), Error> {
     let mut start = 0usize;
     let mut replaced = None;
     for (index, paragraph) in candidate.body().paragraphs().enumerate() {
@@ -2080,6 +2056,13 @@ fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) ->
         "the spliced paragraph segments do not read back as the expected paragraph count",
     ))?;
     if paragraph.to_text() != text {
+        if has_entry {
+            return Err(Error::Refused(super::Refusal::new(
+                super::RefusalKind::UnsupportedProperty,
+                "text",
+                super::run_fields::IN_ENTRY,
+            )));
+        }
         return Err(Error::unsupported_source(
             "the paragraph's text is held by a field, note or other destination the replacement cannot change",
         ));
@@ -2171,6 +2154,7 @@ fn holds_visible_content(after: &[u8]) -> bool {
 
 /// Where a paragraph's new text may go, and the text it replaces.
 struct SegmentPlan {
+    has_entry: bool,
     /// The visible text tokens and text-producing controls to remove.
     deletions: Vec<Range<usize>>,
     /// Candidate insertion points in order: each visible text token, then
@@ -2212,9 +2196,11 @@ fn plan_segment_text(
     };
     // Per group opened inside the segment: whether it is kept whole.
     let mut kept: Vec<bool> = Vec::new();
+    let mut has_entry = false;
     let mut deletions: Vec<Range<usize>> = Vec::new();
     let mut placements = Vec::new();
     let mut last_par = None;
+    let mut trailing_object = false;
     let mut previous: Option<(usize, &Range<usize>)> = None;
     for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         if span.start < range.start {
@@ -2228,10 +2214,10 @@ fn plan_segment_text(
         let visible = match token {
             Token::OpenBrace => {
                 let after = bytes.get(span.end..).unwrap_or_default();
-                if !inside_kept && holds_visible_content(after) {
-                    return Err(Error::unsupported_source(
-                        "the paragraph holds a field, picture, object, shape or note that the text replacement would leave in place",
-                    ));
+                // An object at either edge has an unambiguous place.
+                // Never move an intervening object to one end of the text.
+                if !inside_kept && !deletions.is_empty() && holds_visible_content(after) {
+                    trailing_object = true;
                 }
                 let trimmed = after.trim_ascii_start();
                 kept.push(
@@ -2246,6 +2232,14 @@ fn plan_segment_text(
                 kept.pop();
                 false
             },
+            Token::Control(c) if super::run_fields::entry(c) => {
+                // A producer can put character controls before the entry.
+                if let Some(group) = kept.last_mut() {
+                    has_entry = true;
+                    *group = true;
+                }
+                false
+            },
             _ if inside_kept => false,
             Token::Text(value) => !value.chars().all(|c| matches!(c, '\r' | '\n')),
             Token::Control(ControlWord::Par) => {
@@ -2256,7 +2250,7 @@ fn plan_segment_text(
                 false
             },
             // A line break is part of the replaced text.
-            Token::Control(ControlWord::Line) => {
+            Token::Control(ControlWord::Line) if !trailing_object => {
                 deletions.push(span.clone());
                 false
             },
@@ -2266,6 +2260,15 @@ fn plan_segment_text(
             },
             Token::Binary(_) => false,
         };
+        if trailing_object
+            && (visible || (!inside_kept && matches!(token, Token::Control(ControlWord::Line))))
+        {
+            return Err(Error::Refused(super::Refusal::new(
+                super::RefusalKind::UnsupportedProperty,
+                "text",
+                "the paragraph text crosses an inline object, set the runs on each side separately",
+            )));
+        }
         if visible {
             placements.push(Placement {
                 offset: span.start,
@@ -2275,13 +2278,16 @@ fn plan_segment_text(
         }
         previous = Some((index, span));
     }
-    placements.extend(last_par);
+    if !trailing_object {
+        placements.extend(last_par);
+    }
     if placements.is_empty() {
         return Err(Error::unsupported_source(
             "the paragraph has no visible text or paragraph mark to replace",
         ));
     }
     Ok(SegmentPlan {
+        has_entry,
         deletions,
         placements,
     })
