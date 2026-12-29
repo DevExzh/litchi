@@ -485,6 +485,16 @@ impl File {
                 {
                     edit.wire_item = Some(index);
                 }
+                #[cfg(all(feature = "xlsx", feature = "eval"))]
+                if matches!(self, File::Xlsx(_))
+                    && let Some(formula) = item
+                        .props
+                        .as_ref()
+                        .and_then(|p| p.get(crate::Key::wire("arrayformula")))
+                        .and_then(crate::PropValue::as_text)
+                {
+                    edit.array_cache_budget(items.array_budget(formula, limits));
+                }
                 match apply_item(self.format(), edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {

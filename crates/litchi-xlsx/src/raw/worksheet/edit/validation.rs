@@ -122,9 +122,39 @@ pub(super) fn validate_actions(
     layout: &Layout,
     sheet: &str,
     actions: &BTreeMap<Address, Action>,
+    array_edit: Option<Rect>,
 ) -> Result<()> {
     validate_shared_formula_actions(layout, actions)?;
+    let (groups, arrays) = layout.formula_ranges.split_at(layout.array_start);
+    if let Some(area) = array_edit {
+        // Empty followers can disappear from the effective action map.
+        // Check the complete requested rectangle before writing its anchor.
+        if groups.iter().any(|r| r.overlaps(area))
+            || arrays
+                .iter()
+                .any(|r| r.overlaps(area) && *r != super::model::SelectionRange::from_rect(area))
+            || layout.merged.iter().any(|r| r.overlaps(area))
+            || layout.validations.iter().any(|r| r.overlaps(area))
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "arrayformula",
+                "the array overlaps a formula group, merge or validation",
+            ));
+        }
+    }
     for (address, action) in actions {
+        // Recalculation may discard derived values on a locked sheet.
+        // This internal action cannot carry an authored value or style.
+        if matches!(
+            action,
+            Action::Update {
+                payload: Some(Payload::Cache(None)),
+                style: None
+            }
+        ) {
+            continue;
+        }
         let blocked = if layout.protected {
             Some(EditBlock::ProtectedSheet)
         } else if layout.extended_validation
@@ -137,10 +167,10 @@ pub(super) fn validate_actions(
         } else if !matches!(
             action.payload(),
             Some(Payload::SharedFormula { .. } | Payload::Cache(_))
-        ) && layout
-            .formula_ranges
-            .iter()
-            .any(|range| range.contains(*address))
+        ) && (groups.iter().any(|range| range.contains(*address))
+            || (!matches!(action, Action::Update { payload: None, .. })
+                && array_edit.is_none_or(|area| !area.contains(*address))
+                && arrays.iter().any(|range| range.contains(*address))))
         {
             Some(EditBlock::GroupFormula)
         } else if layout
@@ -162,6 +192,13 @@ pub(super) fn validate_actions(
             });
         }
         if let Some(Payload::Set(content)) = action.payload() {
+            if let crate::Content::Formula(f) = content
+                && let Some(area) = array_edit
+                && area.start() == *address
+                && f.kind().result_range() == Some(area)
+            {
+                continue;
+            }
             content.validate_for_write()?;
         }
         if let Some(Payload::SharedString { text, .. }) = action.payload() {
