@@ -166,30 +166,35 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -202,6 +207,7 @@
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -413,6 +419,7 @@
         },
         "tabColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -458,30 +465,35 @@
         },
         "printTitleRows": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "printTitleCols": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "rowGroups": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "colGroups": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "autoFilter": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -539,6 +551,7 @@
         },
         "formula": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -557,6 +570,7 @@
         },
         "merge": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -569,18 +583,21 @@
         },
         "link": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "display": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "value": {
           "type": "scalar",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -846,6 +863,7 @@
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -891,6 +909,7 @@
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -937,12 +956,14 @@
       "properties": {
         "merge": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "value": {
           "type": "scalar",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -955,12 +976,14 @@
         },
         "formula": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1305,24 +1328,28 @@
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "outlineLevel": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "outline": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1380,24 +1407,28 @@
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "outlineLevel": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "outline": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1523,6 +1554,7 @@
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1535,6 +1567,7 @@
         },
         "date": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1583,6 +1616,7 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1595,12 +1629,14 @@
         },
         "catTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "axisTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2293,6 +2329,7 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -2472,12 +2509,14 @@
         },
         "formula1": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "formula2": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2502,24 +2541,28 @@
         },
         "errorTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "error": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "promptTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "prompt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2883,24 +2926,28 @@
         },
         "url": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "location": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "display": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2979,12 +3026,14 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3305,6 +3354,7 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3531,18 +3581,21 @@
         },
         "bold": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3556,36 +3609,42 @@
             "doubleAccounting",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true

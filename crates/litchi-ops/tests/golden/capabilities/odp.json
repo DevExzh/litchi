@@ -865,6 +865,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1330,6 +1331,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1990,6 +1992,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -2451,6 +2454,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -2976,6 +2980,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -3153,6 +3158,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -3264,6 +3270,7 @@
       "properties": {
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3348,6 +3355,7 @@
       "properties": {
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
