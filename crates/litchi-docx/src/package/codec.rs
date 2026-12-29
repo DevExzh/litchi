@@ -933,19 +933,21 @@ impl Package {
             rel_mapper.add_image(i, rid);
         }
 
-        // Add embedded OLE object parts and relationships. Payloads
-        // are stored verbatim as inert binary parts; optional
-        // previews are stored as ordinary media parts.
         for (i, object) in ole_objects.iter().enumerate() {
             let object_num = i + 1;
-            let object_partname = format!("/word/embeddings/oleObject{object_num}.bin");
+            let content = &object.content;
+            let object_partname = format!(
+                "/word/embeddings/{}{object_num}.{}",
+                content.stem(),
+                content.extension()
+            );
             let object_uri = PackURI::new(&object_partname).map_err(Error::InvalidUri)?;
             self.opc.add_part(Box::new(BlobPart::new(
                 object_uri,
-                ct::OFC_OLE_OBJECT.to_string(),
+                content.content_type().to_owned(),
                 object.payload().to_vec(),
             )));
-            let rid = temp_part.relate_to(&object_partname, rt::OLE_OBJECT);
+            let rid = temp_part.relate_to(&object_partname, content.relationship_type());
             rel_mapper.add_ole_object(object.shape_id(), rid);
 
             if let Some((preview_data, preview_format)) = object.preview() {

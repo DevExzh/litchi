@@ -86,7 +86,10 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
     }
-    store(source, bytes, hints, format).map(Some)
+    // Word uses the same storage rules as PowerPoint, including the
+    // Office catalog probe for ZIP inputs. Source errors above retain
+    // the format of the host document.
+    store(source, bytes, hints, FileFormat::Pptx).map(Some)
 }
 
 fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {

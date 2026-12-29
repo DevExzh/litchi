@@ -11,11 +11,9 @@
 //! An embedded object is serialized as a `<w:object>` element wrapping a VML
 //! shape (`v:shape`, optionally with a `v:imagedata` preview) and an
 //! `o:OLEObject` descriptor carrying the `ProgID`, shape identity, and the
-//! relationship ID of the payload part. The payload is stored verbatim as
-//! `/word/embeddings/oleObjectN.bin` (content type
-//! `application/vnd.openxmlformats-officedocument.oleObject`) with an
-//! `oleObject` relationship from the main document part, matching the inert
-//! discovery contract of [`litchi_ooxml_common::embedded`].
+//! relationship ID of the payload part. The part stores the bytes verbatim.
+//! Its relationship is `package` for ZIP storage and `oleObject` for compound
+//! storage, including password-protected Office files.
 //!
 //! Everything is inert: payloads are never parsed, activated, or executed,
 //! and the optional preview is a plain image part.
@@ -25,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::format::ImageFormat;
 use litchi_core::unit::{EMUS_PER_INCH, EMUS_PER_PT, EMUS_PER_TWIP};
 use litchi_core::xml::escape_xml;
+use litchi_ooxml_common::embedded::ObjectContent;
 use std::fmt::Write as FmtWrite;
 
 /// Maximum embedded payload size accepted by the authoring API (64 MiB).
@@ -63,7 +62,7 @@ pub struct OleObject {
     /// OLE object ID (`o:OLEObject@ObjectID`); assigned alongside the shape ID.
     pub(crate) object_id: u32,
     /// Payload bytes stored verbatim as the embedded object part.
-    pub(crate) payload: Vec<u8>,
+    pub(crate) content: ObjectContent,
     /// Shape width in EMUs (English Metric Units, 1 inch = `914_400` EMUs).
     pub(crate) width_emu: i64,
     /// Shape height in EMUs.
@@ -100,10 +99,10 @@ impl OleObject {
             )));
         }
         Ok(Self {
+            content: ObjectContent::for_program(&prog_id, payload),
             prog_id,
             shape_id: String::new(),
             object_id: 0,
-            payload,
             width_emu: EMUS_PER_INCH,
             height_emu: EMUS_PER_INCH,
             preview: None,
@@ -120,7 +119,7 @@ impl OleObject {
     /// Get the payload bytes.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
-        &self.payload
+        self.content.bytes()
     }
 
     /// Get the optional preview image bytes and detected format.
@@ -432,6 +431,42 @@ mod tests {
             "application/vnd.openxmlformats-officedocument.oleObject"
         );
         assert_eq!(discovered.bytes(), payload.as_slice());
+    }
+
+    #[test]
+    fn office_programs_keep_their_file_type_in_either_container() {
+        let plain = include_bytes!(
+            "../../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx"
+        );
+        let protected =
+            include_bytes!("../../../../test-data/microsoft-office/excel/excel-encrypted.xlsx");
+        for (bytes, kind) in [
+            (plain.as_slice(), Kind::Package),
+            (protected.as_slice(), Kind::Object),
+        ] {
+            let mut builder = crate::Builder::new().unwrap();
+            let object = OleObject::new("Excel.Sheet.12", bytes.to_vec()).unwrap();
+            builder.document().unwrap().add_ole_object(object).unwrap();
+            let mut package = builder.build().unwrap();
+            let saved = package.to_bytes().unwrap();
+            let reopened = crate::Package::from_bytes(&saved).unwrap();
+            let entries = reopened.embedded().unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].kind(), kind);
+            let Target::Internal(part) = entries[0].target() else {
+                panic!("expected an internal workbook");
+            };
+            assert!(
+                part.part()
+                    .as_str()
+                    .ends_with("Microsoft_Excel_Worksheet1.xlsx")
+            );
+            assert_eq!(
+                part.content_type(),
+                litchi_opc::constants::content_type::SML_SHEET
+            );
+            assert!(part.bytes() == bytes);
+        }
     }
 
     #[test]

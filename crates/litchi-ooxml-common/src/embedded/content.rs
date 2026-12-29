@@ -1,5 +1,10 @@
 //! Embedded content and its part name.
 
+use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
+use litchi_opc::constants::content_type::OFC_OLE_OBJECT;
+
+use super::OFFICE;
+
 /// The preview of an object without one: a frame with a page in it, which
 /// Word replaces when the object is opened.
 pub const PLACEHOLDER: &[u8] = include_bytes!("placeholder.png");
@@ -16,12 +21,33 @@ pub struct ObjectContent {
 }
 
 impl ObjectContent {
+    /// A verbatim part supplied with a ProgID and no file name. Use the
+    /// program's default Office file type for a recognized container.
+    /// Opaque object data keeps the generic binary part name and type.
+    #[must_use]
+    pub fn for_program(prog_id: &str, payload: Vec<u8>) -> Self {
+        if (payload.starts_with(OLE2_SIGNATURE) || payload.starts_with(ZIP_SIGNATURE))
+            && let Some(office) = OFFICE
+                .iter()
+                .find(|office| office.1.eq_ignore_ascii_case(prog_id))
+        {
+            return Self::package(payload, office.3, office.0).with_stem(office.2);
+        }
+        Self {
+            package: false,
+            ..Self::compound_file(payload, OFC_OLE_OBJECT, "bin")
+        }
+    }
+
     /// An Office Open XML file, such as a workbook, stored as it is.
     #[must_use]
     pub fn package(payload: Vec<u8>, content_type: &str, extension: &str) -> Self {
         Self {
+            // Word and PowerPoint use the stored container for dispatch.
+            // A protected workbook keeps its name and MIME type, but has
+            // compound storage like a legacy workbook.
+            package: payload.starts_with(ZIP_SIGNATURE),
             payload,
-            package: true,
             content_type: content_type.to_owned(),
             stem: "package".to_owned(),
             extension: extension.to_owned(),
@@ -32,7 +58,6 @@ impl ObjectContent {
     #[must_use]
     pub fn compound_file(payload: Vec<u8>, content_type: &str, extension: &str) -> Self {
         Self {
-            package: false,
             stem: "oleObject".to_owned(),
             ..Self::package(payload, content_type, extension)
         }
@@ -88,6 +113,17 @@ impl ObjectContent {
     #[must_use]
     pub const fn is_package(&self) -> bool {
         self.package
+    }
+
+    /// Relationship type for a Transitional OOXML part.
+    #[must_use]
+    pub const fn relationship_type(&self) -> &'static str {
+        use litchi_opc::constants::relationship_type as rt;
+        if self.is_package() {
+            rt::PACKAGE
+        } else {
+            rt::OLE_OBJECT
+        }
     }
 
     /// Media type of the embedded part.
