@@ -14,6 +14,7 @@ mod retained;
 mod shape_batch;
 pub mod svg;
 mod topology;
+pub(crate) use topology_admission::release_mixed;
 mod topology_admission;
 mod topology_digest;
 mod topology_wire;
@@ -2633,10 +2634,13 @@ impl Edit {
             Err(err) => return Err(err),
             Ok(false) => {},
         }
+        let xml = current.xml.as_bytes();
         if current.mce == SlideMce::Enclosed
-            || (memchr::memmem::find(current.xml.as_bytes(), b"AlternateContent").is_some()
-                && crate::shape::Scene::read(current.xml.as_bytes(), semantic.shape())?
-                    .is_rewritten())
+            || ((memchr::memmem::find(xml, b"AlternateContent").is_some()
+                || (matches!(surface, SlideEditSurface::Append)
+                    && !shape_removals
+                    && shape_batch::has_unwrapped_shape(xml)?))
+                && crate::shape::Scene::read(xml, semantic.shape())?.is_rewritten())
         {
             return Ok(Some(previous.unwrap_or(local)));
         }

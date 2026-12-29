@@ -191,8 +191,7 @@ same neutral picture. An image marked as a custom cover stays in place.
 
 PowerPoint stores each zoom and its fallback together in one block. You can
 edit zooms, change the stacking order, and add, change, move and remove other
-drawings beside them. To remove a picture, chart, SmartArt or embedded file
-from such a slide, remove the zoom first and add it again afterwards.
+drawings beside them.
 
 Query `zoom` to list frames. The read-only `type` identifies `slide`,
 `section` and `summary` zooms. Only slide zooms can be edited, removed
