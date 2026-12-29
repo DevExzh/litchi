@@ -145,11 +145,13 @@ pub(in crate::format::docx) enum Target {
 }
 
 impl Metadata {
-    fn refusal(&self) -> Error {
-        unsupported(
-            &self.key,
-            "tracking this insertion would lose the original paragraph or its formatting",
-        )
+    fn refusal(&self, error: Error) -> Error {
+        if error.code() == Code::UnsupportedCapability {
+            Error::new(Code::UnsupportedProperty, error.message().to_owned())
+                .with_property_wire(self.key.as_str())
+        } else {
+            error
+        }
     }
 
     pub(super) fn add(
@@ -257,31 +259,18 @@ pub(in crate::format::docx) fn publish(
                 let (range, extend) = match *target {
                     Target::Run(p, run) => marks
                         .run(p, run, meta.id.is_none().then_some(&attributes))
-                        .map_err(|e| {
-                            if e.code() == Code::UnsupportedCapability {
-                                meta.refusal()
-                            } else {
-                                e
-                            }
-                        })?,
+                        .map_err(|e| meta.refusal(e))?,
                     Target::Paragraph(p, has_run) => {
-                        let mark_id = id;
                         marks
                             .insert(
                                 p,
                                 &attributes,
-                                mark_id,
+                                id,
                                 has_run,
                                 &mut || allocate(None),
                                 &mut changes,
                             )
-                            .map_err(|e| {
-                                if e.code() == Code::UnsupportedCapability {
-                                    meta.refusal()
-                                } else {
-                                    e
-                                }
-                            })?;
+                            .map_err(|e| meta.refusal(e))?;
                         if !has_run {
                             continue;
                         }

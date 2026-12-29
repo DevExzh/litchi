@@ -8,6 +8,8 @@ use crate::format::docx::element::refusal;
 use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
 use std::ops::Range;
 
+mod formatting;
+
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
 
 struct Properties {
@@ -17,7 +19,8 @@ struct Properties {
     mark: Option<Range<usize>>,
     inserted: Option<Range<usize>>,
     history: Option<Range<usize>>,
-    section: bool,
+    mark_history: Option<Range<usize>>,
+    blocked: Option<&'static str>,
 }
 
 fn unsupported() -> crate::Error {
@@ -35,16 +38,15 @@ impl Properties {
             mark: None,
             inserted: None,
             history: None,
-            section: false,
+            mark_history: None,
+            blocked: None,
         };
         let mut depth = 0;
         loop {
             let start = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(unsupported)?;
-            let event = reader
-                .read_event()
-                .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
+            let event = reader.read_event().map_err(bad_xml)?;
             let end = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(unsupported)?;
@@ -72,23 +74,44 @@ impl Properties {
                         if empty {
                             break;
                         }
-                    } else if word && depth == 2 {
-                        match name.as_ref() {
-                            b"rPr" => result.mark = Some(start..end),
-                            b"pPrChange" => result.history = Some(start..end),
-                            b"sectPr" => result.section = true,
-                            _ => {},
+                    } else if word {
+                        let child = match (depth, name.as_ref()) {
+                            (2, b"rPr") => {
+                                result.mark = Some(start..end);
+                                None
+                            },
+                            (2, b"pPrChange") => Some(&mut result.history),
+                            (2, b"sectPr") => {
+                                result.blocked = Some(
+                                    "the preceding paragraph owns a section break. Insert before that paragraph",
+                                );
+                                None
+                            },
+                            (3, b"rPrChange") => Some(&mut result.mark_history),
+                            (3, b"ins") if result.mark.is_some() => Some(&mut result.inserted),
+                            (3, b"del" | b"moveFrom" | b"moveTo") => {
+                                result.blocked = Some(
+                                    "the preceding paragraph mark has a pending deletion or move. Review it before appending",
+                                );
+                                None
+                            },
+                            _ => None,
+                        };
+                        if let Some(child) = child {
+                            if !empty {
+                                let span = reader.read_to_end(e.name()).map_err(bad_xml)?;
+                                if name.as_ref() == b"ins" && span.start != span.end {
+                                    return Err(unsupported());
+                                }
+                            }
+                            let end = origin
+                                .offset(reader.buffer_position())
+                                .ok_or_else(unsupported)?;
+                            if child.replace(start..end).is_some() {
+                                return Err(unsupported());
+                            }
+                            continue;
                         }
-                    }
-                    if depth == 3
-                        && word
-                        && name.as_ref() == b"ins"
-                        && result.mark.as_ref().is_some_and(|r| r.end == start)
-                    {
-                        if !empty {
-                            return Err(unsupported());
-                        }
-                        result.inserted = Some(start..end);
                     }
                     if !empty {
                         depth += 1;
@@ -103,15 +126,11 @@ impl Properties {
                         result.properties.as_mut().ok_or_else(unsupported)?.end = end;
                         break;
                     }
-                    if depth == 2 {
-                        let range = match e.local_name().as_ref() {
-                            b"rPr" => &mut result.mark,
-                            b"pPrChange" => &mut result.history,
-                            _ => continue,
-                        };
-                        if let Some(r) = range.as_mut().filter(|r| r.end > r.start) {
-                            r.end = end;
-                        }
+                    if depth == 2
+                        && e.local_name().as_ref() == b"rPr"
+                        && let Some(r) = &mut result.mark
+                    {
+                        r.end = end;
                     }
                 },
                 Event::Eof => return Err(unsupported()),
@@ -122,37 +141,57 @@ impl Properties {
     }
 
     fn add(&self, doc: &Snapshot, child: String, edits: &mut Edits) -> Result<()> {
-        let xml = doc.xml_bytes();
-        let ns = doc.word_namespace();
-        let (range, content) = if let Some(properties) = &self.properties {
-            (properties.clone(), child)
-        } else {
-            (
-                self.paragraph.start..self.head,
-                format!(r#"<w:pPr xmlns:w="{ns}">{child}</w:pPr>"#),
+        if let Some(pr) = &self.properties {
+            append(
+                doc.xml_bytes(),
+                pr,
+                child,
+                self.history.as_ref().map(|r| r.start),
+                edits,
             )
-        };
-        if xml[range.clone()].ends_with(b"/>") {
-            let name = xml[range.start + 1..range.end - 2]
-                .split(u8::is_ascii_whitespace)
-                .next()
-                .ok_or_else(unsupported)?;
-            let mut bytes = format!(">{content}</").into_bytes();
-            bytes.extend_from_slice(name);
-            bytes.push(b'>');
-            edits.push((range.end - 2..range.end, bytes));
         } else {
-            let at = if let Some(history) = &self.history {
-                history.start
-            } else if self.properties.is_some() {
-                range.start + memchr::memrchr(b'<', &xml[range]).ok_or_else(unsupported)?
-            } else {
-                self.head
-            };
-            edits.push((at..at, content.into_bytes()));
+            let ns = doc.word_namespace();
+            append(
+                doc.xml_bytes(),
+                &(self.paragraph.start..self.head),
+                format!(r#"<w:pPr xmlns:w="{ns}">{child}</w:pPr>"#),
+                Some(self.head),
+                edits,
+            )
         }
-        Ok(())
     }
+}
+
+fn append(
+    xml: &[u8],
+    range: &Range<usize>,
+    child: String,
+    at: Option<usize>,
+    edits: &mut Edits,
+) -> Result<()> {
+    if xml[range.clone()].ends_with(b"/>") {
+        let name = xml[range.start + 1..range.end - 2]
+            .split(u8::is_ascii_whitespace)
+            .next()
+            .ok_or_else(unsupported)?;
+        let mut bytes = format!(">{child}</").into_bytes();
+        bytes.extend_from_slice(name);
+        bytes.push(b'>');
+        edits.push((range.end - 2..range.end, bytes));
+    } else {
+        let at = match at {
+            Some(i) => i,
+            None => {
+                range.start + memchr::memrchr(b'<', &xml[range.clone()]).ok_or_else(unsupported)?
+            },
+        };
+        edits.push((at..at, child.into_bytes()));
+    }
+    Ok(())
+}
+
+fn bad_xml(e: quick_xml::Error) -> crate::Error {
+    litchi_docx::Error::Xml(e.to_string()).into()
 }
 
 pub(super) struct Cursor<'a> {
@@ -189,9 +228,7 @@ impl<'a> Cursor<'a> {
             let start = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(unsupported)?;
-            let event = reader
-                .read_event()
-                .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
+            let event = reader.read_event().map_err(bad_xml)?;
             if start <= range.start && !matches!(event, Event::Eof) {
                 continue;
             }
@@ -205,9 +242,7 @@ impl<'a> Cursor<'a> {
                         .offset(reader.buffer_position())
                         .ok_or_else(unsupported)?;
                     if !empty {
-                        reader
-                            .read_to_end(e.name())
-                            .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
+                        reader.read_to_end(e.name()).map_err(bad_xml)?;
                     }
                     if run && index == at.get() {
                         let end = origin
@@ -269,7 +304,9 @@ impl<'a> Cursor<'a> {
                 .iter()
                 .all(u8::is_ascii_whitespace)
             {
-                return Err(unsupported());
+                return Err(refusal(
+                    "another block or range boundary separates the last two paragraphs. Insert before the last body paragraph or after it but before the boundary",
+                ));
             }
             self.previous = Some(Properties::read(doc, &mut self.reader, previous)?);
         }
@@ -285,47 +322,20 @@ impl<'a> Cursor<'a> {
         } else {
             // A blank document has an implicit final paragraph. Its first
             // insertion can change the text and formatting, never the mark.
-            let prior = self.previous.as_ref();
-            if let Some(old) = prior
-                && (old.section || old.mark.is_some() && old.inserted.is_none())
-            {
-                return Err(unsupported());
-            }
-            let old_props = prior
-                .and_then(|old| old.properties.as_ref())
-                .map(|r| &xml[r.clone()]);
-            let current = added.properties.as_ref().map(|r| &xml[r.clone()]);
-            let saved = if let Some(old) = prior
-                && old.inserted.is_some()
-            {
-                None
-            } else {
-                old_props
-            };
-            if current != saved {
-                if self.grouped
-                    || prior.is_some_and(|old| {
-                        old.history.is_some()
-                            || xml[old.paragraph.start..old.head]
-                                .windows(5)
-                                .any(|t| t == b"xmlns")
-                    })
-                {
-                    return Err(unsupported());
-                }
-                let before =
-                    std::str::from_utf8(saved.unwrap_or(b"<w:pPr/>")).map_err(|_| unsupported())?;
-                let id = if prior.is_none() && !has_run {
-                    mark_id
+            let start = edits.len();
+            added.save(
+                doc,
+                self.previous.as_ref(),
+                attributes,
+                if !has_run && self.previous.is_none() {
+                    Some(mark_id)
                 } else {
-                    allocate()?
-                };
-                added.add(
-                    doc,
-                    format!(r#"<w:pPrChange {attributes} w:id="{id}">{before}</w:pPrChange>"#),
-                    edits,
-                )?;
-            } else if prior.is_none() && !has_run {
+                    None
+                },
+                allocate,
+                edits,
+            )?;
+            if self.grouped && edits.len() != start {
                 return Err(unsupported());
             }
             let Some(old) = self.previous.replace(added) else {
@@ -340,14 +350,15 @@ impl<'a> Cursor<'a> {
             old
         };
         if let Some(r) = owner.mark {
-            let at = xml[r.clone()]
-                .iter()
-                .position(|&x| x == b'>')
-                .ok_or_else(unsupported)?
-                + r.start
-                + 1;
-            edits.push((at..at, marker.into_bytes()));
-            Ok(())
+            let mut reader = quick_xml::Reader::from_reader(&xml[r.clone()]);
+            reader.read_event().map_err(bad_xml)?;
+            append(
+                xml,
+                &r,
+                marker,
+                Some(r.start + reader.buffer_position() as usize),
+                edits,
+            )
         } else {
             owner.add(
                 doc,
@@ -364,10 +375,7 @@ fn anchors(xml: &[u8]) -> Result<bool> {
     }
     let mut reader = quick_xml::Reader::from_reader(xml);
     loop {
-        match reader
-            .read_event()
-            .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?
-        {
+        match reader.read_event().map_err(bad_xml)? {
             Event::Eof => return Ok(true),
             Event::Start(e) | Event::Empty(e)
                 if !litchi_docx::revision::authoring::is_paragraph_anchor(

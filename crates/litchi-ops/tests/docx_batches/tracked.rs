@@ -163,3 +163,58 @@ fn an_unrepresentable_word_date_is_named() {
     assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("Revision.Date"));
 }
+
+#[test]
+fn appending_preserves_mark_formatting() {
+    for pr in [
+        "<w:rPr/>",
+        r#"<w:rPr><w:b/><w:sz w:val="24"/><w:lang w:val="en-US"/></w:rPr>"#,
+    ] {
+        let file = open(&format!(
+            r#"<w:p><w:pPr><w:jc w:val="right"/>{pr}</w:pPr><w:r><w:t>old</w:t></w:r></w:p>"#
+        ));
+        let added = file.add("/body", tracked()).unwrap().file;
+        for selector in ["/revision", "/revision[@author=Ada]"] {
+            let back = reject(&added, selector);
+            let restored = xml(&back);
+            assert!(restored.contains(r#"w:val="right""#));
+            if pr.contains("w:b") {
+                assert!(
+                    restored.contains("<w:b/>")
+                        && restored.contains("en-US")
+                        && restored.contains("24"),
+                    "{restored}"
+                );
+            }
+            assert_eq!(back.query("revision").unwrap().count(), 0);
+        }
+        let accepted = added
+            .set("/revision", Props::from_wire([("action", "accept")]))
+            .unwrap();
+        let body = xml(&accepted);
+        let last = body.rsplit_once("<w:p>").unwrap().1;
+        assert!(!last.contains("en-US") && !last.contains("w:jc"));
+    }
+}
+
+#[test]
+fn a_tracked_heading_can_be_followed_by_a_tracked_body_paragraph() {
+    for original in [
+        "",
+        r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>old</w:t></w:r></w:p>"#,
+    ] {
+        let start = open(original);
+        let heading = start
+            .add("/body", tracked().prop(Key::wire("style"), "Heading1"))
+            .unwrap()
+            .file;
+        let after = heading.add("/body", tracked()).unwrap().file;
+        for selector in ["/revision", "/revision[@author=Ada]"] {
+            let back = reject(&after, selector);
+            assert_eq!(back.query("p").unwrap().count(), 1);
+            let x = xml(&back);
+            assert!(!x.contains("Heading1") && !x.contains("NEW"));
+            assert_eq!(x.contains("right"), !original.is_empty());
+        }
+    }
+}
