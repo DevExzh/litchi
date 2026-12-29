@@ -311,6 +311,12 @@ const _: () = {
     assert!(size_of::<Pptx>() == size_of::<usize>());
 };
 
+#[derive(Clone, Copy)]
+enum Resume {
+    SlideLimit,
+    LastBlockRemoved,
+}
+
 struct PptxState {
     owner: PptxOwner,
     source_guard: Option<pptx::SourceBackedPresentation>,
@@ -348,8 +354,9 @@ struct PptxState {
     promotion: OnceLock<Mutex<Option<pptx::source::Package>>>,
     /// Current native revision, including slide topology, order and text overlays.
     revision: Option<pptx::source::Package>,
-    /// Compare across source and eager owners if a wide edit is later reversed.
-    resumed: bool,
+    /// Why a source operation continued on an opened package. Used to detect
+    /// edits that cancel across the two owners and preserve slide XML.
+    resumed: Option<Resume>,
     /// Explicit signature removal never replaces the original source cache.
     unsigned_promotion: OnceLock<Mutex<Option<Arc<pptx::Package>>>>,
     /// Office Math of the last slide selected on this immutable revision.
@@ -604,11 +611,11 @@ impl Pptx {
         self.adopt_opened(package, self.0.resumed)
     }
 
-    fn adopt_opened(&self, package: Arc<pptx::Package>, resumed: bool) -> Self {
+    fn adopt_opened(&self, package: Arc<pptx::Package>, resumed: Option<Resume>) -> Self {
         self.adopt_owner(PptxOwner::Eager(package), resumed)
     }
 
-    fn adopt_owner(&self, owner: PptxOwner, resumed: bool) -> Self {
+    fn adopt_owner(&self, owner: PptxOwner, resumed: Option<Resume>) -> Self {
         let source_guard = self.eager_source_guard();
         Self(Opened::new(PptxState {
             owner,
@@ -676,7 +683,7 @@ impl Pptx {
         Self(Opened::new(PptxState {
             owner,
             source_guard: None,
-            resumed: false,
+            resumed: None,
             metadata,
             retain_source: options.retain_source,
             one_shot: options.one_shot.clone(),
@@ -742,7 +749,7 @@ impl Pptx {
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: Some(revision),
-            resumed: false,
+            resumed: None,
             unsigned_promotion: OnceLock::new(),
             equations: Mutex::new(None),
             zoom_targets: OnceLock::new(),
