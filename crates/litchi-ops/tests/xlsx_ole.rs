@@ -328,3 +328,22 @@ fn archive_is_wrapped_and_protected_office_bytes_stay_native() {
         assert_eq!(content(&native), std::fs::read(&path).unwrap());
     }
 }
+
+#[test]
+fn replay_retains_arrays_beside_an_attachment() {
+    let file = blank()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>2})
+        .unwrap()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap();
+    let file = run(&file, &format!("[{ADD}]"), BatchMode::Atomic);
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank().batch(dump.items(), mode).unwrap();
+        assert_eq!(prop(replay.file(), "/Sheet1/B1", "arrayref"), "B1:B2");
+        assert_eq!(content(replay.file()), content(&file));
+    }
+}

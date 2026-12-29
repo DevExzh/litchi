@@ -2465,10 +2465,12 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if !out.xlsx_core {
             std::mem::take(&mut out.charts).emit(out, 0);
             pivots.emit(out, file, room);
-            xlsx::Drawings::emit_attachments(out);
         }
         if !out.arrays.is_empty() {
             xlsx::arrays::finish(out, file);
+        }
+        if !out.xlsx_core {
+            xlsx::Drawings::emit_attachments(out);
         }
     }
     Ok(())

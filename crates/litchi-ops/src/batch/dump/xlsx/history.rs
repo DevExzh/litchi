@@ -521,13 +521,15 @@ impl super::Drawings {
         }
         out.items[at..].rotate_left(count - at);
         ranks[at..].rotate_left(count - at);
-        // Pivot caches depend on source rows and need the report planner's
-        // own growth estimate, which is no longer available here.
+        // The scalar bound does not include cache growth from pivot source
+        // rows or the results of an array formula.
         let near = !estimate(&out.items).fits()
-            || out
-                .items
-                .iter()
-                .any(|i| i.kind.as_deref() == Some("pivottable"));
+            || out.items.iter().any(|i| {
+                i.kind.as_deref() == Some("pivottable")
+                    || i.props
+                        .as_ref()
+                        .is_some_and(|p| p.get(Key::wire("arrayformula")).is_some())
+            });
         let mut omitted = super::Omissions::default();
         trial::settle(
             out.format,
