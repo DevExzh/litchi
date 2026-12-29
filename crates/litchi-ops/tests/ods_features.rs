@@ -8,6 +8,8 @@
 mod drawing;
 #[path = "ods_features/maps.rs"]
 mod maps;
+#[path = "ods_features/picture_batch.rs"]
+mod picture_batch;
 #[path = "ods_features/picture_dump.rs"]
 mod picture_dump;
 #[path = "ods_features/picture_frames.rs"]
@@ -961,6 +963,8 @@ mod outline;
 #[path = "ods_features/group_edits.rs"]
 mod group_edits;
 
+#[path = "ods_features/layout_namespaces.rs"]
+mod layout_namespaces;
 #[path = "ods_features/results.rs"]
 mod results;
 #[path = "ods_features/structure.rs"]
