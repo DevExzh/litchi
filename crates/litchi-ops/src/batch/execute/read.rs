@@ -140,7 +140,13 @@ pub(super) fn run(
             fields(item, &["mode"])?;
             let mode = match &item.mode {
                 None => Mode::Text,
-                Some(mode) => mode.known().ok_or_else(|| invalid("unknown view mode"))?,
+                Some(mode) => mode.known().ok_or_else(|| {
+                    Error::new(
+                        Code::InvalidArgument,
+                        format!("unknown view mode `{}`", mode.as_str()),
+                    )
+                    .with_suggestion("use text, annotated, outline, stats or issues")
+                })?,
             };
             file.view_json(mode)?
                 .write_pretty(&mut out)
@@ -150,9 +156,9 @@ pub(super) fn run(
             fields(item, &["part"])?;
             if let Some(name) = &item.part {
                 let part = file.raw_wire(name)?;
-                let xml = part
-                    .text()
-                    .map_err(|e| e.with_suggestion("write the binary part with raw --out"))?;
+                let xml = part.text().map_err(|e| {
+                    e.with_suggestion("the part is binary; write it to a file with --out")
+                })?;
                 #[derive(Serialize)]
                 #[serde(rename_all = "camelCase")]
                 struct Part<'a> {
@@ -183,7 +189,7 @@ pub(super) fn run(
                     Code::UnsupportedPath,
                     "dump covers the whole document only",
                 )
-                .with_suggestion("dump / or omit the path"));
+                .with_suggestion("dump `/` (the default); subtree dumps are not supported yet"));
             }
             let dump = file.dump()?;
             serde_json::to_writer_pretty(&mut out, &dump).map_err(serialization)?;

@@ -274,3 +274,24 @@ fn mixed_xlsb_batch_explains_a_retained_patch_limit() {
         );
     }
 }
+
+#[test]
+fn rejected_read_arguments_include_the_standalone_advice() {
+    let file = create(FileFormat::Docx).unwrap();
+    for (item, message, suggestion) in [
+        (
+            json!({"op":"view","mode":"sideways"}),
+            "unknown view mode `sideways`",
+            "use text, annotated, outline, stats or issues",
+        ),
+        (
+            json!({"op":"dump","path":"/body"}),
+            "dump covers the whole document only",
+            "dump `/` (the default); subtree dumps are not supported yet",
+        ),
+    ] {
+        let e = execute(&file, &json!([item]), BatchMode::Atomic).unwrap_err();
+        assert_eq!(e.message(), message);
+        assert_eq!(e.suggestion(), Some(suggestion));
+    }
+}

@@ -589,7 +589,10 @@ successful writes. The `ItemResult::Read` at that position holds the
 [standalone JSON value](../cli.md#output). Read errors follow the same
 rollback rules as writes. Protection, I/O, cancellation, internal errors
 and resource limits abort either mode. The snapshot limit separately
-bounds the total bytes retained for read results.
+bounds the total bytes retained for read results. A batch requires an
+editable file even when all items are reads. Use standalone reads on signed
+files and read-only formats. In PPTX files without application properties,
+`get /` omits the `extended.*` values that saving the file will generate.
 
 Reading between writes can require a native commit to make the changes
 visible. When a new full snapshot replaces an intermediate one, the batch

@@ -489,7 +489,8 @@ The item at zero-based `index` 1 has `output.text` equal to `"Draft"`. Each
 or its alias `path`. `get` and `query` default to depth 1. `view` defaults to
 `mode` `text`. `raw` lists parts unless you name a text part with `part`.
 `validate` returns the report, including any findings. `dump` covers the
-whole file. Format support follows the standalone commands.
+whole file. Even a read-only batch requires an editable file. For signed
+files or read-only formats, run the individual read commands instead.
 
 A failed read rolls back an atomic batch. With `--best-effort`, a failed read
 gets its own error entry, later items run, and the command exits with status 9.
