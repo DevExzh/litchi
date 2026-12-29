@@ -143,6 +143,7 @@ ppt     = [
 ]
 pptx    = [
     "dep:base64",
+    "dep:litchi-cfb",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
     "dep:litchi-pptx",

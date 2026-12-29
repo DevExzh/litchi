@@ -757,7 +757,7 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     for (node, code) in [
         (NewNode::wire("picture"), Code::UnsupportedType),
         (NewNode::wire("chart"), Code::UnsupportedType),
-        (NewNode::wire("ole"), Code::UnsupportedElement),
+        (NewNode::wire("ole"), Code::UnsupportedType),
         (
             NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "missing"),
             Code::NotFound,

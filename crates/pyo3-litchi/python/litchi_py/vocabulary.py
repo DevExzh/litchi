@@ -3873,14 +3873,19 @@ NumberingProps = TypedDict("NumberingProps", {}, total=False)
 OleProps = TypedDict(
     "OleProps",
     {
+        "alt": str,
         "contentType": str,
         "embedExt": str,
         "height": Union[int, float, str, Length],
+        "name": str,
         "oleKind": Literal["object", "package"],
+        "path": str,
         "preview": str,
         "progId": str,
         "src": str,
         "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
     },
     total=False,
 )
