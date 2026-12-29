@@ -156,6 +156,30 @@ slide's `embedded_part` method to read or export the embedded part.
 Litchi never activates the program or follows external object links.
 Removing the frame keeps parts still used by other drawings.
 
+## 3D models in PPTX
+
+Add a `model3d` to a slide with a local binary glTF 2.0 file or a base64
+data URI in `src` (alias `path`). Supply a `preview` image for viewers
+without 3D support. A new model defaults to a plain placeholder image
+and a centered 10 cm square.
+
+```sh
+litchi add deck.pptx "/slide[1]" --type model3d --prop src=triangle.glb --prop preview=triangle.png --prop name=Triangle --prop width=8cm --prop height=6cm
+litchi set deck.pptx "/slide[1]/model3d[1]" --prop x=2cm --prop y=1cm --prop rotation=30,45,0
+litchi query deck.pptx model3d
+litchi remove deck.pptx "/slide[1]/model3d[1]"
+```
+
+`rotation` sets the X, Y and Z angles in degrees. Omitted trailing angles
+become zero. Use `rotx`, `roty` or `rotz` to change individual axes.
+When changing the model or its orientation, supply a matching `preview`
+to update the picture. Litchi keeps the existing image if you omit it.
+
+`get` and `query` show the frame and rotation. The fallback also occupies
+a `picture` position. Edit the model through its `model3d` path to keep
+both representations together. A dump includes the embedded media for
+replay and warns when a model cannot be restored.
+
 ## Slide zooms in PPTX
 
 A slide zoom links a frame on one slide to another slide. Add a `zoom`

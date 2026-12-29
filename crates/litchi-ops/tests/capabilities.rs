@@ -1636,6 +1636,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         return true;
     }
     match element {
+        "model3d" => matches!(property, "src" | "preview"),
         "ole" => matches!(property, "src" | "preview" | "embedExt" | "oleKind"),
         "paragraph" => {
             matches!(
@@ -1746,6 +1747,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 text_write
                     || shape_geometry_write
                     || animation
+                    || element.name() == "model3d"
                     || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())
@@ -1804,6 +1806,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 slide_add
                     || group_add
                     || animation
+                    || element.name() == "model3d"
                     || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))
@@ -2321,6 +2324,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "reply"
                     | "animation"
                     | "zoom"
+                    | "model3d"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
@@ -2381,6 +2385,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "reply"
                     | "animation"
                     | "zoom"
+                    | "model3d"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
