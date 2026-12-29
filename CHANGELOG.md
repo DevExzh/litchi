@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX accepts OfficeCLI formatting aliases on runs, paragraphs, tables, cells and list levels. Use `border` for a paragraph box. Dumps warn when replay adds wrapping to a drop cap.
+- DOCX accepts OfficeCLI formatting aliases on runs, paragraphs, tables, cells and list levels. Use `border` for a paragraph box. Unsafe `colspan` edits now return `unsupported_property` (exit 4, previously 5), so `--unsupported warn` can apply the other settings. Dumps warn when replay adds drop-cap wrapping.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
