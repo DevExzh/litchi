@@ -118,6 +118,21 @@ pub(in crate::advanced) struct Grid<'a> {
 }
 
 impl Grid<'_> {
+    /// A workbook without Calc views can have the same dependencies as one
+    /// with settings.xml. Use the reference planner for either layout.
+    pub(in crate::advanced) fn has_references(xml: &str, spans: &[Span]) -> bool {
+        spans.iter().any(|s| {
+            sf::drawing::grid_object(s)
+                || s.namespace.as_deref() == Some(TABLE)
+                    && match s.local.as_str() {
+                        "database-ranges" | "named-range" | "named-expression"
+                        | "content-validation" => true,
+                        "table-cell" => xml[s.start..s.tag_end].contains("table:formula"),
+                        _ => false,
+                    }
+        })
+    }
+
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
         self.plan_with_rows(change, &[])
@@ -352,6 +367,7 @@ impl Grid<'_> {
                         _ => continue,
                     },
                     "table:name" if named || validation => continue,
+                    "table:range-usable-as" if named && change.rows().is_none() => continue,
                     "style:apply-style-name" if map => continue,
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,

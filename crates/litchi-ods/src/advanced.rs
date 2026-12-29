@@ -744,7 +744,7 @@ pub(crate) fn edit_logical_rows(
                             | "table-columns"
                     )
         });
-    audit_logical_row_package(&package, wrapped)?;
+    audit_structure_package(&package, Structure::Lines { wrapped })?;
     if wrapped {
         return sheet_features::layout::shift::shift(
             source,
@@ -1101,7 +1101,12 @@ enum OrdinaryElement {
     Paragraph,
 }
 
-fn audit_logical_row_package(package: &Archive, wrapped: bool) -> Result<()> {
+enum Structure {
+    Lines { wrapped: bool },
+    Sheet,
+}
+
+fn audit_structure_package(package: &Archive, scope: Structure) -> Result<()> {
     for path in package.package().files()? {
         let lower = path.to_ascii_lowercase();
         if matches!(
@@ -1117,7 +1122,16 @@ fn audit_logical_row_package(package: &Archive, wrapped: bool) -> Result<()> {
         {
             continue;
         }
-        if wrapped && matches!(path.as_str(), "styles.xml" | "settings.xml") {
+        if !matches!(scope, Structure::Lines { wrapped: false })
+            && matches!(path.as_str(), "styles.xml" | "settings.xml")
+        {
+            continue;
+        }
+        // Older Calc documents include an empty keyboard shortcut file.
+        if matches!(scope, Structure::Sheet)
+            && path == "Configurations2/accelerator/current.xml"
+            && package.package().get_file(&path)?.is_empty()
+        {
             continue;
         }
         if lower == "styles.xml"
@@ -1822,14 +1836,8 @@ pub(crate) fn move_sheet(
         return Ok(source.to_vec());
     }
 
-    if package.package().has_file("settings.xml")?
-        || spans.iter().any(|s| {
-            is_element(s, TABLE, "database-ranges")
-                || sheet_features::drawing::grid_object(s)
-                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
-        })
-    {
-        audit_logical_row_package(&package, true)?;
+    if package.package().has_file("settings.xml")? || Grid::has_references(&xml, &spans) {
+        audit_structure_package(&package, Structure::Sheet)?;
         let grid = Grid {
             package: &package,
             xml: &xml,
@@ -1941,17 +1949,10 @@ pub(crate) fn copy_sheet(
         && xml[spans[selected].start..spans[selected].tag_end].contains("table:name")
         || package.package().has_file("settings.xml")?
         || package.styles_xml().is_some_and(|x| x.contains(":map"))
-        || spans.iter().any(|s| {
-            is_element(s, TABLE, "database-ranges")
-                || sheet_features::drawing::grid_object(s)
-                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
-                || copy_at.is_none()
-                    && (is_element(s, STYLE, "map")
-                        || is_element(s, TABLE, "named-range")
-                        || is_element(s, TABLE, "named-expression"))
-        });
+        || Grid::has_references(&xml, &spans)
+        || copy_at.is_none() && spans.iter().any(|s| is_element(s, STYLE, "map"));
     let name_range = if mapped {
-        audit_logical_row_package(&package, true)?;
+        audit_structure_package(&package, Structure::Sheet)?;
         edits = grid.plan(change)?;
         if copy_at.is_none() {
             return grid.publish(source, change, edits, max_output);

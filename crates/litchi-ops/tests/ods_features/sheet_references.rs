@@ -518,3 +518,92 @@ fn a_macro_library_does_not_name_a_sheet() {
         );
     }
 }
+
+#[test]
+fn a_fresh_book_uses_the_same_references_as_a_calc_book_with_views() {
+    let range = r#"<table:named-expressions><table:named-range table:name="Cost" table:cell-range-address="$Data.$A$2:.$B$4"/></table:named-expressions>"#;
+    let rule = r#"<table:content-validations><table:content-validation table:name="v" table:condition="of:cell-content()&gt;[$Data.A2]" table:base-cell-address="Other.A1"/></table:content-validations>"#;
+    for (before, other, after) in [
+        ("", cell("of:=[$Data.A2]+1"), ""),
+        (rule, String::new(), ""),
+        ("", String::new(), range),
+    ] {
+        let file = Book {
+            before,
+            other: &other,
+            after,
+            ..PLAIN
+        }
+        .open();
+        let original = file.to_bytes().must();
+        let commit = file
+            .edit(|tx| {
+                tx.move_to("/Data", Placement::End)?;
+                Ok(())
+            })
+            .must();
+        let moved = commit.file();
+        assert_eq!(prop(moved, "/sheet[2]", "name").as_deref(), Some("Data"));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(moved)
+                .must()
+                .to_bytes()
+                .must(),
+            original
+        );
+        let mut copy = litchi_ops::BatchItem::new("add");
+        copy.parent = Some("/".into());
+        copy.from = Some("/Data".into());
+        let copied = moved.apply(copy).must();
+        for part in [before, other.as_str(), after] {
+            assert!(xml(copied.file()).contains(part));
+        }
+        assert_eq!(copied.file().query("sheet").must().count(), 3);
+    }
+}
+
+#[test]
+fn calc_shortcut_placeholders_and_range_usage_survive_sheet_edits() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-data/");
+    for path in [
+        "odf/corpus/calc-formulas.ods",
+        "odfdo/tests/samples/simple_table_named_range.ods",
+        "odf/ods/grid-padding-package.ods",
+    ] {
+        let file = litchi_ops::open(format!("{root}{path}")).must();
+        let original = file.to_bytes().must();
+        let old = prop(&file, "/sheet[1]", "name").unwrap();
+        let commit = file
+            .edit(|tx| {
+                tx.set("/sheet[1]", props! {Key::wire("name")=>"West"})?;
+                tx.move_to("/West", Placement::End)?;
+                Ok(())
+            })
+            .must();
+        let after = commit.file();
+        let out = xml(after);
+        assert!(!out.contains(&format!("{old}.")));
+        assert_eq!(part(after, "Configurations2/accelerator/current.xml"), "");
+        if path.contains("named_range") {
+            assert!(out.contains(
+                r#"table:cell-range-address="$West.$D$3:.$F$4" table:range-usable-as="print-range""#
+            ));
+        }
+        if path.contains("padding") {
+            assert!(out.contains("[$West.$A$2:.$A$13]"));
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(after)
+                .must()
+                .to_bytes()
+                .must(),
+            original
+        );
+    }
+}
