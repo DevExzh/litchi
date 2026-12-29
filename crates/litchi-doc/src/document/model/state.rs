@@ -154,6 +154,9 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) mail_merge: Option<DocumentMailMerge>,
     /// Master-document subdocument directory and referenced-file name table.
     pub(in crate::document) subdocuments: Option<Collection>,
+    /// Character ranges hidden by tracked deletions, in stored CP order.
+    pub(in crate::document) deletions: Box<[crate::CpRange]>,
+    pub(in crate::document) has_revisions: bool,
     /// Revision-mark authors
     ///
     /// Empty when the table is absent or its parse failure was degraded
