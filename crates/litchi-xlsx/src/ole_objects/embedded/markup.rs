@@ -920,7 +920,7 @@ mod tests {
         assert_eq!(vml_shape_id(shape), Some(1027));
         assert_eq!(vml_image_relationship(shape).unwrap().1, "rId1");
         let frame = Grid::read(b"<w/>", 0).unwrap().frame(0, 0, (10.0, 10.0));
-        let resized = String::from_utf8(resize_vml_shape(shape, &frame)).unwrap();
+        let resized = String::from_utf8(resize_vml_shape(shape, &frame, false)).unwrap();
         assert!(resized.contains("width:10pt;height:10pt;z-index:2'"));
         assert!(resized.contains("<x:Anchor>0, 0, 0, 0, 0, 13, 0, 13</x:Anchor>"));
     }

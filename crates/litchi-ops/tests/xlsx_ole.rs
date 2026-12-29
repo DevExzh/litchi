@@ -238,3 +238,92 @@ fn warnings_preserve_input_spelling_and_the_other_key() {
         Code::InvalidValue
     );
 }
+
+#[test]
+fn dump_skips_unresolved_or_misdirected_parts() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let file = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    for target in ["embeddings/oleObject1.bin", "media/image1.png"] {
+        let mut src = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..src.len() {
+            let mut part = src.by_index(i).unwrap();
+            let name = part.name().unwrap();
+            if name == "xl/worksheets/_rels/sheet1.xml.rels" {
+                out.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                let mut xml = String::new();
+                part.read_to_string(&mut xml).unwrap();
+                assert!(xml.contains(target), "{xml}");
+                out.write_all(xml.replace(target, "workbook.xml").as_bytes())
+                    .unwrap();
+            } else {
+                out.raw_copy_file(part).unwrap();
+            }
+        }
+        let damaged = litchi_ops::open_bytes(out.finish().unwrap().into_inner()).unwrap();
+        let dump = damaged.dump().unwrap();
+        assert!(
+            !dump
+                .items()
+                .iter()
+                .any(|i| i.kind.as_deref() == Some("ole"))
+        );
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("embedded object"))
+        );
+        if target.contains("oleObject") {
+            assert_eq!(
+                damaged
+                    .set(PATH, props! {Key::wire("src")=>DATA})
+                    .err()
+                    .unwrap()
+                    .code(),
+                Code::UnsupportedProperty
+            );
+        }
+    }
+}
+
+#[test]
+fn archive_is_wrapped_and_protected_office_bytes_stay_native() {
+    use base64::Engine as _;
+    use std::io::{Cursor, Write as _};
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    out.start_file("memo.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    out.write_all(b"hello").unwrap();
+    let archive = out.finish().unwrap().into_inner();
+    let uri = format!(
+        "data:application/zip;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&archive)
+    );
+    let file = blank()
+        .add(
+            "/Sheet1",
+            NewNode::wire("object")
+                .prop(Key::wire("src"), uri)
+                .prop(Key::wire("embedExt"), "zip")
+                .prop(Key::wire("oleKind"), "package"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(prop(&file, PATH, "progId"), "Package");
+    assert_eq!(prop(&file, PATH, "oleKind"), "object");
+    let wrapped = content(&file);
+    assert!(wrapped.windows(archive.len()).any(|b| b == archive));
+    assert!(wrapped.windows(12).any(|b| b == b"embedded.zip"));
+    for name in ["excel/excel-encrypted.xlsx", "word/word-encrypted.docx"] {
+        let path = format!(
+            "{}/../../test-data/microsoft-office/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let native = file
+            .set(PATH, props! {Key::wire("src")=>path.as_str()})
+            .unwrap();
+        assert_eq!(prop(&native, PATH, "oleKind"), "object");
+        assert_eq!(content(&native), std::fs::read(&path).unwrap());
+    }
+}

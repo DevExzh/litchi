@@ -109,22 +109,22 @@ impl crate::Package {
                 let (current, _) = parsed(opc.get_part(&worksheet)?.blob(), id)?;
                 if let Some((file, default)) = content {
                     let rid = &current.relationship_id;
-                    let rel = opc
-                        .get_part(&worksheet)?
-                        .rels()
-                        .get(rid)
-                        .ok_or_else(|| unsupported("src"))?;
-                    if current.link.is_some()
-                        || rel.is_external()
-                        || !matches!(rel.reltype(), rt::OLE_OBJECT | rt::PACKAGE)
-                    {
+                    let links = opc.get_part(&worksheet)?.rels();
+                    let old = super::read::part(
+                        litchi_spreadsheet_drawing::chart::replay::Package::Eager(opc),
+                        links,
+                        rid,
+                        false,
+                    )?
+                    .ok_or_else(|| unsupported("src"))?;
+                    if current.link.is_some() {
                         return Err(unsupported("src"));
                     }
-                    let old = rel.target_partname()?;
-                    let part = opc.get_part(&old)?;
-                    if part.blob() != file.bytes()
-                        || rel.reltype() != relationship(&file)
-                        || part.content_type() != file.content_type()
+                    if opc.get_part(&old.name)?.blob() != file.bytes()
+                        || !links
+                            .get(rid)
+                            .is_some_and(|r| r.reltype() == relationship(&file))
+                        || old.content_type != file.content_type()
                     {
                         let new = store(opc, &file)?;
                         let rels = opc.get_part_mut(&worksheet)?.rels_mut();
@@ -135,7 +135,7 @@ impl crate::Package {
                             rid.clone(),
                             false,
                         );
-                        drop_orphans(opc, [old]);
+                        drop_orphans(opc, [old.name]);
                         program.get_or_insert(default);
                     }
                 }

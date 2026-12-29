@@ -41,7 +41,12 @@ pub(crate) fn present(rels: &Relationships) -> bool {
     })
 }
 
-fn part(pkg: Package<'_>, rels: &Relationships, id: &str, image: bool) -> Result<Option<Part>> {
+pub(super) fn part(
+    pkg: Package<'_>,
+    rels: &Relationships,
+    id: &str,
+    image: bool,
+) -> Result<Option<Part>> {
     use litchi_ooxml_common::embedded;
     let name = if image {
         rels.get(id)
@@ -51,15 +56,30 @@ fn part(pkg: Package<'_>, rels: &Relationships, id: &str, image: bool) -> Result
         embedded::target(rels, id)
     };
     let Some(name) = name else { return Ok(None) };
+    if !name.as_str().starts_with(if image {
+        "/xl/media/"
+    } else {
+        "/xl/embeddings/"
+    }) {
+        return Ok(None);
+    }
     let info = match pkg {
         Package::Eager(p) => embedded::part_info(p, &name)?,
         Package::Source(p) => embedded::source_part_info(p, &name)?,
     };
-    Ok(info.map(|(content_type, size)| Part {
-        name,
-        content_type,
-        size,
-    }))
+    Ok(info
+        .filter(|(ty, _)| {
+            if image {
+                crate::ole_objects::model::is_image_content_type(ty)
+            } else {
+                embedded::ObjectContent::accepts_content_type(ty) && !ty.starts_with("image/")
+            }
+        })
+        .map(|(content_type, size)| Part {
+            name,
+            content_type,
+            size,
+        }))
 }
 
 pub(crate) fn list(pkg: Package<'_>, rels: &Relationships, xml: &[u8]) -> Result<Vec<Attachment>> {

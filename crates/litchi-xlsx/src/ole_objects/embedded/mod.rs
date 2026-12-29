@@ -119,7 +119,7 @@ fn parsed(xml: &[u8], shape_id: u32) -> Result<(OleObject, Vec<OleObject>)> {
     let object = mine
         .into_iter()
         .next()
-        .ok_or_else(|| invalid("the equation object vanished from oleObjects"))?;
+        .ok_or_else(|| invalid("the embedded object vanished from oleObjects"))?;
     Ok((object, others))
 }
 
@@ -140,8 +140,8 @@ pub(crate) fn add_object(
     if layout.strict {
         return Err(refused(
             RefusalKind::UnsupportedContent,
-            "add_equation_object",
-            "equation objects are written to Transitional worksheets only",
+            "add_attachment",
+            "embedded objects are written to Transitional worksheets only",
         ));
     }
     let existing = parse_ole_objects(&xml)?
@@ -150,7 +150,7 @@ pub(crate) fn add_object(
     if existing.len() >= MAX_OBJECTS {
         return Err(refused(
             RefusalKind::InvalidValue,
-            "add_equation_object",
+            "add_attachment",
             "the worksheet holds the most OLE objects it may",
         ));
     }
@@ -170,7 +170,7 @@ pub(crate) fn add_object(
     if next > MAX_SHAPE_ID {
         return Err(refused(
             RefusalKind::InvalidValue,
-            "add_equation_object",
+            "add_attachment",
             "no shape id is left for a new object",
         ));
     }
@@ -454,7 +454,7 @@ pub(crate) fn set_object(
         collection(&xml, &layout)?.ok_or_else(|| invalid("the worksheet has no oleObjects"))?;
     let entry = entries
         .entry(shape_id)
-        .ok_or_else(|| invalid("the equation object has no oleObjects entry"))?
+        .ok_or_else(|| invalid("the embedded object has no oleObjects entry"))?
         .span
         .clone();
     let fragment = &xml[entry.clone()];
@@ -606,7 +606,7 @@ pub(crate) fn remove_object(
         collection(&xml, &layout)?.ok_or_else(|| invalid("the worksheet has no oleObjects"))?;
     let entry = entries
         .entry(shape_id)
-        .ok_or_else(|| invalid("the equation object has no oleObjects entry"))?;
+        .ok_or_else(|| invalid("the embedded object has no oleObjects entry"))?;
     let span = if entries.entries.len() == 1 {
         entries.span.clone()
     } else {

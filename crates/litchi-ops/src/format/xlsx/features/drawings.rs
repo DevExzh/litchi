@@ -108,22 +108,18 @@ impl Node<'_> {
                 let content = item.content.as_ref()?;
                 let anchor = ole::area(&item)?;
                 let program = item.object.program_id.as_deref()?;
+                if !litchi_xlsx::ole_objects::embedded::valid_program(program) {
+                    return None;
+                }
+                let image = item.preview.as_ref()?;
                 let kind = ole::value(&item, 3)?.to_string();
-                let mut props = Props::new()
+                let props = Props::new()
                     .with(Key::wire("anchor"), anchor.a1())
                     .with(Key::wire("progId"), program.to_owned())
                     .with(Key::wire("src"), resource(content, false)?)
                     .with(Key::wire("oleKind"), kind)
-                    .with(Key::wire("embedExt"), content.name.ext().to_owned());
-                if let Some(image) = &item.preview {
-                    if let Some(uri) = resource(image, true) {
-                        props.push(Key::wire("preview"), uri);
-                    } else {
-                        omitted = true;
-                    }
-                } else {
-                    omitted = true;
-                }
+                    .with(Key::wire("embedExt"), content.name.ext().to_owned())
+                    .with(Key::wire("preview"), resource(image, true)?);
                 Some(props)
             })();
             if let Some(props) = props {
