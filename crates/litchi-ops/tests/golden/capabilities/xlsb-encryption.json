@@ -5562,7 +5562,7 @@
       "context": "opaque-name-reference",
       "code": "unsupported_capability",
       "followUp": "XLSB name indices in additional formula carriers",
-      "reason": "removing a name must preserve formula indices. The error identifies the part and record when a binary formula or external name cannot be updated safely"
+      "reason": "Removing a name can change indexes used by unreadable formulas, so update those formulas in Excel first."
     },
     {
       "subject": "operation",
@@ -5571,7 +5571,7 @@
       "context": "print-area-opaque-name-reference",
       "code": "unsupported_capability",
       "followUp": "XLSB name indices in additional formula carriers",
-      "reason": "clearing a print area removes its defined name. The error identifies the part and record if a formula could reference a shifted index"
+      "reason": "Clearing the print area can change name indexes used by unreadable formulas, so clear it in Excel."
     },
     {
       "subject": "property",
@@ -5612,7 +5612,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "use Flavor::Document; XLSB template creation",
-      "reason": "the XLSB creator currently authors ordinary workbooks and refuses template requests"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -5621,52 +5621,52 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",
-      "reason": "the XLSB creator emits Transitional packages and refuses Strict requests"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
       "verb": "create",
       "element": "workbook",
       "context": "unrepresentable-initial-metadata",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "CreateOptions::metadata (OOXML document properties)",
-      "reason": "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped"
+      "reason": "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "conditionalFormatting",
       "context": "rule-formulas",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a cell reference or a defined name for the rule operand.",
-      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+      "reason": "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "dataValidation",
       "context": "rule-formulas",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a cell reference or a defined name for the rule operand.",
-      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+      "reason": "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule."
     },
     {
       "subject": "operation",
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the OOXML document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata() and the root node"
+      "code": "path_not_found",
+      "followUp": "File::metadata()",
+      "reason": "Use File::metadata() to read properties because get treats /metadata as a sheet name."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "workbook",
       "context": "non-sheet-elements",
-      "code": "unsupported_element",
+      "code": "unsupported_type",
       "followUp": "XLSB structural add handlers for non-sheet elements",
-      "reason": "XLSB adds sheets and defined names at the workbook root. Cells belong under a worksheet, row or cell"
+      "reason": "Cells cannot be added at the workbook root, so select a worksheet, row or cell as the parent."
     },
     {
       "subject": "operation",
@@ -5675,7 +5675,7 @@
       "context": "order-opaque-dependencies",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet insertion",
-      "reason": "sheet insertion refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their dependencies have a native remapping contract"
+      "reason": "Connections, revision history and other position-dependent records block insertion, so add the sheet in Excel."
     },
     {
       "subject": "operation",
@@ -5684,7 +5684,7 @@
       "context": "vba-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet insertion",
-      "reason": "sheet insertion refuses workbooks with a VBA project dependency until native catalog identity remapping is available"
+      "reason": "A VBA project may depend on sheet positions, so insert sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5693,7 +5693,7 @@
       "context": "calculation-chain-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB calculation-chain-aware sheet insertion",
-      "reason": "sheet insertion refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely"
+      "reason": "A calculation chain depends on sheet positions, so insert sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5702,7 +5702,7 @@
       "context": "noncontiguous-3d-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB 3-D dependency-aware sheet insertion",
-      "reason": "sheet insertion refuses a position inside an internal 3-D reference range because it would broaden the range"
+      "reason": "Inserting inside a 3-D reference would expand it, so choose a position outside the referenced sheets."
     },
     {
       "subject": "operation",
@@ -5711,7 +5711,7 @@
       "context": "non-sheet-elements",
       "code": "unsupported_element",
       "followUp": "XLSB non-cell removal handlers",
-      "reason": "XLSB can remove sheet tabs, rows, columns and cells. Removing the workbook or converting a table to a range is unsupported."
+      "reason": "The workbook itself cannot be removed, so select a sheet or cell instead."
     },
     {
       "subject": "operation",
@@ -5720,7 +5720,7 @@
       "context": "order-opaque-dependencies",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet removal",
-      "reason": "sheet removal admits only the selected sheet root and exclusively owned binaryIndex parts; any other outgoing internal relationship, including chart, drawing, comments, tables or adjunct parts, is refused as unsupported until it has a typed dependency disposition, along with shared-workbook revisions, data-model parts, connections, slicers, timelines, pivot-cache and table formula dependencies, unmodeled workbook records, surviving worksheet FRT/AC records and formula groups, opaque volatile dependencies and markup-compatibility title metadata"
+      "reason": "Sheets with dependent parts such as drawings or tables cannot be removed safely, so remove those dependencies first."
     },
     {
       "subject": "operation",
@@ -5729,7 +5729,7 @@
       "context": "removed-scoped-names",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware scoped-name removal",
-      "reason": "sheet removal refuses workbook or sheet-scoped names that resolve into a removed tab until native name pruning and reference remapping are available"
+      "reason": "A defined name still refers to this sheet, so remove or redirect the name first."
     },
     {
       "subject": "operation",
@@ -5738,7 +5738,7 @@
       "context": "textual-references",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware textual-reference removal",
-      "reason": "sheet removal refuses formula-like and textual dependency carriers that still reference a removed tab instead of leaving stale names or links"
+      "reason": "A surviving formula or link still refers to this sheet, so update the reference first."
     },
     {
       "subject": "operation",
@@ -5747,7 +5747,7 @@
       "context": "formula-groups",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware formula-group removal",
-      "reason": "array, shared and data-table formula-group members require native group lifecycle support before removal"
+      "reason": "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel."
     },
     {
       "subject": "operation",
@@ -5756,7 +5756,7 @@
       "context": "calculation-chain",
       "code": "unsupported_capability",
       "followUp": "XLSB calculation-chain-aware formula removal",
-      "reason": "stored formulas cannot be removed while an opaque calculation chain is present"
+      "reason": "A formula cannot be removed while its calculation chain cannot be updated, so remove it in Excel."
     },
     {
       "subject": "operation",
@@ -5765,7 +5765,7 @@
       "context": "unmodeled-cell-records",
       "code": "unsupported_capability",
       "followUp": "XLSB additional native cell-record families",
-      "reason": "semantic removal refuses worksheets containing reserved cell-record families whose coordinate layout is not modeled"
+      "reason": "Unrecognized cell records make removal unsafe, so resave the workbook in Excel first."
     },
     {
       "subject": "operation",
@@ -5774,7 +5774,7 @@
       "context": "unbound-tab-visibility",
       "code": "unsupported_capability",
       "followUp": "bind a physical sheet before revealing an unbound tab",
-      "reason": "an unbound XLSB tab has no sheet payload and must remain veryHidden"
+      "reason": "A tab without worksheet data cannot be shown, so keep it very hidden."
     },
     {
       "subject": "operation",
@@ -5783,7 +5783,7 @@
       "context": "unmodeled-tab-views",
       "code": "unsupported_capability",
       "followUp": "XLSB multi-window and additional tab-kind view mutation",
-      "reason": "visibility changes refuse active-tab relocation across multiple workbook windows and selected-view changes on unmodeled dialog or macro tabs"
+      "reason": "Hiding this tab cannot safely update all workbook views, so close extra windows or change visibility in Excel."
     },
     {
       "subject": "operation",
@@ -5792,7 +5792,7 @@
       "context": "sheet-name-markup-compatibility",
       "code": "unsupported_capability",
       "followUp": "XLSB markup-compatibility-aware sheet-name dependency rewrites",
-      "reason": "sheet-name edits refuse a recognized dependency inside an OOXML markup-compatibility alternative instead of selecting or discarding a branch"
+      "reason": "A sheet reference inside alternate XML content cannot be renamed safely, so rename the sheet in Excel."
     },
     {
       "subject": "operation",
@@ -5801,7 +5801,7 @@
       "context": "sheet-name-unmodeled-reference",
       "code": "unsupported_capability",
       "followUp": "XLSB additional sheet-name reference carriers",
-      "reason": "sheet-name edits refuse formula-like or name-like reference carriers outside the proven rewrite vocabulary so dependent names cannot be left stale"
+      "reason": "An unrecognized formula or name may still refer to this sheet, so rename it in Excel."
     },
     {
       "subject": "operation",
@@ -5810,7 +5810,7 @@
       "context": "order-opaque-dependencies",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet ordering",
-      "reason": "sheet ordering refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their historical or ordinal dependencies have a native remapping contract"
+      "reason": "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5819,7 +5819,7 @@
       "context": "order-opaque-dependencies",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet ordering",
-      "reason": "sheet ordering refuses shared-workbook revisions, data-model parts, connections, slicers, timelines, unmodeled workbook records, opaque volatile dependencies, unmodeled title layouts and markup-compatibility title metadata until their historical or ordinal dependencies have a native remapping contract"
+      "reason": "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5828,7 +5828,7 @@
       "context": "vba-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet ordering",
-      "reason": "sheet ordering refuses workbooks with a VBA project dependency until native catalog identity remapping is available"
+      "reason": "A VBA project may depend on sheet positions, so reorder the sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5837,7 +5837,7 @@
       "context": "vba-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet ordering",
-      "reason": "sheet ordering refuses workbooks with a VBA project dependency until native catalog identity remapping is available"
+      "reason": "A VBA project may depend on sheet positions, so reorder the sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5846,7 +5846,7 @@
       "context": "calculation-chain-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB calculation-chain-aware sheet ordering",
-      "reason": "sheet ordering refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely"
+      "reason": "A calculation chain depends on sheet positions, so reorder the sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5855,7 +5855,7 @@
       "context": "calculation-chain-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB calculation-chain-aware sheet ordering",
-      "reason": "sheet ordering refuses workbooks with a calculation-chain dependency until native sheet positions can be remapped safely"
+      "reason": "A calculation chain depends on sheet positions, so reorder the sheets in Excel."
     },
     {
       "subject": "operation",
@@ -5864,7 +5864,7 @@
       "context": "noncontiguous-3d-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB 3-D dependency-aware sheet ordering",
-      "reason": "sheet ordering refuses a permutation that would make an internal 3-D reference noncontiguous"
+      "reason": "Reordering would split a 3-D reference, so keep the referenced sheets together."
     },
     {
       "subject": "operation",
@@ -5873,7 +5873,7 @@
       "context": "noncontiguous-3d-dependency",
       "code": "unsupported_capability",
       "followUp": "XLSB 3-D dependency-aware sheet ordering",
-      "reason": "sheet ordering refuses a permutation that would make an internal 3-D reference noncontiguous"
+      "reason": "Reordering would split a 3-D reference, so keep the referenced sheets together."
     },
     {
       "subject": "operation",
@@ -5882,7 +5882,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -5891,7 +5891,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -5900,7 +5900,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -5909,7 +5909,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -5918,7 +5918,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -5927,7 +5927,7 @@
       "context": "encrypted-without-reencrypt",
       "code": "document_protected",
       "followUp": "SaveOptions::reencrypt",
-      "reason": "an encrypted XLSB requires explicit re-encryption for publication; ordinary output never silently emits plaintext"
+      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",

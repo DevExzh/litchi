@@ -1950,7 +1950,7 @@ fn pptx_reports_selection_and_structural_writes() {
         assert_eq!(gap.follow_up(), "PPTX positional-owner slide ordering");
         assert_eq!(
             gap.reason(),
-            "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
+            "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
         );
     }
     assert!(
@@ -1969,12 +1969,12 @@ fn pptx_reports_selection_and_structural_writes() {
         (
             "dependency-topology",
             "PPTX dependency-aware slide removal",
-            "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused",
+            "A slide targeted by a jump cannot be removed, so redirect or remove the jump first.",
         ),
         (
             "canonical-target",
             "PPTX equivalent relationship-target spellings",
-            "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling",
+            "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
         ),
     ] {
         let gap = caps
@@ -1996,12 +1996,12 @@ fn pptx_reports_selection_and_structural_writes() {
         (
             "dependency-topology",
             "PPTX dependency-aware shape removal",
-            "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure",
+            "A connector or animation still targets this shape, so disconnect it or remove the animation first.",
         ),
         (
             "master-or-layout",
             "PPTX master and layout shape removal",
-            "shape removal requires a slide-owned shape",
+            "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint.",
         ),
     ] {
         let gap = caps
@@ -2015,7 +2015,14 @@ fn pptx_reports_selection_and_structural_writes() {
                     }
             })
             .unwrap_or_else(|| panic!("shape removal gap {context} is missing"));
-        assert_eq!(gap.code(), Code::UnsupportedCapability);
+        assert_eq!(
+            gap.code(),
+            if context == "dependency-topology" {
+                Code::UnsupportedType
+            } else {
+                Code::UnsupportedCapability
+            }
+        );
         assert_eq!(gap.follow_up(), follow_up);
         assert_eq!(gap.reason(), reason);
     }

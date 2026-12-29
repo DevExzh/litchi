@@ -7240,7 +7240,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::flavor(Flavor::Document)",
-      "reason": "the DOC creator emits ordinary documents and refuses template flavor rather than silently changing the requested content type"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -7249,7 +7249,7 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",
-      "reason": "legacy DOC has one canonical binary writer and does not accept an OOXML Strict conformance request"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
@@ -7258,16 +7258,16 @@
       "context": "unrepresentable-initial-metadata",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (OLE property sets)",
-      "reason": "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped, as is metadata combined with CryptoAPI encryption"
+      "reason": "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs."
     },
     {
       "subject": "operation",
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()"
+      "code": "invalid_path",
+      "followUp": "File::metadata()",
+      "reason": "Read document properties with File::metadata() because /metadata is a write-only path."
     },
     {
       "subject": "view",

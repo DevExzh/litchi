@@ -4575,7 +4575,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "use Flavor::Document; PPT template creation",
-      "reason": "the PPT creator currently authors ordinary presentations and refuses template requests"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -4584,7 +4584,7 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",
-      "reason": "legacy PPT has one canonical binary writer and refuses an OOXML Strict conformance request"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
@@ -4593,7 +4593,7 @@
       "context": "unrepresentable-initial-metadata",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (OLE property sets)",
-      "reason": "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped"
+      "reason": "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs."
     },
     {
       "subject": "element",
@@ -4673,7 +4673,7 @@
       "context": "title-placeholder",
       "code": "unsupported_capability",
       "followUp": "Set title separately using one nonempty line without outer whitespace",
-      "reason": "Changing the title requires an exclusive first outline body matching its placeholder, layout, master and text role. Inline titles return unsupported_property. Title text must fit 65,534 encoded bytes or 32,767 UTF-16 units."
+      "reason": "A slide without an editable title placeholder cannot accept a title, so edit a text shape or add one."
     },
     {
       "subject": "operation",
@@ -4682,106 +4682,106 @@
       "context": "background-fill",
       "code": "unsupported_property",
       "followUp": "Use a direct fill on a page with a unique background rectangle",
-      "reason": "Reads show the local paint. A change to the visible fill overrides master background inheritance. Use none to follow the master again."
+      "reason": "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "shape",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "placeholder",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "picture",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "table",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "chart",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "group",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "connector",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "ole",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "video",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "audio",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "media",
       "context": "stacking-order",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "Set zorder separately on one top-level drawing object",
-      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+      "reason": "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record."
     },
     {
       "subject": "operation",
@@ -4790,7 +4790,7 @@
       "context": "notes-page",
       "code": "unsupported_capability",
       "followUp": "Supply one nonempty text line without surrounding whitespace",
-      "reason": "A new notes page needs an existing notes master, an unused notes identifier and at most 32,767 UTF-16 units. Use set for an existing page. A newly attached notes page supports in-memory undo only."
+      "reason": "Adding notes requires a notes master, so start with a presentation that has one and use set for existing notes."
     },
     {
       "subject": "operation",
@@ -4799,7 +4799,7 @@
       "context": "notes-page",
       "code": "unsupported_capability",
       "followUp": "Select one notes page",
-      "reason": "A page with a shared or unresolved slide reference cannot be detached. Removing the reference retains the original revision history."
+      "reason": "Notes shared by slides or missing a slide reference cannot be detached, so repair the references in PowerPoint first."
     },
     {
       "subject": "operation",
@@ -4808,23 +4808,23 @@
       "context": "layout-inheritance",
       "code": "unsupported_capability",
       "followUp": "Use a compatible layout and a masterId from this presentation",
-      "reason": "Layout changes keep existing shapes in place. Positioned placeholders must fit the new layout and inherited shapes need matching master placeholders. Slides with a PowerPoint 2007 layout binding require editing in PowerPoint."
+      "reason": "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "slide",
       "context": "layout-placeholders",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a binary layout name, type or number with matching master placeholders",
-      "reason": "Title and text default to Title and Content. A slide without content defaults to Blank. Use duplicateFrom alone to copy a self-contained slide."
+      "reason": "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards."
     },
     {
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "context": "shared-text-ruler",
       "element": "paragraph",
       "followUp": "Set marginLeft and indent on the containing shape to update all paragraphs",
-      "reason": "A ruler edit requires a nonempty text body. A PPT text ruler stores one margin and first-line position per level. A paragraph cannot change offsets shared with unselected paragraphs. Both the margin and the resulting first-line position must fit nonnegative native coordinates.",
+      "reason": "Paragraphs at the same level share ruler settings, so change their margins together or use separate levels.",
       "subject": "operation",
       "verb": "set"
     },
@@ -4833,7 +4833,7 @@
       "context": "print-options-creation",
       "element": "presentation",
       "followUp": "Set all five properties together to create print settings",
-      "reason": "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes.",
+      "reason": "A presentation without print settings needs all five print properties together, so supply what, colorMode, hiddenSlides, scaleToFitPaper and frameSlides under print.",
       "subject": "operation",
       "verb": "set"
     },
@@ -4842,7 +4842,7 @@
       "context": "metadata-and-preferences",
       "element": "presentation",
       "followUp": "Use separate set operations in one transaction",
-      "reason": "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation.",
+      "reason": "Metadata cannot be combined with presentation preferences, so set them separately.",
       "subject": "operation",
       "verb": "set"
     },
@@ -4851,36 +4851,36 @@
       "verb": "add",
       "element": "ole",
       "context": "object-storage",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "PPT OLE object writes",
-      "reason": "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; existing OLE frame bounds can be edited separately"
+      "reason": "Embedded objects cannot be added to PPT, so insert the object in PowerPoint."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "ole",
       "context": "object-storage",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "PPT OLE object writes",
-      "reason": "the native writer can move the OLE picture frame but cannot replace its embedded object"
+      "reason": "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "media",
       "context": "media-objects",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "PPT media writes",
-      "reason": "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; the native writer can move existing media frames"
+      "reason": "Movies and sounds cannot be added to PPT, so insert the media in PowerPoint."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "media",
       "context": "media-objects",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "PPT media writes",
-      "reason": "the media element edits frame bounds; playback settings require the external media record"
+      "reason": "Playback settings cannot be changed through the media frame, so edit playback in PowerPoint."
     },
     {
       "subject": "operation",
@@ -4889,7 +4889,7 @@
       "context": "theme-package",
       "code": "unsupported_capability",
       "followUp": "PPT theme writes",
-      "reason": "editing legacy colors requires a deck without embedded round-trip themes or color mappings"
+      "reason": "An embedded theme or color mapping prevents legacy color edits, so edit the theme in PowerPoint."
     },
     {
       "subject": "operation",
@@ -4898,25 +4898,25 @@
       "context": "graph-object",
       "code": "unsupported_capability",
       "followUp": "PPT chart series and axes",
-      "reason": "Only standalone Microsoft Graph chart settings can change. The slide preview stays unchanged until the object is refreshed. Excel and package charts, shared objects and series data cannot be edited."
+      "reason": "Linked or rich chart titles cannot be replaced, so edit a plain Microsoft Graph title or use the chart application."
     },
     {
       "subject": "operation",
       "verb": "remove",
       "element": "run",
       "context": "text-positions",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "PPT run and line-break insertion and removal",
-      "reason": "removing a run changes the text length that the body's position-dependent records hold"
+      "reason": "Runs cannot be removed individually, so replace the paragraph text."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "linebreak",
       "context": "text-positions",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "PPT run and line-break insertion and removal",
-      "reason": "a line break is a vertical-tab character of the text atom; inserting one changes the text length that the body's position-dependent records hold"
+      "reason": "A line break cannot be inserted as a separate object, so include it in the text."
     },
     {
       "subject": "operation",
@@ -4925,7 +4925,7 @@
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Insert at a grid edge outside merged cells",
-      "reason": "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell."
+      "reason": "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first."
     },
     {
       "subject": "operation",
@@ -4934,7 +4934,7 @@
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Insert at a grid edge outside merged cells",
-      "reason": "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell."
+      "reason": "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first."
     },
     {
       "subject": "operation",
@@ -4943,7 +4943,7 @@
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Select a single row or column that leaves a visible grid",
-      "reason": "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal."
+      "reason": "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first."
     },
     {
       "subject": "operation",
@@ -4952,7 +4952,7 @@
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Select a single row or column that leaves a visible grid",
-      "reason": "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal."
+      "reason": "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first."
     },
     {
       "subject": "operation",
@@ -4961,7 +4961,7 @@
       "context": "table-merge",
       "code": "unsupported_capability",
       "followUp": "Set rowspan and colspan on one top-left cell",
-      "reason": "Merging requires empty covered cells in a plain rectangular table. Each grid edge must remain identifiable. Set content and formatting separately."
+      "reason": "Merging would discard covered cell contents, so clear those cells before merging."
     },
     {
       "subject": "operation",
@@ -4970,16 +4970,16 @@
       "context": "native-cell-text",
       "code": "unsupported_capability",
       "followUp": "PPT nested tables and rich cell text",
-      "reason": "cell text follows the shape-text closure rules (formatting runs follow the minimal edit of the text, and a changed length refuses where it would cut a field, bookmark or hyperlink range); tables inside groups and merged-away cells are refused"
+      "reason": "A covered cell cannot hold independent text, so edit the first cell of the merged range."
     },
     {
       "subject": "operation",
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()"
+      "code": "invalid_path",
+      "followUp": "File::metadata()",
+      "reason": "Read document properties with File::metadata() because /metadata is a write-only path."
     },
     {
       "subject": "operation",
@@ -4988,7 +4988,7 @@
       "context": "native-slide-dependencies",
       "code": "unsupported_capability",
       "followUp": "PPT dependency-preserving slide removal",
-      "reason": "slide removal requires native closure admission; unsupported dependent records refuse atomically"
+      "reason": "A slide with unresolved dependencies cannot be removed, so remove references to it in PowerPoint first."
     },
     {
       "subject": "operation",
@@ -4997,7 +4997,7 @@
       "context": "native-visibility-record",
       "code": "unsupported_capability",
       "followUp": "Use one valid timing record per slide",
-      "reason": "Missing slide timing is created when needed. Duplicate or malformed timing records cannot be edited. A speed requires a transition effect."
+      "reason": "A transition speed needs an effect, so set the effect before or alongside the speed."
     },
     {
       "subject": "operation",
@@ -5006,7 +5006,7 @@
       "context": "native-shape-preservation",
       "code": "unsupported_capability",
       "followUp": "PPT nested shape and dependent text edits",
-      "reason": "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor."
+      "reason": "A shape inside a group cannot be edited independently, so ungroup it in PowerPoint first."
     },
     {
       "subject": "view",

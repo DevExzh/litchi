@@ -3660,7 +3660,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "use Flavor::Document",
-      "reason": "RTF template creation is not supported"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -3669,7 +3669,7 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "use Conformance::Transitional",
-      "reason": "RTF does not support OOXML Strict conformance"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
@@ -3678,7 +3678,7 @@
       "context": "initial-metadata",
       "code": "unsupported_capability",
       "followUp": "RTF typed metadata creation",
-      "reason": "initial RTF metadata authoring is not integrated"
+      "reason": "Metadata cannot be supplied at creation, so set the document properties after creating the file."
     },
     {
       "subject": "element",
@@ -3797,9 +3797,9 @@
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the `\\info` group (root-metadata keys); read document properties at `/` or through File::metadata()"
+      "code": "invalid_path",
+      "followUp": "File::metadata()",
+      "reason": "Read document properties with File::metadata() because /metadata is a write-only path."
     },
     {
       "subject": "operation",
@@ -3808,7 +3808,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "run edits require isolated uncompressed text outside fields, tables, drawings and review content. Inline line breaks, native mixed-operation composition and durable replay remain unsupported"
+      "reason": "A run in compressed RTF or inside a field cannot be edited directly, so use uncompressed RTF and edit ordinary text."
     },
     {
       "subject": "operation",
@@ -3817,7 +3817,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph text, alignment and layout updates require the native editor to prove the source formatting and destination closure"
+      "reason": "Paragraphs in compressed RTF or containing fields cannot be replaced directly, so use uncompressed RTF and edit plain runs."
     },
     {
       "subject": "operation",
@@ -3826,7 +3826,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph removal requires the native editor to prove an ordinary literal body and retain every unselected source boundary"
+      "reason": "Paragraph removal requires uncompressed RTF with clear paragraph boundaries, so save a plain RTF copy first."
     },
     {
       "subject": "operation",
@@ -3835,7 +3835,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph insertion requires the native editor to prove the ordinary literal body and preserve every unselected source boundary"
+      "reason": "Paragraph insertion requires uncompressed RTF with clear paragraph boundaries, so save a plain RTF copy first."
     },
     {
       "subject": "operation",
@@ -3844,7 +3844,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph swapping requires the native editor to prove an ordinary plain body and preserve paragraph order and boundaries"
+      "reason": "Paragraphs cannot be swapped in compressed RTF, so save an uncompressed copy first."
     },
     {
       "subject": "operation",
@@ -3853,43 +3853,43 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "run removal preserves containing paragraphs through native empty text replacement; overlapping fields, other dependent destinations, compressed transport, inline line breaks and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits"
+      "reason": "A run in compressed RTF or inside a field cannot be removed directly, so use uncompressed RTF and remove ordinary runs."
     },
     {
       "subject": "operation",
       "verb": "move",
       "element": "run",
       "context": "native-run-edit",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "RTF atomic native run edits",
-      "reason": "run reordering requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls"
+      "reason": "Individual runs cannot be moved, so move the containing paragraph."
     },
     {
       "subject": "operation",
       "verb": "swap",
       "element": "run",
       "context": "native-run-edit",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "RTF atomic native run edits",
-      "reason": "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls"
+      "reason": "Individual runs cannot be swapped, so swap the containing paragraphs."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "run",
       "context": "style-application",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "follow-up: native RTF style application",
-      "reason": "run `rStyle` is read-only: applying a character style requires emitting its formatting with the `\\cs` handle"
+      "reason": "Character styles cannot be applied by name, so set formatting directly on the run."
     },
     {
       "subject": "operation",
       "verb": "get",
       "element": "paragraph",
       "context": "table-cell-paragraphs",
-      "code": "unsupported_capability",
+      "code": "unsupported_path",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table cells expose their flat text story; per-paragraph cell nodes (`tc/p`) are not projected"
+      "reason": "A cell has no addressable paragraphs, so read the text of the cell itself."
     },
     {
       "subject": "operation",
@@ -3898,7 +3898,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell formatting requires separate edits on unmerged rows with explicit definitions"
+      "reason": "Formatting merged or nested cells is unsupported, so edit an unmerged cell in a simple table."
     },
     {
       "subject": "operation",
@@ -3907,7 +3907,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table formatting requires explicit row definitions without merges or nested tables"
+      "reason": "Table formatting requires explicit unmerged rows, so unmerge the cells and remove nested tables first."
     },
     {
       "subject": "operation",
@@ -3916,7 +3916,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "text of a header or footer with several paragraphs is set through `/header[N]/p[M]`; tables and bookmarks cannot be added there"
+      "reason": "A header or footer with several paragraphs cannot be replaced as a whole, so set each paragraph separately."
     },
     {
       "subject": "operation",
@@ -3925,7 +3925,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note"
+      "reason": "A note containing drawings, fields or page breaks cannot be replaced as plain text, so simplify the note in Word first."
     },
     {
       "subject": "operation",
@@ -3934,7 +3934,7 @@
       "context": "native-field-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink targets and results are read-only field metadata"
+      "reason": "The hyperlink target is read-only on the link, so change the instruction on its field."
     },
     {
       "subject": "operation",
@@ -3943,7 +3943,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
-      "reason": "picture removal requires isolated body picture groups or complete Word compatibility pairs"
+      "reason": "Picture removal requires an isolated picture in an uncompressed body, so save an uncompressed copy or remove the picture in Word."
     },
     {
       "subject": "operation",
@@ -3952,16 +3952,16 @@
       "context": "native-stylesheet-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF style application",
-      "reason": "only character formatting on existing unlocked paragraph and character styles can be changed by name. Existing text keeps its own formatting."
+      "reason": "Styles cannot be renamed, so change the character formatting of an existing unlocked style."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "style",
       "context": "native-stylesheet-editor",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "follow-up: native RTF style application",
-      "reason": "the native RTF editor cannot add or remove stylesheet entries"
+      "reason": "New styles cannot be added, so reuse an existing style or set formatting directly."
     },
     {
       "subject": "operation",
@@ -3970,25 +3970,25 @@
       "context": "native-list-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF list editor",
-      "reason": "list definitions, overrides and levels are read-only"
+      "reason": "List definitions are read-only, so change list formatting in Word."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "abstractNum",
       "context": "native-list-editor",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "follow-up: native RTF list editor",
-      "reason": "the native RTF editor cannot add or remove lists"
+      "reason": "New list definitions cannot be added, so use a list already defined in the file."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "nested-table-cells",
-      "code": "unsupported_capability",
+      "code": "unsupported_path",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "nested-table cells are neither projected nor editable"
+      "reason": "Nested table cells have no editable paths, so edit the inner table in Word."
     },
     {
       "subject": "view",
