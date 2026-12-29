@@ -1314,7 +1314,7 @@ pub const MTEF: PropKey<Text> = PropKey::new("mtef");
 /// `mute` (bool, read only): audio, video in odp.
 pub const MUTE: PropKey<bool> = PropKey::new("mute");
 
-/// `name` (string): abstractNum, audio, axis, bookmark, bookmarkEnd, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `name` (string): abstractNum, audio, axis, bookmark, bookmarkEnd, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video, zoom in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in docx, odp, pptx, xls, xlsb, xlsx.
@@ -1643,6 +1643,9 @@ pub const RESTART: PropKey<Text> = PropKey::new("restart");
 
 /// `result` (int): formfield in docx.
 pub const RESULT: PropKey<i64> = PropKey::new("result");
+
+/// `returnToParent` (bool): zoom in pptx.
+pub const RETURN_TO_PARENT: PropKey<bool> = PropKey::new("returnToParent");
 
 /// `reverse` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const REVERSE: PropKey<bool> = PropKey::new("reverse");
@@ -2055,6 +2058,9 @@ pub const TAG: PropKey<Text> = PropKey::new("tag");
 /// `tailEndWidth` (length): connector, placeholder, shape in odp.
 pub const TAIL_END_WIDTH: PropKey<Length> = PropKey::new("tailEndWidth");
 
+/// `target` (int): zoom in pptx.
+pub const TARGET: PropKey<i64> = PropKey::new("target");
+
 /// `tblLook` (string): table in docx.
 pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
@@ -2138,6 +2144,9 @@ pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 
 /// `transition` (string): slide in odp, ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
+
+/// `transitionDur` (int): zoom in pptx.
+pub const TRANSITION_DUR: PropKey<i64> = PropKey::new("transitionDur");
 
 /// `transitionDuration` (int, read only): slide in pptx.
 pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
@@ -14539,6 +14548,47 @@ pub mod workbook {
     /// `workbook.showObjects` (enum), scoped to the `workbook` element.
     /// Declared by xls, xlsb, xlsx.
     pub const SHOW_OBJECTS: PropKey<tokens::workbook::ShowObjects> = PropKey::new("workbook.showObjects");
+}
+
+/// The `zoom.*` properties.
+pub mod zoom {
+    use super::*;
+
+    /// `height` (length), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `name` (string), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `returnToParent` (bool), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const RETURN_TO_PARENT: PropKey<bool> = PropKey::new("returnToParent");
+
+    /// `target` (int), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const TARGET: PropKey<i64> = PropKey::new("target");
+
+    /// `transitionDur` (int), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const TRANSITION_DUR: PropKey<i64> = PropKey::new("transitionDur");
+
+    /// `type` (string, read only), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const TYPE: PropKey<Text> = PropKey::new("type");
+
+    /// `width` (length), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `zoom` element.
+    /// Declared by pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
 }
 
 pub mod doc {
