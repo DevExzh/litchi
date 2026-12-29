@@ -979,6 +979,10 @@ table. For example, if an array in `A4` fills `A4:B6`, refresh preserves the
 cached result of `SUM(B4:B6)`. Refresh also preserves the date attached to
 a `TIME` result exported as a single-cell array by Numbers.
 
+In XLS files, `refresh` cannot calculate what-if tables or formulas that
+depend on their results. If an edit cleared those cached values, they stay
+empty until Excel recalculates the workbook.
+
 For XLS workbooks, `WorkbookTrait::current_country_code` reports the
 regional setting. `DOLLAR` uses the pound sign for UK workbooks and the
 dollar sign by default.

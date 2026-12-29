@@ -653,6 +653,13 @@ fn array_members_keep_their_distinct_caches_in_the_dump() {
         );
     }
     let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("what-if tables on /sheet[1]"))
+            .count(),
+        1
+    );
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = create(FileFormat::Xls)
             .unwrap()
