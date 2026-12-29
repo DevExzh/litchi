@@ -100,6 +100,12 @@ pub struct Edit {
     planned: Option<(Snapshot, Patch)>,
 }
 
+#[derive(Clone, Copy)]
+enum SlideXml {
+    Compact,
+    Preserve,
+}
+
 #[derive(Clone)]
 struct SceneRead {
     payload: Weak<Vec<u8>>,
@@ -1622,16 +1628,8 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let blob = owner.blob();
         let shape_limits = self.semantic_limits().shape();
-        let span = super::xml::shape_removal_span_with_limits(blob, key, shape_limits)?;
-        let mut removed_relationships =
-            shape_relationship_ids(super::xml::span_bytes(blob, span.clone())?, owner.rels())?;
-        // A SmartArt's cached drawing is related by the slide but named only
-        // by its data model, so it leaves with the frame.
-        let drawings: Vec<String> = removed_relationships
-            .iter()
-            .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
-            .collect();
-        removed_relationships.extend(drawings);
+        let mixed = memchr::memmem::find(blob, b"AlternateContent").is_some()
+            && litchi_ooxml_common::mce::mentions_namespace(blob);
         let (xml, _) = super::xml::stage_shape_removal_from(
             blob,
             key,
@@ -1646,6 +1644,26 @@ impl Edit {
         let xml =
             xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;
         let has_timing = memchr::memmem::rfind(blob, b"timing").is_some();
+        if mixed {
+            let mut candidate = self.working.clone();
+            crate::source::release_mixed(&mut candidate, &selected.part_name, blob, &xml)?;
+            candidate.get_part_mut(&selected.part_name)?.set_blob(xml);
+            self.working = candidate;
+            // The last block can disappear. Its removal is still an exact
+            // splice, including the whitespace outside the slide root.
+            self.preserve_timing(&selected.part_name);
+            return Ok(true);
+        }
+        let span = super::xml::shape_removal_span_with_limits(blob, key, shape_limits)?;
+        let mut removed_relationships =
+            shape_relationship_ids(super::xml::span_bytes(blob, span.clone())?, owner.rels())?;
+        // A SmartArt's cached drawing is related by the slide but named only
+        // by its data model, so it leaves with the frame.
+        let drawings: Vec<String> = removed_relationships
+            .iter()
+            .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
+            .collect();
+        removed_relationships.extend(drawings);
         let retained_relationships = shape_relationship_ids(&xml, owner.rels())?;
         let mut candidate = self.working.clone();
         let mut dependency_roots = Vec::new();
@@ -2889,7 +2907,18 @@ impl Edit {
     /// for a changed commit over a signed package, and an error if a
     /// dependency changed, the patch exceeds bounds, or the complete staged
     /// package cannot be captured as a coherent snapshot.
-    pub fn commit(mut self) -> Result<Commit> {
+    pub fn commit(self) -> Result<Commit> {
+        self.commit_with_slide_xml(SlideXml::Compact)
+    }
+
+    /// Continue a source splice on the opened package without compacting
+    /// unrelated XML. Validation and the retained patch limits still apply.
+    #[doc(hidden)]
+    pub fn commit_preserving_slide_xml(self) -> Result<Commit> {
+        self.commit_with_slide_xml(SlideXml::Preserve)
+    }
+
+    fn commit_with_slide_xml(mut self, slide_xml: SlideXml) -> Result<Commit> {
         self.ensure_ready()?;
         let source = self
             .source
@@ -2927,6 +2956,7 @@ impl Edit {
             &self.slides,
             &self.scene_read,
             shape_limits,
+            slide_xml,
         )?;
         // The staged package shares every untouched payload allocation with
         // the source snapshot, so the source memo answers every part the
@@ -3158,6 +3188,7 @@ fn compact_changed_slides(
         slides,
         scene_read,
         crate::shape::Limits::DEFAULT,
+        SlideXml::Compact,
     )
 }
 
@@ -3167,6 +3198,7 @@ fn compact_changed_slides_with_limits(
     slides: &[Slide],
     scene_read: &HashMap<PackURI, SceneRead>,
     shape_limits: crate::shape::Limits,
+    slide_xml: SlideXml,
 ) -> Result<()> {
     for slide in slides {
         let Ok(before) = source.get_part(&slide.part_name) else {
@@ -3202,7 +3234,9 @@ fn compact_changed_slides_with_limits(
             Some(compaction_scene_with_limits(after.blob(), shape_limits)?)
         };
         // Compaction would also serialize unselected branches.
-        if memchr::memmem::find(after_blob, b"AlternateContent").is_some() {
+        if matches!(slide_xml, SlideXml::Preserve)
+            || memchr::memmem::find(after_blob, b"AlternateContent").is_some()
+        {
             continue;
         }
         let compacted = super::xml::compact_changed_slide_xml(after.blob())?;
@@ -3445,14 +3479,14 @@ fn chart_frame(
 pub(crate) fn next_shape_id(
     scene: &crate::shape::Scene<'_>,
     xml: &[u8],
-    label: &str,
+    _label: &str,
 ) -> Result<u32> {
     if scene.is_rewritten() {
         super::mixed::require_direct_tree(xml)?;
     }
     shape_id_floor(scene, xml)?
         .checked_add(1)
-        .ok_or_else(|| invalid(format!("opened-presentation {label} shape ID overflow")))
+        .ok_or_else(super::mixed::exhausted)
 }
 
 fn shape_id_floor(scene: &crate::shape::Scene<'_>, xml: &[u8]) -> Result<u32> {
@@ -3695,9 +3729,7 @@ fn plan_shape_identity_transfer(
             source,
         })?;
     for source_id in source_ids {
-        next = next.checked_add(1).ok_or_else(|| {
-            invalid("opened-presentation transferred shape identity space is exhausted")
-        })?;
+        next = next.checked_add(1).ok_or_else(super::mixed::exhausted)?;
         mapping.insert(*source_id, next);
     }
     Ok(mapping)

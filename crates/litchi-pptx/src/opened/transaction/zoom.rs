@@ -276,7 +276,7 @@ impl Edit {
             super::max_shape_reference_id(source)?
                 .unwrap_or(1)
                 .checked_add(1)
-                .ok_or_else(|| invalid("zoom shape ID overflow"))?
+                .ok_or_else(crate::opened::mixed::exhausted)?
         };
         for (ordinal, c) in changes.iter().enumerate() {
             if let Some(name) = c.name.as_deref() {
@@ -322,7 +322,7 @@ impl Edit {
                 let shape = u32::try_from(ordinal)
                     .ok()
                     .and_then(|n| first.checked_add(n))
-                    .ok_or_else(|| invalid("zoom shape ID overflow"))?;
+                    .ok_or_else(crate::opened::mixed::exhausted)?;
                 fragments.push_str(&render(c, shape, jump, &image, ns));
                 if fragments.len() > limits.output_bytes() {
                     return Err(invalid("zoom frames exceed the slide output limit"));

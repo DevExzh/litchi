@@ -189,11 +189,10 @@ impl Pptx {
         let text = text.as_deref().unwrap_or("");
         let multiline = text.contains(['\n', '\u{b}']);
         let initial = if multiline { "" } else { text };
+        let splice = link.is_none() && name.is_none() && !multiline && !format.edits_images(b"");
         let direct = match &source {
             // Multiline text uses the same paragraph writer as a shape text set.
-            Editable::Source(package)
-                if link.is_none() && name.is_none() && !multiline && !format.edits_images(b"") =>
-            {
+            Editable::Source(package) if splice => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
@@ -272,7 +271,12 @@ impl Pptx {
             if let Some(link) = &link {
                 let _ = edit.set_shape_hyperlink(slide, scene_index.get(), Some(link))?;
             }
-            let (target, patch) = edit.commit()?.into_parts();
+            let (target, patch) = if splice {
+                self.commit_splice(edit)
+            } else {
+                edit.commit()
+            }?
+            .into_parts();
             let target = Arc::new(target);
             let after = self.adopt_eager(Arc::clone(&target));
             (

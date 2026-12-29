@@ -47,7 +47,7 @@ impl ShapeBatch<'_> {
                 for (index, item) in items.iter().enumerate() {
                     let id = first
                         .checked_add(u32::try_from(index).map_err(|_| invalid("too many shapes"))?)
-                        .ok_or_else(|| invalid("shape ID overflow"))?;
+                        .ok_or_else(crate::opened::mixed::exhausted)?;
                     let len = bytes.len().saturating_add(fragments.len());
                     if item.name.is_some_and(|n| {
                         n.is_empty()

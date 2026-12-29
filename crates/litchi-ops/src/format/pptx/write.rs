@@ -736,7 +736,12 @@ impl Pptx {
                             .map_err(|e| request::spelled(props, shape_error(e)))?;
                     }
                 }
-                let (target, patch) = edit.commit()?.into_parts();
+                let (target, patch) = if requires_opened_text {
+                    edit.commit()
+                } else {
+                    self.commit_splice(edit)
+                }?
+                .into_parts();
                 let changed = !patch.is_noop();
                 (
                     Editable::Eager(Arc::new(target)),

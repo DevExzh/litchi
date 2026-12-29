@@ -2584,13 +2584,11 @@ pub(super) fn shape_removal_plan_in(
             {
                 continue;
             }
-            return Err(invalid(
-                "opened-presentation shape removal requires identifiable shapes",
-            ));
+            return Err(super::mixed::ambiguous("a drawing on this slide has no ID"));
         };
         if !identities.insert(id) {
-            return Err(invalid(
-                "opened-presentation shape removal requires unique shape identities",
+            return Err(super::mixed::ambiguous(
+                "several drawings on this slide have the same ID",
             ));
         }
         if inside_root {
@@ -2739,10 +2737,12 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
     reader.config_mut().trim_text(false);
     let decoder = reader.decoder();
     let mut references = BTreeSet::new();
+    let mut controls = alternate::ControlFallback::default();
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        let preview = controls.visit(&namespace, &event);
         let (Event::Start(element) | Event::Empty(element)) = event else {
             if matches!(event, Event::DocType(_)) {
                 return Err(invalid(
@@ -2834,6 +2834,17 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
         if let Some(identity) = identity {
             references.insert(identity);
         } else if attribute_name.is_some() {
+            // A control's picture fallback has no VML spid of its own.
+            if local.as_ref() == b"control" {
+                if preview {
+                    continue;
+                }
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "remove_shape",
+                    "the shape ID of an ActiveX control is missing",
+                ));
+            }
             return Err(invalid(
                 "opened-presentation shape reference identity is missing",
             ));
