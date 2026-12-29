@@ -243,7 +243,12 @@ impl EscherTextboxWrapper {
         Self::text_interactions_from_records(&records, limits)
     }
 
-    fn text_interactions_from_records(
+    /// Read the actions of one resolved text body, including slide-list text.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the header or action ranges are invalid or exceed the limits.
+    pub fn text_interactions_from_records(
         records: &[Record],
         limits: TextInteractionLimits,
     ) -> Result<Vec<TextInteraction>> {

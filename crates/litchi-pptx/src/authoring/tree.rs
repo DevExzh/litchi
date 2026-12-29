@@ -7,6 +7,8 @@
 
 use std::fmt::Write as _;
 
+use crate::hyperlinks::link;
+use crate::namespace::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -38,8 +40,11 @@ pub(crate) struct TreeError;
 impl Element {
     /// Parses `bytes` into the tree of its root element.
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, TreeError> {
-        let mut reader = Reader::from_reader(bytes);
-        reader.config_mut().trim_text(false);
+        // Most parts never resolve an action. In particular, parsing the
+        // attributes of every freeform vertex twice is expensive.
+        let mut plain = Reader::from_reader(bytes);
+        let mut scoped = needs_relationships(bytes).then(|| NsReader::strict(bytes));
+        let mut fixed = None;
         let mut stack: Vec<Element> = Vec::new();
         // Depth inside a discarded markup-compatibility branch.
         let mut skipping: usize = 0;
@@ -48,7 +53,11 @@ impl Element {
         let mut elements = 0usize;
         let mut root = None;
         loop {
-            let event = reader.read_event().map_err(|_| TreeError)?;
+            let event = match &mut scoped {
+                Some(reader) => reader.read_event(),
+                None => plain.read_event(),
+            }
+            .map_err(|_| TreeError)?;
             match event {
                 Event::Start(_) if skipping > 0 => skipping += 1,
                 Event::Empty(_) if skipping > 0 => {},
@@ -57,9 +66,27 @@ impl Element {
                     if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
                         return Err(TreeError);
                     }
-                    let element = open(&start)?;
+                    // Most slides declare every prefix on the root. Keep those
+                    // bindings but stop tracking scope on each vertex and run.
+                    if elements == 1
+                        && let Some(reader) = scoped.as_ref()
+                        && memchr::memmem::find(
+                            &bytes[reader.buffer_position() as usize..],
+                            b"xmlns",
+                        )
+                        .is_none()
+                    {
+                        plain = (**reader).clone();
+                        fixed = scoped.take();
+                    }
+                    let element = open(&start, scoped.as_ref().or(fixed.as_ref()))?;
                     if element.prefix == "mc" && element.name == "AlternateContent" {
-                        let has_fallback = has_fallback(bytes, reader.buffer_position());
+                        let has_fallback = has_fallback(
+                            bytes,
+                            scoped
+                                .as_ref()
+                                .map_or_else(|| plain.buffer_position(), |r| r.buffer_position()),
+                        );
                         alternates.push((stack.len(), false, has_fallback));
                         continue;
                     }
@@ -89,8 +116,11 @@ impl Element {
                     if elements > MAX_ELEMENTS {
                         return Err(TreeError);
                     }
-                    let element = open(&start)?;
-                    if element.prefix == "mc" {
+                    let element = open(&start, scoped.as_ref().or(fixed.as_ref()))?;
+                    // A part can bind this prefix to DrawingML for one element.
+                    if element.prefix == "mc"
+                        && matches!(&*element.name, "AlternateContent" | "Choice" | "Fallback")
+                    {
                         continue;
                     }
                     match stack.last_mut() {
@@ -247,24 +277,77 @@ fn has_fallback(bytes: &[u8], offset: u64) -> bool {
     false
 }
 
-fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
+/// Color references like `a:hlink` occur throughout themes and master slides.
+fn needs_relationships(bytes: &[u8]) -> bool {
+    [
+        ":embed",
+        ":link",
+        ":id",
+        ":dm",
+        "hlinkClick",
+        "hlinkHover",
+        "hlinkMouseOver",
+    ]
+    .iter()
+    .any(|name| memchr::memmem::find(bytes, name.as_bytes()).is_some())
+}
+
+fn open(start: &BytesStart<'_>, reader: Option<&NsReader<&[u8]>>) -> Result<Element, TreeError> {
     let qualified = std::str::from_utf8(start.name().into_inner()).map_err(|_| TreeError)?;
     // Most prefixes are one byte long. A colon is always a UTF-8 boundary.
     let (prefix, name) = match qualified.bytes().position(|byte| byte == b':') {
         Some(at) => (qualified[..at].to_owned(), qualified[at + 1..].to_owned()),
         None => (String::new(), qualified.to_owned()),
     };
+    let navigation = reader.is_some()
+        && matches!(
+            name.as_str(),
+            "hlinkClick" | "hlinkMouseOver" | "hlinkHover" | "sldId" | "sld"
+        );
+    if navigation
+        && name.starts_with("hlink")
+        && let Some(reader) = reader
+        && !litchi_ooxml_common::xml::is_drawingml_name(
+            &reader.resolver().resolve_element(start.name()).0,
+            start.name(),
+            name.as_bytes(),
+        )
+    {
+        return Ok(Element::default());
+    }
     let mut attributes = Vec::new();
     for attribute in start.checked_attributes() {
         let attribute = attribute.map_err(|_| TreeError)?;
-        let key = std::str::from_utf8(attribute.key.as_ref())
-            .map_err(|_| TreeError)?
-            .to_owned();
+        let mut key = std::str::from_utf8(attribute.key.as_ref()).map_err(|_| TreeError)?;
+        // A declaration such as xmlns:link names a prefix. Only ordinary
+        // qualified attributes can reference a relationship.
+        if let Some(reader) = reader
+            && key.len() >= 4
+            && let (local, Some(prefix)) = attribute.key.decompose()
+            && !prefix.is_xmlns()
+            && let Some(canonical) = match local.as_ref() {
+                b"id" => Some("r:id"),
+                b"embed" => Some("r:embed"),
+                b"link" => Some("r:link"),
+                b"dm" => Some("r:dm"),
+                _ => None,
+            }
+        {
+            if link::relationship_namespace(&reader.resolver().resolve_attribute(attribute.key).0) {
+                key = canonical;
+            } else if key == canonical {
+                // A foreign binding of r must not shadow a resolved reference.
+                continue;
+            }
+        }
         let value = attribute
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|_| TreeError)?
             .into_owned();
-        attributes.push((key, value));
+        if navigation && key == "r:id" && value.len() > link::MAX_TEXT_BYTES {
+            return Err(TreeError);
+        }
+        attributes.push((key.to_owned(), value));
     }
     Ok(Element {
         prefix,
@@ -325,6 +408,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skip_namespace_tracking_for_theme_colors() {
+        assert!(!needs_relationships(br#"<a:schemeClr val="hlink"/>"#));
+        let tree = Element::parse(br#"<p:custShowLst xmlns:p="p" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <p:custShow><p:sldLst><p:sld rel:id="ref"/></p:sldLst></p:custShow>
+        </p:custShowLst>"#).unwrap();
+        assert_eq!(tree.descendant("sld").unwrap().attr("r:id"), Some("ref"));
+    }
+
+    #[test]
+    fn declarations_and_foreign_attributes_are_not_relationships() {
+        let tree = Element::parse(
+            br#"<link:sld xmlns="urn:default" xmlns:link="urn:slides"
+            xmlns:embed="urn:drawing" xmlns:id="urn:other" xmlns:dm="urn:diagram"
+            xmlns:p="http://purl.oclc.org/ooxml/officeDocument/relationships">
+            <link:sldMasterId id="1" p:id="master"/>
+            <embed:blip xmlns:r="urn:other" r:embed="wrong" p:link="picture"/>
+            <dm:relIds xmlns:r="urn:other" r:dm="wrong" p:dm="data"/>
+        </link:sld>"#,
+        )
+        .unwrap();
+        for key in [
+            "xmlns",
+            "xmlns:link",
+            "xmlns:embed",
+            "xmlns:id",
+            "xmlns:dm",
+            "xmlns:p",
+        ] {
+            assert!(tree.attr(key).is_some(), "{key}");
+        }
+        for key in ["r:id", "r:embed", "r:link", "r:dm"] {
+            assert!(tree.attr(key).is_none(), "{key}");
+        }
+        assert_eq!(tree.children[0].attr("id"), Some("1"));
+        assert_eq!(tree.children[0].attr("r:id"), Some("master"));
+        assert_eq!(tree.children[1].attr("r:embed"), None);
+        assert_eq!(tree.children[1].attr("r:link"), Some("picture"));
+        assert_eq!(tree.children[2].attr("r:dm"), Some("data"));
+    }
+
+    #[test]
+    fn picture_references_respect_local_bindings_without_clicks() {
+        let tree = Element::parse(br#"<root xmlns:r="urn:other" xmlns:rel="http://purl.oclc.org/ooxml/officeDocument/relationships">
+          <a:blip r:embed="wrong" rel:link="first"/>
+          <a:blip xmlns:img="http://schemas.openxmlformats.org/officeDocument/2006/relationships" img:embed="second"/>
+        </root>"#).unwrap();
+        assert_eq!(tree.children[0].attr("r:embed"), None);
+        assert_eq!(tree.children[0].attr("r:link"), Some("first"));
+        assert_eq!(tree.children[1].attr("r:embed"), Some("second"));
+    }
+
+    #[test]
+    fn root_picture_binding_survives_alternate_content() {
+        let tree = Element::parse(br#"<root xmlns:mc="m" xmlns:x="http://purl.oclc.org/ooxml/officeDocument/relationships"><mc:AlternateContent><mc:Choice><a:blip x:embed="skip"/></mc:Choice><mc:Fallback><a:blip x:embed="keep"/></mc:Fallback></mc:AlternateContent></root>"#).unwrap();
+        assert_eq!(tree.children[0].attr("r:embed"), Some("keep"));
+    }
+
+    #[test]
     fn parses_nested_elements_text_and_references() {
         let tree =
             Element::parse(br#"<?xml version="1.0"?><a:p xmlns:a="x"><a:r><a:t>1 &lt; 2 &#x41;</a:t></a:r><a:br/></a:p>"#)
@@ -353,6 +494,16 @@ mod tests {
         .unwrap();
         assert_eq!(tree.children[0].name, "new");
         assert_eq!(tree.children[0].children[0].name, "x");
+    }
+
+    #[test]
+    fn an_empty_element_with_a_rebound_compatibility_prefix_is_kept() {
+        let tree = Element::parse(
+            br#"<root xmlns:mc="m"><mc:AlternateContent/><mc:hlinkClick xmlns:mc="http://schemas.openxmlformats.org/drawingml/2006/main" tooltip="photo"/><after/></root>"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = tree.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["hlinkClick", "after"]);
     }
 
     #[test]

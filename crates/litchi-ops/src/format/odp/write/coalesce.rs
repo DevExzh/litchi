@@ -109,8 +109,8 @@ struct Index {
     formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
     positions: HashMap<Footprint, usize>,
-    // Number of existing groups strictly before a drawing in this run.
-    group_prefix: Vec<usize>,
+    // Existing groups before a drawing, or existing comments per slide.
+    ordinals: Vec<usize>,
 }
 
 fn turns(attribute: Attribute) -> bool {
@@ -215,6 +215,7 @@ enum Append {
     Comments(usize),
     Notes,
     NoteRuns { paragraph: usize, next: usize },
+    NoteLinks { paragraph: usize, run: usize },
 }
 
 /// A pending run of coalesced sets on one base snapshot.
@@ -308,7 +309,7 @@ impl Run {
         }
         let kind = match node.kind_name() {
             "notes" => return self.append_note(parent, node, limits, index),
-            "run"
+            "run" | "hyperlink"
                 if parent
                     .path()
                     .steps()
@@ -351,10 +352,26 @@ impl Run {
         };
         if kind == Kind::Comment {
             let ordinal = match self.append {
-                None => super::super::node::page_comments(&self.base, page)
-                    .ok()?
-                    .count(),
+                None => {
+                    use litchi_odp::annotation::Position;
+                    let existing = self.base.annotations().ok()?;
+                    if !existing.is_empty() {
+                        self.index.ordinals.resize(slide.scene().pages().len(), 0);
+                        for info in existing {
+                            let on = match info.anchor.position() {
+                                Position::Page { index } => *index,
+                                Position::Shape { page_index, .. } => *page_index,
+                                _ => continue,
+                            };
+                            *self.index.ordinals.get_mut(on)? += 1;
+                        }
+                    }
+                    self.index.ordinals.get(page).copied().unwrap_or(0)
+                },
                 Some((on, Append::Comments(n))) if page == on => n,
+                Some((on, Append::Comments(_))) if page > on => {
+                    self.index.ordinals.get(page).copied().unwrap_or(0)
+                },
                 _ => return None,
             };
             let bytes = node
@@ -371,7 +388,9 @@ impl Run {
             else {
                 return None;
             };
-            if let Some(Change::AppendComments { comments, .. }) = self.changes.last_mut() {
+            if let Some(Change::AppendComments { page: on, comments }) = self.changes.last_mut()
+                && *on == page
+            {
                 comments.push(*annotation);
             } else {
                 self.changes.push(Change::AppendComments {
@@ -405,7 +424,7 @@ impl Run {
             None if kind == Kind::Group => {
                 let mut groups = 0;
                 for object in objects {
-                    self.index.group_prefix.push(groups);
+                    self.index.ordinals.push(groups);
                     groups += usize::from(object_kind(object) == kind);
                 }
                 Append::GroupsBefore(objects.len())
@@ -446,7 +465,7 @@ impl Run {
             if last >= boundary {
                 return None;
             }
-            let ordinal = self.index.group_prefix[last]
+            let ordinal = self.index.ordinals[last]
                 - rest
                     .iter()
                     .filter(|&&i| object_kind(&objects[i]) == kind)

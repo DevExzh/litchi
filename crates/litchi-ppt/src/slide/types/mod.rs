@@ -97,6 +97,7 @@ pub(crate) struct ShapeMemo(
     std::sync::Mutex<Option<(u32, MemoEntry)>>,
     std::sync::Mutex<Option<Box<TextMemo>>>,
     std::sync::Mutex<Option<(usize, Arc<Vec<crate::ShapeInteractionEntry>>)>>,
+    once_cell::sync::OnceCell<crate::hyperlink::Hyperlinks>,
 );
 
 // Like the shape memo, this retains at most one slide. Consecutive
@@ -110,6 +111,18 @@ struct TextMemo {
 }
 
 impl crate::Presentation {
+    /// Click targets and tips share one definition list across all slides
+    /// of this immutable presentation. A failed read remains retryable.
+    pub(crate) fn click_definitions(
+        &self,
+    ) -> crate::package::Result<&crate::hyperlink::Hyperlinks> {
+        self.check_source()?;
+        self.inner
+            .shape_memo
+            .3
+            .get_or_try_init(|| self.hyperlinks())
+    }
+
     /// A shape query looks up the click for each sibling. Decode the
     /// drawing's interactions once, retaining only the last slide.
     pub(crate) fn slide_interactions(
@@ -300,5 +313,27 @@ impl ShapeMemo {
 impl std::fmt::Debug for ShapeMemo {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("ShapeMemo")
+    }
+}
+
+#[test]
+fn sibling_clicks_share_one_lazy_definition_list() {
+    let mut writer = crate::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    for tip in ["First", "Second"] {
+        writer.add_textbox(slide, 1, 2, 120, 40, tip).unwrap();
+        let id =
+            writer.add_hyperlink_with_tip(crate::writer::Hyperlink::next_slide(), Some(tip.into()));
+        writer.set_last_shape_hyperlink(slide, id).unwrap();
+    }
+    let package = writer.build().unwrap();
+    let view = package.presentation().unwrap();
+    let slide = view.slide_at(0).unwrap().unwrap();
+    let shapes = slide.shapes().unwrap();
+    assert!(view.inner.shape_memo.3.get().is_none());
+    for (index, expected) in ["First", "Second"].into_iter().enumerate() {
+        let click = view.shape_click(0, shapes[index].id()).unwrap().unwrap();
+        assert_eq!(click.tooltip.as_deref(), Some(expected));
+        assert_eq!(view.inner.shape_memo.3.get().unwrap().hyperlinks.len(), 2);
     }
 }

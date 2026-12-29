@@ -4,7 +4,7 @@
 use super::history::{self, History};
 use super::losses::{Kept, Loss, Losses};
 use super::placeholder::{Command, Placed, push, text_bytes};
-use super::{ElementKind, File, FileFormat, Layout, Out, Props, Result, replayed_link};
+use super::{ElementKind, File, FileFormat, Layout, Out, Props, Result, click_props};
 use crate::batch::BatchItem;
 use crate::batch::dump::{Command as Verb, children};
 use crate::format::ppt::is_connector;
@@ -167,18 +167,13 @@ impl Drawings {
                 losses.add(Loss::Drawings);
             }
             let click = reader.shape_click(index, id).ok().flatten();
-            let link = click.filter(|_| !*connector).and_then(|click| {
-                Some((replayed_link(&click.target, reader.slide_count())?, click))
-            });
+            let link = click
+                .filter(|_| !*connector)
+                .and_then(|click| click_props(click, reader.slide_count(), losses));
             if let Some(client) = native.and_then(|native| native.client_data()) {
                 losses.client(client.data(), link.is_some());
             }
-            if let Some((target, click)) = link {
-                let mut props = Props::new();
-                push(&mut props, "link", target.into());
-                if let Some(tooltip) = click.tooltip {
-                    push(&mut props, "tooltip", tooltip.into());
-                }
+            if let Some(props) = link {
                 linked.push((id, props));
             }
             if *connector {

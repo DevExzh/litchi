@@ -89,6 +89,16 @@ fn cells(document: &Document, table: &mut Table) {
         styles,
         &table_format::style_chain(document, table.props.style),
     );
+    // The DOCX reader already resolved these fields with the paragraph
+    // and character styles. An absent value can be intentional, for example
+    // the size Word discards on the default table style.
+    base.run.bold = None;
+    base.run.italic = None;
+    base.run.bold_cs = None;
+    base.run.italic_cs = None;
+    base.run.size = None;
+    base.run.size_cs = None;
+    base.run.color = None;
     base.limit();
     let formats = base != Text::default();
     let default = styles
