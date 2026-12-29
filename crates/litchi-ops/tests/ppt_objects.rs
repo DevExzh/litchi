@@ -325,3 +325,39 @@ fn quickdraw_picture_has_a_renderable_png_and_keeps_filename_alt_text() {
     assert_eq!(property(&file, FRAME, "alt"), "diagram.pict");
     assert!(!property(&file, FRAME, "name").is_empty());
 }
+
+#[test]
+fn conservative_history_estimates_do_not_truncate_a_replayable_picture_sequence() {
+    let mut slide = BatchItem::new("add");
+    slide.parent = Some("/".into());
+    slide.kind = Some("slide".into());
+    let body = "line\n".repeat(700) + "End";
+    slide.props = Some(Props::from_wire([("text", body.as_str())]));
+    let mut picture = BatchItem::new("add");
+    picture.parent = Some(SLIDE.into());
+    picture.kind = Some("picture".into());
+    picture.props = Some(Props::from_wire([
+        (
+            "src",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/equations/x-squared.png"
+            ),
+        ),
+        ("alt", "Example"),
+    ]));
+    let items = std::iter::once(&slide).chain(std::iter::repeat_n(&picture, 72));
+    let deck = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .batch(items, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let dump = deck.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item.kind.as_deref() == Some("picture"))
+            .count(),
+        72
+    );
+}

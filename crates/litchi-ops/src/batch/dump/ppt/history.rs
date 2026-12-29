@@ -106,9 +106,13 @@ impl History {
         }
         // A frame with labels can write its slide twice and the document
         // again for the slide flags. Only the final endpoints are retained.
-        self.file +=
-            bytes + bytes.div_ceil(64) + 3072 + self.sizes[slide - 1] + frame + 2 * self.list;
-        self.revision(&[slide], frame, Some(64))
+        self.sizes[slide - 1] += frame;
+        self.list += 64;
+        self.file += bytes + bytes.div_ceil(64) + 4096 + 2 * self.sizes[slide - 1] + 3 * self.list;
+        self.past = self.past.saturating_add(2 * self.file);
+        // Bound the file here. Let the shared replay trial decide how much
+        // history actually fits, especially for many frames of one image.
+        self.file <= SemanticLimits::default().max_snapshot_bytes() / 2
     }
 
     /// Like [`Self::revision`], with the bytes added to each slide.
