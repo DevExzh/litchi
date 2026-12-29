@@ -1967,7 +1967,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 27] = [
+static XLSB_WRITE_GAPS: [GapSpec; 21] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1998,7 +1998,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Connections, revision history and other position-dependent records block insertion, so add the sheet in Excel.",
+        reason: "Use Excel to insert a sheet if revision history, separate chart titles or unrecognized workbook records block insertion.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2009,16 +2009,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
         reason: "A VBA project may depend on sheet positions, so insert sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet insertion",
-        reason: "A calculation chain depends on sheet positions, so insert sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2048,7 +2038,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Sheets with dependent parts such as drawings or tables cannot be removed safely, so remove those dependencies first.",
+        reason: "Use Excel to remove a sheet if Litchi cannot update shared parts or workbook dependencies such as tables, connections or VBA.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2076,19 +2066,9 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
             element: ElementKind::Cell,
             context: "formula-groups",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "XLSB dependency-aware formula-group removal",
         reason: "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Cell,
-            context: "calculation-chain",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware formula removal",
-        reason: "A formula cannot be removed while its calculation chain cannot be updated, so remove it in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2148,7 +2128,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel.",
+        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2158,47 +2138,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "A VBA project may depend on sheet positions, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "A VBA project may depend on sheet positions, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "A calculation chain depends on sheet positions, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "A calculation chain depends on sheet positions, so reorder the sheets in Excel.",
+        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2348,7 +2288,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 15] = [
+static XLSX_WRITE_GAPS: [GapSpec; 13] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2374,16 +2314,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 15] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,
-            element: ElementKind::Column,
-            context: "unit-qualified-width-input",
-        },
-        code: Code::InvalidValue,
-        follow_up: "XLSX OfficeCLI column width input conversion",
-        reason: "Column widths cannot include measurement units, so enter a number of characters.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
             element: ElementKind::Workbook,
             context: "row-column-table-targets",
         },
@@ -2395,21 +2325,11 @@ static XLSX_WRITE_GAPS: [GapSpec; 15] = [
         subject: Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
-            context: "officecli-input-conventions",
-        },
-        code: Code::InvalidValue,
-        follow_up: "XLSX OfficeCLI input policy",
-        reason: "A cell formula cannot start with an equals sign, so supply the expression alone.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
             context: "number-format-input-repair",
         },
         code: Code::InvalidValue,
         follow_up: "XLSX explicit number-format compatibility input policy",
-        reason: "Unbalanced quotes in a number format are invalid, so close each quoted string.",
+        reason: "Litchi can restore a missing closing quote only after a simple unit suffix.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2427,9 +2347,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 15] = [
             element: ElementKind::Cell,
             context: "border-color-without-line",
         },
-        code: Code::InvalidValue,
+        code: Code::UnsupportedProperty,
         follow_up: "XLSX explicit invisible-border color authoring policy",
-        reason: "A border color needs a visible line, so set the line style before or alongside the color.",
+        reason: "Set a visible line before or alongside its border color, or warning mode will skip the color.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3789,7 +3709,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 14] = [
+static PPTX_WRITE_GAPS: [GapSpec; 13] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3815,16 +3735,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 14] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Shape,
-            context: "non-append-placement",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX non-append shape placement",
-        reason: "Shapes can only be appended, so add the shape at the end of the slide and then adjust its stacking order.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Add,

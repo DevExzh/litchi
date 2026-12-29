@@ -656,3 +656,45 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
         ]
     );
 }
+
+#[test]
+fn deleting_a_formula_requests_recalculation_even_with_a_current_excel_engine() {
+    use litchi_xlsb::{Package, calc::Opts};
+
+    // D6 totals D2:D5 and Sheet2!B3 refers to D6. The cached total of
+    // 49.75 must be recalculated to 46 even when the engine ID matches.
+    let original = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    ))
+    .unwrap();
+    let mut calc = original.workbook().unwrap().calc().clone();
+    calc.set_id(191029);
+    assert!(!calc.has(Opts::FULL_ON_LOAD));
+    let expected = calc.clone().with_opt(Opts::FULL_ON_LOAD, true).unwrap();
+    for chain in [true, false] {
+        let mut settings = original
+            .edit_worksheet_settings_with_options(Default::default())
+            .unwrap();
+        settings.set_workbook_settings(None, Some(&calc)).unwrap();
+        if !chain {
+            settings.remove_calculation_chain().unwrap();
+        }
+        let source = settings.commit().unwrap().into_package();
+        assert_eq!(source.calculation_chain().unwrap().is_present(), chain);
+        let before = source.to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let file = open_owner(&before, false);
+            let commit = file.batch([batch_remove("/sheet[2]/D2")], mode).unwrap();
+            let after = commit.file().to_bytes().unwrap();
+            let read = Package::from_bytes(&after).unwrap();
+            assert!(!read.calculation_chain().unwrap().is_present());
+            assert_eq!(read.workbook().unwrap().calc(), &expected);
+            assert_eq!(
+                cell_text(commit.file(), "/sheet[2]/D2").as_deref(),
+                Some("(empty)")
+            );
+            let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), before);
+        }
+    }
+}
