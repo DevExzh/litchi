@@ -34,6 +34,10 @@ fn book(rows: &str, other: &str, names: &str) -> File {
     open_bytes(bytes).unwrap()
 }
 
+fn binary(file: &File) -> File {
+    open_bytes(file.convert_to(FileFormat::Xlsb).unwrap().output).unwrap()
+}
+
 fn cached(file: &File, path: &str) -> Option<String> {
     let node = file.get(path).unwrap();
     assert!(
@@ -78,6 +82,50 @@ fn names(file: &File) {
 #[test]
 fn xlsx_name_chains_local_shadowing_and_sheet_spans() {
     names(&prices());
+}
+
+#[test]
+fn xlsb_name_chains_local_shadowing_and_sheet_spans() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    // Conversion can keep just the value for a scoped or 3-D operand.
+    // Supply the two native operands explicitly against the bound catalog.
+    let input = binary(&prices());
+    let mut opc = OpcPackage::from_bytes(&input.to_bytes().unwrap(), Default::default()).unwrap();
+    for (part, workbook) in [
+        ("/xl/workbook.bin", true),
+        ("/xl/worksheets/sheet2.bin", false),
+    ] {
+        let part = opc.get_part_mut(&PackURI::new(part).unwrap()).unwrap();
+        let mut out = Vec::new();
+        let mut encoder = Encoder::new(&mut out, Limits::DEFAULT);
+        for r in Records::new(part.blob(), Limits::DEFAULT) {
+            let r = r.unwrap();
+            let mut p = r.payload().to_vec();
+            let mut k = r.kind();
+            if workbook && k == kind::EXTERN_SHEET {
+                // Add one internal XTI from Sheet1 through Other.
+                assert_eq!(p.len(), 4 + 5 * 12);
+                p[..4].copy_from_slice(&6u32.to_le_bytes());
+                p.extend([0u32, 0, 1].map(u32::to_le_bytes).concat());
+            } else if !workbook && k == kind::CELL_REAL && matches!(p[0], 1 | 2) {
+                let body: &[u8] = if p[0] == 1 {
+                    &[0x43, 3, 0, 0, 0] // PtgName, the local Rate
+                } else {
+                    &[0x3a, 5, 0, 0, 0, 0, 0, 0, 0, 0x19, 0x10, 0, 0] // SUM of PtgRef3d
+                };
+                k = kind::FMLA_NUM;
+                p.extend(0u16.to_le_bytes());
+                p.extend((body.len() as u32).to_le_bytes());
+                p.extend(body);
+                p.extend(0u32.to_le_bytes());
+            }
+            encoder.write_record(k, &p).unwrap();
+        }
+        part.set_blob(out);
+    }
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes).unwrap();
+    names(&open_bytes(bytes).unwrap());
 }
 
 #[test]
@@ -168,6 +216,44 @@ fn xlsx_table_sections_rows_and_column_spans() {
 }
 
 #[test]
+fn binary_table_sections_match_their_input_rows() {
+    let input = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    // Change only the row selector of Excel's SUM(Table1[Quantity])
+    // in Sheet2!B4, keeping the table ID and column operand intact.
+    for (kind, reads_second, reads_fourth) in [
+        (1, true, true),
+        (2, false, false),
+        (4, true, true),
+        (16, false, true),
+    ] {
+        let mut opc = OpcPackage::from_bytes(input, Default::default()).unwrap();
+        let sheet = opc
+            .get_part_mut(&PackURI::new("/xl/worksheets/sheet2.bin").unwrap())
+            .unwrap();
+        let mut data = sheet.blob().to_vec();
+        let at = data
+            .windows(6)
+            .position(|v| v == [0x18, 0x19, 0, 0, 1, 0])
+            .unwrap();
+        data[at + 4] |= kind << 2;
+        sheet.set_blob(data);
+        let mut bytes = Vec::new();
+        opc.write_to(&mut bytes).unwrap();
+        let file = open_bytes(bytes).unwrap();
+        for (at, reads) in [("C2", false), ("B2", reads_second), ("B4", reads_fourth)] {
+            let updated = set(&file, &format!("/Sheet1/{at}"));
+            assert_eq!(
+                cached(&updated, "/Sheet2/B4").is_none(),
+                reads,
+                "{kind} {at}"
+            );
+        }
+    }
+}
+
+#[test]
 fn refresh_keeps_a_named_result_while_clearing_a_dependent_array() {
     let f = book(
         r#"<row r="1"><c r="A1"><v>3</v></c>
@@ -192,10 +278,7 @@ fn refresh_keeps_a_named_result_while_clearing_a_dependent_array() {
 fn only_a_name_whose_definition_changed_loses_its_readers() {
     let f = prices();
     let after = f
-        .set(
-            "/namedrange[1]",
-            props! {Key::wire("ref")=>"Sheet1!$A$2"},
-        )
+        .set("/namedrange[1]", props! {Key::wire("ref")=>"Sheet1!$A$2"})
         .unwrap();
     assert_eq!(cached(&after, "/Sheet1/C1"), None);
     assert_eq!(cached(&after, "/Other/B1").as_deref(), Some("5"));

@@ -1358,7 +1358,7 @@
     {
       "crate": "litchi-ops",
       "target": "microsoft_office_native",
-      "name": "native_xlsb_edits_preserve_independent_results_and_clear_opaque_ones",
+      "name": "native_xlsb_formula_queries_and_scalar_crud_keep_stored_caches_on_both_owners",
       "fixtures": [
         "excel/excel-formula-owners.xlsb"
       ],

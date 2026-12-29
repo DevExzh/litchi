@@ -3,7 +3,7 @@
 
 mod inputs;
 use crate::{Cell, Rect};
-pub use inputs::{Event, Sources};
+pub use inputs::{Event, Sources, date_sensitive};
 use std::collections::{HashMap, HashSet};
 
 type Key = (usize, Cell);

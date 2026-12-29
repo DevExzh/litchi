@@ -1,65 +1,54 @@
-//! Scalar commits have already decoded the changed worksheet. The other
-//! sheets need a semantic projection only if they contain formula records.
+//! Collect typed formula inputs before publishing a workbook change.
+//! Names in BIFF12 carry a bound ordinal. Group participants borrow the
+//! actual shared or array expression rather than their PtgExp pointer.
 
-use super::{Edit, OutdatedResult, Records, Result, kind};
-use crate::cell_values::worksheet::Change;
-use crate::package::formula::excel_name_eq;
-use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait};
-use litchi_sheet::{
-    Cell,
-    formula::results::{Dependencies, Event},
+use super::{
+    Edit, Effects, Graph, Name, Node, OutdatedResult, Parser, Records, Result, Shift, Target,
+    Token, formulas, future, kind, pack,
 };
+use crate::cell_values::worksheet::Change;
+use crate::formula::TableRowType;
+use litchi_core::sheet::{Cell as _, WorkbookTrait};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+struct Inputs<'a> {
+    hidden: &'a [(usize, u32)],
+    dates: bool,
+    tables: &'a [u32],
+}
 
 impl crate::Workbook {
     pub(crate) fn invalidate_readers(&mut self, index: usize, changes: &[Change]) -> Result<()> {
-        let mut graph = Dependencies::default();
-        let mut inputs = false;
-        let mut authored = std::collections::HashSet::new();
-        let edited = self.catalog_position_for_worksheet(index)?;
+        let mut effects = Effects::default();
+        let mut authored = BTreeSet::new();
+        let sheet = self.catalog_position_for_worksheet(index)?;
         for change in changes {
-            let old = change.before();
-            let new = change.after();
+            let (old, new) = (change.before(), change.after());
             if old.and_then(|c| c.formula()) == new.and_then(|c| c.formula())
                 && (new.is_some_and(|c| c.formula().is_some())
                     || old.map(|c| c.value()) == new.map(|c| c.value()))
             {
-                // A refresh computes the changed formulas together, even
-                // when it publishes one worksheet at a time.
                 continue;
             }
             let at = change.reference();
-            if let Ok(at) = Cell::at(at.row(), at.column()) {
-                graph.change((edited, at));
-                if new.is_some_and(|c| c.formula().is_some()) {
-                    authored.insert((edited, at));
-                }
-                inputs = true;
+            let key = pack(sheet, at.row(), at.column());
+            effects.cells.insert(key);
+            if new.is_some_and(|c| c.formula().is_some()) {
+                authored.insert(key);
+            }
+            if new.and_then(|c| c.formula()) != old.and_then(|c| c.formula()) {
+                effects.texts.insert(key);
             }
         }
-        if !inputs {
+        if effects.cells.is_empty() {
             return Ok(());
         }
-        let column = |name: &str, column: &str| {
-            let table = self
-                .tables()
-                .iter()
-                .find(|t| excel_name_eq(t.display_name(), name))?;
-            let (_, list) = self
-                .structured_tables()
-                .iter()
-                .find(|(_, t)| t.id == table.table_id())?;
-            let offset = table
-                .columns()
-                .iter()
-                .position(|s| excel_name_eq(s, column))?;
-            let range = list.range;
-            let col = range.first_column + offset as u32;
-            Some((
-                table.sheet_index(),
-                litchi_sheet::Rect::at(range.first_row, col, range.last_row + 1, col + 1).ok()?,
-            ))
-        };
-        let outdated = self.readers(graph, Event::Cells(&column), &[], &authored)?;
+        let outdated = self.readers(effects, &Inputs::default(), &authored)?;
+        self.discard_results(outdated)
+    }
+
+    fn discard_results(&mut self, outdated: Vec<OutdatedResult>) -> Result<()> {
         if outdated.is_empty() {
             return Ok(());
         }
@@ -72,51 +61,84 @@ impl crate::Workbook {
 
     fn readers(
         &self,
-        mut graph: Dependencies,
-        event: Event<'_>,
-        hidden: &[(usize, u32)],
-        authored: &std::collections::HashSet<(usize, Cell)>,
+        mut effects: Effects,
+        inputs: &Inputs<'_>,
+        authored: &BTreeSet<u64>,
     ) -> Result<Vec<OutdatedResult>> {
-        let mut formulas = Vec::new();
-        let names = &self.formula_context.worksheet_names;
-        let resolve = |name: &str| names.iter().position(|s| excel_name_eq(s, name));
-        for i in 0..self.worksheet_count() {
-            {
-                let part = self.package.get_part(&self.worksheet_uri(i)?)?;
-                if !Records::new(part.blob(), self.raw_limits_value()).any(|r| {
-                    r.is_ok_and(|r| {
-                        matches!(
-                            r.kind(),
-                            kind::FMLA_STRING | kind::FMLA_NUM | kind::FMLA_ERROR | kind::FMLA_BOOL
-                        )
-                    })
-                }) {
+        let mut graph = Graph::default();
+        for &(index, ref table) in self.structured_tables() {
+            let r = table.range;
+            graph.tables.push((
+                table.id,
+                self.catalog_position_for_worksheet(index)?,
+                [r.first_row, r.last_row, r.first_column, r.last_column],
+            ));
+        }
+        let limits = self.raw_limits_value();
+        effects
+            .names
+            .resize(self.defined_names().len(), Name::default());
+        if !effects.names.is_empty() {
+            let mut n = 0;
+            for item in Records::new(self.package.main_document_part()?.blob(), limits) {
+                let rec = item?;
+                if rec.kind() != kind::NAME {
                     continue;
                 }
+                let p = rec.payload();
+                let home = super::get(p, 5)? as usize;
+                for [tokens, extra] in formulas(kind::NAME, p, limits)? {
+                    let mut parser =
+                        Parser::with_base_cell_and_extra(&p[tokens], &p[extra], 0, 0, limits);
+                    inputs.record(&mut graph, self, Target::Name(n), home, &mut parser);
+                }
+                n += 1;
+            }
+        }
+        for i in 0..self.worksheet_count() {
+            let part = self.package.get_part(&self.worksheet_uri(i)?)?;
+            if !Records::new(part.blob(), limits).any(|r| {
+                r.is_ok_and(|r| {
+                    matches!(
+                        r.kind(),
+                        kind::FMLA_STRING | kind::FMLA_NUM | kind::FMLA_ERROR | kind::FMLA_BOOL
+                    )
+                })
+            }) {
+                continue;
             }
             let sheet = self.catalog_position_for_worksheet(i)?;
             let ws = self.cached_worksheet(i)?;
             for cell in ws.ordered_cells().filter(|c| c.is_formula()) {
-                let Ok(at) = Cell::at(cell.row(), cell.column()) else {
+                let (row, col) = (cell.row(), cell.column());
+                let key = pack(sheet, row, col);
+                if authored.contains(&key) {
                     continue;
-                };
-                let key = (sheet, at);
-                formulas.push(key);
-                if let CellValue::Formula { formula, .. } = cell.value() {
-                    event.scan(&mut graph, key, formula, &resolve, hidden);
-                } else {
-                    graph.change(key);
                 }
+                let body = cell
+                    .formula_definition_bytes()
+                    .or_else(|| cell.formula_bytes())
+                    .unwrap_or_default();
+                let extra = cell
+                    .formula_definition_extra_bytes()
+                    .or_else(|| cell.formula_extra_bytes())
+                    .unwrap_or_default();
+                let mut parser = Parser::with_base_cell_and_extra(body, extra, row, col, limits);
+                inputs.record(
+                    &mut graph,
+                    self,
+                    Target::Cell((sheet, row, col)),
+                    sheet,
+                    &mut parser,
+                );
             }
         }
-        if formulas.is_empty() {
-            return Ok(Vec::new());
-        }
-        let affected = graph.affected();
+        graph.spread(&mut effects);
         let mut outdated = Vec::new();
-        for key @ (sheet, at) in formulas {
-            if affected.contains(&key) && !authored.contains(&key) {
-                let cell = (sheet, at.row().get(), at.column().get());
+        for node in graph.nodes {
+            if node.dirty
+                && let Target::Cell(cell) = node.target
+            {
                 outdated.push(OutdatedResult {
                     cell,
                     former: cell,
@@ -128,25 +150,111 @@ impl crate::Workbook {
     }
 }
 
+impl Inputs<'_> {
+    fn record(
+        &self,
+        graph: &mut Graph,
+        book: &crate::Workbook,
+        target: Target,
+        home: usize,
+        parser: &mut Parser<'_>,
+    ) {
+        let context = &book.formula_context;
+        let (row, k) = match target {
+            Target::Cell((_, r, _)) => (r, kind::FMLA_NUM),
+            _ => (0, kind::NAME),
+        };
+        let (areas, used) = (graph.areas.len(), graph.names.len());
+        let mut all = false;
+        let mut visible = false;
+        let mut text = false;
+        let Ok(tokens) = parser.parse_spanned() else {
+            graph.nodes.push(Node {
+                target,
+                areas: areas..areas,
+                names: used..used,
+                all: true,
+                text: false,
+                dirty: false,
+            });
+            return;
+        };
+        for (i, (token, _)) in tokens.iter().enumerate() {
+            if let Some(function) = future(context, token) {
+                text |= function == "FORMULATEXT";
+                visible |= function == "AGGREGATE";
+                all |= matches!(function, "RANDARRAY" | "ANCHORARRAY");
+                continue;
+            }
+            if let Token::Function { index, .. } = *token {
+                visible |= index == 344;
+                all |= matches!(index, 63 | 74 | 78 | 125 | 148 | 221 | 244 | 464)
+                    || self.dates && litchi_sheet::formula::results::date_sensitive(index)
+                    || Shift::stretches(&tokens[..=i]);
+                continue;
+            }
+            let start = graph.areas.len();
+            all |= Shift::reads(context, token, home, row, k, graph);
+            if let Token::TableReference(t) = token
+                && let Some(id) = t.list_index
+            {
+                all |= self.tables.contains(&id);
+                if let Some((_, _, area)) = graph.areas.get_mut(start)
+                    && let Some((_, table)) =
+                        book.structured_tables().iter().find(|(_, t)| t.id == id)
+                {
+                    let top = table.header_row_count;
+                    let bottom = table.totals_row_count;
+                    match t.row_type {
+                        Some(TableRowType::Data | TableRowType::DataAlternate) => {
+                            area[0] += top;
+                            area[1] = area[1].saturating_sub(bottom);
+                        },
+                        Some(TableRowType::Headers) => area[1] = area[0],
+                        Some(TableRowType::Totals) => area[0] = area[1],
+                        Some(TableRowType::DataAndHeaders) => {
+                            area[1] = area[1].saturating_sub(bottom)
+                        },
+                        Some(TableRowType::DataAndTotals) => area[0] += top,
+                        _ => {},
+                    }
+                }
+            }
+        }
+        if visible {
+            all |= graph.areas[areas..].iter().any(|&(a, b, r)| {
+                self.hidden
+                    .iter()
+                    .any(|&(s, row)| (a..=b).contains(&s) && (r[0]..=r[1]).contains(&row))
+            });
+        }
+
+        if all || text || areas != graph.areas.len() || used != graph.names.len() {
+            graph.nodes.push(Node {
+                target,
+                areas: areas..graph.areas.len(),
+                names: used..graph.names.len(),
+                all,
+                text,
+                dirty: false,
+            });
+        }
+    }
+}
 impl Edit {
     pub(in crate::sheet::settings) fn invalidate_inputs(&mut self) -> Result<()> {
-        if self.hidden.is_empty() && !self.date_changed && !self.table_changed {
+        if self.hidden.is_empty() && !self.date_changed && self.changed_tables.is_empty() {
             return Ok(());
         }
         let candidate = self.preview()?;
         let book = candidate.workbook()?;
-        let event = if self.date_changed {
-            Event::DateSystem
-        } else {
-            Event::Values
-        };
         self.hidden.sort_unstable();
-        let affected = book.readers(
-            Dependencies::default(),
-            event,
-            &self.hidden,
-            &Default::default(),
-        )?;
+        let inputs = Inputs {
+            dates: self.date_changed,
+            hidden: &self.hidden,
+            tables: &self.changed_tables,
+        };
+        let affected = book.readers(Effects::default(), &inputs, &BTreeSet::new())?;
         if !affected.is_empty() {
             self.discard(affected, book)?;
         }

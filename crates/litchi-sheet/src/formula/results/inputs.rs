@@ -351,7 +351,7 @@ fn implied_range(a: &Expr, b: &Expr) -> bool {
 
 // Excel serial dates, date conversion and formatting, and financial
 // functions whose day counts depend on the workbook calendar.
-fn date_sensitive(index: u16) -> bool {
+pub fn date_sensitive(index: u16) -> bool {
     matches!(index, 33 | 48 | 65 | 67..=70 | 140 | 220 | 351 | 429..=442 | 449..=472)
 }
 

@@ -66,7 +66,7 @@ pub struct Edit {
     outdated: Vec<OutdatedResult>,
     hidden: Vec<(usize, u32)>,
     date_changed: bool,
-    table_changed: bool,
+    changed_tables: Vec<u32>,
     /// Worksheets and tables whose records were copied without reading them fully.
     copied: Vec<litchi_opc::PackURI>,
 }
@@ -87,7 +87,7 @@ impl Edit {
             outdated: Vec::new(),
             hidden: Vec::new(),
             date_changed: false,
-            table_changed: false,
+            changed_tables: Vec::new(),
             copied: Vec::new(),
         }
     }
@@ -359,7 +359,9 @@ impl Edit {
         }
         crate::package::table::parse_table_part(&out, limits)?;
         let changed = self.staged.replace_blob(&uri, out)?;
-        self.table_changed |= changed;
+        if changed {
+            self.changed_tables.push(before.id);
+        }
         Ok(changed)
     }
 

@@ -199,7 +199,7 @@ impl Shift<'_> {
                 let parsed = Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)
                     .parse_spanned()?;
                 for (i, (token, _)) in parsed.iter().enumerate() {
-                    all |= self.stretches(&parsed[..=i])
+                    all |= Self::stretches(&parsed[..=i])
                         || match self.named_sheet(&parsed[..=i]) {
                             Some(Some(sheet)) => {
                                 let all = [0, litchi_sheet::ROWS - 1, 0, litchi_sheet::COLUMNS - 1];
@@ -207,7 +207,7 @@ impl Shift<'_> {
                                 false
                             },
                             Some(None) => true,
-                            None => self.reads(token, home, row, k, graph),
+                            None => Self::reads(self.context, token, home, row, k, graph),
                         };
                     text |= future(self.context, token) == Some("FORMULATEXT");
                 }
@@ -228,7 +228,7 @@ impl Shift<'_> {
 
     /// Record what a token reads. Returns true if that is not known.
     fn reads(
-        &self,
+        context: &crate::package::formula::Context,
         token: &Token,
         home: usize,
         row: u32,
@@ -283,13 +283,13 @@ impl Shift<'_> {
                 row_first_relative || row_last_relative || col_first_relative || col_last_relative,
             ),
             Token::Name(_) => {
-                if future(self.context, token) == Some(ANCHOR) {
+                if future(context, token) == Some(ANCHOR) {
                     return true;
                 }
                 return token.name_ordinal().map(|n| graph.names.push(n)).is_none();
             },
             Token::ExternalName { sheet_index, .. } => {
-                return is_own_name(self.context, sheet_index);
+                return is_own_name(context, sheet_index);
             },
             Token::TableReference(ref t) => {
                 if t.external.is_some() || t.invalid {
@@ -329,14 +329,10 @@ impl Shift<'_> {
         let (a, b) = match sheet {
             None => (home, home),
             Some(index) => {
-                let Some(xti) = self.context.external_sheets.get(usize::from(index)) else {
+                let Some(xti) = context.external_sheets.get(usize::from(index)) else {
                     return true;
                 };
-                match self
-                    .context
-                    .supporting_links
-                    .get(xti.external_link as usize)
-                {
+                match context.supporting_links.get(xti.external_link as usize) {
                     Some(SupportingLink::SameSheet) => (home, home),
                     Some(SupportingLink::SelfWorkbook) => {
                         let (Ok(a), Ok(b)) = (
