@@ -10,8 +10,8 @@ use litchi_odt::body::text_fields;
 
 use super::super::Odt;
 use super::{Commit, finish, staging_error};
-use crate::error::{Error, Result};
-use crate::refresh::{Field, Options, Status, Summary, odf_field};
+use crate::error::{Code, Error, Result};
+use crate::refresh::{Field, Options, PageNumbers, Status, Summary, odf_field};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 /// Refresh the body's text fields. `None` means nothing changed.
@@ -92,16 +92,28 @@ pub(crate) fn refresh(
         for (field, text) in updates {
             edit.set_field_text(field, &text).map_err(staging_error)?;
         }
+        let mut missing = 0;
         for index in 0..indexes {
             let status = if body.has_rebound_prefixes() {
                 Status::Unsupported
             } else {
                 match edit.edit_contents(index, Some(&Default::default()), true) {
-                    Ok(true) => {
-                        operations += 1;
-                        Status::Refreshed
+                    Ok(changed) => {
+                        let pages=edit.missing_index_pages();
+                        if pages>0 && options.page_number_policy()==PageNumbers::Require {
+                            return Err(Error::new(
+                                Code::RefreshFailed,
+                                "a table of contents needs page numbers Litchi cannot compute without layout",
+                            ).with_suggestion(
+                                "refresh with page numbers kept, or update the table in a word processor",
+                            ));
+                        }
+                        if changed {
+                            operations+=1;
+                            missing+=pages;
+                            Status::Refreshed
+                        }else{Status::Unchanged}
                     },
-                    Ok(false) => Status::Unchanged,
                     Err(litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_))) => {
                         Status::Unsupported
                     },
@@ -110,7 +122,8 @@ pub(crate) fn refresh(
             };
             report.push(Field::new("TOC", None, status));
         }
-        let summary = Summary::from_fields(report);
+        let mut summary = Summary::from_fields(report);
+        summary.missing_page_numbers=missing;
         let commit = (operations != 0)
             .then(|| finish(file, edit, operations, limits))
             .transpose()?;

@@ -490,3 +490,56 @@ fn omissions_identify_each_heading_and_index() {
             .any(|w| w.message().contains("/body/h[") || w.message().contains("/toc["))
     );
 }
+
+#[test]
+fn missing_pages_are_counted_per_entry_and_required_before_commit() {
+    use litchi_ops::refresh::{Options as Refresh, PageNumbers};
+    let file = apply(
+        &create(FileFormat::Odt).unwrap(),
+        &[
+            add("/body", "toc", &[("levels", "1-1")]),
+            add("/body", "toc", &[("levels", "1-2")]),
+            add("/body", "toc", &[("pageNumbers", "false")]),
+            add("/body", "heading", &[("level", "1"), ("text", "One")]),
+            add("/body", "heading", &[("level", "2"), ("text", "Two")]),
+            add("/body", "heading", &[("level", "1"), ("text", " ")]),
+        ],
+    );
+    let required = Refresh::new().page_numbers(PageNumbers::Require);
+    let before = file.to_bytes().unwrap();
+    let update = file.refresh(&Refresh::new()).unwrap();
+    assert_eq!(update.value().missing_page_numbers(), 3);
+    assert_eq!(
+        file.refresh(&required).unwrap_err().code(),
+        Code::RefreshFailed
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+    assert_eq!(
+        update.file().refresh(&required).unwrap_err().code(),
+        Code::RefreshFailed
+    );
+    assert_eq!(
+        update
+            .file()
+            .refresh(&Refresh::new())
+            .unwrap()
+            .value()
+            .missing_page_numbers(),
+        0
+    );
+    let unnumbered = apply(
+        &file,
+        &[
+            set("/toc[1]", &[("pageNumbers", "false")]),
+            set("/toc[2]", &[("pageNumbers", "false")]),
+        ],
+    );
+    assert_eq!(
+        unnumbered
+            .refresh(&required)
+            .unwrap()
+            .value()
+            .missing_page_numbers(),
+        0
+    );
+}

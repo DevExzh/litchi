@@ -138,6 +138,7 @@ impl BodyEdits {
             }
             xml::encode_text(out, p, text);
             if update.page_numbers.unwrap_or(true) {
+                self.missing_index_pages += 1;
                 out.push_str(&format!("<{t}:tab/>"));
             }
             if links {

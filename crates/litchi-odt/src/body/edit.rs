@@ -337,6 +337,7 @@ pub(crate) struct BodyEdits {
     label_names: HashSet<String>,
     list_fonts: Option<Box<label_fonts::Staged>>,
     pub(crate) named_style: bool,
+    pub(crate) missing_index_pages: usize,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
     region_styles: Option<Box<StyleAllocator>>,

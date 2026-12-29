@@ -217,6 +217,7 @@ impl BodyEdits {
         update: Option<&ContentsUpdate>,
         refresh: bool,
     ) -> Result<bool> {
+        self.missing_index_pages = 0;
         body.check_contents()?;
         let range = body
             .contents_ranges()

@@ -46,6 +46,14 @@ impl Edit {
         Ok(changed)
     }
 
+    /// Entries awaiting layout in the most recent outline index edit.
+    #[doc(hidden)]
+    pub fn missing_index_pages(&self) -> usize {
+        self.body
+            .as_ref()
+            .map_or(0, |body| body.missing_index_pages)
+    }
+
     /// Changes the author, date, initials or state of a comment.
     ///
     /// # Errors
