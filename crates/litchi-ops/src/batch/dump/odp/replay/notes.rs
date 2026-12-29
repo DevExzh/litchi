@@ -165,33 +165,36 @@ fn a_cut_inside_a_paragraph_keeps_complete_runs_and_all_plain_text() {
 fn a_bad_comment_does_not_force_repeated_rewrites() {
     use crate::{BatchItem, ItemResult, Props, format::odp::write::SCENE_WRITES};
     let file = open_bytes(deck(16, 1, 0, 0).into_bytes()).unwrap();
-    let mut items = Vec::new();
-    for page in 1..=16 {
-        let path = format!("/slide[{page}]");
-        let mut set = BatchItem::new("set");
-        set.path = Some(path.clone().into());
-        set.props = Some(Props::from_wire([("transition", "dissolve")]));
-        items.push(set);
-        let mut comment = BatchItem::new("add");
-        comment.parent = Some(path.into());
-        comment.kind = Some("comment".into());
-        comment.props = Some(Props::from_wire([(
-            "author",
-            if page == 9 { "" } else { "Lee" },
-        )]));
-        items.push(comment);
-    }
-    SCENE_WRITES.set(0);
-    let best = file.batch(&items, BatchMode::BestEffort).unwrap();
-    let grouped = SCENE_WRITES.get();
-    assert!(matches!(&best.value()[17], ItemResult::Failed(e) if e.item()==Some(17)));
-    SCENE_WRITES.set(0);
-    let mut one = file;
-    for item in &items {
-        if let Ok(done) = one.apply(item) {
-            one = done.into_parts().0;
+    for repeated in [false, true] {
+        let mut items = Vec::new();
+        for page in 1..=16 {
+            let path = format!("/slide[{}]", if repeated { 1 } else { page });
+            let mut set = BatchItem::new("set");
+            set.path = Some(path.clone().into());
+            let effect = if page % 2 == 0 { "dissolve" } else { "none" };
+            set.props = Some(Props::from_wire([("transition", effect)]));
+            items.push(set);
+            let mut comment = BatchItem::new("add");
+            comment.parent = Some(path.into());
+            comment.kind = Some("comment".into());
+            comment.props = Some(Props::from_wire([(
+                "author",
+                if repeated || page == 9 { "" } else { "Lee" },
+            )]));
+            items.push(comment);
         }
+        SCENE_WRITES.set(0);
+        let best = file.batch(&items, BatchMode::BestEffort).unwrap();
+        let grouped = SCENE_WRITES.get();
+        assert!(matches!(&best.value()[17], ItemResult::Failed(e) if e.item()==Some(17)));
+        SCENE_WRITES.set(0);
+        let mut one = file.clone();
+        for item in &items {
+            if let Ok(done) = one.apply(item) {
+                one = done.into_parts().0;
+            }
+        }
+        assert_eq!(one.to_bytes().unwrap(), best.file().to_bytes().unwrap());
+        assert!(grouped <= 2 * SCENE_WRITES.get(), "{grouped} writes");
     }
-    assert_eq!(one.to_bytes().unwrap(), best.file().to_bytes().unwrap());
-    assert!(grouped <= 2 * SCENE_WRITES.get(), "{grouped} writes");
 }

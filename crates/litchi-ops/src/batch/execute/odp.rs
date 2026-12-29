@@ -132,13 +132,17 @@ fn apply(
     options: &Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
+    let mut interleave = true;
     while !items.is_empty() {
         let start = results.len();
         if items.len() > 1 {
             // Empty slides and unsupported properties use ordinary dispatch.
             // A publication failure rolls back this attempt before splitting.
+            let deferred = |item: &BatchItem<'_>| {
+                interleave && matches!(item.kind.as_deref(), Some("comment" | "hyperlink"))
+            };
+            let mut delayed = false;
             let grouped = edit.isolated(|tx| {
-                let mut delayed = Vec::new();
                 for item in items {
                     let at = results.len();
                     let mut path = None;
@@ -151,10 +155,10 @@ fn apply(
                             break;
                         };
                         changed = value;
-                    } else if matches!(item.kind.as_deref(), Some("comment" | "hyperlink")) {
+                    } else if deferred(item) {
                         // Comments do not change slide settings. Resolve links
                         // only once the preceding runs have been published.
-                        delayed.push((at, item));
+                        delayed = true;
                     } else {
                         let Ok(BatchOp::Add { parent, node }) =
                             admit(Verb::Add, item, Some(FileFormat::Odp))
@@ -177,7 +181,14 @@ fn apply(
                 // unchanged. Collect its answers before isolation ends.
                 tx.flush_pending()?;
                 super::report_changes(tx, results);
-                for (at, item) in delayed {
+                if !delayed {
+                    return Ok(());
+                }
+                for (offset, item) in items[..results.len() - start].iter().enumerate() {
+                    if !deferred(item) {
+                        continue;
+                    }
+                    let at = start + offset;
                     let BatchOp::Add { parent, node } =
                         admit(Verb::Add, item, Some(FileFormat::Odp))?
                     else {
@@ -192,8 +203,15 @@ fn apply(
                 }
                 Ok(())
             });
-            if grouped.is_err() {
+            if let Err(error) = grouped {
                 results.truncate(start);
+                // Repeating settings can already have published many steps.
+                // Retry a refused addition in wire order just once, without
+                // replaying those settings at every level of a split.
+                if delayed && error.code() != crate::Code::LimitExceeded {
+                    interleave = false;
+                    continue;
+                }
                 let (before, after) = items.split_at(items.len() / 2);
                 apply(edit, before, options, results)?;
                 items = after;
