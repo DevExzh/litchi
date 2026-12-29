@@ -6,6 +6,7 @@ use super::{
 };
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{Length, LengthContext, Tokens, parse_number};
+use crate::vocab::TokenEnum;
 use litchi_odf_common::value::{LineHeight, Percent};
 use litchi_odt::metadata::{Defaults, DefaultsUpdate, Edit};
 
@@ -340,7 +341,8 @@ impl<'a> Assignments<'a> {
             .map_err(|e| {
                 if matches!(i, 16 | 18)
                     && v.as_text()
-                        .is_some_and(|s| s.trim().parse::<crate::tokens::NoteNumFmt>().is_ok())
+                        .and_then(crate::tokens::NoteNumFmt::from_wire)
+                        .is_some()
                 {
                     unsupported()
                 } else {

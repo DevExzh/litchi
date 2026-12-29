@@ -83,3 +83,23 @@ fn borrowed_macro_and_string_inputs_do_not_allocate() {
         0
     );
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn invalid_writer_note_format_does_not_build_unused_word_suggestions() {
+    use litchi_ops::{Code, Props, create};
+    let file = create(litchi_core::FileFormat::Odt).unwrap();
+    let cost = |name: &str, expected| {
+        allocations(|| {
+            let err = file
+                .set("/", Props::from_wire([("footnotePr.numFmt", name)]))
+                .unwrap_err();
+            assert_eq!(err.code(), expected);
+        })
+    };
+    cost("chicago", Code::UnsupportedProperty);
+    let known = cost("chicago", Code::UnsupportedProperty);
+    let unknown = cost("chicagx", Code::InvalidValue);
+    // The initial five-token ODF check can produce its own diagnostic.
+    assert!(unknown <= known + 12, "unknown {unknown}, known {known}");
+}
