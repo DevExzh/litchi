@@ -935,4 +935,5 @@ pub(super) fn commit(
     Ok(Commit::new(source, candidate, operation_count, delta))
 }
 
+mod numbering;
 mod styles;

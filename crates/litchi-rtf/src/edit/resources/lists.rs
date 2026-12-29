@@ -205,6 +205,9 @@ impl Lists {
                 overrides,
             ),
         ] {
+            if group.is_empty() {
+                continue;
+            }
             if end.is_some() {
                 group.drain(..word.len());
                 group.pop();
@@ -213,5 +216,77 @@ impl Lists {
             inserts.push((at..at, group));
         }
         Ok(())
+    }
+}
+
+/// A new entry in one of the two RTF numbering tables.
+#[derive(Debug)]
+pub enum ListEntry {
+    /// A reusable definition of one or more levels.
+    Definition(List<'static>),
+    /// A sequence of counters for an existing definition.
+    Instance(ListOverride),
+}
+
+impl RunTables {
+    /// Publish a new list definition or a numbered instance of an existing list.
+    /// A zero ID requests the next unused positive ID.
+    ///
+    /// # Errors
+    /// Rejects occupied numbers, missing definitions and changes to existing resources.
+    pub fn add_numbering(mut self, entry: ListEntry) -> Result<crate::edit::Commit, Error> {
+        let source = self.source.clone();
+        crate::edit::ensure_changed_publication_allowed(&source)?;
+        let mut staged = Lists::default();
+        let bad = || {
+            Error::unsupported_source(
+                "choose a free list ID and an existing definition for each instance",
+            )
+        };
+        let definition = matches!(entry, ListEntry::Definition(_));
+        let id = match entry {
+            ListEntry::Definition(mut list) => {
+                if list.id == 0 {
+                    list.id = self
+                        .highest_list_override()?
+                        .checked_add(1)
+                        .ok_or_else(bad)?;
+                    list.template_id = list.id;
+                }
+                let id = list.id;
+                if id == -1
+                    || source.lists().iter().any(|l| l.id == id)
+                    || source.list_overrides().iter().any(|o| o.list_id == id)
+                {
+                    return Err(bad());
+                }
+                staged.definitions.add(list);
+                id
+            },
+            ListEntry::Instance(mut instance) => {
+                if instance.index == 0 {
+                    instance.index = self.next_list_override()?;
+                }
+                let id = instance.index;
+                if id <= 0
+                    || self.layout()?.list_refs.contains(&id)
+                    || !source.lists().iter().any(|l| l.id == instance.list_id)
+                {
+                    return Err(bad());
+                }
+                staged.overrides.add(instance);
+                id
+            },
+        };
+        self.lists = Some(Box::new(staged));
+        let next = self.extend()?;
+        if if definition {
+            next.lists().last().is_none_or(|l| l.id != id)
+        } else {
+            next.list_overrides().last().is_none_or(|o| o.index != id)
+        } {
+            return Err(bad());
+        }
+        Ok(crate::edit::Commit::new(source, next, 1, Vec::new()))
     }
 }

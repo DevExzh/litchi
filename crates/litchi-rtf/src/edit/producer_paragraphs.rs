@@ -42,7 +42,7 @@ pub(super) mod appearance;
 mod control_names;
 mod controls;
 mod insert;
-mod labels;
+pub(super) mod labels;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;

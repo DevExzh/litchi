@@ -496,7 +496,7 @@ impl<W: Write + ?Sized> Writer<W> {
         Ok(())
     }
 
-    pub(in super::super) fn list_level_type_value(level_type: ListLevelType) -> i32 {
+    pub(crate) fn list_level_type_value(level_type: ListLevelType) -> i32 {
         match level_type {
             ListLevelType::Decimal => 0,
             ListLevelType::UpperRoman => 1,
@@ -512,11 +512,7 @@ impl<W: Write + ?Sized> Writer<W> {
         }
     }
 
-    pub(in super::super) fn write_list_level_text(
-        &mut self,
-        text: &str,
-        positions: &str,
-    ) -> io::Result<()> {
+    pub(crate) fn write_list_level_text(&mut self, text: &str, positions: &str) -> io::Result<()> {
         let count = u8::try_from(text.chars().count()).map_err(|_err| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,

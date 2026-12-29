@@ -60,7 +60,7 @@ pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
 pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
-pub use resources::RunTables;
+pub use resources::{ListEntry, RunTables};
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
 pub use table::{BodyTables, TableChange, TableFormat, TableTarget};

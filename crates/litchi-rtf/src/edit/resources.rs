@@ -3,6 +3,7 @@
 mod lists;
 use super::{Commit, Edit, Error, Package, RunFormatPatch, header, slot};
 use crate::color::Value;
+pub use lists::ListEntry;
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::num::NonZeroU16;
