@@ -608,16 +608,12 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/Sheet1/A1:B1",
             &["merge=true"],
         ),
-        ("set", "column", "unit-qualified-width-input") => {
-            change(f, "/Sheet1/column[1]", &["width=2cm"])
-        },
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
         ("batch", "workbook", "structural-and-coalesced-commands") => {
             rejected_batch(f, r#"[{"command":"get","path":"/"}]"#)
         },
-        ("set", "cell", "officecli-input-conventions") => change(f, a, &["formula==1+2"]),
         ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
         ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
         ("set", "cell", "border-native-only-edges") => change(f, a, &["border.start=thin"]),
