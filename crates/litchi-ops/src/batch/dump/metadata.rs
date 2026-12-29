@@ -49,7 +49,12 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
                 "application",
                 Some("litchi")
             ) | (FileFormat::Docx, "template", Some("Normal.dotm"))
-                | (FileFormat::Docx | FileFormat::Xlsb, "company", Some(""))
+                | (
+                    FileFormat::Docx | FileFormat::Xlsb | FileFormat::Pptx,
+                    "company",
+                    Some("")
+                )
+                | (FileFormat::Pptx, "manager", Some(""))
         )
     });
     // Keep the existing DOC and XLS root assignments. Their writers
@@ -105,7 +110,15 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
     // An XLSX package edit invalidates cached formula results. Verified
     // array formulas must remain the last edits that populate their ranges.
     let mut position = before;
-    if format == FileFormat::Xlsx {
+    if format == FileFormat::Docx
+        && out
+            .items
+            .last()
+            .is_some_and(|item| item.kind.as_deref() == Some("wordStories"))
+    {
+        // The import closes the Word story sequence and may carry media.
+        position -= 1;
+    } else if format == FileFormat::Xlsx {
         while position > 0
             && out.items[position - 1]
                 .props

@@ -73,6 +73,11 @@ impl Lists {
             "set" => {
                 path.starts_with("/body/")
                     || path.starts_with("/styles/")
+                    || path == "/metadata"
+                        && item
+                            .props
+                            .as_ref()
+                            .is_some_and(|props| !crate::find::requested(props))
                     || path == "/"
                         && item.props.as_ref().is_some_and(|p| {
                             p.iter().all(|(k, _)| k.as_str() == "evenAndOddHeaders")
