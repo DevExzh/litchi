@@ -38,6 +38,7 @@ use formatting::{
 };
 pub(super) mod lists;
 mod marks;
+mod numbering;
 pub(crate) use marks::section::section_values;
 pub(crate) mod metadata;
 mod objects;
@@ -189,6 +190,11 @@ pub(crate) fn add_command(
     replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
+    if (name_eq(node.kind_name(), "num") || name_eq(node.kind_name(), "abstractNum"))
+        && styles::collection(&parent, "numbering")
+    {
+        return numbering::add(file, &node, limits);
+    }
     if name_eq(node.kind_name(), "style") && styles::collection(&parent, "styles") {
         return styles::add(file, &node, limits);
     }
@@ -548,6 +554,15 @@ fn set_properties(
         let mut stories = story::Stories::new(file)?;
         stories.set(path, &props, limits, 0)?;
         return stories.commit(limits, false);
+    }
+    if let Some(path) = target.path()
+        && path
+            .path()
+            .steps()
+            .first()
+            .is_some_and(|s| s.name().eq_ignore_ascii_case("numbering"))
+    {
+        return numbering::change(file, path, Some(&props), limits);
     }
     let named_style = super::nav::style_path(&target)?;
     if let Some(path) = target.path().or(named_style.as_ref())
@@ -1092,6 +1107,15 @@ pub(crate) fn remove_with_limits<'p>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
+    if let Some(path) = target.path()
+        && path
+            .path()
+            .steps()
+            .first()
+            .is_some_and(|s| s.name().eq_ignore_ascii_case("numbering"))
+    {
+        return numbering::change(file, path, None, limits);
+    }
     let named_style = super::nav::style_path(&target)?;
     if let Some(path) = target.path().or(named_style.as_ref())
         && matches!(path.path().steps(), [styles, _] if styles.name().eq_ignore_ascii_case("styles"))

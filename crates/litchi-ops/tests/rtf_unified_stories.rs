@@ -459,7 +459,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
     assert!(!gap("add", "picture"));
     assert!(!gap("set", "hyperlink"));
     assert!(!gap("set", "style"));
-    assert!(gap("set", "abstractNum"));
+    assert!(!gap("set", "abstractNum"));
 }
 
 #[test]

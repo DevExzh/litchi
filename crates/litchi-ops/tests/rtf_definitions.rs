@@ -160,3 +160,87 @@ fn warn_retries_only_representable_properties() {
         }
     }
 }
+
+#[test]
+fn list_levels_instances_and_unused_removal() {
+    let commands=batch::from_bytes(br#"[
+      {"command":"add","type":"abstractNum","parent":"/numbering","props":{"start":3,"format":"upperRoman","text":"%1)"}},
+      {"command":"add","type":"num","parent":"/numbering","props":{"abstractNumId":1}},
+      {"command":"add","type":"paragraph","parent":"/body","props":{"text":"Alpha","numId":1}},
+      {"command":"set","path":"/numbering/abstractNum[1]/level[1]","props":{"start":4,"numFmt":"lowerLetter","lvlText":"(%1)","indent":1080}},
+      {"command":"set","path":"/numbering/num[1]","props":{"start":7}}
+    ]"#,&Default::default()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = create(FileFormat::Rtf).unwrap();
+        let batch = blank.batch(&commands, mode).unwrap();
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            blank.to_bytes().unwrap()
+        );
+        let f = batch.into_file();
+        let path = "/numbering/abstractNum[1]/level[1]";
+        for file in [&f, &replay(&f)] {
+            for (k, v) in [
+                ("numFmt", "lowerLetter"),
+                ("start", "4"),
+                ("indent", "1080"),
+            ] {
+                assert_eq!(value(file, path, k), v);
+                assert_eq!(
+                    file.to_bytes().unwrap(),
+                    file.set(path, Props::from_wire([(k, v)]))
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                );
+            }
+            assert_eq!(value(file, "/body/p[1]", "start"), "7");
+            assert!(file.remove("/numbering/num[1]").is_err());
+            assert!(file.remove("/numbering/abstractNum[1]").is_err());
+            let detached = file
+                .set("/body/p[1]", Props::from_wire([("listStyle", "none")]))
+                .unwrap();
+            let removed = detached
+                .remove("/numbering/num[1]")
+                .unwrap_or_else(|e| panic!("{e}"))
+                .remove("/numbering/abstractNum[1]")
+                .unwrap();
+            assert!(removed.get(path).is_err());
+        }
+    }
+}
+
+#[test]
+fn existing_list_and_vendor_content_survive() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/tdf167569.rtf"
+    );
+    let original = open_bytes(input.as_slice()).unwrap();
+    let path = "/numbering/abstractNum[1]/level[1]";
+    for props in [
+        Props::from_wire([("numFmt", "decimal"), ("lvlText", "%1."), ("start", "5")]),
+        Props::from_wire([("lvlText", "%1."), ("start", "5"), ("numFmt", "decimal")]),
+    ] {
+        let change = original.edit(|e| e.set(path, props)).unwrap();
+        let out = change.file();
+        assert_eq!(value(out, path, "numFmt"), "decimal");
+        assert_eq!(value(out, "/body/p[1]", "start"), "5");
+        assert_eq!(
+            change
+                .patch()
+                .inverse()
+                .apply(out)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+        assert!(String::from_utf8_lossy(&out.to_bytes().unwrap()).contains(r"\pnseclvl1\pnucrm"));
+    }
+}

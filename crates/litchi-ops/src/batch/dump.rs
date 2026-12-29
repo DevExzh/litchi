@@ -1225,6 +1225,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             if let Node::Rtf(node) = &child {
                 let file = node.file();
                 if !rtf::compact(out, file) {
+                    rtf::definitions::lists(out, file);
                     rtf::objects::append(out, file, "/body");
                     rtf::stories::append(out, file, &doc)?;
                 }
@@ -1902,7 +1903,8 @@ fn paragraph(
         let rest = settings(out, rest);
         #[cfg(feature = "rtf")]
         if let Node::Rtf(native) = node {
-            if !doc.styles.is_empty()
+            if parent == "/body"
+                && !doc.styles.is_empty()
                 && let Some(name) = node.view().style()?
                 && doc.styles.iter().any(|n| n == &name)
             {

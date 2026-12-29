@@ -965,6 +965,7 @@ impl<'a> Props<'a> {
             Self::Num(list) => match index {
                 0 => Some(Value::Int(i64::from(list.index))),
                 1 => Some(Value::Int(i64::from(list.list_id))),
+                2 => Some(Value::Int(i64::from(list.levels.first()?.start_at?))),
                 _ => None,
             },
             Self::Level(level) => match index {
@@ -972,6 +973,7 @@ impl<'a> Props<'a> {
                 1 => Some(Value::Token(number_format(level.level_type))),
                 2 => Some(Value::Text(Cow::Borrowed(level.number_text.as_ref()))),
                 3 => Some(Value::Int(i64::from(level.start_at))),
+                4 => Some(Value::Int(i64::from(level.left_indent?))),
                 _ => None,
             },
             Self::Section(section) => super::parts::section_value(&section.properties, index),
@@ -1146,7 +1148,7 @@ const fn merge_name(role: litchi_rtf::table::TableCellMergeRole) -> crate::node:
     })
 }
 
-const fn number_format(kind: litchi_rtf::list::ListLevelType) -> &'static str {
+pub(crate) const fn number_format(kind: litchi_rtf::list::ListLevelType) -> &'static str {
     use litchi_rtf::list::ListLevelType as T;
     match kind {
         T::Decimal => "decimal",

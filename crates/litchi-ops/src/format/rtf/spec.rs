@@ -949,25 +949,31 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = with_scripts!(READ_SET_ADD;
     PARAGRAPH_PROPS[11], PARAGRAPH_PROPS[12],
 );
 
-/// List-definition (`\list`) properties.
-pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
-    prop("id", ValueType::Int, Access::READ),
+/// List definition and first-level template.
+pub(crate) static ABSTRACT_NUM_PROPS: &[PropSpec] = &[
+    prop("id", ValueType::Int, READ_ADD),
     prop("name", ValueType::Text, Access::READ),
     prop("levels", ValueType::Int, Access::READ),
+    prop("format", ValueType::Token(&NUMBER_FORMAT), SET_ADD),
+    prop("text", ValueType::Text, SET_ADD),
+    prop("start", ValueType::Int, SET_ADD),
+    prop("indent", ValueType::Int, SET_ADD),
 ];
 
-/// List-override (`\listoverride`) properties.
-pub(crate) const NUM_PROPS: &[PropSpec] = &[
-    prop("id", ValueType::Int, Access::READ),
-    prop("abstractNumId", ValueType::Int, Access::READ),
+/// Numbered instances and level-zero start overrides.
+pub(crate) static NUM_PROPS: &[PropSpec] = &[
+    prop("id", ValueType::Int, READ_ADD),
+    prop("abstractNumId", ValueType::Int, READ_ADD),
+    prop("start", ValueType::Int, READ_SET_ADD),
 ];
 
 /// List-level properties.
-pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
+pub(crate) static LEVEL_PROPS: &[PropSpec] = &[
     prop("ilvl", ValueType::Int, Access::READ),
-    prop("numFmt", ValueType::Token(&NUMBER_FORMAT), Access::READ),
-    prop("lvlText", ValueType::Text, Access::READ),
-    prop("start", ValueType::Int, Access::READ),
+    prop("numFmt", ValueType::Token(&NUMBER_FORMAT), READ_SET),
+    prop("lvlText", ValueType::Text, READ_SET),
+    prop("start", ValueType::Int, READ_SET),
+    prop("indent", ValueType::Int, READ_SET),
 ];
 
 pub(super) const READ_SET_ADD: Access = Access {
@@ -1597,6 +1603,9 @@ const fn read_gap(element: &'static str) -> GapSpec {
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
+    "abstractNum",
+    "num",
+    "level",
     "document",
     "p",
     "r",
@@ -1619,6 +1628,8 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified RTF writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "abstractNum",
+    "num",
     "style",
     "p",
     "r",
@@ -1640,6 +1651,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "abstractNum",
+    "num",
     "style",
     "p",
     "r",
@@ -1682,12 +1695,11 @@ const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
 const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
 const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
-const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 18] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 16] = [
     operation_gap(
         crate::Code::InvalidPath,
         "get",
@@ -1807,22 +1819,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 18] = [
         "native-source-closure",
         PICTURE_EDITOR,
         "If tracked changes prevent picture removal, accept or reject them in Word first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "abstractNum",
-        "native-list-editor",
-        LIST_EDITOR,
-        "List definitions are read-only, so change list formatting in Word.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "add",
-        "abstractNum",
-        "native-list-editor",
-        LIST_EDITOR,
-        "New list definitions cannot be added, so use a list already defined in the file.",
     ),
     operation_gap(
         crate::Code::UnsupportedPath,
