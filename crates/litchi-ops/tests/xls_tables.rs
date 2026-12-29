@@ -168,3 +168,45 @@ fn contradictory_or_unsafe_edits_are_atomic() {
     assert!(book.set(TABLE, Props::from_wire([("name", "A1")])).is_err());
     assert_eq!(get(&book, TABLE, "name"), "Sales");
 }
+
+#[test]
+fn shifts_that_would_separate_headings_from_a_table_name_it() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .add("/Sheet1", add())
+        .unwrap();
+    for kind in ["row", "col"] {
+        let e = file
+            .add(
+                "/Sheet1",
+                NewNode::wire(kind).at(litchi_ops::Placement::Start),
+            )
+            .unwrap_err();
+        assert!(e.message().contains("Sales"), "{e}");
+    }
+    assert_eq!(get(&file, TABLE, "ref"), "A1:B4");
+}
+
+#[test]
+fn showing_headers_respects_an_explicit_filter_setting_in_either_order() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .add("/Sheet1", add())
+        .unwrap();
+    let hidden = file
+        .set(TABLE, Props::from_wire([("headerRow", "false")]))
+        .unwrap();
+    assert_eq!(get(&hidden, TABLE, "autoFilter"), "false");
+    let visible = hidden
+        .set(TABLE, Props::from_wire([("headerRow", "true")]))
+        .unwrap();
+    assert_eq!(get(&visible, TABLE, "autoFilter"), "true");
+    for fields in [
+        [("showHeader", "true"), ("autoFilter", "false")],
+        [("autoFilter", "false"), ("showHeader", "true")],
+    ] {
+        let shown = hidden.set(TABLE, Props::from_wire(fields)).unwrap();
+        assert_eq!(get(&shown, TABLE, "headerRow"), "true");
+        assert_eq!(get(&shown, TABLE, "autoFilter"), "false");
+    }
+}

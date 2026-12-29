@@ -134,12 +134,23 @@ pub(super) fn shift_record(
     match kind {
         SXVIEW_TYPE if on_tab => shift_view(payload, tab, shift),
         DCON_REF_RECORD_TYPE => shift_source(payload, tab, shift),
-        // Tables stay in place when their cells move.
-        TABLE_11 | TABLE_12 if on_tab && named => {
-            let last_row = binary::read_u16_le_at(payload, 6)?;
-            let last_column = binary::read_u16_le_at(payload, 10)?;
+        // The range in the future-record header may be undefined. The
+        // table owns the Ref8U following the shared feature header.
+        TABLE_11 | TABLE_12
+            if on_tab && binary::read_u16_le_at(payload, 12)? == crate::list_object::ISF_LIST =>
+        {
+            let last_row = binary::read_u16_le_at(payload, 29)?;
+            let last_column = binary::read_u16_le_at(payload, 33)?;
             if moved([0, last_row, 0, last_column], shift, true).0 {
-                return Err(blocked("a table that can feed a pivot table on sheet", tab));
+                let name = crate::list_object::feature_name(payload, kind)?;
+                return Err(blocked(
+                    if named {
+                        "the possible pivot source table"
+                    } else {
+                        "the worksheet table"
+                    },
+                    &name,
+                ));
             }
             Ok(())
         },

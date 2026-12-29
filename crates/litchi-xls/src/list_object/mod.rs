@@ -44,3 +44,8 @@ pub use model::{
 pub use table_metadata::TableFlags;
 
 pub(crate) use package::{ListObjectCollector, feature_header_record};
+
+/// Read the name from the fixed prefix before any column continuations.
+pub(crate) fn feature_name(payload: &[u8], kind: u16) -> crate::Result<String> {
+    codec::parse_string(payload, 99, kind, "table name").map(|(name, _)| name)
+}
