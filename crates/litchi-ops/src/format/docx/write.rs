@@ -1613,6 +1613,11 @@ impl WorkEdit {
                 (source.adopt_source_package(package)?, patch, diagnostics)
             },
         };
+        // Keep the original ciphertext when the whole native edit is empty.
+        #[cfg(encrypted_ooxml)]
+        if source.0.protection.is_some() && patch.is_noop() {
+            return Ok(Commit::from_parts(source.clone(), patch, diagnostics));
+        }
         if let Some(blocks) = source
             .cached_body()
             .and_then(|body| body.after_paragraph_edit(&patch))

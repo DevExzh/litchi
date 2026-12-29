@@ -823,6 +823,13 @@ fn unlocked_encrypted_input_keeps_protection_across_edits_and_undo() {
         .unlock(litchi_ops::Password::new("transaction".to_owned()))
         .unwrap();
     let original = file.to_bytes().unwrap();
+    let unchanged = file
+        .set(
+            "/body/p[2]",
+            props! { litchi_ops::Key::wire("text") => "second" },
+        )
+        .unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), original);
     let commit = file
         .edit(|tx| {
             tx.set(
