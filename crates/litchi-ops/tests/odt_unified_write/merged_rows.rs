@@ -64,10 +64,15 @@ fn delete_repeated_continuations_and_insert_inside_a_merge() {
 
 #[test]
 fn remove_horizontal_merge_in_existing_package() {
+    use super::list_regressions::part;
+
     let src = open("odt/table-cell-column-span.odt");
     let saved = reopen(&src.remove(ROW).unwrap());
     assert_eq!(prop(&saved, TABLE, "rows").as_deref(), Some("4"));
     assert_eq!(text(&saved, CELL), text(&src, &format!("{SECOND}/tc[1]")));
+    for name in ["META-INF/manifest.xml", "styles.xml"] {
+        assert_eq!(part(&src, name), part(&saved, name));
+    }
 }
 
 #[test]
@@ -102,6 +107,17 @@ fn two_origins_share_one_repeated_placeholder() {
     assert_eq!(prop(&saved, TABLE, "rows").as_deref(), Some("2"));
     assert_eq!(flat_xml(&saved).matches("number-rows-spanned").count(), 2);
     assert!(flat_xml(&saved).contains(tail));
+}
+
+#[test]
+fn removing_the_last_plain_header_keeps_the_body_merge() {
+    let header = r#"<table:table-header-rows><table:table-row><table:table-cell table:number-columns-repeated="3"/></table:table-row></table:table-header-rows>"#;
+    let src = flat_table("", COLUMNS, &format!("{header}{TOP}{BELOW}{BELOW}"));
+    let saved = reopen(&src.remove(ROW).unwrap());
+    assert_eq!(prop(&saved, ROW, "header").as_deref(), Some("false"));
+    let xml = flat_xml(&saved);
+    assert!(!xml.contains("table-header-rows"));
+    assert!(xml.contains(TOP));
 }
 
 #[test]
@@ -166,4 +182,21 @@ fn horizontal_merges_move_intact_but_rows_cannot_cross_into_a_vertical_merge() {
     );
     assert!(src.move_to(last, Placement::after(ROW).unwrap()).is_err());
     assert!(src.move_to(last, Placement::before(ROW).unwrap()).is_ok());
+}
+
+#[test]
+fn promotion_cannot_rebind_a_producer_extension() {
+    let top = TOP
+        .replace(
+            "<table:table-row>",
+            r#"<table:table-row xmlns:ext="urn:a">"#,
+        )
+        .replace("anchor", "<ext:tag/>anchor");
+    let below = BELOW.replace(
+        "<table:table-row>",
+        r#"<table:table-row xmlns:ext="urn:b">"#,
+    );
+    let src = flat_table("", COLUMNS, &format!("{top}{below}{BELOW}"));
+    assert!(src.remove(ROW).is_err());
+    assert!(flat_xml(&src).contains("<ext:tag/>anchor"));
 }

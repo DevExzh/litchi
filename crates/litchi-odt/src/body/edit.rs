@@ -729,11 +729,13 @@ impl BodyEdits {
         self.detach(body, target)?;
         if target.kind() == Kind::Row
             && let Some(table) = target.parent()
-            && table::rows::merged(target)
         {
-            let edit = self.edit_mut(table.id());
-            edit.update_merges = true;
-            edit.update_headers |= body.data(id).header_row;
+            if table::rows::merged(target) {
+                self.edit_mut(table.id()).update_merges = true;
+            }
+            if body.data(id).header_row {
+                self.edit_mut(table.id()).update_headers = true;
+            }
         }
         self.removed_pictures(target);
         self.edit_mut(id).replacement = Some(Replacement::Remove);
@@ -835,7 +837,8 @@ impl BodyEdits {
         let target = node(body, id)?;
         let parent = node(body, location.parent)?;
         let same_parent = target.parent().map(Node::id) == Some(parent.id());
-        if target.kind() == Kind::Row && same_parent && table::rows::merged(target) {
+        let merged_row = target.kind() == Kind::Row && same_parent && table::rows::merged(target);
+        if merged_row {
             table::rows::check_move(target)?;
         } else {
             check_detachable(target)?;
@@ -868,6 +871,9 @@ impl BodyEdits {
         if let Err(error) = self.place(body, parent, location.placement, Fragment::Copy(range)) {
             self.claims.pop(start);
             return Err(error);
+        }
+        if merged_row {
+            self.edit_mut(parent.id()).update_merges = true;
         }
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())

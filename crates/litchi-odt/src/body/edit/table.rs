@@ -844,8 +844,9 @@ pub(super) fn headers(
             wrapper = Some(range);
         } else if p.is(name.as_bytes(), Ns::Table, "table-row") {
             first.get_or_insert(start + range.start);
-        } else if p.is(name.as_bytes(), Ns::Table, "table-row-group")
-            || p.is(name.as_bytes(), Ns::Table, "table-rows")
+        } else if changed
+            && (p.is(name.as_bytes(), Ns::Table, "table-row-group")
+                || p.is(name.as_bytes(), Ns::Table, "table-rows"))
         {
             return Err(unsupported(
                 "grouped ODT rows cannot change header membership",
