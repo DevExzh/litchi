@@ -334,6 +334,16 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
             },
             _ => Other,
         };
+        // A text box can contain thousands of runs. No descendant of an
+        // unrelated element can be part of the frame or its fallback.
+        if tag == Other {
+            if !empty {
+                reader
+                    .read_to_end(e.name())
+                    .map_err(|e| Error::Xml(e.to_string()))?;
+            }
+            continue;
+        }
         if matches!(tag, Model | Click | PreviewImage | PictureImage) {
             let (name, dest) = match tag {
                 Model => (b"embed".as_slice(), &mut site.model_key),
@@ -365,7 +375,7 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
                 }
             }
         }
-        if !matches!(tag, Other | Slide | Common | Tree | Block) {
+        if !matches!(tag, Slide | Common | Tree | Block) {
             if site.tags.iter().any(|(t, _)| *t == tag) {
                 site.ambiguous = true
             } else {
