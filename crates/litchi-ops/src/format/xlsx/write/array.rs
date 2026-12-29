@@ -97,7 +97,7 @@ pub(super) fn set(
     worksheet
         .edit_array(area, expression, &results, false)
         .map_err(|e| array_error(e, area, key))?;
-    cells.apply(&mut edit)?;
+    cells.apply(file, &mut edit)?;
     let native = edit.commit().map_err(|e| array_error(e, area, key))?;
     Commit::from_native_with_limit(file, source, native, limits.max_snapshot_bytes())
 }

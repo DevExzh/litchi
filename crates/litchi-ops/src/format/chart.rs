@@ -515,7 +515,7 @@ const fn alias<S>(
 }
 
 pub(crate) const fn chart_table<S: Copy + 'static, const N: usize, const A: usize>(
-    entries: [crate::registry::Entry<S>; N],
+    mut entries: [crate::registry::Entry<S>; N],
     host: &[(&'static str, &str)],
     format_start: usize,
 ) -> ChartTable<S, N, A> {
@@ -543,6 +543,8 @@ pub(crate) const fn chart_table<S: Copy + 'static, const N: usize, const A: usiz
         aliases[i] = alias(&entries, name, key);
         i += 1;
     }
+    entries[format_start + TEXT_START + formatting::Field::PlotTarget as usize].access =
+        crate::registry::Access::ReadOnly;
     let props = crate::registry::Table::new(entries, aliases).readable();
     let mut setters = [None; N];
     let mut order = axis::order::<N>(&props);
@@ -2574,7 +2576,10 @@ impl ChartEdit {
             let summary = Summary::read(&xml)?;
             self.rebuild(&summary, "chart")?;
         }
-        if self.rebuild.is_some() {
+        if let Some(spec) = &self.rebuild {
+            if !extended {
+                self.position_legend(spec.legend());
+            }
             if extended && (!self.formats.is_empty() || !self.sources.is_empty()) {
                 return Err(not_authored("series"));
             }
@@ -2612,6 +2617,11 @@ impl ChartEdit {
         }
         let snapshot = litchi_drawingml::chart::edit::Package::from_xml(xml)
             .map_err(|error| native(error, "chart"))?;
+        if let Some(legend) = &snapshot.value().legend
+            && legend.layout.is_some()
+        {
+            self.position_legend(Some(legend.position));
+        }
         if let Some(change) = &mut self.formatting {
             change.prepare_plot(snapshot.value())?;
             if change.is_empty() {
@@ -2671,7 +2681,7 @@ impl ChartEdit {
                     .map_err(|error| native(error, "preset"))?;
             }
             if let Some(layouts) = &change.layouts {
-                edit.set_layouts(layouts)
+                edit.update_layouts(&layouts.set, &layouts.reset)
                     .map_err(|error| native(error, change.property()))?;
             }
             if !change.only_layouts() {

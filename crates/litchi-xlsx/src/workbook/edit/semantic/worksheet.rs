@@ -1,5 +1,7 @@
 //! Transaction-scoped worksheet and workbook-tab editors.
 
+mod dates;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::mem::size_of;
 use std::sync::Arc;

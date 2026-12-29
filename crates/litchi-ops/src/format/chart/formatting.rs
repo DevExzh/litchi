@@ -17,7 +17,7 @@ macro_rules! fields {
         #[repr(u8)]
         pub(crate) enum Field { $($field),+ }
 
-        pub(super) static ROWS: [(super::FormatKey,PropSpec);48] = [
+        pub(super) static ROWS: [(super::FormatKey,PropSpec);51] = [
             $((super::FormatKey::Formatting(Field::$field),$spec)),+
         ];
     }
@@ -72,6 +72,9 @@ fields! {
     TitleX => read_write("title.x", ValueType::Number),
     TitleY => read_write("title.y", ValueType::Number),
     PlotLayout => read_write("plotLayout", ValueType::Text),
+    TitleLayout => read_write("titleLayout", ValueType::Text),
+    LegendLayout => read_write("legendLayout", ValueType::Text),
+    PlotTarget => PropSpec::new("plotArea.layoutTarget", ValueType::Text),
 }
 
 impl Field {
@@ -227,11 +230,15 @@ pub(crate) struct Changes {
     pub(super) labels: Option<super::Labels>,
     pub(super) vary: Option<bool>,
     assigned: u64,
-    pub(super) layouts: Option<Box<litchi_drawingml::chart::authoring::Layouts>>,
+    pub(super) layouts: Option<Box<super::layout::Changes>>,
     plots: Vec<(Field, PlotChange)>,
 }
 
 impl Changes {
+    pub(super) fn mark_legend_layout(&mut self) {
+        self.assigned |= 1 << Field::LegendLayout as u8;
+    }
+
     pub(super) fn only_layouts(&self) -> bool {
         self.assigned != 0 && self.assigned.trailing_zeros() >= Field::PlotX as u32
     }
@@ -245,7 +252,7 @@ impl Changes {
     pub(super) fn check_spec(&mut self, spec: &mut super::Spec) -> Result<()> {
         if let Some(mut layouts) = self.layouts.take() {
             super::layout::prepare(&mut layouts, None)?;
-            spec.set_layouts(*layouts);
+            spec.set_layouts(layouts.set);
         }
         for &(field, change) in &self.plots {
             super::plot::check_spec(field, change, spec)?;
@@ -322,6 +329,7 @@ impl Changes {
                 | Field::TitleColor
                 | Field::TitleFont
                 | Field::TitleOverlay
+                | Field::TitleLayout
                 | Field::TitleX
                 | Field::TitleY
                     if !title =>
@@ -329,6 +337,7 @@ impl Changes {
                     "formatting requires a chart title"
                 },
                 Field::LegendFont
+                | Field::LegendLayout
                 | Field::LegendX
                 | Field::LegendY
                 | Field::LegendW
@@ -472,7 +481,7 @@ pub(crate) fn assign(
         Field::RotateX if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
         Field::RotateY if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
         field if field.is_layout() => {
-            super::layout::assign(change.layouts.get_or_insert_default(), field, number, text)?;
+            super::layout::assign(change.layouts.get_or_insert_default(), field, value, text)?;
         },
         field if field.is_plot() => {
             let option = super::plot::parse(field, text, flag, number)?;

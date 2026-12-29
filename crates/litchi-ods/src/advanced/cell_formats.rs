@@ -178,6 +178,7 @@ static CODES: &[&str] = &[
     "yyyy-mm-dd",
     "hh:mm:ss",
     "@",
+    "yyyy-mm-dd hh:mm:ss",
 ];
 
 fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
@@ -190,6 +191,12 @@ fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
             r#"<number:text-style xmlns:number="{NUMBER}" xmlns:style="{STYLE}" style:name="{name}"><number:text-content/></number:text-style>"#
         )),
         "yyyy-mm-dd" => super::data_style_markup(&DataStyleNode::Date { name }),
+        "yyyy-mm-dd hh:mm:ss" => {
+            let mut date = super::data_style_markup(&DataStyleNode::Date { name })?;
+            date.insert_str(date.len() - "</number:date-style>".len(),
+                r#"<number:text xml:space="preserve"> </number:text><number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/>"#);
+            Ok(date)
+        },
         "hh:mm:ss" => super::data_style_markup(&DataStyleNode::Time {
             name,
             decimal_places: 0,
@@ -259,13 +266,20 @@ impl<'a> CellFormatRef<'a> {
 
     /// Whether the style declares properties beyond basic font, fill and wrapping.
     pub fn has_extended_properties(self) -> bool {
+        self.has_extended_properties_except(None)
+    }
+
+    /// Ignore a data style reproduced by the cell's type during replay.
+    #[doc(hidden)]
+    pub fn has_extended_properties_except(self, code: Option<&str>) -> bool {
+        let restored = code.is_some() && code == self.number_format();
         self.styles().any(|s| {
             !s.attrs.is_empty()
                 || s.other_underline
                 || s.node.text.underline.is_some()
                 || s.node.cell.border.is_some()
                 || s.node.cell.vertical_align.is_some()
-                || s.node.data_style.is_some()
+                || (!restored && s.node.data_style.is_some())
         })
     }
 
@@ -811,6 +825,16 @@ impl CellFormats {
             current = style.parent.as_deref();
         }
         Ok(lineage)
+    }
+
+    pub(crate) fn accepts_date_format(&self, xml: &str, name: &str) -> litchi_core::Result<bool> {
+        let Some(style) = self.resolve(name) else {
+            return Ok(false);
+        };
+        if style.has_maps() || style.lineage().any(|s| s.data_style.is_some()) {
+            return Ok(false);
+        }
+        Ok(!self.automatic.contains_key(name) || style.first.reproducible(xml, true)?)
     }
 
     pub(crate) fn derive(

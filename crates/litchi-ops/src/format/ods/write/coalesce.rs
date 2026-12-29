@@ -89,7 +89,13 @@ impl Ods {
             sheet,
             at: (row, column),
             drawing: None,
-            cell: assignments.apply(existing, &node.sheet()?.name, None)?,
+            cell: assignments.apply(
+                existing,
+                &node.sheet()?.name,
+                None,
+                self,
+                (sheet, row, column),
+            )?,
             bytes: assignments.charge(),
         }))
     }
@@ -109,6 +115,7 @@ pub(crate) struct Run {
     first: Option<usize>,
     operations: usize,
     staged_bytes: usize,
+    dates: bool,
     limits: SemanticLimits,
 }
 
@@ -127,6 +134,7 @@ impl Run {
             first: None,
             operations: 0,
             staged_bytes: 0,
+            dates: false,
             limits: *limits,
         })
     }
@@ -200,6 +208,10 @@ impl Run {
         }
         let changed = plan.cell.is_some();
         if let Some(cell) = plan.cell {
+            self.dates |= matches!(
+                cell.value,
+                litchi_ods::CellValue::Date(_) | litchi_ods::CellValue::Time(_)
+            );
             self.cells
                 .entry(plan.sheet)
                 .or_default()
@@ -209,7 +221,7 @@ impl Run {
     }
 
     /// Commit the run as one leaf edit. A failure among charts names its item.
-    pub(crate) fn commit(self) -> Result<(Ods, Commit)> {
+    pub(crate) fn commit(mut self) -> Result<(Ods, Commit)> {
         if let Some(run) = self.charts {
             let commit = run.commit(&self.limits).map_err(|(error, index)| {
                 match self.chart_items.get(index) {
@@ -228,6 +240,9 @@ impl Run {
                 .map_err(feature_write::native)?;
         }
         if self.cells.values().any(|cells| !cells.is_empty()) {
+            if self.dates {
+                super::date::format(&self.base, &mut edit, &mut self.cells)?;
+            }
             stage_cells(&mut edit, self.cells)?;
         }
         let commit = finish(&self.base, edit, self.operations, &self.limits)?;
