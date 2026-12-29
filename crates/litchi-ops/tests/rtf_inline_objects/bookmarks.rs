@@ -365,3 +365,26 @@ fn new_names_obey_word_limits_but_existing_hidden_names_can_be_read() {
     file.set("/bookmark[1]", wire_props! {"name"=>"é".repeat(40)})
         .unwrap();
 }
+
+#[test]
+fn numeric_and_tabbed_bookmark_text_replays() {
+    let input=br#"[
+        {"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"text":5,"name":"Count"}},
+        {"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":"Tabbed","text":"a\tb"}}
+    ]"#;
+    let items = batch::from_bytes(input, &batch::SourceLimits::default()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let original = open_bytes(SOURCE).unwrap();
+        let changed = original.batch(&items, mode).unwrap();
+        let dump = changed.file().dump().unwrap();
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for file in [changed.file(), replay.file()] {
+            assert_eq!(text(file, P), "A5a\tb");
+            assert_eq!(text(file, "/bookmark[1]"), "5");
+            assert_eq!(text(file, "/bookmark[2]"), "a\tb");
+        }
+    }
+}

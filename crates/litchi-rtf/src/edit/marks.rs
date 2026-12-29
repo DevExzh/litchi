@@ -499,6 +499,7 @@ fn escape(text: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '{' => out.push_str("\\{"),
             '}' => out.push_str("\\}"),
+            '\t' => out.push_str(r"\tab "),
             character if character.is_ascii() => out.push(character),
             character => {
                 let mut buffer = [0_u16; 2];

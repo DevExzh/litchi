@@ -264,6 +264,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                     .bytes()
                     .map(|b| match b {
                         b'{' | b'}' | b'\\' => 1,
+                        b'\t' => 4,
                         b if b.is_ascii() => 0,
                         _ => 4,
                     })

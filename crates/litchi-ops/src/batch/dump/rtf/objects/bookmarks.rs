@@ -67,7 +67,7 @@ pub(in crate::batch::dump) fn record(out: &mut Out, node: &Node<'_>, first: usiz
             || mark.position < at
             || end > range.end
             || (!leading && mark.position < suffix)
-            || mark.content.chars().any(char::is_control)
+            || mark.content.chars().any(|c| c.is_control() && c != '\t')
         {
             continue;
         }

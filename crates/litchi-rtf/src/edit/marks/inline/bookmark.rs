@@ -28,10 +28,10 @@ impl InlineObject {
     /// Create a bookmark enclosing a new plain run in the same paragraph.
     ///
     /// # Errors
-    /// Refuses invalid bookmark names and control characters in the text.
+    /// Refuses invalid names and control characters other than tabs in the text.
     pub fn bookmark_with_text(name: String, content: String) -> Result<Self, Error> {
         check_name(&name)?;
-        if content.chars().any(char::is_control) {
+        if content.chars().any(|c| c.is_control() && c != '\t') {
             return Err(Error::unsupported_source(
                 "a bookmark label must be plain text",
             ));

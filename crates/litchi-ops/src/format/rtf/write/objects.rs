@@ -277,13 +277,6 @@ impl Objects {
             } else {
                 return Err(unsupported(key, "an RTF bookmark accepts name and text"));
             };
-            let value = value.as_text().ok_or_else(|| {
-                refuse(
-                    Code::InvalidValue,
-                    key,
-                    "an RTF bookmark requires text".into(),
-                )
-            })?;
             if field.replace((key, value)).is_some() {
                 return Err(refuse(
                     Code::InvalidValue,
@@ -292,12 +285,24 @@ impl Objects {
                 ));
             }
         }
-        let (text_key, text) = text.unwrap_or(("text", ""));
-        if text.chars().any(char::is_control) {
-            return Err(unsupported(
-                text_key,
-                "an RTF bookmark accepts plain text without controls",
-            ));
+        let mut label = String::new();
+        if let Some((key, value)) = text {
+            label = value
+                .with_coerced(crate::value::ValueType::Text, |v| match v {
+                    Some(crate::value::Scalar::Text(s)) => Ok(s.to_owned()),
+                    _ => Err(refuse(
+                        Code::InvalidValue,
+                        key,
+                        "an RTF bookmark requires text".into(),
+                    )),
+                })
+                .map_err(|e| e.with_property_wire(key).with_format(FileFormat::Rtf))?;
+            if label.chars().any(|c| c.is_control() && c != '\t') {
+                return Err(unsupported(
+                    key,
+                    "an RTF bookmark label accepts plain text and tabs",
+                ));
+            }
         }
         let (key, name) = name.ok_or_else(|| {
             refuse(
@@ -306,10 +311,11 @@ impl Objects {
                 "a bookmark needs its name".into(),
             )
         })?;
+        let name = name.as_text().ok_or_else(|| Self::invalid_name(key))?;
         if !super::super::bookmark_name(name) {
             return Err(Self::invalid_name(key));
         }
-        let object = InlineObject::bookmark_with_text(name.to_owned(), text.to_owned())
+        let object = InlineObject::bookmark_with_text(name.to_owned(), label)
             .map_err(|_| Self::invalid_name(key))?;
         Ok((key, name, object))
     }
