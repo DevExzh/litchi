@@ -296,7 +296,7 @@ fn native_review_body_run_replacement_has_an_explicit_source_profile_refusal() {
     // publish a shortened body with stale annotation/revision offsets.
     assert!(matches!(edit.commit(), Err(Error::Refused(refusal))
         if refusal.kind() == RefusalKind::UnsupportedContent
-        && refusal.reason() == "run-format editing refuses dependent body destinations or review content"));
+        && refusal.reason() == "resolve tracked changes before editing RTF runs"));
     review(&source, [COMMENT, REPLY]);
     assert_eq!(source.to_bytes().unwrap(), bytes);
     assert_eq!(native(FILE), bytes);

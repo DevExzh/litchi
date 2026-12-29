@@ -304,6 +304,7 @@ const ENUM_NAMES: &[(&str, &str)] = &[
     ("mode", "Mode"),
     ("calc.mode", "CalcMode"),
     ("docGrid.type", "GridType"),
+    ("revision.type", "RevisionType"),
     ("footnotePr.numFmt", "NoteNumFmt"),
     ("footnotePr.numRestart", "NoteNumRestart"),
     ("endnotePr.pos", "EndnotePosition"),
@@ -448,8 +449,7 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     // DOC and RTF published free-text page formats before DOCX added
     // a closed vocabulary. Keep the shared key source-compatible.
     // DOCX row heights were published as text. ODF also has a length key.
-    if matches!(name, "pageNumFmt" | "opacity" | "height.exact")
-        && property.types.contains("string")
+    if matches!(name, "pageNumFmt" | "opacity" | "autoFilter") && property.types.contains("string")
     {
         return KeyType::Plain("Text");
     }

@@ -2328,7 +2328,7 @@
       "parent": "paragraph",
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -2342,13 +2342,13 @@
         "text": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "url": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "anchor": {
@@ -2367,6 +2367,68 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "docLocation": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3259,6 +3321,18 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3812,16 +3886,16 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "A run in compressed RTF or inside a field cannot be edited directly, so use uncompressed RTF and edit ordinary text."
+      "reason": "A detached field result cannot be edited as a run, so select the text beside it or correct the field in Word."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "paragraph",
       "context": "native-source-closure",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "Paragraphs in compressed RTF or containing fields cannot be replaced directly, so use uncompressed RTF and edit plain runs."
+      "reason": "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately."
     },
     {
       "subject": "operation",
@@ -3830,7 +3904,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "Paragraph removal requires uncompressed RTF with clear paragraph boundaries, so save a plain RTF copy first."
+      "reason": "A paragraph with unrecognized RTF commands cannot be removed safely, so clear its text instead."
     },
     {
       "subject": "operation",
@@ -3839,7 +3913,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "Paragraph insertion requires uncompressed RTF with clear paragraph boundaries, so save a plain RTF copy first."
+      "reason": "If a missing final paragraph mark prevents insertion, add the mark in Word and try again."
     },
     {
       "subject": "operation",
@@ -3848,7 +3922,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "Paragraphs cannot be swapped in compressed RTF, so save an uncompressed copy first."
+      "reason": "If the last paragraph has no clear boundary, add a paragraph mark in Word before swapping it."
     },
     {
       "subject": "operation",
@@ -3857,7 +3931,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "A run in compressed RTF or inside a field cannot be removed directly, so use uncompressed RTF and remove ordinary runs."
+      "reason": "A detached field result cannot be removed as a run, so delete the result in Word."
     },
     {
       "subject": "operation",
@@ -3866,7 +3940,7 @@
       "context": "native-run-edit",
       "code": "unsupported_type",
       "followUp": "RTF atomic native run edits",
-      "reason": "Individual runs cannot be moved, so move the containing paragraph."
+      "reason": "Runs cannot be moved between paragraphs, so choose a position in the same paragraph."
     },
     {
       "subject": "operation",
@@ -3875,7 +3949,7 @@
       "context": "native-run-edit",
       "code": "unsupported_type",
       "followUp": "RTF atomic native run edits",
-      "reason": "Individual runs cannot be swapped, so swap the containing paragraphs."
+      "reason": "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph."
     },
     {
       "subject": "operation",
@@ -3902,7 +3976,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Formatting merged or nested cells is unsupported, so edit an unmerged cell in a simple table."
+      "reason": "Use Word to replace cell text split by paragraph resets or to format merged cells."
     },
     {
       "subject": "operation",
@@ -3933,21 +4007,12 @@
     },
     {
       "subject": "operation",
-      "verb": "set",
-      "element": "hyperlink",
-      "context": "native-field-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "The hyperlink target is read-only on the link, so change the instruction on its field."
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "picture",
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
-      "reason": "Picture removal requires an isolated picture in an uncompressed body, so save an uncompressed copy or remove the picture in Word."
+      "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
     },
     {
       "subject": "operation",

@@ -87,17 +87,7 @@ impl Checks {
             &["rows=2", "cols=2", "data=a,b;c,d"],
             "align=center",
         );
-        self.check(
-            "row",
-            &table,
-            if fmt == Doc {
-                "/body/tbl[1]/tr[1]"
-            } else {
-                TABLE
-            },
-            &[],
-            "header=true",
-        );
+        self.check("row", &table, TABLE, &[], "header=true");
         self.check(
             "cell",
             &table,
@@ -336,6 +326,20 @@ impl Checks {
                 "bold=true",
             );
         }
+        let mut sales = f.clone();
+        for (cell, value) in [
+            ("A1", "Region"),
+            ("B1", "Sales"),
+            ("A2", "West"),
+            ("B2", "3"),
+        ] {
+            sales = set(
+                &sales,
+                &format!("/Sheet1/{cell}"),
+                &[&format!("value={value}")],
+            );
+        }
+        self.check("table", &sales, TAB, &["ref=A1:B2"], "name=Orders");
         if self.format == Xls {
             let book = fixture("poi/test-data/spreadsheet/50939.xls");
             self.check("chart", &book, "/sheet[2]/chart[1]", &[], "title=Sales");
@@ -370,20 +374,6 @@ impl Checks {
             &["dataRange=A1:A4", "location=B1"],
             "type=column",
         );
-        let mut sales = f.clone();
-        for (cell, value) in [
-            ("A1", "Region"),
-            ("B1", "Sales"),
-            ("A2", "West"),
-            ("B2", "3"),
-        ] {
-            sales = set(
-                &sales,
-                &format!("/Sheet1/{cell}"),
-                &[&format!("value={value}")],
-            );
-        }
-        self.check("table", &sales, TAB, &["ref=A1:B2"], "name=Orders");
         let pivot = self.check(
             "pivottable",
             &sales,

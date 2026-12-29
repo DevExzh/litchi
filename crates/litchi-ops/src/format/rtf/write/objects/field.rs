@@ -1,13 +1,10 @@
 //! Fields and links with the keys, types and stored results of DOCX.
 
-use super::{
-    Code, Error, FileFormat, InlineObject, K, NewNode, Result, refuse, update::unsupported,
-};
+use super::{Code, Error, FileFormat, InlineObject, NewNode, Result, refuse, update::unsupported};
 use crate::format::field_code::{FIELD_TYPES, Operands, picture, typed};
 use crate::props::{CoerceScratch, Props, safe_coerce_error};
 use crate::value::{Scalar, ValueType};
 
-static LINK: &[&str] = &["text", "url", "anchor", "tooltip"];
 static FIELD: &[&str] = &[
     "text",
     "instruction",
@@ -108,16 +105,7 @@ fn missing(key: &str) -> Error {
 
 /// The encoded field and whether it reads back as a link.
 pub(super) fn create(node: &NewNode<'_>) -> Result<(InlineObject, bool)> {
-    let is_link = node.kind() == Some(K::Hyperlink);
-    let (names, aliases) = if is_link {
-        (LINK, [].as_slice())
-    } else {
-        (FIELD, ALIASES)
-    };
-    let values = values(node.props(), names, aliases)?;
-    if is_link {
-        return link(node.props(), values).map(|object| (object, true));
-    }
+    let values = values(node.props(), FIELD, ALIASES)?;
     let text = |i: usize| values[i].map(|(_, text)| text);
     let (code, cached) = if let Some((key, code)) = values[1] {
         // The raw instruction takes precedence over all typed properties.
@@ -166,33 +154,4 @@ pub(super) fn create(node: &NewNode<'_>) -> Result<(InlineObject, bool)> {
         .is_some_and(|word| word.eq_ignore_ascii_case("HYPERLINK"));
     let result = text(0).map(str::to_owned).or(cached).unwrap_or_default();
     Ok((InlineObject::field(code.trim(), result)?, is_link))
-}
-
-fn link(props: &Props<'_>, values: Values<'_>) -> Result<InlineObject> {
-    for (key, text) in values.into_iter().take(3).skip(1).flatten() {
-        if text.trim().is_empty() {
-            return Err(invalid(key));
-        }
-    }
-    let [text, url, anchor, tooltip, ..] = values;
-    if let (Some((url, _)), Some((anchor, _))) = (url, anchor) {
-        // A script that gives both keeps the first one.
-        let second = props.iter().map(|(key, _)| key.as_str());
-        let second = second.filter(|key| *key == url || *key == anchor).last();
-        return Err(unsupported(
-            second.unwrap_or(anchor),
-            "a link has either a url or an anchor",
-        ));
-    }
-    if url.or(anchor).is_none() {
-        return Err(missing("url"));
-    }
-    let [text, url, anchor, tooltip] =
-        [text, url, anchor, tooltip].map(|value| value.map(|(_, text)| text));
-    Ok(InlineObject::hyperlink(
-        url,
-        anchor,
-        tooltip.filter(|text| !text.is_empty()),
-        text.unwrap_or_default(),
-    )?)
 }
