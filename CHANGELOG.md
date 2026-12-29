@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Read document properties at `/metadata` or by name, supply them with `create --prop`, and keep writable properties when replaying a dump.
 - DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
