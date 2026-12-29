@@ -17,7 +17,7 @@ pub struct Cell<'a> {
     pub column: (usize, usize),
 }
 
-static ORDER: [&str; 13] = [
+pub(crate) static ORDER: [&str; 13] = [
     "wholeTable",
     "band1Horz",
     "band2Horz",
@@ -74,7 +74,7 @@ impl Regions {
     }
 }
 
-fn axis(
+pub(crate) fn axis(
     (n, count): (usize, usize),
     (header, following): (bool, usize),
     flags: u16,

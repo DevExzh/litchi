@@ -4,21 +4,8 @@
 use super::super::dom::Node;
 use crate::compose::Row;
 
-pub(super) static ORDER: [&str; 13] = [
-    "wholeTable",
-    "band1Horz",
-    "band2Horz",
-    "band1Vert",
-    "band2Vert",
-    "firstCol",
-    "lastCol",
-    "firstRow",
-    "lastRow",
-    "nwCell",
-    "neCell",
-    "swCell",
-    "seCell",
-];
+pub(super) use crate::styles::catalog::effective::table::ORDER;
+use crate::styles::catalog::effective::table::axis;
 
 fn look(properties: Option<Node<'_>>) -> u16 {
     let Some(node) = properties.and_then(|n| n.child("tblLook")) else {
@@ -57,8 +44,8 @@ fn look(properties: Option<Node<'_>>) -> u16 {
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Bands {
-    row: Option<usize>,
-    col: Option<usize>,
+    row: Option<u32>,
+    col: Option<u32>,
 }
 
 impl Bands {
@@ -77,20 +64,17 @@ impl Bands {
 pub(super) struct Look {
     flags: u16,
     bands: Bands,
-    headers: usize,
+    headers: (bool, usize),
 }
 
 impl Look {
     pub(super) fn new(node: Option<Node<'_>>, rows: &[Row], mut bands: Bands) -> Self {
         bands.read(node);
         let flags = look(node);
-        // A first-row look makes row one a header even when only the
-        // following rows are marked as repeating.
-        let headers = if flags & 0x20 != 0 || rows.first().is_some_and(|r| r.props.header) {
-            1 + rows.iter().skip(1).take_while(|r| r.props.header).count()
-        } else {
-            0
-        };
+        let headers = (
+            rows.first().is_some_and(|r| r.props.header),
+            rows.iter().skip(1).take_while(|r| r.props.header).count(),
+        );
         Self {
             flags,
             bands,
@@ -103,21 +87,15 @@ impl Look {
     }
 
     pub(super) fn column(&self, index: usize, count: usize) -> Axis {
-        self.axis(
-            index,
-            count,
-            usize::from(self.flags & 0x80 != 0),
-            self.bands.col,
-            0x80,
-        )
+        self.axis(index, count, (false, 0), self.bands.col, 0x80)
     }
 
     fn axis(
         &self,
         index: usize,
         count: usize,
-        headers: usize,
-        size: Option<usize>,
+        headers: (bool, usize),
+        size: Option<u32>,
         first: u16,
     ) -> Axis {
         let (start, band, off) = if first == 0x20 {
@@ -125,20 +103,14 @@ impl Look {
         } else {
             (5, 3, 0x400)
         };
-        let at = |i: usize| {
-            if i < headers && self.flags & first != 0 {
-                return start;
-            }
-            if i + 1 == count && self.flags & (first << 1) != 0 {
-                return start + 1;
-            }
-            if self.flags & off != 0 || size.unwrap_or(0) == 0 {
-                return 0;
-            }
-            // Leading header rows share band two when firstRow is off.
-            band + i
-                .checked_sub(headers)
-                .map_or(1, |n| n / size.unwrap_or(1) % 2)
+        // The catalog and composition reader use the same ordered regions.
+        // Look at adjacent cells too to find the perimeter of a band.
+        let at = |i| match axis((i, count), headers, self.flags, first, off, size) {
+            (true, ..) => start,
+            (_, true, ..) => start + 1,
+            (_, _, true, _) => band,
+            (_, _, _, true) => band + 1,
+            _ => 0,
         };
         let region = at(index);
         Axis {

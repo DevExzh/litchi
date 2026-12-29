@@ -2,7 +2,7 @@
 //! Unspecified properties stay absent. A list level's run properties
 //! format the number itself, not the text that follows it.
 
-mod table;
+pub(crate) mod table;
 mod theme;
 use super::{Catalog, Type};
 use crate::document::settings_xml;
