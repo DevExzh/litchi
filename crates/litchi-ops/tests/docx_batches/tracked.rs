@@ -93,3 +93,17 @@ fn preexisting_terminal_insertion_does_not_capture_the_new_break() {
         reject(&source, "/revision").text().unwrap()
     );
 }
+
+#[test]
+fn unsupported_story_names_the_tracking_key_and_supported_location() {
+    let file = open(
+        "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt>",
+    );
+    for target in ["/body/tbl[1]/tr[1]/tc[1]", "/body/sdt[1]"] {
+        let err = file
+            .add(target, tracked())
+            .expect_err("nested tracked paragraph");
+        assert_eq!(err.property_wire(), Some("revision.author"));
+        assert!(err.message().contains("body"), "{err}");
+    }
+}

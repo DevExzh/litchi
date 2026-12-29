@@ -877,6 +877,13 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
+    // Direct body additions have already consumed the revision metadata.
+    if matches!(entry.access, Access::Add(Setter::Insertion(_))) {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "tracked additions require a paragraph in /body or a run in a direct body paragraph without hyperlinks",
+        ));
+    }
     let value = super::setters::text_effects::for_new_entry(entry.access, value).unwrap_or(value);
     entry
         .prepare(Operation::Add, value, |setter, value| {

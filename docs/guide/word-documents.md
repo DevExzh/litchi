@@ -220,7 +220,8 @@ IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
-direct body paragraph. Supply `revision.author` alongside the usual text
+direct body paragraph without hyperlinks. Tracking is unavailable in cells,
+headers, footers, notes and content controls. Supply `revision.author` alongside the usual text
 and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
 
