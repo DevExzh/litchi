@@ -237,6 +237,14 @@ pub(crate) fn error(error: &Error, json: bool) {
 /// document's conversion is `litchi convert`, where the library names its
 /// Rust methods.
 fn suggestion(error: &Error) -> Option<Cow<'_, str>> {
+    if error
+        .suggestion()
+        .is_some_and(|text| text.contains("Locked::unlock"))
+    {
+        return Some(Cow::Borrowed(
+            "use --password-env NAME to read the password from the environment",
+        ));
+    }
     match error.remedy() {
         Some(Remedy::Convert(FileFormat::Xlsx)) if error.format() == Some(FileFormat::Xls) => {
             Some(Cow::Borrowed(

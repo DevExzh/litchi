@@ -42,6 +42,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | Command | Does |
 |---|---|
 | `create FILE [--type T] [--force]` | Create a blank document; the type comes from `--type` or the extension. Refuses an existing file unless `--force`. |
+| `save FILE [--out F] [--new-password-env NAME \| --remove-password]` | Save a copy or change the password of an unlocked OOXML file. |
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
 | `markdown FILE [-o PATH] [--hard-breaks] [--keep-equation-previews]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
@@ -81,6 +82,23 @@ has a snake_case `category` and `severity`. Its `location` and `reason` objects
 have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
+
+## Password-protected files
+
+Use `--password-env NAME` to unlock an input. Supply the name of an
+environment variable containing the password. Keep the value out of command
+arguments and batch JSON. DOCX, XLSX, XLSB and PPTX edits keep the password
+and encryption settings, including when you use `--out`.
+
+```sh
+litchi --password-env INPUT_KEY set budget.xlsx /Sheet1/A1 --prop value=Updated
+litchi --password-env INPUT_KEY save budget.xlsx --new-password-env OUTPUT_KEY --out revised.xlsx
+litchi --password-env INPUT_KEY save budget.xlsx --remove-password --out clear.xlsx
+```
+
+Without `--out`, `save` replaces the input. Only `--remove-password` saves
+an unencrypted copy. A dump contains readable document content and omits
+the password. Protect it as you would a plaintext copy.
 
 ## iWork packages
 
