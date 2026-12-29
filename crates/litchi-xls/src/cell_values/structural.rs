@@ -2739,6 +2739,7 @@ fn rebuild_sheet(
         }
     }
 
+    let defaults = sizes::row_defaults(worksheet, &records[..dimensions]);
     let mut rows = collect_rows(worksheet, row_records)?;
     let mut formula_resources: Vec<_> = resources
         .iter()
@@ -2760,6 +2761,7 @@ fn rebuild_sheet(
                     for operation in operations {
                         apply_rebuild_operation(
                             &mut rows,
+                            defaults,
                             operation,
                             source,
                             resources,
@@ -2767,7 +2769,7 @@ fn rebuild_sheet(
                         )?;
                     }
                 },
-                RowEdit::Shift(band) => band::move_rows(&mut rows, band)?,
+                RowEdit::Shift(band) => band::move_rows(&mut rows, band, defaults)?,
             }
         }
         for resource in &formula_resources {
@@ -2780,7 +2782,9 @@ fn rebuild_sheet(
             } = resource
                 && *insert == insert_phase
             {
-                apply_formula_cell_resource(&mut rows, *reference, *style, tokens, *insert)?;
+                apply_formula_cell_resource(
+                    &mut rows, defaults, *reference, *style, tokens, *insert,
+                )?;
             }
         }
     }
@@ -3056,7 +3060,7 @@ fn replace_rowless_cells(
             },
         )]);
         for (cell, op) in selected {
-            apply_rebuild_operation(&mut rows, op, source, resources, shared_strings)?;
+            apply_rebuild_operation(&mut rows, None, op, source, resources, shared_strings)?;
             pending.remove(&cell);
         }
         output.extend_from_slice(&worksheet[copied..record.start]);
@@ -3153,6 +3157,7 @@ fn apply_row_layout(
 
 fn apply_rebuild_operation(
     rows: &mut BTreeMap<u16, RowData>,
+    defaults: Option<u32>,
     operation: &StructuralChange,
     source: &super::Snapshot,
     resources: &[super::ResourceChange],
@@ -3168,6 +3173,7 @@ fn apply_rebuild_operation(
         } => {
             apply_cell_change(
                 rows,
+                defaults,
                 *reference,
                 before.as_ref(),
                 after.as_ref(),
@@ -3953,6 +3959,7 @@ fn shift_stored_extents(
 
 fn apply_cell_change(
     rows: &mut BTreeMap<u16, RowData>,
+    defaults: Option<u32>,
     reference: Reference,
     before: Option<&(Storage, Value, StyleIndex)>,
     after: Option<&(Storage, Value, StyleIndex)>,
@@ -3975,24 +3982,11 @@ fn apply_cell_change(
     }
     match (before, after, found) {
         (None, Some(after), None) => {
+            if let std::collections::btree_map::Entry::Vacant(row) = rows.entry(reference.row()) {
+                row.insert(sizes::new_row(reference.row(), defaults)?);
+            }
             if after.0 == Storage::MulRk {
                 return insert_packed_rk(rows, reference, after);
-            }
-            if let std::collections::btree_map::Entry::Vacant(row) = rows.entry(reference.row()) {
-                let mut row_record = Vec::new();
-                crate::writer::biff::write_row(
-                    &mut row_record,
-                    u32::from(reference.row()),
-                    u16::from(reference.column()),
-                    u16::from(reference.column()) + 1,
-                    255,
-                    false,
-                )?;
-                row.insert(RowData {
-                    row_record,
-                    cell_records: Vec::new(),
-                    stored_extents: None,
-                });
             }
             let row = rows
                 .get_mut(&reference.row())
@@ -4116,6 +4110,7 @@ fn cell_insertion_position(records: &[Vec<u8>], reference: Reference) -> Result<
 
 fn apply_formula_cell_resource(
     rows: &mut BTreeMap<u16, RowData>,
+    defaults: Option<u32>,
     reference: Reference,
     style: StyleIndex,
     tokens: &[u8],
@@ -4142,20 +4137,7 @@ fn apply_formula_cell_resource(
             ));
         }
         if let std::collections::btree_map::Entry::Vacant(row) = rows.entry(reference.row()) {
-            let mut row_record = Vec::new();
-            crate::writer::biff::write_row(
-                &mut row_record,
-                u32::from(reference.row()),
-                u16::from(reference.column()),
-                u16::from(reference.column()) + 1,
-                255,
-                false,
-            )?;
-            row.insert(RowData {
-                row_record,
-                cell_records: Vec::new(),
-                stored_extents: None,
-            });
+            row.insert(sizes::new_row(reference.row(), defaults)?);
         }
         let mut record = Vec::new();
         crate::writer::biff::write_formula(

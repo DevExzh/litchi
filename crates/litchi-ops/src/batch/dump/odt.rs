@@ -8,6 +8,16 @@ pub(super) use metadata::document_properties;
 use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
+/// A compact covered cell still occupies its full width before the next text.
+pub(super) fn extra_columns(cell: &Node<'_>) -> usize {
+    cell.as_odt()
+        .and_then(|n| n.leaf())
+        .and_then(|n| n.attribute(litchi_odt::body::Attribute::ColumnsRepeated))
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(1)
+        .saturating_sub(1)
+}
+
 pub(super) fn group(out: &mut Out, first: usize) {
     if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
