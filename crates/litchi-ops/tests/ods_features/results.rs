@@ -518,3 +518,39 @@ fn deleting_the_last_database_row_invalidates_column_counts_too() {
     assert_eq!(cache(&out, "/Refs/A1"), None);
     assert!(!part(&out, "content.xml").contains("table:name=\"Sales\""));
 }
+
+#[test]
+fn unresolved_names_and_labels_expire_but_literals_do_not() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Through" table:base-cell-address="$Data.$A$1" table:expression="of:=SUM(Missing)"/></table:named-expressions>"#;
+    let unsafe_inputs = [
+        cell("SUM(Missing)", 9),
+        cell("Through+1", 10),
+        cell("'Quarterly sales'", 9),
+        cell("[.A1]+1", 10),
+        cell("Other.Unknown", 1),
+        cell("IFERROR(#REF!;Mystery)", 9),
+    ]
+    .concat();
+    let stable = [
+        cell("IF(TRUE;1;FALSE)", 1),
+        cell("LEN(&quot;Quarterly sales&quot;)", 15),
+        cell("LOG10 (100)", 2),
+        cell("IFERROR(#N/A;9)", 9),
+        cell("IFERROR(#DIV/0!;9)", 9),
+        cell("IFERROR(#REF!;9)", 9),
+        cell("IFERROR(#NAME?;9)", 9),
+        cell("IFERROR(#VALUE!;9)", 9),
+        cell("IFERROR(#NUM!;9)", 9),
+        cell("IFERROR(#NULL!;9)", 9),
+    ]
+    .concat();
+    let file = sales(&(unsafe_inputs + &stable), names);
+    let out = file
+        .add("/Data", NewNode::wire("row").at(pos(4)))
+        .must()
+        .file;
+    for col in 'A'..='F' {
+        assert_eq!(cache(&out, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    assert!(part(&out, "content.xml").contains(&stable));
+}

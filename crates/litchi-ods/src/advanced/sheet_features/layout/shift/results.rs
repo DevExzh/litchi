@@ -267,6 +267,22 @@ impl Results {
     }
 }
 
+// The pieces iterator separates an error's name from its punctuation.
+// Consume the complete literal so neither the word nor the intersection
+// operator in a spelling such as #DIV/0! becomes an input.
+fn error_tail(tail: &str) -> usize {
+    let n = tail.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    if n == 0 {
+        return 0;
+    }
+    match &tail.as_bytes()[n..] {
+        [b'!' | b'?', ..] => n + 1,
+        [b'/', b'0'..=b'9', b'!' | b'?', ..] => n + 3,
+        [b'/', c, ..] if c.is_ascii_alphabetic() => n + 2,
+        _ => 0,
+    }
+}
+
 fn body(text: &str) -> &str {
     text.split_once(":=")
         .map_or_else(|| text.trim_start_matches('='), |(_, s)| s)
@@ -345,6 +361,7 @@ impl Results {
             let moved = self.touched(f.at, change);
             let text = body(&f.text);
             let mut rest = text;
+            let mut literal = 0usize;
             let mut call = General;
             let mut formula_text = false;
             let mut lookup = None::<Lookup>;
@@ -353,10 +370,19 @@ impl Results {
             for p in pieces(text) {
                 let token = p.text;
                 rest = &rest[token.len()..];
+                if literal != 0 {
+                    literal = literal.saturating_sub(token.len());
+                    continue;
+                }
                 if token.trim().is_empty() || p.in_array {
                     continue;
                 }
                 match token {
+                    "#" => {
+                        literal = error_tail(rest);
+                        direct = false;
+                        continue;
+                    },
                     "(" => {
                         stack.push((call, formula_text, lookup.take()));
                         formula_text = false;
@@ -387,7 +413,9 @@ impl Results {
                     },
                     _ => {},
                 }
-                if rest.trim_start().starts_with('(') && token.starts_with(char::is_alphabetic) {
+                if rest.trim_start().starts_with('(')
+                    && (token.starts_with(char::is_alphabetic) || token.starts_with('_'))
+                {
                     let function = token.to_ascii_uppercase();
                     let short_name = function.rsplit('.').next();
                     lookup = (short_name == Some("LOOKUP")).then(Lookup::default);
@@ -416,9 +444,12 @@ impl Results {
                 }
                 let arg = direct && rest.trim_start().starts_with([')', ',', ';']);
                 direct = false;
-                if !token.starts_with(['[', '$'])
-                    && !token.starts_with(char::is_alphabetic)
-                    && !token.starts_with('_')
+                // Double quotes delimit text. Single quotes can denote a
+                // column or row label, whose binding depends on the grid.
+                if !(token.starts_with(['[', '$', '_', '\''])
+                    || token.starts_with(char::is_alphabetic))
+                    || token.eq_ignore_ascii_case("TRUE")
+                    || token.eq_ignore_ascii_case("FALSE")
                 {
                     continue;
                 }
@@ -458,10 +489,9 @@ impl Results {
                     dynamic.push(index);
                 }
                 let Some((area, last)) = self.area(f.at.sheet, addr) else {
-                    if addr.starts_with('[') {
-                        pending.push(index);
-                    }
-                    continue;
+                    // An unresolved operand may read any shifted cell.
+                    pending.push(index);
+                    break;
                 };
                 if arg
                     && area.sheet == last
