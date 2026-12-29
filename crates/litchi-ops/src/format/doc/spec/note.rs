@@ -28,7 +28,8 @@ pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     ),
     prop("align", ValueType::Token(&ALIGNMENT), SET_ADD_ONLY),
     prop("direction", ValueType::Token(&DIRECTION), SET_ADD_ONLY),
+    prop("referenceDeleted", ValueType::Bool, Access::READ),
 ];
 
 /// The first property after those of the text runs.
-pub(crate) const NOTE_TEXT: usize = NOTE_PROPS.len() - 2;
+pub(crate) const NOTE_TEXT: usize = NOTE_PROPS.len() - 3;

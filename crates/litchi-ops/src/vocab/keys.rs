@@ -1506,7 +1506,7 @@ pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 /// `placeholderText` (string): sdt in docx.
 pub const PLACEHOLDER_TEXT: PropKey<Text> = PropKey::new("placeholderText");
 
-/// `placeholderType` (string, read only): placeholder, shape in odp, ppt.
+/// `placeholderType` (string): placeholder, shape in odp, ppt.
 pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
 /// `plotFill` (string): chart in docx, pptx, xls, xlsb, xlsx.
@@ -1613,6 +1613,9 @@ pub const RECORD_KIND: PropKey<Text> = PropKey::new("recordKind");
 
 /// `ref` (string): cell, comment, conditionalFormatting, dataValidation, detectedtable, hyperlink, mergeCell, namedrange, pivottable, range, table in numbers, ods, xls, xlsb, xlsx.
 pub const REF: PropKey<Text> = PropKey::new("ref");
+
+/// `referenceDeleted` (bool, read only): endnote, footnote in doc.
+pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
 
 /// `reflection` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
@@ -5457,6 +5460,10 @@ pub mod endnote {
     /// Declared by doc, rtf.
     pub const NUMBER: PropKey<i64> = PropKey::new("number");
 
+    /// `referenceDeleted` (bool, read only), scoped to the `endnote` element.
+    /// Declared by doc.
+    pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
+
     /// `scope` (string), scoped to the `endnote` element.
     /// Declared by pages.
     pub const SCOPE: PropKey<Text> = PropKey::new("scope");
@@ -5871,6 +5878,10 @@ pub mod footnote {
     /// `number` (int, read only), scoped to the `footnote` element.
     /// Declared by doc, rtf.
     pub const NUMBER: PropKey<i64> = PropKey::new("number");
+
+    /// `referenceDeleted` (bool, read only), scoped to the `footnote` element.
+    /// Declared by doc.
+    pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
 
     /// `size` (font-size), scoped to the `footnote` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -9256,7 +9267,7 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const PH_TYPE: PropKey<tokens::placeholder::PhType> = PropKey::new("phType");
 
-    /// `placeholderType` (string, read only), scoped to the `placeholder` element.
+    /// `placeholderType` (string), scoped to the `placeholder` element.
     /// Declared by odp, ppt.
     pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
@@ -11848,7 +11859,7 @@ pub mod shape {
     /// Declared by pptx.
     pub const PH_TYPE: PropKey<tokens::shape::PhType> = PropKey::new("phType");
 
-    /// `placeholderType` (string, read only), scoped to the `shape` element.
+    /// `placeholderType` (string), scoped to the `shape` element.
     /// Declared by odp.
     pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
