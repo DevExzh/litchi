@@ -419,3 +419,27 @@ fn last_millisecond_does_not_round_into_the_next_year() {
         );
     }
 }
+
+#[test]
+fn a_time_set_after_a_date_keeps_the_first_format() {
+    for fmt in [Xlsx, Xlsb, Xls, Ods] {
+        let file = create(fmt)
+            .unwrap()
+            .set(A, typed("2024-03-05"))
+            .unwrap()
+            .set(A, typed("14:30:15"))
+            .unwrap();
+        assert_eq!(read(&file, A, "numberformat"), "yyyy-mm-dd");
+        let changed = file
+            .set(
+                A,
+                Props::from_wire([
+                    ("numberformat", "hh:mm:ss"),
+                    ("value", "14:30:15"),
+                    ("type", "date"),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(read(&changed, A, "numberformat"), "hh:mm:ss");
+    }
+}

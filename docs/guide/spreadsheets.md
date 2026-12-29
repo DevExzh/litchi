@@ -361,11 +361,18 @@ only the type converts the stored values in a cell or range.
 | `14:30:15` | `hh:mm:ss` |
 | `2024-03-05T14:30:15.125` | `yyyy-mm-dd hh:mm:ss` |
 
-Each cell keeps its existing number format unless it is General. Give
-`numberformat` in the same command to override it. For example, use
-`numberformat=hh:mm:ss.000` in Excel workbooks to show milliseconds.
-XLSX, XLSB and ODS also
-keep existing number formats when importing dates from CSV or TSV.
+Each cell keeps its existing number format unless it is General. This
+includes a default applied by an earlier edit. When you replace a date
+with a time, set `numberformat=hh:mm:ss` in the same command to show the
+clock. Use `numberformat=hh:mm:ss.000` in Excel workbooks to show
+milliseconds. XLSX, XLSB and ODS keep existing number formats when
+importing dates from CSV or TSV.
+
+Single-digit months, days and hours are padded with zeros. Use local
+times or a UTC timestamp ending in `Z`. Numeric time zone offsets cannot
+be written as cell dates. Give the local time without the offset, or use
+`type=string` to preserve it. CSV import keeps timestamps with numeric
+offsets or invalid seconds as text.
 
 XLSX retains the ISO date in the cell, so `get` returns the original
 date text. Dates before the first day of the workbook's 1900 or 1904
