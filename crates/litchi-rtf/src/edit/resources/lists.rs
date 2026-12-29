@@ -19,6 +19,28 @@ pub(super) struct Lists {
 }
 
 impl RunTables {
+    /// The nine-level template shared by numbered paragraphs and new definitions.
+    pub fn list_template(id: i32, format: ListLevelType) -> List<'static> {
+        let mut list = List::new(id);
+        list.simple = false;
+        list.hybrid = true;
+        for n in 0..9 {
+            let mut item = ListLevel::new(n);
+            item.level_type = format;
+            item.number_text = match format {
+                ListLevelType::Bullet => "•".into(),
+                ListLevelType::None => "".into(),
+                _ => format!("{}.", char::from(n)).into(),
+            };
+            let indent = 720 * (1 + i32::from(n));
+            item.left_indent = Some(indent);
+            item.first_line_indent = Some(-360);
+            item.tabs.push(indent);
+            list.add_level(item);
+        }
+        list
+    }
+
     /// Highest list or override ID in the source and staged additions, including
     /// unresolved references in headers, notes and table cells.
     ///
@@ -147,24 +169,14 @@ impl RunTables {
             lists.definitions.add(empty);
             ordinal += 1;
         }
-        let mut list = List::new(lists.next);
-        list.simple = false;
-        list.hybrid = true;
-        for n in 0..9 {
-            let mut item = ListLevel::new(n);
-            item.start_at = if n == level { start } else { 1 };
-            if bullet {
-                item.level_type = ListLevelType::Bullet;
-                item.number_text = "•".into();
-            } else {
-                item.level_type = ListLevelType::Decimal;
-                item.number_text = format!("{}.", char::from(n)).into();
-            }
-            let indent = 720 * (1 + i32::from(n));
-            item.left_indent = Some(indent);
-            item.first_line_indent = Some(-360);
-            item.tabs.push(indent);
-            list.add_level(item);
+        let format = if bullet {
+            ListLevelType::Bullet
+        } else {
+            ListLevelType::Decimal
+        };
+        let mut list = Self::list_template(lists.next, format);
+        if let Some(item) = list.levels.get_mut(usize::from(level)) {
+            item.start_at = start;
         }
         lists.overrides.add(ListOverride::new(id, list.id));
         lists.definitions.add(list);

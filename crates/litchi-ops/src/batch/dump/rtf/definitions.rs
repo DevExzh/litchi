@@ -53,7 +53,7 @@ pub(in crate::batch::dump) fn styles(
             let latin = props.get(Key::wire("font.latin")).is_some()
                 || props.get(Key::wire("font.ascii")).is_some();
             props.retain(&mut |key, _| {
-                !key.ends_with("Theme") && !(latin && key == "font") && !(shading && key == "fill")
+                !(key.ends_with("Theme") || latin && key == "font" || shading && key == "fill")
             });
             names.push(name.to_owned());
             out.add("/styles", ElementKind::Style, props);

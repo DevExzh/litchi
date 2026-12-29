@@ -4,12 +4,12 @@ use super::super::node::Item;
 use super::{
     Code, Commit, Error, LimitKind, NewNode, Path, PathArg, Position, Predicate, Props, Result,
     Rtf, RunTables, SemanticLimits, Step, appearance, bound, name_eq, publish_format,
-    resolve_exact, scripts,
+    resolve_exact,
 };
 use crate::value::{Scalar, ValueType};
 use litchi_rtf::{
     edit::ListEntry,
-    list::{List, ListLevel, ListLevelType as Format, ListOverride},
+    list::{ListLevel, ListLevelType as Format, ListOverride},
 };
 
 static FORMATS: &[Format] = &[
@@ -186,29 +186,14 @@ pub(super) fn add(
             package.list_overrides().len(),
         )
     } else {
-        let mut list = List::new(id);
-        list.simple = false;
-        list.hybrid = true;
-        for n in 0..9 {
-            let mut level = ListLevel::new(n);
-            level.level_type = fields.format.unwrap_or(Format::Decimal);
-            level.number_text = match level.level_type {
-                Format::Bullet => "•".into(),
-                Format::None => "".into(),
-                _ => format!("{}.", char::from(n)).into(),
-            };
-            let indent = if n == 0 {
-                fields.indent.unwrap_or(720)
-            } else {
-                720 * (i32::from(n) + 1)
-            };
-            level.left_indent = Some(indent);
-            level.first_line_indent = Some(-360);
-            level.tabs.push(indent);
-            if n == 0 {
-                update(&mut level, &fields)?;
+        let mut list = RunTables::list_template(id, fields.format.unwrap_or(Format::Decimal));
+        if let Some(level) = list.levels.first_mut() {
+            update(level, &fields)?;
+            if let Some(indent) = fields.indent
+                && let Some(tab) = level.tabs.first_mut()
+            {
+                *tab = indent;
             }
-            list.add_level(level);
         }
         (
             ListEntry::Definition(list),
@@ -217,14 +202,19 @@ pub(super) fn add(
         )
     };
     let native = RunTables::new(package).add_numbering(entry).map_err(|e| {
-        scripts::named_refusal(
-            Some(if fields.id.is_some() {
-                "id"
-            } else {
-                "abstractNumId"
-            }),
-            Error::from(e),
-        )
+        let requested = if fields.id.is_some() {
+            "id"
+        } else if instance {
+            "abstractNumId"
+        } else {
+            "format"
+        };
+        let wire = node
+            .props()
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(requested))
+            .map_or(requested, |(k, _)| k.as_str());
+        appearance::refusal(e, wire)
     })?;
     let path = Path::from_steps([
         Step::new("numbering"),
