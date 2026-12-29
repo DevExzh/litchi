@@ -191,7 +191,8 @@ impl Edit {
             &changes,
             source.limits(),
         )?;
-        let next = Package::from_bytes_with_options(&bytes, source.options())?;
+        let next = Package::from_bytes_with_options(&bytes, source.options())
+            .map_err(run_fields::uneditable)?;
         run_fields::verify(source, &next)?;
         let same = source.paragraph_count() == next.paragraph_count()
             && source

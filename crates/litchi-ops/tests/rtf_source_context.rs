@@ -396,3 +396,27 @@ fn different_insertion_ids_travel_with_the_text() {
         }
     }
 }
+
+#[test]
+fn a_run_that_cannot_be_located_does_not_make_the_document_corrupt() {
+    for name in ["test950Encoding.rtf", "testNecCharacters.rtf"] {
+        let file = litchi_ops::open(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/rtf")
+                .join(name),
+        )
+        .unwrap();
+        let error = file
+            .set("/body/p[1]/r[1]", wire_props! {"text"=>"Hello"})
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            litchi_ops::Code::UnsupportedCapability,
+            "{name} {error}"
+        );
+        assert!(
+            matches!(error.leaf(), litchi_ops::error::Source::RtfEdit(litchi_rtf::edit::Error::Refused(r))
+            if r.reason().contains("run boundaries"))
+        );
+    }
+}

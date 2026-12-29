@@ -5899,11 +5899,15 @@ fn commit_body_run_formats(
         ));
     }
     let snapshot = if let Some(tables) = tables {
-        tables.splice(replacements)?
+        tables.splice(replacements).map_err(|error| match error {
+            Error::Rtf(source) => run_fields::uneditable(source),
+            other => other,
+        })?
     } else {
         replacements.sort_by_key(|replacement| replacement.0.start);
         let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
-        Package::from_bytes_with_options(&bytes, edit.source.options())?
+        Package::from_bytes_with_options(&bytes, edit.source.options())
+            .map_err(run_fields::uneditable)?
     };
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
     run_fields::verify(&edit.source, &snapshot)?;
@@ -6101,7 +6105,8 @@ fn commit_body_run_insertions(
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
-    let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
+    let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())
+        .map_err(run_fields::uneditable)?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
     run_fields::verify(&edit.source, &snapshot)?;
     run_fields::verify_revisions(&edit.source, &snapshot)?;
@@ -6229,7 +6234,8 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
-    let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
+    let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())
+        .map_err(run_fields::uneditable)?;
     validate_opaque_anchors(
         &edit.source,
         &snapshot,
@@ -6327,18 +6333,14 @@ fn validate_run_insert_candidate(
     let source_paragraphs = source.body().paragraphs().collect::<Vec<_>>();
     let target_paragraphs = target.body().paragraphs().collect::<Vec<_>>();
     if source_paragraphs.len() != target_paragraphs.len() {
-        return Err(Error::unsupported_source(
-            "candidate run-insertion publication changed paragraph boundaries",
-        ));
+        return Err(Error::unsupported_source(run_fields::CHANGES_PARAGRAPHS));
     }
     let mut operation_index = 0usize;
     for (paragraph_index, (source_paragraph, target_paragraph)) in
         source_paragraphs.iter().zip(&target_paragraphs).enumerate()
     {
         if source_paragraph.format().raw() != target_paragraph.format().raw() {
-            return Err(Error::unsupported_source(
-                "candidate run-insertion publication changed paragraph properties",
-            ));
+            return Err(Error::unsupported_source(run_fields::CHANGES_PARAGRAPHS));
         }
         let source_runs = source_paragraph.runs().collect::<Vec<_>>();
         let mut expected = Vec::new();
@@ -6418,26 +6420,18 @@ fn validate_run_insert_candidate(
         let mut actual = target_paragraph.runs();
         for (text, format) in expected {
             let Some(run) = actual.next() else {
-                return Err(Error::unsupported_source(
-                    "candidate run-insertion publication dropped expected text",
-                ));
+                return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
             };
             if format != *run.format().raw() || run.text() != text {
-                return Err(Error::unsupported_source(
-                    "candidate run-insertion publication changed a run or its boundary",
-                ));
+                return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
             }
         }
         if actual.next().is_some() {
-            return Err(Error::unsupported_source(
-                "candidate run-insertion publication has excess runs",
-            ));
+            return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
         }
     }
     if operation_index != operations.len() {
-        return Err(Error::unsupported_source(
-            "candidate run-insertion publication left an unapplied operation",
-        ));
+        return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
     }
     Ok(())
 }
@@ -6484,18 +6478,14 @@ fn validate_run_text_candidate(
     let source_paragraphs = source.body().paragraphs().collect::<Vec<_>>();
     let target_paragraphs = target.body().paragraphs().collect::<Vec<_>>();
     if source_paragraphs.len() != target_paragraphs.len() {
-        return Err(Error::unsupported_source(
-            "candidate run-text publication changed paragraph boundaries",
-        ));
+        return Err(Error::unsupported_source(run_fields::CHANGES_PARAGRAPHS));
     }
     let mut operation_index = 0usize;
     for (paragraph_index, (source_paragraph, target_paragraph)) in
         source_paragraphs.iter().zip(&target_paragraphs).enumerate()
     {
         if source_paragraph.format().raw() != target_paragraph.format().raw() {
-            return Err(Error::unsupported_source(
-                "candidate run-text publication changed paragraph properties",
-            ));
+            return Err(Error::unsupported_source(run_fields::CHANGES_PARAGRAPHS));
         }
         let mut actual = target_paragraph.runs();
         let mut remainder = None;
@@ -6539,23 +6529,17 @@ fn validate_run_text_candidate(
             let tail = value
                 .strip_prefix(text)
                 .filter(|_| style == &formatting)
-                .ok_or(Error::unsupported_source(
-                    "candidate run-text publication changed text or formatting",
-                ))?;
+                .ok_or(Error::unsupported_source(run_fields::CHANGES_TEXT))?;
             if !tail.is_empty() {
                 remainder = Some((tail, style));
             }
         }
         if remainder.is_some() || actual.next().is_some() {
-            return Err(Error::unsupported_source(
-                "candidate run-text publication has excess text",
-            ));
+            return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
         }
     }
     if operation_index != operations.len() {
-        return Err(Error::unsupported_source(
-            "candidate run-text publication left an unapplied operation",
-        ));
+        return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
     }
     Ok(())
 }
@@ -6653,25 +6637,19 @@ fn validate_run_format_candidate(
     let source_paragraphs = source.body().paragraphs().collect::<Vec<_>>();
     let target_paragraphs = target.body().paragraphs().collect::<Vec<_>>();
     if source_paragraphs.len() != target_paragraphs.len() {
-        return Err(Error::unsupported_source(
-            "candidate run-format publication changed paragraph boundaries",
-        ));
+        return Err(Error::unsupported_source(run_fields::CHANGES_PARAGRAPHS));
     }
     let mut operation_index = 0usize;
     for (paragraph_index, (source_paragraph, target_paragraph)) in
         source_paragraphs.iter().zip(&target_paragraphs).enumerate()
     {
         if source_paragraph.format().raw() != target_paragraph.format().raw() {
-            return Err(Error::unsupported_source(
-                "candidate run-format publication changed paragraph properties",
-            ));
+            return Err(Error::unsupported_source(run_fields::CHANGES_PARAGRAPHS));
         }
         let source_runs = source_paragraph.runs().collect::<Vec<_>>();
         let target_runs = target_paragraph.runs().collect::<Vec<_>>();
         if source_runs.len() != target_runs.len() {
-            return Err(Error::unsupported_source(
-                "candidate run-format publication changed the run axis",
-            ));
+            return Err(Error::unsupported_source(run_fields::UNMAPPED));
         }
         while operations.get(operation_index).is_some_and(|operation| {
             matches!(
@@ -6685,9 +6663,7 @@ fn validate_run_format_candidate(
             source_runs.iter().zip(&target_runs).enumerate()
         {
             if source_run.text() != target_run.text() {
-                return Err(Error::unsupported_source(
-                    "candidate run-format publication changed run text",
-                ));
+                return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
             }
             let mut expected = *source_run.format().raw();
             while operations.get(operation_index).is_some_and(|operation| {
@@ -6715,16 +6691,12 @@ fn validate_run_format_candidate(
                 }
             }
             if expected != *target_run.format().raw() {
-                return Err(Error::unsupported_source(
-                    "candidate run-format publication changed unrelated run properties",
-                ));
+                return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
             }
         }
     }
     if operation_index != operations.len() {
-        return Err(Error::unsupported_source(
-            "candidate run-format publication left an unapplied operation",
-        ));
+        return Err(Error::unsupported_source(run_fields::CHANGES_TEXT));
     }
     Ok(())
 }
@@ -8176,7 +8148,7 @@ fn ordinary_run_body_source_span(
     options: crate::OpenOptions,
 ) -> Result<Range<usize>, Error> {
     let lexical = std::str::from_utf8(source)
-        .map_err(|_error| Error::unsupported_source("ordinary run source is not UTF-8"))?;
+        .map_err(|_error| Error::unsupported_source(run_fields::UNMAPPED))?;
     let arena = Bump::new();
     let mut lexer =
         crate::lexer::Lexer::new_with_limits(lexical, &arena, options.source_limits_value())
@@ -8194,31 +8166,27 @@ fn ordinary_run_body_source_span(
         }
         match token {
             crate::lexer::Token::OpenBrace => {
-                depth = depth.checked_add(1).ok_or(Error::unsupported_source(
-                    "ordinary run source group nesting overflowed",
-                ))?;
+                depth = depth
+                    .checked_add(1)
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
             },
             crate::lexer::Token::CloseBrace => {
                 if depth == 1 {
                     end = Some(span.start);
                     break;
                 }
-                depth = depth.checked_sub(1).ok_or(Error::unsupported_source(
-                    "ordinary run source has an unmatched closing group",
-                ))?;
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
             },
             _ => {},
         }
     }
-    let root_end = end.ok_or(Error::unsupported_source(
-        "ordinary run source root group has no closing boundary",
-    ))?;
+    let root_end = end.ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
     match start {
         Some(start) => Ok(start..root_end),
         None if semantic_text.is_empty() => Ok(root_end..root_end),
-        None => Err(Error::unsupported_source(
-            "ordinary run source has no body text span",
-        )),
+        None => Err(Error::unsupported_source(run_fields::UNMAPPED)),
     }
 }
 
@@ -8373,7 +8341,7 @@ fn scan_run_sources(
     let transport = run_transport(source_bytes)?;
     let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
     let body_input = std::str::from_utf8(source_bytes)
-        .map_err(|_error| Error::unsupported_source("ordinary run source is not UTF-8"))?;
+        .map_err(|_error| Error::unsupported_source(run_fields::UNMAPPED))?;
     let paragraphs = source.body().paragraphs().collect::<Vec<_>>();
     let paragraph_runs = paragraphs
         .iter()
@@ -8428,7 +8396,7 @@ fn scan_run_sources(
     while token_index < tokens.len() {
         let token = tokens
             .get(token_index)
-            .ok_or(Error::unsupported_source("ordinary run token disappeared"))?;
+            .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
         let absolute_span = spans.get(token_index).ok_or(Error::PatchConflict)?.clone();
         let current_text_offset = text_offset;
         text_offset = 0;
@@ -8446,9 +8414,9 @@ fn scan_run_sources(
             },
             crate::lexer::Token::CloseBrace => {
                 detached.close(text_state_stack.len());
-                (unicode_skip, encoding, cell, revised) = text_state_stack.pop().ok_or(
-                    Error::unsupported_source("ordinary run source has an unmatched closing group"),
-                )?;
+                (unicode_skip, encoding, cell, revised) = text_state_stack
+                    .pop()
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                 if ignored_before != 0 {
                     ignored_group_depth = ignored_group_depth.saturating_sub(1);
                 }
@@ -8468,21 +8436,18 @@ fn scan_run_sources(
         match token {
             crate::lexer::Token::OpenBrace | crate::lexer::Token::CloseBrace => {},
             crate::lexer::Token::Text(value) => {
-                let value =
-                    value
-                        .as_ref()
-                        .get(current_text_offset..)
-                        .ok_or(Error::unsupported_source(
-                            "ordinary run text suffix is not a character boundary",
-                        ))?;
+                let value = value
+                    .as_ref()
+                    .get(current_text_offset..)
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                 if !value.is_empty() {
                     // Plain text tokens may consume physical CR/LF without
                     // returning them as visible text. Keep that trivia out
                     // of the edited run range, including a native CRLF split
                     // across successive lexical tokens.
-                    let raw = source_bytes.get(absolute_span.clone()).ok_or(
-                        Error::unsupported_source("ordinary text span is outside the source"),
-                    )?;
+                    let raw = source_bytes
+                        .get(absolute_span.clone())
+                        .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                     let leading = raw
                         .iter()
                         .take_while(|byte| matches!(byte, b'\r' | b'\n'))
@@ -8507,7 +8472,11 @@ fn scan_run_sources(
                         .and_then(|run| {
                             source.model().font_table().get(run.format().raw().font_ref)
                         });
-                    visible = Some(encoding.decode_source_run(value, font)?);
+                    visible = Some(
+                        encoding
+                            .decode_source_run(value, font)
+                            .map_err(run_fields::uneditable)?,
+                    );
                 }
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Unicode(_)) => {
@@ -8519,9 +8488,7 @@ fn scan_run_sources(
                         value,
                     ))) = tokens.get(end)
                     else {
-                        return Err(Error::unsupported_source(
-                            "ordinary Unicode run lost its control token",
-                        ));
+                        return Err(Error::unsupported_source(run_fields::UNMAPPED));
                     };
                     units.push(*value as u16);
                     awaiting_fallback = awaiting_fallback.saturating_add(1);
@@ -8593,10 +8560,9 @@ fn scan_run_sources(
                                     .char_indices()
                                     .nth(remaining_fallback)
                                     .map_or(value.len(), |(offset, _)| offset);
-                                let fallback_span =
-                                    spans.get(fallback_cursor).ok_or(Error::unsupported_source(
-                                        "ordinary Unicode fallback span disappeared",
-                                    ))?;
+                                let fallback_span = spans
+                                    .get(fallback_cursor)
+                                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                                 let raw = source_bytes
                                     .get(fallback_span.clone())
                                     .ok_or(Error::PatchConflict)?;
@@ -8628,16 +8594,16 @@ fn scan_run_sources(
                         },
                         _ => {
                             return Err(Error::unsupported_source(
-                                "ordinary Unicode fallback contains structure",
+                                "the Unicode fallback contains RTF formatting, save a new RTF copy in Word and retry",
                             ));
                         },
                     }
                     fallback_cursor = fallback_cursor.saturating_add(1);
                 }
                 let end_index = fallback_cursor.saturating_sub(1).max(end.saturating_sub(1));
-                let end_span = spans.get(end_index).ok_or(Error::unsupported_source(
-                    "ordinary Unicode span disappeared",
-                ))?;
+                let end_span = spans
+                    .get(end_index)
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                 visible_span = absolute_span.start..partial_fallback_end.unwrap_or(end_span.end);
                 let decoded = String::from_utf16_lossy(&units);
                 visible = Some(decoded);
@@ -8648,16 +8614,11 @@ fn scan_run_sources(
                 };
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Par) => {
-                let selected_paragraph =
-                    paragraph_runs
-                        .get(paragraph)
-                        .ok_or(Error::unsupported_source(
-                            "ordinary run source has excess paragraph breaks",
-                        ))?;
+                let selected_paragraph = paragraph_runs
+                    .get(paragraph)
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                 if run < selected_paragraph.len() || run_offset != 0 {
-                    return Err(Error::unsupported_source(
-                        "ordinary run source paragraph ended inside a run",
-                    ));
+                    return Err(Error::unsupported_source(run_fields::UNMAPPED));
                 }
                 if let Some(marks) = &mut boundaries {
                     marks.push(absolute_span.start);
@@ -8670,9 +8631,7 @@ fn scan_run_sources(
                 run_offset = 0;
                 run_source_start = None;
                 if paragraph > paragraphs.len() {
-                    return Err(Error::unsupported_source(
-                        "ordinary run source has excess paragraph breaks",
-                    ));
+                    return Err(Error::unsupported_source(run_fields::UNMAPPED));
                 }
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::UnicodeSkip(value)) => {
@@ -8686,14 +8645,16 @@ fn scan_run_sources(
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineBreak(_))
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineHeight(_)) => {
                 return Err(Error::unsupported_source(
-                    "ordinary run source contains a visible or structural control",
+                    "the run crosses a break or other RTF control, edit each side separately",
                 ));
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Tab) => {
                 visible = Some("\t".to_owned());
             },
             crate::lexer::Token::Control(control) => {
-                encoding = encoding.with_control(control)?;
+                encoding = encoding
+                    .with_control(control)
+                    .map_err(run_fields::uneditable)?;
                 visible = run_control_symbol_text(control).map(str::to_owned);
                 if visible.is_none()
                     && matches!(
@@ -8720,13 +8681,13 @@ fn scan_run_sources(
                     )
                 {
                     return Err(Error::unsupported_source(
-                        "ordinary run source control symbol has no semantic mapping",
+                        "this run contains an unsupported RTF symbol, replace the symbol in Word first",
                     ));
                 }
             },
             crate::lexer::Token::Binary(_) => {
                 return Err(Error::unsupported_source(
-                    "ordinary run source contains binary data",
+                    "this run contains binary data, select a text run instead",
                 ));
             },
         }
@@ -8736,45 +8697,33 @@ fn scan_run_sources(
                 token_index = token_index.saturating_add(1);
                 continue;
             }
-            let selected_paragraph =
-                paragraph_runs
-                    .get(paragraph)
-                    .ok_or(Error::unsupported_source(
-                        "ordinary run source has excess visible text",
-                    ))?;
-            let selected_run =
-                selected_paragraph
-                    .get(run)
-                    .copied()
-                    .ok_or(Error::unsupported_source(
-                        "ordinary run source has excess visible text",
-                    ))?;
+            let selected_paragraph = paragraph_runs
+                .get(paragraph)
+                .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
+            let selected_run = selected_paragraph
+                .get(run)
+                .copied()
+                .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
             let expected = selected_run.text();
-            let remaining = expected.get(run_offset..).ok_or(Error::unsupported_source(
-                "ordinary run source text offset is invalid",
-            ))?;
+            let remaining = expected
+                .get(run_offset..)
+                .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
             if !remaining.starts_with(value) {
-                return Err(Error::unsupported_source(
-                    "ordinary run source text does not match the run axis",
-                ));
+                return Err(Error::unsupported_source(run_fields::UNMAPPED));
             }
             if value.len() > remaining.len() {
-                return Err(Error::unsupported_source(
-                    "ordinary run source token crosses a native run boundary",
-                ));
+                return Err(Error::unsupported_source(run_fields::UNMAPPED));
             }
             detached.text();
             run_source_start.get_or_insert(visible_span.start);
             run_offset = run_offset.saturating_add(value.len());
             if run_offset == expected.len() {
-                let start = run_source_start.take().ok_or(Error::unsupported_source(
-                    "ordinary run source has no text start",
-                ))?;
+                let start = run_source_start
+                    .take()
+                    .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
                 let end = visible_span.end;
                 if start >= end {
-                    return Err(Error::unsupported_source(
-                        "ordinary run source text range is empty",
-                    ));
+                    return Err(Error::unsupported_source(run_fields::UNMAPPED));
                 }
                 position += expected.len();
                 // An unconsumed token suffix belongs to the next visible run.
@@ -8818,9 +8767,7 @@ fn scan_run_sources(
             .is_some_and(|selected| run < selected.len() || run_offset != 0)
         || result.len() != source.body().runs().count()
     {
-        return Err(Error::unsupported_source(
-            "ordinary run source map does not cover the complete body story",
-        ));
+        return Err(Error::unsupported_source(run_fields::UNMAPPED));
     }
     if let Some(marks) = boundaries {
         if final_unterminated_paragraph {

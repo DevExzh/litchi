@@ -3,6 +3,28 @@
 
 use super::{Error, OrdinaryRunSource, Package, mapped_run_sources};
 
+pub(super) const CHANGES_TEXT: &str =
+    "this edit would change other text or formatting, choose a different run";
+pub(super) const CHANGES_PARAGRAPHS: &str =
+    "this run edit would change surrounding paragraphs, choose a different run";
+pub(super) const UNMAPPED: &str =
+    "cannot locate the RTF run boundaries safely, save a new RTF copy in Word and retry";
+
+/// The document has already opened successfully. A failed second decoding
+/// or a malformed edit candidate does not mean the source is corrupt.
+pub(super) fn uneditable(error: crate::Error) -> Error {
+    match error {
+        crate::Error::MalformedDocument(_)
+        | crate::Error::InvalidStructure(_)
+        | crate::Error::InvalidUnicode(_)
+        | crate::Error::InvalidControlWord(_)
+        | crate::Error::UnexpectedEof
+        | crate::Error::LexerError(_)
+        | crate::Error::ParserError(_) => Error::unsupported_source(UNMAPPED),
+        other => other.into(),
+    }
+}
+
 pub(super) fn sources(
     source: &Package,
     script_edit: bool,
