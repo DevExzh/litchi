@@ -107,3 +107,46 @@ fn unsupported_story_names_the_tracking_key_and_supported_location() {
         assert!(err.message().contains("body"), "{err}");
     }
 }
+
+#[test]
+fn warn_never_turns_a_deletion_into_an_insertion() {
+    use litchi_ops::{
+        BatchItem, BatchMode, ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let file =
+        open(r#"<w:p><w:ins w:id="3" w:author="Bob"><w:r><w:t>old</w:t></w:r></w:ins></w:p>"#);
+    for keys in [
+        vec![("Revision.Type", "del"), ("revision.author", "Ada")],
+        vec![("revision.author", "Ada"), ("Revision.Type", "del")],
+        vec![("Revision.ID", "3")],
+    ] {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/body".into());
+        item.kind = Some("paragraph".into());
+        item.props = Some(Props::from_wire(keys.iter().copied()).with(Key::wire("text"), "NEW"));
+        let plain = file
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(Key::wire("text"), "NEW"),
+            )
+            .unwrap()
+            .file;
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = file.batch_with([&item], &options).unwrap();
+            assert_eq!(xml(result.file()), xml(&plain));
+            let ItemResult::Applied(done) = &result.value()[0] else {
+                panic!("expected the main warning fallback")
+            };
+            for (key, _) in &keys {
+                assert!(
+                    done.warnings
+                        .iter()
+                        .any(|e| e.property_wire() == Some(*key)
+                            && e.message().contains("untracked"))
+                );
+            }
+        }
+    }
+}

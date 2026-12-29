@@ -431,6 +431,12 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
+        #[cfg(feature = "docx")]
+        let (error, rest) = if format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Add {
+            crate::format::docx::warnings::added(error, rest, index, &mut warnings)
+        } else {
+            (error, rest)
+        };
         warnings.push(error.with_item(index));
         let mut next = attempt.clone();
         next.props = Some(rest);
