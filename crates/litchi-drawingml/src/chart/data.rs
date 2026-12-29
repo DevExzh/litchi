@@ -181,7 +181,7 @@ impl Default for NumberFormat {
 }
 
 /// Layout information for chart elements.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// X position (0.0 to 1.0 for factor mode)
     pub x: Option<f64>,
