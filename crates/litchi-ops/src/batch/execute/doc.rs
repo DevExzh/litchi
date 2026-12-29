@@ -18,7 +18,7 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
         Verb::Remove => item
             .path
             .as_deref()
-            .is_some_and(|s| s.starts_with("/styles/")),
+            .is_some_and(|s| s.starts_with("/styles/") || s.starts_with(LISTS)),
         Verb::Add => {
             item.is_section_add()
                 || item.parent.as_deref() == Some("/styles")
@@ -33,7 +33,10 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
 const LISTS: &str = "/numbering/";
 
 /// One command on the list tables.
-pub(crate) struct ListChange<'a>(pub(crate) ListTarget, pub(crate) &'a crate::Props<'a>);
+pub(crate) enum ListChange<'a> {
+    Write(ListTarget, &'a crate::Props<'a>),
+    Remove(ListTarget),
+}
 
 /// The steps below `/numbering`: a name and an index each.
 fn list_steps(path: &str) -> Option<(String, usize, Option<usize>)> {
@@ -117,7 +120,7 @@ impl BatchItem<'_> {
                     },
                 };
                 let target = ListTarget::adding(parent, self.kind.as_deref()?)?;
-                Some(ListChange(target, self.props.as_ref()?))
+                Some(ListChange::Write(target, self.props.as_ref()?))
             },
             Verb::Set => {
                 let (path, props) = set_fields(self).ok()?;
@@ -132,7 +135,18 @@ impl BatchItem<'_> {
                     },
                     _ => return None,
                 };
-                Some(ListChange(target, props))
+                Some(ListChange::Write(target, props))
+            },
+            Verb::Remove => {
+                let path = super::remove_fields(self).ok()?;
+                if !path.starts_with(LISTS) {
+                    return None;
+                }
+                Some(ListChange::Remove(match list_steps(path)? {
+                    (name, index, None) if name == "num" => ListTarget::Instance(index),
+                    (name, index, None) if name == "abstractnum" => ListTarget::Definition(index),
+                    _ => return None,
+                }))
             },
             _ => None,
         }
