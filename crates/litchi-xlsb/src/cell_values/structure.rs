@@ -2464,6 +2464,8 @@ fn replay_workbook(
     validate_reorder_operations(operations)?;
     let mut changed = false;
     let mut state_changed = false;
+    let mut renamed = false;
+    let mut definitions = Vec::new();
     let mut index = 0usize;
     while index < operations.len() {
         if matches!(
@@ -2486,6 +2488,13 @@ fn replay_workbook(
             }
             let (metadata_changed, metadata_state_changed) =
                 apply_sheet_metadata(&mut workbook, &operations[start..index])?;
+            renamed |= metadata_changed
+                && operations[start..index].iter().any(|op| {
+                    matches!(
+                        op,
+                        Operation::SetSheetName { .. } | Operation::RenameSheet { .. }
+                    )
+                });
             changed |= metadata_changed;
             state_changed |= metadata_state_changed;
             continue;
@@ -2536,7 +2545,10 @@ fn replay_workbook(
                 scope,
                 target,
             } => {
-                changed |= super::names::apply(&mut workbook, name, *scope, *target)?;
+                if super::names::apply(&mut workbook, name, *scope, *target)? {
+                    definitions.push((*scope, name.as_str()));
+                    changed = true;
+                }
             },
             Operation::SetMergedRanges {
                 catalog_position,
@@ -2584,6 +2596,9 @@ fn replay_workbook(
     }
     if state_changed {
         validate_sheet_state_invariants(&workbook)?;
+    }
+    if renamed || !definitions.is_empty() {
+        workbook.invalidate_catalog(renamed, &definitions)?;
     }
     validate_all_worksheets(&workbook)?;
     let bytes = if changed {

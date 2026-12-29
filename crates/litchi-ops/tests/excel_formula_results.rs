@@ -167,6 +167,49 @@ fn newer_calls_and_constant_offsets_keep_independent_results() {
     assert!(cached(&close, "/Sheet1/E1").is_some());
 }
 
+#[test]
+fn name_and_sheet_edits_discard_their_readers_in_xlsb() {
+    let f = binary(&book(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>3</v></c></row>
+        <row r="2"><c r="A2"><v>5</v></c></row>"#,
+        r#"<row r="1"><c r="A1"><f>SUM(NArea)</f><v>7</v></c>
+        <c r="B1"><f>ROWS(NArea)</f><v>2</v></c>
+        <c r="C1"><f>A1*2</f><v>14</v></c>
+        <c r="D1"><f>INDIRECT("Sheet1!B1")</f><v>3</v></c>
+        <c r="E1"><f>SUM(OtherName)</f><v>3</v></c></row>"#,
+        r#"<definedName name="NArea">Sheet1!$A$1:$A$2</definedName><definedName name="OtherName">Sheet1!$B$1</definedName>"#,
+    ));
+    for (path, key, value, targets) in [
+        (
+            "/namedrange[NArea]",
+            "ref",
+            "Sheet1!$A$1",
+            &["A1", "B1", "C1"][..],
+        ),
+        ("/Sheet1", "name", "Changed", &["D1"][..]),
+    ] {
+        let change = f
+            .edit(|tx| tx.set(path, props! {Key::wire(key)=>value}))
+            .unwrap();
+        for cell in targets {
+            let path = format!("/Other/{cell}");
+            assert!(cached(&f, &path).is_some(), "{cell}");
+            assert!(cached(change.file(), &path).is_none(), "{cell}");
+        }
+        assert!(cached(change.file(), "/Other/E1").is_some());
+        assert_eq!(
+            change
+                .patch()
+                .inverse()
+                .apply(change.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}
+
 fn table() -> File {
     let input = include_bytes!("../../../test-data/ooxml/xlsx/table-sample.xlsx");
     let mut opc = OpcPackage::from_bytes(input, Default::default()).unwrap();

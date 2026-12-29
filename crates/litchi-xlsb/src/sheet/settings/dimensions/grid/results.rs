@@ -374,6 +374,8 @@ struct Node {
 /// Every formula with what it reads: first and last tab with rows and columns.
 #[derive(Default)]
 struct Graph {
+    // Name, table, date or visibility changes need not edit a stored cell.
+    other_inputs: bool,
     nodes: Vec<Node>,
     areas: Vec<(usize, usize, [u32; 4])>,
     names: Vec<usize>,
@@ -396,7 +398,7 @@ impl Graph {
                     continue;
                 }
                 node.dirty = pass == PASSES
-                    || node.all && !cells.is_empty()
+                    || node.all && (self.other_inputs || !cells.is_empty())
                     || self.names[node.names.clone()]
                         .iter()
                         .any(|&n| effects.names.get(n).is_none_or(|n| n.changed))

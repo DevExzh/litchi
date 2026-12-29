@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 struct Inputs<'a> {
     hidden: &'a [(usize, u32)],
     dates: bool,
+    renamed: bool,
     tables: &'a [u32],
 }
 
@@ -48,6 +49,36 @@ impl crate::Workbook {
         self.discard_results(outdated)
     }
 
+    // Ordinals belong to the final catalog. A name may itself be an
+    // argument of another name before it reaches a worksheet formula.
+    pub(crate) fn invalidate_catalog(
+        &mut self,
+        renamed: bool,
+        definitions: &[(Option<usize>, &str)],
+    ) -> Result<()> {
+        let mut effects = Effects::default();
+        effects
+            .names
+            .resize(self.defined_names().len(), Name::default());
+        for &(scope, spelling) in definitions {
+            let scope = litchi_sheet::names::NameScope::from_sheet(scope);
+            if let Some(binding) = self
+                .formula_context
+                .name_bindings
+                .lookup(spelling, scope, false)
+                && let Some(name) = effects.names.get_mut(binding.ordinal)
+            {
+                name.changed = true;
+            }
+        }
+        let inputs = Inputs {
+            renamed,
+            ..Inputs::default()
+        };
+        let results = self.readers(effects, &inputs, &BTreeSet::new())?;
+        self.discard_results(results)
+    }
+
     fn discard_results(&mut self, outdated: Vec<OutdatedResult>) -> Result<()> {
         if outdated.is_empty() {
             return Ok(());
@@ -65,7 +96,10 @@ impl crate::Workbook {
         inputs: &Inputs<'_>,
         authored: &BTreeSet<u64>,
     ) -> Result<Vec<OutdatedResult>> {
-        let mut graph = Graph::default();
+        let mut graph = Graph {
+            other_inputs: true,
+            ..Graph::default()
+        };
         for &(index, ref table) in self.structured_tables() {
             let r = table.range;
             graph.tables.push((
@@ -181,6 +215,7 @@ impl Inputs<'_> {
         };
         for (i, (token, _)) in tokens.iter().enumerate() {
             if let Some(function) = future(context, token) {
+                all |= self.renamed && matches!(function, "SHEET" | "SHEETS" | "FORMULATEXT");
                 text |= function == "FORMULATEXT";
                 visible |= function == "AGGREGATE";
                 all |= matches!(function, "RANDARRAY" | "ANCHORARRAY");
@@ -251,6 +286,7 @@ impl Edit {
         self.hidden.sort_unstable();
         let inputs = Inputs {
             dates: self.date_changed,
+            renamed: false,
             hidden: &self.hidden,
             tables: &self.changed_tables,
         };
