@@ -421,3 +421,23 @@ fn matching_left_row_and_table_override_a_centered_style() {
     assert!(lost.is_empty(), "{lost:?}");
     assert_eq!(t.props.alignment, Some(compose::TableAlignment::Left));
 }
+
+#[test]
+fn conditional_whole_table_does_not_override_the_style_root() {
+    let style = r#"<w:tblStylePr w:type="wholeTable"><w:rPr><w:b/><w:i/><w:sz w:val="40"/></w:rPr>
+        <w:tcPr><w:tcMar><w:left w:w="520"/></w:tcMar><w:vAlign w:val="bottom"/></w:tcPr></w:tblStylePr>"#;
+    let (t, lost) = table(
+        style,
+        "",
+        "<w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr>",
+    );
+    assert!(lost.is_empty(), "{lost:?}");
+    let cell = &t.rows[0].cells[0];
+    assert_eq!(cell.props.vertical_align, None);
+    assert!(cell.props.margins.is_empty());
+    let Block::Paragraph(p) = &cell.blocks[0] else {
+        panic!("paragraph")
+    };
+    let r = p.inlines[0].run_properties().unwrap();
+    assert_eq!((r.bold, r.italic, r.size), (None, None, None));
+}

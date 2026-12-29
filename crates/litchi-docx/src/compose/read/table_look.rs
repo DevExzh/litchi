@@ -203,14 +203,10 @@ impl Styles {
         for part in node.children_named("tblStylePr") {
             let name = part.attr("type");
             if let Some(region) = ORDER.iter().position(|n| Some(*n) == name) {
-                let mut format = Format::read(part, true, context);
-                // Word draws the style's own properties for the whole table.
-                // The wholeTable conditional block supplies no lines or fill.
-                if region == 0 {
-                    format.fill = None;
-                    format.borders = TableBorders::default();
+                // Word takes the whole-table layer from the style root.
+                if region != 0 {
+                    own.add(region, &Format::read(part, true, context));
                 }
-                own.add(region, &format);
             } else if part.elements().any(|p| p.elements().next().is_some()) {
                 own.unknown = true;
             }

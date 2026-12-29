@@ -379,3 +379,26 @@ fn named_table_look_switches_override_the_legacy_mask() {
         );
     }
 }
+
+#[test]
+fn whole_table_conditional_run_does_not_replace_the_root_run() {
+    let r = resolver(
+        "",
+        r#"<w:style w:type="table" w:styleId="T">
+        <w:rPr><w:color w:val="110000"/></w:rPr>
+        <w:tblStylePr w:type="wholeTable"><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr></w:tblStylePr>
+        </w:style>"#,
+        "",
+    );
+    let t = table("0600");
+    let p = Paragraph::default();
+    let cell = Cell {
+        table: &t,
+        row: (1, 3),
+        column: (1, 3),
+        headers: (false, 0),
+    };
+    let text = r.resolve(&p, None, Some(cell), None);
+    assert_eq!(text.bold, None);
+    assert_eq!(text.color.map(|x| x.0), Some(HexColor::Rgb([0x11, 0, 0])));
+}

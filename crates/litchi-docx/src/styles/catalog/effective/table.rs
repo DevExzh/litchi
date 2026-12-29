@@ -58,7 +58,8 @@ impl Regions {
             let Some(at) = ORDER.iter().position(|s| Some(*s) == el.attribute(b"type")) else {
                 continue;
             };
-            if regions.conditions[at].is_some() {
+            // Word ignores the wholeTable block, including its text.
+            if at == 0 || regions.conditions[at].is_some() {
                 continue;
             }
             let props = &c.xml[el.tag_end..el.close];
