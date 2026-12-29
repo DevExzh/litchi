@@ -664,30 +664,41 @@ fn ole_relationships_accept_office_files_but_not_unrelated_parts() {
         (ct::WML_DOCUMENT_MAIN, true),
         ("image/png", true),
     ] {
-        let mut package = OpcPackage::from_bytes(&valid_fixture(), Default::default()).unwrap();
-        package.add_part(Box::new(BlobPart::new(
-            PackURI::new("/word/embeddings/file.bin").unwrap(),
-            ty.into(),
-            b"<other/>".to_vec(),
-        )));
-        package
-            .get_part_mut(&PackURI::new("/word/document.xml").unwrap())
-            .unwrap()
-            .relate_to("embeddings/file.bin", rt::OLE_OBJECT);
-        let report = validate_read_at(
-            Arc::new(OwnedSource::new(PackageWriter::to_bytes(&package).unwrap())),
-            Default::default(),
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
-        assert_eq!(
-            has_issue(
-                &report,
-                "docx.main_document.relationship_target_content_type"
-            ),
-            invalid,
-            "{ty}"
-        );
+        for rel in [rt::OLE_OBJECT, rt::PACKAGE] {
+            let invalid = invalid
+                || (rel == rt::PACKAGE
+                    && matches!(
+                        ty,
+                        "application/msword"
+                            | "application/vnd.ms-excel"
+                            | "application/vnd.ms-powerpoint"
+                            | ct::OFC_OLE_OBJECT
+                    ));
+            let mut package = OpcPackage::from_bytes(&valid_fixture(), Default::default()).unwrap();
+            package.add_part(Box::new(BlobPart::new(
+                PackURI::new("/word/embeddings/file.bin").unwrap(),
+                ty.into(),
+                b"<other/>".to_vec(),
+            )));
+            package
+                .get_part_mut(&PackURI::new("/word/document.xml").unwrap())
+                .unwrap()
+                .relate_to("embeddings/file.bin", rel);
+            let report = validate_read_at(
+                Arc::new(OwnedSource::new(PackageWriter::to_bytes(&package).unwrap())),
+                Default::default(),
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                has_issue(
+                    &report,
+                    "docx.main_document.relationship_target_content_type"
+                ),
+                invalid,
+                "{ty} {rel}"
+            );
+        }
     }
 }
