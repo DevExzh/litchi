@@ -110,6 +110,14 @@ in table cells and rich text content controls. For example, swapping
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
 
+DOCX paths count paragraphs inside block-level custom XML alongside their
+neighbours. Adding a paragraph before or after a wrapped paragraph puts it
+inside the same wrapper. Moving or swapping paragraphs leaves their wrappers
+in place. For example, you can add a paragraph to
+`/body/tbl[1]/tr[1]/tc[2]` or edit its `p[1]/r[1]` even when a rich text
+control surrounds the row or cell. A cell needs a paragraph. To empty it,
+clear the text of its last paragraph.
+
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. When the parent is the paragraph, adding
 after the last run of a hyperlink puts the new text outside the link.

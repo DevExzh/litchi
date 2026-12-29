@@ -804,21 +804,11 @@ fn docx_write_context_gaps_are_explicit() {
         .collect();
     assert_eq!(
         operation_gaps.len(),
-        19 + if cfg!(feature = "encryption") { 8 } else { 0 }
+        15 + if cfg!(feature = "encryption") { 8 } else { 0 }
     );
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
-        Subject::OperationWire {
-            verb: "set",
-            element: "paragraph",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "set",
-            element: "run",
-            context: "wrapped-or-unproven-selection",
-        },
         Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
@@ -852,17 +842,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "move",
-            element: "paragraph/run",
             context: "complex-leaf-content",
-        },
-        Subject::OperationWire {
-            verb: "swap",
-            element: "paragraph/run",
-            context: "nested-or-unproven-selection",
         },
         Subject::OperationWire {
             verb: "swap",
