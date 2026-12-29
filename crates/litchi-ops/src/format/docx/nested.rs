@@ -37,6 +37,7 @@ impl Docx {
         parent: &Node<'_>,
         kind: NewKind,
         node: &NewNode<'_>,
+        budget: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let placement = node.placement();
         match (kind, parent.element_kind()) {
@@ -279,6 +280,12 @@ impl Docx {
                 let Value::Paragraph { paragraph, .. } = &parent.value else {
                     return Err(refusal("the run parent holds no paragraph"));
                 };
+                if let Some(Placement::Before(path) | Placement::After(path)) = placement {
+                    let anchor = resolve_path(self, path)?;
+                    if Self::wrapped_anchor(paragraph, &anchor)? {
+                        return self.add_beside_run(editor, parent, node, &anchor, budget);
+                    }
+                }
                 let locations = run_locations(self, paragraph)?;
                 let at = sibling_position(self, parent, Kind::Run, locations.len(), placement)?;
                 let direct = match at {
@@ -316,7 +323,12 @@ impl Docx {
     /// paragraphs and runs, hyperlinks, tables, rows, cells and content
     /// controls. Descendants of a removed node are subsumed, and removals
     /// run in reverse raw order so no removal shifts a later one.
-    pub(super) fn remove_nested(&self, editor: DocxEditor, nodes: &[Node<'_>]) -> Result<Commit> {
+    pub(super) fn remove_nested(
+        &self,
+        editor: DocxEditor,
+        nodes: &[Node<'_>],
+        budget: usize,
+    ) -> Result<Commit> {
         if !nodes.is_empty() && nodes.iter().all(|node| node.element_kind() == Kind::Chart) {
             return self.remove_charts(editor, nodes);
         }
@@ -371,7 +383,15 @@ impl Docx {
                 | Kind::Table
                 | Kind::Row
                 | Kind::Cell
-                | Kind::Sdt => paths.push(element_path(node)?),
+                | Kind::Sdt => match element_path(node) {
+                    Err(e)
+                        if e.code() == Code::UnsupportedCapability
+                            && nodes.iter().all(|n| n.kind == Kind::Run) =>
+                    {
+                        return self.remove_wrapped_runs(editor, nodes, budget);
+                    },
+                    result => paths.push(result?),
+                },
                 _ => {
                     return Err(Error::new(
                         Code::UnsupportedCapability,
@@ -423,14 +443,37 @@ impl Docx {
         editor: DocxEditor,
         node: &Node<'_>,
         placement: &Placement<'_>,
+        budget: usize,
     ) -> Result<Commit> {
-        let path = element_path(node)?;
+        let path = match element_path(node) {
+            Err(e)
+                if e.code() == Code::UnsupportedCapability
+                    && node.kind == Kind::Run
+                    && let Placement::Before(path) | Placement::After(path) = placement =>
+            {
+                let target = resolve_path(self, path)?;
+                return self.exchange_fragments(editor, node, &target, Some(placement), budget);
+            },
+            result => result?,
+        };
         let (parent, step) = path
             .split_last()
             .ok_or_else(|| refusal("the DOCX body cannot move"))?;
         let (container, anchor) = match placement {
             Placement::Before(target) | Placement::After(target) => {
-                let target = element_path(&resolve_path(self, target)?)?;
+                let sibling = resolve_path(self, target)?;
+                let target = match element_path(&sibling) {
+                    Err(e) if e.code() == Code::UnsupportedCapability && node.kind == Kind::Run => {
+                        return self.exchange_fragments(
+                            editor,
+                            node,
+                            &sibling,
+                            Some(placement),
+                            budget,
+                        );
+                    },
+                    result => result?,
+                };
                 let (container, sibling) = target
                     .split_last()
                     .ok_or_else(|| refusal("the move target is the body"))?;
