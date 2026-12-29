@@ -156,6 +156,48 @@ slide's `embedded_part` method to read or export the embedded part.
 Litchi never activates the program or follows external object links.
 Removing the frame keeps parts still used by other drawings.
 
+## Slide zooms in PPTX
+
+A slide zoom links a frame on one slide to another slide. Add a `zoom`
+(also `slidezoom` or `slide-zoom`) under a slide. Set `target` (alias
+`slide`) to the destination's one-based slide number. The target follows
+the slide when the deck is reordered.
+
+```rust
+fn main() -> litchi::Result<()> {
+    use litchi::{ElementKind, FileFormat, NewNode, keys};
+    let mut deck = litchi::create(FileFormat::Pptx)?;
+    for _ in 0..2 {
+        let slide = NewNode::new(ElementKind::Slide).prop(keys::slide::LAYOUT, "Blank");
+        deck = deck.add("/", slide)?.file;
+    }
+    let zoom = NewNode::new(ElementKind::Zoom)
+        .prop(keys::zoom::TARGET, 2)
+        .prop(keys::zoom::RETURN_TO_PARENT, true);
+    let deck = deck.add("/slide[1]", zoom)?.file;
+    let frame = deck.get("/slide[1]/zoom[1]")?;
+    println!("{}", frame.view().path());
+    Ok(())
+}
+```
+
+The default frame measures 8 cm × 4.5 cm and is centered on the slide.
+Set `name`, `x`, `y`, `width` and `height` to customize it.
+`returnToParent` controls the return to the source slide. `transitionDur`
+sets the transition time in milliseconds and defaults to 1000.
+New frames use a plain light-gray preview and a linked picture for older
+viewers. Changing the destination replaces the old slide preview with the
+same neutral picture. An image marked as a custom cover stays in place.
+
+PowerPoint stores each zoom and its fallback together in one block. You can
+edit zooms, change the stacking order, and add, change, move and remove other
+drawings beside them. To remove a picture, chart, SmartArt or embedded file
+from such a slide, remove the zoom first and add it again afterwards.
+
+Query `zoom` to list frames. The read-only `type` identifies `slide`,
+`section` and `summary` zooms. Only slide zooms can be edited, removed
+or recreated by a dump. A replay creates a new preview.
+
 ## Equations in PPTX
 
 With the `equation` feature, add Office Math to a slide to create a text

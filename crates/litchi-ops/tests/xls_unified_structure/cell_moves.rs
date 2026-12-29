@@ -5,7 +5,7 @@ use litchi_ops::{
     batch::{Options, Unsupported},
 };
 
-fn shift(path: &'static str, direction: &'static str) -> BatchItem<'static> {
+pub(super) fn shift(path: &'static str, direction: &'static str) -> BatchItem<'static> {
     let add = matches!(direction, "down" | "right");
     let mut item = BatchItem::new(if add { "add" } else { "remove" });
     if add {
@@ -620,6 +620,7 @@ fn position_book() -> Vec<u8> {
         cell(4, 6, number(17.), "INDIRECT(\"B5\")"),
         cell(4, 7, string("$B$5"), "CELL(\"address\",B5)"),
     ]);
+    data.cells.sort_by_key(|c| (c.row, c.column));
     refs.cells = vec![
         cell(0, 0, number(5.), "ROW(Data!B5)"),
         cell(1, 0, number(6.), "A1+1"),
@@ -641,7 +642,7 @@ fn position_book() -> Vec<u8> {
     written.package.to_bytes().unwrap()
 }
 
-fn caches(file: &File, cleared: &[&str], kept: &[(&str, &str)]) {
+pub(super) fn caches(file: &File, cleared: &[&str], kept: &[(&str, &str)]) {
     for path in cleared {
         assert_eq!(property(file, path, "cachedValue"), None, "{path}");
     }
@@ -681,8 +682,8 @@ fn moved_position_functions_and_their_dependents_lose_stale_caches() {
     let moved_only = source.apply(shift("/Data/F5:H5", "down")).unwrap();
     caches(
         &reopen(moved_only.file()),
-        &["/Data/F6", "/Data/G6", "/Data/H6"],
-        &[("/Refs/A8", "17")],
+        &["/Data/F6", "/Data/G6", "/Data/H6", "/Refs/A8"],
+        &[("/Refs/A10", "17")],
     );
     for (dir, moved) in [("right", "/Data/D5"), ("left", "/Data/B5")] {
         let commit = source.apply(shift("/Data/B5", dir)).unwrap();
@@ -753,7 +754,10 @@ fn axis_edits_use_the_same_position_check_and_restore_caches_on_undo() {
             );
         }
         let inverse = commit.patch().inverse();
-        let restored = after.apply_semantic(inverse.semantic()).unwrap();
+        let wire = inverse.semantic().to_deterministic_json().unwrap();
+        let patch = litchi_xls::cell_values::SemanticPatch::from_deterministic_json(&wire).unwrap();
+        let restored = after.apply_semantic(&patch).unwrap();
+        assert!(restored.package().to_bytes().unwrap() == source.to_bytes().unwrap());
         let recovered = open_owner(&restored.package().to_bytes().unwrap(), true);
         caches(
             &recovered,

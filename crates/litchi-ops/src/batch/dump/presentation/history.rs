@@ -225,7 +225,7 @@ pub(super) fn weigh(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
 ) -> usize {
-    let slides = shares(items, mode, mode == BatchMode::Atomic);
+    let slides = shares(items, mode, mode == BatchMode::Atomic, false);
     let (mut history, mut fullest) = (0usize, 0);
     for slide in &slides {
         history = history.saturating_add(slide.history);
@@ -252,6 +252,8 @@ struct Share {
     beside: usize,
     /// The relationships of the slide, as part of `beside`.
     relationships: usize,
+    preview: bool,
+    creation: bool,
     parts: usize,
     items: usize,
 }
@@ -272,9 +274,13 @@ pub(super) struct Bound {
 /// `weigh`, they are never below what the replay retains, so a dump within
 /// them needs no trial.
 pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
+    bounds_for(items, BatchMode::BestEffort, false)
+}
+
+pub(super) fn bounds_for(items: &[BatchItem<'static>], mode: BatchMode, zooms: bool) -> Vec<Bound> {
     // Large decks retain at most what the measure says. The rest is a reserve.
     let above = |bytes: usize| bytes.saturating_add(bytes / 10);
-    let slides = shares(&mut items.iter(), BatchMode::BestEffort, true).into_iter();
+    let slides = shares(&mut items.iter(), mode, true, zooms).into_iter();
     slides
         .map(|slide| Bound {
             history: above(
@@ -295,12 +301,14 @@ fn shares(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     mode: BatchMode,
     joins: bool,
+    zooms: bool,
 ) -> Vec<Share> {
     let atomic = mode == BatchMode::Atomic;
     let mut repeated = Before::default();
     let mut slides: Vec<Share> = Vec::new();
     let mut joined = None;
     let mut animated = 0;
+    let mut preview = false;
     for item in items {
         let join = group(item).filter(|_| joins);
         let before = if join.is_some() && joined == join {
@@ -309,8 +317,14 @@ fn shares(
             2
         };
         joined = join;
-        let added = size(item, &mut repeated);
+        let mut added = size(item, &mut repeated);
         let kind = item.kind.as_deref();
+        if zooms
+            && kind == Some("shape")
+            && let Some(bytes) = plain_strings(item)
+        {
+            added.strings = bytes;
+        }
         if kind == Some("slide") {
             slides.push(Share {
                 size: Size {
@@ -330,6 +344,10 @@ fn shares(
         let path = item.path.as_deref().or(item.parent.as_deref());
         let number = path.and_then(slide_number).unwrap_or(0);
         let count = slides.len();
+        if kind == Some("zoom") {
+            zoom(&mut slides, item, number, &mut preview);
+            continue;
+        }
         let Some(slide) = slides.get_mut(number.wrapping_sub(1)) else {
             continue;
         };
@@ -370,6 +388,80 @@ fn shares(
         slide.history = slide.history.saturating_add(retained);
     }
     slides
+}
+
+/// The zoom writer reads the decoded strings of the preceding boxes. A
+/// plain single-line rectangle accounts for 1,200 bytes of expanded names
+/// and namespace declarations. Allow 200 more for fixed attributes, a
+/// ten-digit ID and four signed coordinates, then count the two strings.
+fn plain_strings(item: &BatchItem<'_>) -> Option<usize> {
+    let mut bytes = 1400;
+    let mut line = false;
+    for (key, value) in item.props.as_ref()?.iter() {
+        match key.as_str() {
+            "name" => bytes += value.as_text()?.len(),
+            "text" => {
+                let text = value.as_text()?;
+                line = !text.is_empty() && !text.contains(['\r', '\n', '\x0b']);
+                bytes += text.len();
+            },
+            "x" | "y" | "width" | "height" | "wrap" => {},
+            "geometry" if value.as_text() == Some("rect") => {},
+            "fill" if value.as_text() == Some("none") => {},
+            _ => return None,
+        }
+    }
+    line.then_some(bytes)
+}
+
+/// A slide zoom adds the frame and its picture fallback to the source,
+/// and can insert a creation ID on a different slide.
+fn zoom(slides: &mut [Share], item: &BatchItem<'_>, number: usize, preview: &mut bool) {
+    let count = slides.len();
+    let Some(slide) = slides.get_mut(number.wrapping_sub(1)) else {
+        return;
+    };
+    slide.items += 1;
+    let name = property(item, "name")
+        .and_then(|v| v.as_text())
+        .map_or(32, |s| {
+            s.len() + 5 * s.bytes().filter(|b| b"&<>\"'\t\r\n".contains(b)).count()
+        });
+    let xml = 2400 + 2 * name;
+    // Each new target needs a relationship. A slide uses one preview
+    // relationship, and the entire deck shares the preview part.
+    let added = RELATIONSHIP * (1 + usize::from(!slide.preview));
+    let mut bytes = 2 * slide.size.xml + xml + PATCH + 4 * slide.relationships + 3 * added;
+    if !*preview {
+        bytes += 2 * (CONTENT_TYPES + CONTENT_TYPE * count) + PATCH + 128;
+        slide.parts += 1;
+        *preview = true;
+    }
+    if !slide.preview {
+        slide.parts += 1;
+        slide.preview = true;
+    }
+    slide.relationships += added;
+    slide.history = slide.history.saturating_add(bytes);
+    slide.size.xml += xml;
+    slide.size.strings += 4800 + 2 * name;
+    slide.read = slide.read.max(slide.size.strings);
+
+    if let Some(crate::PropValue::Int(target)) = property(item, "target")
+        && let Some(dest) = slides.get_mut((*target as usize).wrapping_sub(1))
+        && !dest.creation
+    {
+        dest.creation = true;
+        dest.size.xml += 384;
+        dest.size.strings += 512;
+        if *target as usize != number {
+            dest.history = dest
+                .history
+                .saturating_add(2 * (dest.size.xml + dest.relationships) + PATCH);
+        } else {
+            dest.history = dest.history.saturating_add(384);
+        }
+    }
 }
 
 /// What the replay of `item` retains of the parts beside the slide, while
@@ -421,7 +513,7 @@ pub(super) fn large(strings: usize) -> bool {
     over(strings.saturating_mul(2 * SHARE))
 }
 
-fn slide_number(path: &str) -> Option<usize> {
+pub(super) fn slide_number(path: &str) -> Option<usize> {
     let number = path.strip_prefix("/slide[")?.split_once(']')?.0;
     number.parse().ok()
 }
