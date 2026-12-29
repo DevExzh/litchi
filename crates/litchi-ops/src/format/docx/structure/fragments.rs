@@ -250,12 +250,10 @@ impl Docx {
         };
         let run = new_run(node.props(), self.covers_fill(node.props(), &paragraph)?)?;
         let mut edit = WorkEdit::from(editor)?;
-        let source = match &edit {
-            WorkEdit::Eager(edit) => edit.source()?,
-            WorkEdit::Source(edit) => edit.source()?,
+        let ordinal = match &mut edit {
+            WorkEdit::Eager(edit) => edit.insert_hyperlink_run(&path, index, &run)?,
+            WorkEdit::Source(edit) => edit.insert_hyperlink_run(&path, index, &run)?,
         };
-        let (at, ordinal) = source.hyperlink_run_slot(&path, index)?;
-        edit.insert_run_at(&path, at, &run)?;
         Ok((
             edit.commit(self)?,
             path_with(&paragraph, Some((Kind::Run, ordinal))),

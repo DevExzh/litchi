@@ -5,8 +5,8 @@
 use super::super::RunAnchor;
 use super::{
     ElementPath, ElementStep, NewRun, Position, Refusal, Removal, Result, Snapshot, bindings_at,
-    inside_complex_field, invalid, not_found, paragraph_dependencies, refusal, run_dependencies,
-    run_markup, spliced,
+    container_children, inside_complex_field, invalid, not_found, paragraph_dependencies, refusal,
+    run_dependencies, run_markup, spliced,
 };
 use std::ops::Range;
 
@@ -68,10 +68,11 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Resolve the physical and visible insertion positions inside a hyperlink.
+    /// Resolve a hyperlink insertion to a direct child slot and its paragraph
+    /// run ordinal. A wrapper counts as one child and retains all its runs.
     ///
     /// # Errors
-    /// Refuses an unknown hyperlink, a non-direct insertion point or a field interior.
+    /// Refuses an unknown hyperlink, an out-of-range slot or a field interior.
     pub fn hyperlink_run_slot(
         &self,
         hyperlink: &ElementPath,
@@ -82,15 +83,41 @@ impl Snapshot {
         };
         let link = self.element_range(hyperlink)?;
         let (start, view) = self.raw_paragraph(&paragraph)?;
-        let (at, ordinal, offset) = view
-            .hyperlink_slot(
-                link.start - start..link.end - start,
-                index.map(Position::get),
-            )
+        let mut runs = view
+            .addressable_run_starts()
             .map_err(super::Error::Document)?
-            .ok_or_else(|| refusal(Refusal::RunNotFound))?;
-        self.check_field_boundary(start + offset)?;
-        Ok((at, ordinal))
+            .map(|at| start + at)
+            .take_while(|&at| at < link.end)
+            .peekable();
+        let mut ordinal = 0;
+        if let Some(index) = index {
+            let mut remaining = index.get();
+            while runs.next_if(|&at| at < link.start).is_some() {
+                ordinal += 1;
+            }
+            if runs.peek().is_some() {
+                let (layout, _) = container_children(self, hyperlink)?;
+                for (child, (at, end, _)) in layout.children.iter().enumerate() {
+                    // Skip markers and unaddressable comment references.
+                    if runs.peek().is_none_or(|&offset| offset >= *end) {
+                        continue;
+                    }
+                    if remaining == 0 {
+                        self.check_field_boundary(*at)?;
+                        return Ok((Some(Position::new(child)), Position::new(ordinal)));
+                    }
+                    while runs.next_if(|&offset| offset < *end).is_some() {
+                        ordinal += 1;
+                    }
+                    remaining -= 1;
+                }
+            }
+            if remaining != 0 {
+                return Err(refusal(Refusal::RunNotFound));
+            }
+        }
+        self.check_field_boundary(link.end)?;
+        Ok((None, Position::new(ordinal + runs.count())))
     }
 
     /// The insertion offset and visible position on either side of an
@@ -148,5 +175,29 @@ impl Snapshot {
     /// Returns the same text and formatting errors as a direct run insertion.
     pub fn standalone_run(&self, run: &NewRun) -> Result<Vec<u8>> {
         run_markup(&[], self.conformance, run).map_err(spliced(Position::new(0)))
+    }
+}
+
+impl<P: Clone> crate::document::Edit<P> {
+    /// Insert a run at a hyperlink child boundary, returning its position
+    /// among the paragraph's addressable runs.
+    ///
+    /// # Errors
+    /// Returns an invalid position, field boundary, markup or resource error.
+    pub fn insert_hyperlink_run(
+        &mut self,
+        hyperlink: &ElementPath,
+        index: Option<Position>,
+        run: &NewRun,
+    ) -> Result<Position> {
+        let edit = self.inner_mut()?;
+        let (at, ordinal) = edit.projected.hyperlink_run_slot(hyperlink, index)?;
+        if let Some(child) = at {
+            let xml = edit.projected.standalone_run(run)?;
+            edit.insert_element(hyperlink, child, &std::sync::Arc::new(xml))?;
+        } else {
+            edit.insert_run_at(hyperlink, None, run)?;
+        }
+        Ok(ordinal)
     }
 }

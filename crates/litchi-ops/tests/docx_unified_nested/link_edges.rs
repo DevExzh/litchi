@@ -149,3 +149,56 @@ fn plain_runs_next_to_wrappers_accept_relative_adds() {
         assert_eq!(text(&added, &added.path.to_string()), "N");
     }
 }
+
+#[test]
+fn link_index_counts_a_leading_wrapped_run() {
+    let a = run("A");
+    let b = run("B");
+    let c = run("C");
+    for first in [
+        format!(r#"<w:ins w:author="Ed" w:id="5">{b}</w:ins>"#),
+        format!("<w:smartTag>{b}</w:smartTag>"),
+        format!("<w:customXml>{b}</w:customXml>"),
+    ] {
+        for tail in ["", &c] {
+            let xml = document(&format!(
+                "<w:p>{a}{}</w:p>",
+                link(&format!("{first}{tail}"))
+            ));
+            let file = open(false, package(&xml));
+            for index in [0, 1] {
+                let placed = add_run().at(Placement::Position(litchi_core::Position::new(index)));
+                let added = file.add("/body/p[1]/hyperlink[1]", placed).unwrap();
+                assert_eq!(
+                    added.path.to_string(),
+                    format!("/body/p[1]/r[{}]", index + 2)
+                );
+                let body = document_xml(&added);
+                assert!(body.contains(&first));
+                assert_eq!(
+                    body.find(">N</w:t>").unwrap() < body.find(&first).unwrap(),
+                    index == 0
+                );
+                assert_eq!(text(&added, &added.path.to_string()), "N");
+            }
+        }
+    }
+}
+
+#[test]
+fn indexed_insertion_does_not_split_wrapped_runs() {
+    let first = format!("<w:smartTag>{}{}</w:smartTag>", run("A"), run("B"));
+    let last = format!("<w:customXml>{}</w:customXml>", run("C"));
+    let xml = document(&format!("<w:p>{}</w:p>", link(&format!("{first}{last}"))));
+    let file = open(true, package(&xml));
+    let added = file
+        .add(
+            "/body/p[1]/hyperlink[1]",
+            add_run().at(Placement::Position(litchi_core::Position::new(1))),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), "/body/p[1]/r[3]");
+    let saved = document_xml(&added);
+    assert!(saved.contains(&first) && saved.contains(&last));
+    assert!(saved.contains(">N</w:t></w:r><w:customXml>"));
+}

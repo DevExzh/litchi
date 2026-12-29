@@ -222,36 +222,13 @@ impl Paragraph {
         )))
     }
 
-    /// Resolve an insertion in a hyperlink before writing it. Positions on
-    /// the paragraph axis skip comment references, even inside the link.
-    pub(crate) fn hyperlink_slot(
-        &self,
-        link: std::ops::Range<usize>,
-        index: Option<usize>,
-    ) -> Result<Option<(Option<litchi_core::Position>, litchi_core::Position, usize)>> {
-        use litchi_core::Position;
-        let mut ordinal = 0;
-        let mut within = 0;
-        for run in self.run_candidates::<true>(EditKind::Structure)? {
-            if run.start >= link.end {
-                break;
-            }
-            if !run.addressable {
-                continue;
-            }
-            if run.start >= link.start
-                && let Some(RunLocation::Hyperlink(_, position)) = run.location
-            {
-                if index == Some(within) {
-                    return Ok(Some((Some(position), Position::new(ordinal), run.start)));
-                }
-                within += 1;
-            }
-            ordinal += 1;
-        }
-        Ok(index
-            .is_none_or(|at| at == within)
-            .then_some((None, Position::new(ordinal), link.end)))
+    /// Source offsets on the same visible axis as `addressable_runs`.
+    pub(crate) fn addressable_run_starts(&self) -> Result<impl Iterator<Item = usize>> {
+        Ok(self
+            .run_candidates::<true>(EditKind::Structure)?
+            .into_iter()
+            .filter(|run| run.addressable)
+            .map(|run| run.start))
     }
 
     fn run_candidates<const LOCATE: bool>(
