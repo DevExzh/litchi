@@ -90,3 +90,31 @@ impl Ods {
         Ok((commit, paths))
     }
 }
+
+impl super::Target {
+    pub(super) fn feature_parent(self) -> Result<super::super::feature_write::Parent> {
+        use super::Target;
+        let (sheet, reference) = match self {
+            Target::Sheet(sheet) => (sheet, None),
+            Target::Cell { sheet, row, column } => (sheet, Some((row, column, row, column))),
+            Target::Range { sheet, rect } => (sheet, Some(rect)),
+            _ => {
+                return Err(super::refusal(
+                    super::Code::UnsupportedType,
+                    "worksheet features are added under a worksheet, a cell or a range",
+                ));
+            },
+        };
+        Ok(super::super::feature_write::Parent { sheet, reference })
+    }
+}
+
+impl Ods {
+    pub(in crate::format::ods) fn picture_parent(
+        &self,
+        path: &PathArg<'_>,
+    ) -> Result<super::super::feature_write::Parent> {
+        let node = crate::path::resolve::get(&super::Nav::with_indexed_rows(self), path)?;
+        super::Target::of(&node).feature_parent()
+    }
+}

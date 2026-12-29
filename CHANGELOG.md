@@ -953,11 +953,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
+- DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.
 - ODF formulas open when the body of a MathML `lambda` is an interval with two endpoints.
 - Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes, note paragraphs and symbols. DOC keeps notes attached to their text in and after nested tables, and RTF conversions retain symbol fonts inside notes. Strict conversion checks note symbols across tabs and line breaks and reports each lost reference separately from unused note definitions. DOC conversions keep paragraph mark formatting separate from footnote, endnote and comment references, even when a comment is the only reference. ODT tables share the space left after indentation among columns without widths. Conversion reports flag misplaced comments and replaced custom note marks.
 - Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
+- ODS layout edits and page breaks preserve local XML prefixes without leaving empty break styles. LibreOffice Calc applies changed validation formulas from the first cell in the range, and damaged validation rules no longer block unrelated edits. Picture batches handle repeated rows and cells together, so dumps can retain more pictures for replay.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.

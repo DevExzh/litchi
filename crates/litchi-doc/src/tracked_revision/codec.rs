@@ -1132,7 +1132,12 @@ pub(super) fn read_units(
     Ok(out)
 }
 
-pub(super) fn infer_moves(revisions: &mut [Revision]) {
+// A save ID identifies an editing session. A replacement in that session
+// also has one insertion and one deletion, but the texts differ.
+pub(super) fn infer_moves(
+    revisions: &mut [Revision],
+    same_text: &dyn Fn(&Revision, &Revision) -> bool,
+) {
     let mut groups: HashMap<u32, (Vec<usize>, Vec<usize>)> = HashMap::new();
     for (i, revision) in revisions.iter().enumerate() {
         if let Some(rsid) = revision.revision_save_id {
@@ -1145,7 +1150,11 @@ pub(super) fn infer_moves(revisions: &mut [Revision]) {
         }
     }
     for (rsid, (from, to)) in groups {
-        if from.len() == 1 && to.len() == 1 {
+        if from.len() == 1
+            && to.len() == 1
+            && revisions[from[0]].author_index == revisions[to[0]].author_index
+            && same_text(&revisions[from[0]], &revisions[to[0]])
+        {
             revisions[from[0]].kind = RevisionKind::MoveFrom;
             revisions[to[0]].kind = RevisionKind::MoveTo;
             revisions[from[0]].move_pair_id = Some(rsid);

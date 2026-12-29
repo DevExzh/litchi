@@ -1,4 +1,4 @@
-//! Main-story revision inventory from the existing logical formatting runs.
+//! Per-story revision inventory from the existing logical formatting runs.
 use super::codec::{MAX_REVISIONS, infer_moves, kind_order, merge_adjacent};
 use super::{Revision, RevisionKind};
 use crate::package::{Error, Result};
@@ -8,7 +8,38 @@ pub(crate) fn inventory(
     characters: Option<&ChpBinTable>,
     paragraphs: Option<&PapBinTable>,
     authors: &[String],
-    main_end: u32,
+    document: &crate::Document,
+    stories: &[crate::body_text::Story],
+) -> Result<Vec<Revision>> {
+    let mut all = Vec::new();
+    for &story in stories {
+        if let Some(range) = document.story_range(story)? {
+            // Merge runs and infer moves only within this story.
+            let mut items = in_range(
+                characters,
+                paragraphs,
+                authors,
+                document,
+                range,
+                MAX_REVISIONS - all.len(),
+            )?;
+            if all.is_empty() {
+                all = items;
+            } else {
+                all.append(&mut items);
+            }
+        }
+    }
+    Ok(all)
+}
+
+fn in_range(
+    characters: Option<&ChpBinTable>,
+    paragraphs: Option<&PapBinTable>,
+    authors: &[String],
+    document: &crate::Document,
+    range: crate::CpRange,
+    remaining: usize,
 ) -> Result<Vec<Revision>> {
     let mut revisions = Vec::new();
     let mut add = |start: u32,
@@ -19,11 +50,12 @@ pub(crate) fn inventory(
                    reason,
                    rsid|
      -> Result<()> {
-        let end = end.min(main_end);
+        let start = start.max(range.start());
+        let end = end.min(range.end());
         if start >= end {
             return Ok(());
         }
-        if revisions.len() == MAX_REVISIONS {
+        if revisions.len() == remaining {
             return Err(Error::Corrupted(
                 "DOC revision count exceeds the revision limit".into(),
             ));
@@ -49,7 +81,7 @@ pub(crate) fn inventory(
         Ok(())
     };
     if let Some(table) = characters {
-        for run in table.stored_runs_in_range(0, main_end) {
+        for run in table.stored_runs_in_range(range.start(), range.end()) {
             let p = &run.properties;
             if p.is_revision_inserted == Some(true) {
                 add(
@@ -115,6 +147,8 @@ pub(crate) fn inventory(
     }
     revisions.sort_by_key(|r| (r.start_cp, r.end_cp, kind_order(r.kind)));
     merge_adjacent(&mut revisions);
-    infer_moves(&mut revisions);
+    infer_moves(&mut revisions, &|a, b| {
+        document.revision_text(a) == document.revision_text(b)
+    });
     Ok(revisions)
 }
