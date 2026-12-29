@@ -192,17 +192,7 @@ impl Resolver {
     fn apply_table<'a>(&'a self, out: &mut Resolved<'a>, chain: &[usize], mask: u16) -> Option<()> {
         let c = self.catalog.as_ref()?;
         let base = out.toggles(&self.defaults.run);
-        let prior_size = out.size;
         self.apply(out, chain, None);
-        // Word drops the default table style's run size on import. A
-        // derived table style or a conditional region can still set it.
-        if let Some(i) = self.default[Type::Table as usize - 1]
-            && out
-                .size
-                .is_some_and(|(_, src)| src == Source::Style(c.entries[i].id()))
-        {
-            out.size = prior_size;
-        }
         for at in 0..ORDER.len() {
             if mask & (1 << at) == 0 {
                 continue;
