@@ -46,6 +46,7 @@ use crate::node::{NodePath, PathStep};
 pub struct Node<'f> {
     pub(super) docx: &'f Docx,
     pub(super) kind: Kind,
+    pub(super) direct: bool,
     pub(super) value: Value,
     pub(super) address: Address,
     /// The rendered positional path, built on first use; a style's step
@@ -269,6 +270,7 @@ impl<'f> Node<'f> {
         Self {
             docx,
             kind,
+            direct: false,
             value,
             address,
             paths: OnceLock::new(),

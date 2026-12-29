@@ -3,3 +3,4 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/scan_xml/double-bom.xml
