@@ -676,7 +676,7 @@ fn ordinary_archives_keep_their_names_unless_explicitly_stored_as_packages() {
 }
 
 #[test]
-fn the_relationship_belongs_to_the_story_even_when_the_bytes_do_not_change() {
+fn each_story_owns_its_embedded_file_relationship() {
     let mut file = blank();
     let protected = data(SHEET, &compound());
     let zip = data(SHEET, &workbook());
@@ -712,5 +712,55 @@ fn the_relationship_belongs_to_the_story_even_when_the_bytes_do_not_change() {
         let xml = part(&file, &name);
         assert!(xml.contains("relationships/package\""), "{kind}");
         assert!(!xml.contains("relationships/oleObject\""), "{kind}");
+    }
+}
+
+#[test]
+fn word_keeps_protected_office_files_in_named_packages() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-encrypted.xlsx"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let uri = data(SHEET, &bytes);
+    let folder = tempfile::tempdir().unwrap();
+    let renamed = folder.path().join("attachment.bin");
+    std::fs::write(&renamed, &bytes).unwrap();
+    for (src, name) in [
+        (path, "excel-encrypted.xlsx"),
+        (renamed.to_str().unwrap(), "attachment.bin"),
+        (uri.as_str(), "embedded.xlsx"),
+    ] {
+        let mut file = blank();
+        let target = file.add("/body/p[1]", object(&[("src", src)])).unwrap();
+        for replace in [false, true] {
+            if replace {
+                file.set(&target, &[("src", &data(SHEET, &workbook()))])
+                    .unwrap();
+                file.set(&target, &[("src", src)]).unwrap();
+            }
+            file = file.reopen();
+            assert_eq!(
+                property(&file, &target, "progId").as_deref(),
+                Some("Package")
+            );
+            assert_eq!(
+                property(&file, &target, "contentType").as_deref(),
+                Some(OBJECT)
+            );
+            let payload = parts(&file)
+                .into_iter()
+                .find(|(n, _)| n.starts_with("word/embeddings/"))
+                .unwrap()
+                .1;
+            let mut ole = litchi_cfb::OleFile::open_slice(&payload, Default::default()).unwrap();
+            let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+            assert!(stream[6..].starts_with(format!("{name}\0").as_bytes()));
+            let start = 6 + 3 * (name.len() + 1) + 12;
+            assert!(&stream[start..start + bytes.len()] == bytes);
+            let before = file.0.to_bytes().unwrap();
+            file.set(&target, &[("src", src)]).unwrap();
+            assert!(file.0.to_bytes().unwrap() == before);
+        }
     }
 }

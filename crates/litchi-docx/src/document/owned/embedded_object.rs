@@ -3,9 +3,9 @@
 //!
 //! An object is an embedded part and a preview image, both related from the
 //! part of its story, and the `w:object` markup in a run that names them.
-//! Office Open XML files are stored as they are, with a `package`
-//! relationship; a compound file (an older Office file, or a compound file
-//! that wraps any other file) has an `oleObject` relationship
+//! Office Open XML ZIP files use a `package` relationship. Compound files
+//! use an `oleObject` relationship. Supply protected Office files as named
+//! `Package` objects so Word keeps the encrypted bytes when saving
 //! ([MS-OI29500] 2.1.1641, ECMA-376 Part 1 §15.2.13).
 //!
 //! New content always goes to a new part, since its name and content type

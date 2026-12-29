@@ -86,10 +86,34 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
     }
+    let word_compound = format == FileFormat::Docx && bytes.starts_with(OLE2_SIGNATURE);
     // Word uses the same storage rules as PowerPoint, including the
     // Office catalog probe for ZIP inputs. Source errors above retain
     // the format of the host document.
-    store(source, bytes, hints, FileFormat::Pptx).map(Some)
+    let stored = store(source, bytes, hints, FileFormat::Pptx)?;
+    // Word recognizes the Office ProgID of a protected file, but discards
+    // its compound storage on save. A named Package keeps the original
+    // encrypted file intact and lets Windows open it with its application.
+    if word_compound {
+        let payload = stored.content.bytes();
+        let file = litchi_cfb::OleFile::open_slice(payload, Default::default())?;
+        if file.exists(&["EncryptionInfo"]) && file.exists(&["EncryptedPackage"]) {
+            let name = if source.starts_with("data:") {
+                format!("embedded.{}", stored.content.extension())
+            } else {
+                std::path::Path::new(source)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            return Ok(Some(Content {
+                content: ObjectContent::compound_file(wrap(&name, payload)?, OBJECT_TYPE, "bin"),
+                prog_id: PACKAGE,
+            }));
+        }
+    }
+    Ok(Some(stored))
 }
 
 fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {

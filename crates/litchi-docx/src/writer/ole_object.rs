@@ -81,6 +81,11 @@ impl OleObject {
     /// [`Self::set_size_emu`]. The payload must not exceed
     /// [`MAX_OLE_PAYLOAD_BYTES`].
     ///
+    /// This low-level API takes a ready-to-store part. For a password-protected
+    /// Office file, supply a `Package` compound file with the original file
+    /// name and bytes in its `Ole10Native` stream. Word discards a bare
+    /// encrypted container on save.
+    ///
     /// # Arguments
     ///
     /// * `prog_id` - COM `ProgID` (1–39 chars, letters/digits/`.`, starting
@@ -447,7 +452,7 @@ mod tests {
             let mut builder = crate::Builder::new().unwrap();
             let object = OleObject::new("Excel.Sheet.12", bytes.to_vec()).unwrap();
             builder.document().unwrap().add_ole_object(object).unwrap();
-            let mut package = builder.build().unwrap();
+            let package = builder.build().unwrap();
             let saved = package.to_bytes().unwrap();
             let reopened = crate::Package::from_bytes(&saved).unwrap();
             let entries = reopened.embedded().unwrap();
