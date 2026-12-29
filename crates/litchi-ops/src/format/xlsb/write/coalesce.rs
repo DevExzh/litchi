@@ -58,13 +58,14 @@ impl Plan {
         match &self.action {
             Action::Set(value, date) => {
                 let at = self.target.reference;
+                let code = match date {
+                    Some(kind) => kind.default_for(super::date::current_code(source, edit, at)?),
+                    None => None,
+                };
                 let mut changed = edit
                     .set_scalar(at, value.clone())
                     .map_err(super::value_error)?;
-                if let Some(kind) = date
-                    && let Some(code) =
-                        super::date::default_code(source, self.target.sheet, at, *kind)?
-                {
+                if let Some(code) = code {
                     let mut format = super::NativeFormat::default();
                     format.number_format = Some(code.to_owned());
                     changed |= edit.set_format(at, &format).map_err(native_error)?;
@@ -356,7 +357,8 @@ impl Run {
         let code = if let Some(kind) = date
             && headers.holds(at)
         {
-            super::date::default_code(&self.source, self.sheet, at, kind)?
+            let current = super::date::current_code(&self.source, &mut self.edit, at)?;
+            Some(kind.default_for(current).unwrap_or(current))
         } else {
             None
         };

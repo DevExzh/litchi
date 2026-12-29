@@ -153,12 +153,11 @@ pub(crate) fn import(
                     text,
                 } => match serial(*days, *seconds, date1904) {
                     Some(serial) => {
+                        let current = super::date::current_code(&package, &mut edit, reference)?;
                         edit.set_scalar(reference, NativeScalar::Number(serial))
                             .map_err(native_error)?;
                         let kind = super::DateFormat::calendar(*time);
-                        if let Some(code) =
-                            super::date::default_code(&package, sheet, reference, kind)?
-                        {
+                        if let Some(code) = kind.default_for(current) {
                             let mut format = NativeFormat::default();
                             format.number_format = Some(code.to_owned());
                             edit.set_format(reference, &format).map_err(native_error)?;

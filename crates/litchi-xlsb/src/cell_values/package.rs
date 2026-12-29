@@ -711,6 +711,12 @@ impl Edit {
         self.raw_mut()?.set_formula_string_cache(reference, value)
     }
 
+    /// The current cell XF, read from the same draft as the scalar.
+    #[doc(hidden)]
+    pub fn current_style(&mut self, at: Reference) -> Result<Option<StyleIndex>> {
+        Ok(self.raw_mut()?.current_cell(at)?.map(|cell| cell.style()))
+    }
+
     /// Change the cell-XF style index of an existing cell.
     pub fn set_style(&mut self, reference: Reference, style: StyleIndex) -> Result<()> {
         self.raw_mut()?.set_style(reference, style)

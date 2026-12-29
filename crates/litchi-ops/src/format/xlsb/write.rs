@@ -1492,20 +1492,21 @@ fn set_cells_with_limits(
                 },
                 None => assignments.value.clone(),
             };
-            let implicit = if let Some(kind) = date
-                && assignments.format.number_format.is_none()
-            {
-                date::default_code(&package, sheet, target.reference, kind)?
+            let current = if date.is_some() && assignments.format.number_format.is_none() {
+                Some(date::current_code(&package, &mut edit, target.reference)?)
             } else {
                 None
             };
+            let implicit = date
+                .zip(current)
+                .and_then(|(kind, code)| kind.default_for(code));
             if let Some(code) = implicit {
                 assignments.format.number_format = Some(code.to_owned());
             }
             if let Some(headers) = &mut headers
                 && headers.holds(target.reference)
             {
-                let code = assignments.format.number_format.as_deref();
+                let code = assignments.format.number_format.as_deref().or(current);
                 headers.take(file, target.reference, value.as_mut(), code, key)?;
             }
             apply_cell_assignments(&mut edit, target.reference, value, &assignments, key)?;
