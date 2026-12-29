@@ -70,8 +70,16 @@ pub enum CellBorderSide {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+enum CellFill {
+    #[default]
+    Inherited,
+    None,
+    Solid(u32),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 struct CellStyle {
-    fill_color: Option<u32>,
+    fill: CellFill,
     borders: [Option<CellBorder>; 4],
 }
 
@@ -280,7 +288,7 @@ impl Table {
         color: u32,
     ) -> Result<(), WriteError> {
         let style = self.cell_style_mut(row, column)?;
-        style.fill_color = Some(color);
+        style.fill = CellFill::Solid(color);
         Ok(())
     }
 
@@ -408,6 +416,53 @@ pub(crate) struct PositionedTable {
     pub y: i32,
     /// The table itself.
     pub table: Table,
+}
+
+impl PositionedTable {
+    /// The editor works in master units. Round away from zero for the
+    /// writer's truncation back to master units. Even across 1,000 bands
+    /// the accumulated rounding is less than one master unit.
+    pub(crate) fn grid(
+        origin: (i16, i16),
+        widths: &[i32],
+        heights: &[i32],
+        cells: Vec<String>,
+    ) -> Option<Self> {
+        let emu = |n: i32| {
+            let units = i64::from(n) * EMUS_PER_INCH;
+            ((units + units.signum() * (PPT_MASTER_UNITS_PER_INCH - 1)) / PPT_MASTER_UNITS_PER_INCH)
+                as i32
+        };
+        if cells.len() != heights.len().checked_mul(widths.len())?
+            || cells.iter().any(|s| s.contains(['\0', '\n']))
+        {
+            return None;
+        }
+        let mut table = Table::new(heights.len(), widths.len()).ok()?;
+        for (sizes, bands) in [
+            (&mut table.column_widths, widths),
+            (&mut table.row_heights, heights),
+        ] {
+            for (size, &band) in sizes.iter_mut().zip(bands) {
+                if !(1..=i32::from(u16::MAX)).contains(&band) {
+                    return None;
+                }
+                *size = emu(band);
+            }
+        }
+        table.cells = cells;
+        // PowerPoint can paint an unspecified fill white even when the
+        // slide supplies white text. Let the slide show through new cells.
+        table.styles.fill(CellStyle {
+            fill: CellFill::None,
+            ..CellStyle::default()
+        });
+        Some(Self {
+            x: emu(origin.0.into()),
+            y: emu(origin.1.into()),
+            table,
+        })
+    }
 }
 
 /// Convert EMUs to PPT master units (576 per inch) without sign loss.
@@ -652,10 +707,14 @@ fn build_cell_container(
     cell.add_data(&anchor.build()?);
 
     let mut properties = Vec::new();
-    if let Some(color) = style.fill_color {
-        properties.push(EscherProperty::new(0x0180, 0));
-        properties.push(EscherProperty::new(0x0181, color));
-        properties.push(EscherProperty::new(0x01BF, 0x0018_0018));
+    match style.fill {
+        CellFill::Inherited => {},
+        CellFill::None => properties.push(EscherProperty::new(0x01BF, 0x0010_0000)),
+        CellFill::Solid(color) => {
+            properties.push(EscherProperty::new(0x0180, 0));
+            properties.push(EscherProperty::new(0x0181, color));
+            properties.push(EscherProperty::new(0x01BF, 0x0018_0018));
+        },
     }
     let border = style.borders[0].filter(|_| style.uniform());
     if let Some(border) = border {

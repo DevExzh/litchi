@@ -17,6 +17,8 @@ mod dump;
 mod hidden;
 #[path = "ppt_slide_add/placement.rs"]
 mod placement;
+#[path = "ppt_slide_add/tables.rs"]
+mod tables;
 
 const SAMPLE: &str = "ole/ppt/SampleShow.ppt";
 
