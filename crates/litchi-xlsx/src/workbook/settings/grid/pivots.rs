@@ -68,8 +68,32 @@ impl Shift<'_> {
             .iter()
             .filter(|n| crate::sheet::equivalent(&n.name, name))
         {
-            let Expr::Reference(ref r) = text::parse(&entry.reference).map_err(|_| bad())? else {
-                return Err(bad());
+            let expr = text::parse(&entry.reference).map_err(|_| bad())?;
+            let Expr::Reference(ref r) = expr else {
+                // A name computed exclusively from other sheets, e.g.
+                // OFFSET(Other!$A$1,...), cannot address this grid.
+                let mut remote = false;
+                let mut unknown = false;
+                expr.walk(&mut |node| match node {
+                    Expr::Reference(r) => match &r.scope {
+                        SheetScope::Sheet(name) if !crate::sheet::equivalent(name, selected) => {
+                            remote = true
+                        },
+                        _ => unknown = true,
+                    },
+                    Expr::Name(_)
+                    | Expr::Structured(_)
+                    | Expr::Call(litchi_sheet::formula::Function::Custom(_), _) => unknown = true,
+                    _ => {},
+                });
+                if !remote
+                    || unknown
+                    || crate::raw::formula::has_dynamic_reference(&entry.reference)
+                {
+                    return Err(bad());
+                }
+                found = true;
+                continue;
             };
             let SheetScope::Sheet(sheet) = &r.scope else {
                 return Err(bad());
@@ -187,4 +211,43 @@ fn pivot_cache_checks_each_local_consolidation_source() {
         assert!(check("consolidation", &parts.replace("C1:D6", bad)).is_err());
     }
     assert!(check("consolidation", "").is_err());
+}
+
+#[test]
+fn computed_cache_name_must_have_only_remote_inputs() {
+    let package = crate::Package::from_bytes(include_bytes!(
+        "../../../../../../test-data/ooxml/defined-names/chart-usershape.xlsx"
+    ))
+    .unwrap();
+    let mut edit = package.edit_opc().unwrap();
+    edit.update(|opc| {
+        let part = opc.get_part_mut(&litchi_opc::PackURI::new("/xl/workbook.xml")?)?;
+        let xml = std::str::from_utf8(part.blob())
+            .unwrap()
+            .replace("Other!$A$1", "OFFSET(Other!$A$1,0,0,COUNTA(Other!$A:$A),3)");
+        part.set_blob(xml.into_bytes());
+        Ok(())
+    })
+    .unwrap();
+    let package = edit.commit().unwrap().into_package();
+    for index in 0..2 {
+        let ctx = super::markup::Context {
+            book: package.workbook_ref(),
+            index,
+            catalog: vec!["Data", "Other"],
+        };
+        let shift = Shift {
+            context: Some(&ctx),
+            live: &[],
+            cuts: &[],
+            band: Some(Rect::from_a1("B3").unwrap()),
+            first_cut: 2,
+            at: 2,
+            count: 1,
+            rows: true,
+            insert: false,
+        };
+        let source=br#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheSource type="worksheet"><worksheetSource name="Label"/></cacheSource></pivotCacheDefinition>"#;
+        assert_eq!(shift.pivot_source(source).is_ok(), index == 0);
+    }
 }
