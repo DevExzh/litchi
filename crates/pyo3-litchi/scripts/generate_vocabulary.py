@@ -69,7 +69,7 @@ class PropertyType:
     tokens: Set[str] = field(default_factory=set[str])
 
     def add(self, spec: SchemaProperty) -> None:
-        kind = spec["type"]
+        kind = spec.get("writeType", spec["type"])
         if kind == "enum":
             if "values" in spec and spec["values"]:
                 self.tokens.update(spec["values"])
@@ -78,7 +78,7 @@ class PropertyType:
             else:
                 self.atoms.add("str")
             return
-        if kind not in SCALAR_TYPES:
+        if not isinstance(kind, str) or kind not in SCALAR_TYPES:
             raise SystemExit(f"generate_vocabulary: unknown registry value type {kind!r}")
         self.atoms.update(SCALAR_TYPES[kind])
 

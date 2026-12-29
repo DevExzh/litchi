@@ -269,6 +269,7 @@ pub(super) fn create_sheets<'a>(
         });
 
         let SheetActions {
+            array_edit: _,
             rename: _,
             visibility: _,
             defaults,
