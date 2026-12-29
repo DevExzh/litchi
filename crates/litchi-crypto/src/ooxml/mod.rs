@@ -6,7 +6,10 @@
 
 mod agile;
 mod container;
+mod profile;
 mod standard;
+
+pub use profile::Profile;
 
 use std::fmt;
 use std::io::{ErrorKind, Read};
@@ -448,7 +451,7 @@ impl fmt::Display for Mode {
 
 /// A moved clear package and its optional source encryption profile.
 pub struct Opened {
-    mode: Option<Mode>,
+    profile: Option<Profile>,
     integrity: Option<IntegrityStatus>,
     bytes: Vec<u8>,
 }
@@ -457,7 +460,7 @@ impl fmt::Debug for Opened {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Opened")
-            .field("mode", &self.mode)
+            .field("mode", &self.mode())
             .field("integrity", &self.integrity)
             .field("byte_len", &self.bytes.len())
             .finish_non_exhaustive()
@@ -468,7 +471,16 @@ impl Opened {
     /// Encryption profile used by the input, or `None` for an ordinary OPC package.
     #[must_use]
     pub const fn mode(&self) -> Option<Mode> {
-        self.mode
+        match self.profile {
+            Some(profile) => Some(profile.mode),
+            None => None,
+        }
+    }
+
+    /// Complete source parameters for publishing an edited package.
+    #[must_use]
+    pub const fn profile(&self) -> Option<Profile> {
+        self.profile
     }
 
     /// Integrity result for encrypted input, or `None` for an ordinary package.
@@ -533,8 +545,8 @@ pub fn inspect_with_policy(
         return Ok(Kind::Plain);
     }
     let info = container::read_info(bytes, &validated)?;
-    let mode = profile_with_policy(&info, &validated, integrity_policy)?;
-    Ok(Kind::Encrypted(mode))
+    let profile = profile_with_policy(&info, &validated, integrity_policy)?;
+    Ok(Kind::Encrypted(profile.mode))
 }
 
 /// Read and open an ordinary or encrypted package under the caller's resource policy.
@@ -627,16 +639,41 @@ pub fn open_with_policy(
     if !is_ole_file(&bytes) {
         Limits::bytes("plaintext", bytes.len(), validated.max_plaintext_bytes)?;
         return Ok(Opened {
-            mode: None,
+            profile: None,
             integrity: None,
             bytes,
         });
     }
 
+    decrypt(&bytes, password, validated, integrity_policy)
+}
+
+/// Open an encrypted package while the caller retains the original ciphertext for undo.
+///
+/// # Errors
+///
+/// Returns the same password, container, integrity and limit errors as [`open`].
+pub fn open_encrypted(bytes: &[u8], password: &str, limits: &Limits) -> Result<Opened> {
+    let validated = limits.validate()?;
+    Limits::bytes("input", bytes.len(), validated.max_input_bytes)?;
+    decrypt(
+        bytes,
+        password,
+        validated,
+        IntegrityPolicy::RequireAuthenticated,
+    )
+}
+
+fn decrypt(
+    bytes: &[u8],
+    password: &str,
+    validated: Limits,
+    integrity_policy: IntegrityPolicy,
+) -> Result<Opened> {
     validate_password(password, &validated)?;
     let (info, encrypted) = container::read(bytes, &validated)?;
-    let mode = profile_with_policy(&info, &validated, integrity_policy)?;
-    let (package, integrity) = match mode.is_standard() {
+    let profile = profile_with_policy(&info, &validated, integrity_policy)?;
+    let (package, integrity) = match profile.mode.is_standard() {
         true => (
             standard::decrypt(&info, encrypted, password, &validated)?,
             IntegrityStatus::Unauthenticated,
@@ -646,7 +683,7 @@ pub fn open_with_policy(
         },
     };
     Ok(Opened {
-        mode: Some(mode),
+        profile: Some(profile),
         integrity: Some(integrity),
         bytes: package,
     })
@@ -659,22 +696,7 @@ pub fn open_with_policy(
 /// Returns an [`enum@Error`] when the package is empty, the password is empty or
 /// violates policy, the limits are exceeded, or encryption fails.
 pub fn encrypt(bytes: Vec<u8>, password: &str, mode: Mode, limits: &Limits) -> Result<Vec<u8>> {
-    let validated = limits.validate()?;
-    if bytes.is_empty() {
-        return Err(malformed("cannot encrypt an empty OPC package"));
-    }
-    if password.is_empty() {
-        return Err(Error::PasswordRequired);
-    }
-    Limits::bytes("plaintext", bytes.len(), validated.max_plaintext_bytes)?;
-    validate_password(password, &validated)?;
-
-    match mode {
-        Mode::Standard | Mode::StandardAes192 | Mode::StandardAes256 => {
-            standard::encrypt(bytes, password, mode, &validated)
-        },
-        _ => agile::encrypt(bytes, password, mode, &validated),
-    }
+    Profile::new(mode).encrypt(bytes, password, limits)
 }
 
 /// Change an encrypted package password while preserving its encryption mode.
@@ -712,8 +734,8 @@ pub fn rekey_with_policy(
     integrity_policy: IntegrityPolicy,
 ) -> Result<Vec<u8>> {
     let opened = open_with_policy(bytes, old_password, limits, integrity_policy)?;
-    let mode = opened.mode().ok_or(Error::NotEncrypted)?;
-    encrypt(opened.into_bytes(), new_password, mode, limits)
+    let profile = opened.profile().ok_or(Error::NotEncrypted)?;
+    profile.encrypt(opened.into_bytes(), new_password, limits)
 }
 
 fn family_mode(info: &[u8]) -> Result<Mode> {
@@ -737,9 +759,9 @@ fn profile_with_policy(
     info: &[u8],
     limits: &Limits,
     integrity_policy: IntegrityPolicy,
-) -> Result<Mode> {
+) -> Result<Profile> {
     match family_mode(info)? {
-        Mode::Standard => standard::profile(info, limits),
+        Mode::Standard => standard::profile(info, limits).map(Profile::new),
         Mode::Agile => agile::profile_with_policy(info, limits, integrity_policy),
         _ => Err(malformed("encryption profile family is not representable")),
     }

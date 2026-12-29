@@ -161,7 +161,7 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
     // Agile dataIntegrity. Public authoring never reaches this path with such
     // a descriptor: `agile::build_info` always emits authenticated metadata.
     let mode =
-        super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?;
+        super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?.mode;
     let data_spaces_limits = spaces_limits(limits);
     let map = spaces::write_map(&expected_map(), &data_spaces_limits)
         .map_err(|error| map_spaces_error(&error))?;
@@ -240,7 +240,7 @@ pub(super) fn write(info: &[u8], encrypted: Vec<u8>, limits: &Limits) -> Result<
 }
 
 /// Read and validate the two encryption streams from a bounded compound file.
-pub(super) fn read(bytes: Vec<u8>, limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> {
+pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> {
     Limits::bytes("compound input", bytes.len(), limits.max_input_bytes)?;
     let mut ole =
         OleFile::open(Cursor::new(bytes), cfb_limits(limits)?).map_err(map_reader_error)?;
@@ -513,7 +513,7 @@ mod tests {
     }
 
     fn agile_info(mode: Mode, limits: &Limits) -> Vec<u8> {
-        let compound = super::super::agile::encrypt(
+        let compound = super::super::encrypt(
             b"PK\x03\x04container graph test".to_vec(),
             "container password",
             mode,
@@ -542,7 +542,7 @@ mod tests {
                 .and_then(|encryption| encryption.encryption_name.as_deref()),
             Some("AES 128")
         );
-        let (parsed_info, parsed_package) = read(bytes, &limits).expect("read wrapper");
+        let (parsed_info, parsed_package) = read(&bytes, &limits).expect("read wrapper");
         assert_eq!(parsed_info, info);
         assert_eq!(parsed_package, encrypted);
     }
@@ -635,7 +635,7 @@ mod tests {
         writer.write_to(&mut bytes).expect("write CFB");
 
         assert!(matches!(
-            read(bytes.get_ref().clone(), &Limits::default()),
+            read(bytes.get_ref(), &Limits::default()),
             Err(Error::Malformed(_))
         ));
 
@@ -644,7 +644,7 @@ mod tests {
             ..Limits::default()
         };
         let (parsed_info, parsed_package) =
-            read(bytes.into_inner(), &limits).expect("read compatibility package");
+            read(bytes.get_ref(), &limits).expect("read compatibility package");
         assert_eq!(parsed_info, info);
         assert_eq!(parsed_package, encrypted);
     }
@@ -752,7 +752,7 @@ mod tests {
             ..Limits::default()
         };
         let (_, parsed_package) =
-            read(bytes.get_ref().clone(), &at_boundary).expect("declared size at limit");
+            read(bytes.get_ref(), &at_boundary).expect("declared size at limit");
         assert_eq!(parsed_package, encrypted);
 
         let over_boundary = Limits {
@@ -761,7 +761,7 @@ mod tests {
             ..Limits::default()
         };
         assert!(matches!(
-            read(bytes.into_inner(), &over_boundary),
+            read(bytes.get_ref(), &over_boundary),
             Err(Error::Limit {
                 resource: "EncryptedPackage",
                 actual: 25,
