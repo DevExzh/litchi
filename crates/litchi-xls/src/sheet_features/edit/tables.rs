@@ -19,7 +19,7 @@ impl Edit {
     /// The caller supplies the original table on replacement or removal and
     /// coordinates header cells and workbook-wide name allocation separately.
     /// A replacement takes its range, captions, name, style, row visibility
-    /// and filter arrows from the new table. All other metadata is retained.
+    /// filter arrows and column totals from the new table. Other metadata is retained.
     ///
     /// # Errors
     ///
@@ -116,11 +116,7 @@ impl Edit {
                 && old.has_header_row() == t.has_header_row()
                 && old.has_totals_row() == t.has_totals_row()
                 && old.shows_autofilter() == t.shows_autofilter()
-                && old
-                    .columns()
-                    .iter()
-                    .map(crate::ListObjectColumn::name)
-                    .eq(t.columns().iter().map(crate::ListObjectColumn::name))
+                && old.columns() == t.columns()
             {
                 return Ok(());
             }
@@ -217,4 +213,63 @@ pub(super) fn check_filter(layout: &super::Sheet, bytes: &[u8], area: super::Are
         }
     }
     Ok(())
+}
+
+impl Edit {
+    /// Make the table's column records agree with edited headings and
+    /// totals in the workbook this transaction started from.
+    ///
+    /// # Errors
+    /// Refuses invalid captions or a table with dependent records.
+    pub fn follow_table_cells(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        cells: &[crate::cell_values::Reference],
+    ) -> Result<()> {
+        let base = self.base.clone();
+        let book = base.reader_ref()?;
+        let ws = book
+            .sheets()
+            .get(sheet)
+            .and_then(crate::SheetMetadata::parsed_worksheet_index)
+            .ok_or_else(|| unsupported("missing worksheet"))?;
+        let grid = book.xls_worksheet(ws)?;
+        let old = grid
+            .list_objects()
+            .get(index)
+            .ok_or_else(|| unsupported("missing table definition"))?;
+        let new = old.follow_cells(grid, cells).map_err(unsupported)?;
+        self.change_table(sheet, Some(old), Some(&new))?;
+        if old.has_totals_row() {
+            let row = old.range().last_row();
+            let mut literals = [None; 256];
+            for at in cells.iter().filter(|c| c.row() == row) {
+                if let Some(n) = grid
+                    .get_cell(row.into(), at.column().into())
+                    .and_then(crate::Cell::formula)
+                    .and_then(|f| f.trim_start_matches('=').parse::<f64>().ok())
+                    .filter(|n| n.is_finite())
+                {
+                    literals[at.column() as usize] = Some(n);
+                }
+            }
+            // Ordinary formula writes leave a recalculation placeholder.
+            // A constant has a known value even before the first recalc.
+            if literals.iter().any(Option::is_some) {
+                let (_, layout) = self.sheet(sheet)?;
+                for record in layout.records.iter().filter(|r| r.kind == 0x0006) {
+                    let p = record.payload(&self.stream);
+                    if u16_at(p, 0) == row
+                        && let Some(Some(n)) = literals.get(usize::from(u16_at(p, 2)))
+                        && p.get(6..14) == Some(&[3, 0, 0, 0, 0, 0, 255, 255])
+                    {
+                        let start = record.start + 4 + 6;
+                        self.stream[start..start + 8].copy_from_slice(&n.to_le_bytes());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }

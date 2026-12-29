@@ -226,3 +226,112 @@ fn totals_do_not_take_over_a_populated_row() {
         assert_eq!(e.property_wire(), Some("showTotals"));
     }
 }
+#[test]
+fn totals_have_the_same_formula_in_the_table_and_the_cell() {
+    use litchi_xls::{ListObjectFeatureVersion, ListTotalAggregation, Package};
+    let table = book()
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap();
+    for (k, v) in [
+        ("value", litchi_ops::PropValue::Int(123)),
+        ("formula", "SUM(B2:B4)".into()),
+    ] {
+        let change = table
+            .edit(|e| e.set("/Sheet1/B5", Props::from_wire([(k, v)])))
+            .unwrap();
+        let result = change.file();
+        let native = Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
+        let grid = native.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        let list = &grid.list_objects()[0];
+        assert_eq!(list.feature_version(), ListObjectFeatureVersion::Feature12);
+        let column = &list.columns()[1];
+        assert_eq!(column.total_aggregation(), ListTotalAggregation::Custom);
+        assert_eq!(
+            column.total_formula_tokens(),
+            grid.get_cell(4, 1).unwrap().formula_bytes()
+        );
+        if k == "value" {
+            assert_eq!(
+                result
+                    .get("/Sheet1/B5")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("123")
+            );
+        }
+        let named = result
+            .set(TABLE, Props::from_wire([("name", "Renamed")]))
+            .unwrap();
+        let stored = Package::from_bytes(&named.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            &stored
+                .reader_ref()
+                .unwrap()
+                .xls_worksheet(0)
+                .unwrap()
+                .list_objects()[0]
+                .columns()[1],
+            column
+        );
+        assert_eq!(
+            change
+                .patch()
+                .inverse()
+                .apply(result)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            table.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn totals_follow_add_import_and_subsequent_values() {
+    let file = book()
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap();
+    let add = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "B5")
+                .prop(Key::wire("value"), -3.5),
+        )
+        .unwrap();
+    assert_eq!(
+        add.get("/Sheet1/B5")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("-3.5")
+    );
+    let imported = file
+        .import(
+            "/Sheet1/A5",
+            b"Total,21\n",
+            &litchi_ops::import::Options::csv(),
+        )
+        .unwrap();
+    let before = imported.file().to_bytes().unwrap();
+    let equal = imported
+        .file()
+        .set("/Sheet1/B5", Props::from_wire([("value", 21)]))
+        .unwrap();
+    assert_eq!(equal.to_bytes().unwrap(), before);
+    let changed = equal
+        .set("/Sheet1/B5", Props::from_wire([("value", "text")]))
+        .unwrap();
+    let package = litchi_xls::Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
+    let grid = package.reader_ref().unwrap().xls_worksheet(0).unwrap();
+    assert!(
+        grid.list_objects()[0].columns()[1]
+            .total_formula_tokens()
+            .is_none()
+    );
+}

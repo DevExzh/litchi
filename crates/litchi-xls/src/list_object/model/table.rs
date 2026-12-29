@@ -252,11 +252,8 @@ impl ListObject {
 }
 
 impl ListObject {
-    /// Update the captions of the specified cells from their new worksheet values.
-    ///
-    /// # Errors
-    /// Returns the reason a cell cannot serve as a heading.
-    pub fn follow_cells(
+    /// Synchronize only the columns whose cells the command edited.
+    pub(crate) fn follow_cells(
         &self,
         grid: &crate::Worksheet,
         cells: &[crate::cell_values::Reference],
@@ -282,6 +279,19 @@ impl ListObject {
                 let name = cell.and_then(|c| c.value().as_str()).unwrap_or("");
                 table_heading::check(name)?;
                 updated.columns[i].name = name.to_owned();
+            } else if self.has_totals && row == self.range.last_row() {
+                let column = &mut updated.columns[i];
+                column.total_string = None;
+                column.total_formula = None;
+                column.aggregation = super::ListTotalAggregation::None;
+                if let Some(c) = cell.filter(|c| c.is_formula()) {
+                    let tokens = c
+                        .formula_bytes()
+                        .ok_or("the totals formula has no stored tokens")?;
+                    column.total_formula = Some(tokens.to_vec());
+                    column.aggregation = super::ListTotalAggregation::Custom;
+                    updated.feature_version = ListObjectFeatureVersion::Feature12;
+                }
             }
         }
         let mut seen = std::collections::HashSet::new();

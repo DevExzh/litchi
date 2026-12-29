@@ -1,6 +1,6 @@
 //! Keep a table's column records together with the cells edited in one command.
 use super::{Code, Error, NativeValue, Props, Reference, Result, SemanticLimits, WriteCommit, Xls};
-use crate::format::xls::{feature_write::native, owner::SheetHandle};
+use crate::format::xls::feature_write::native;
 use std::collections::BTreeMap;
 
 pub(super) fn key<'a>(props: &'a Props<'_>) -> &'a str {
@@ -16,10 +16,15 @@ pub(super) fn key<'a>(props: &'a Props<'_>) -> &'a str {
 }
 
 // The entries of a row are disjoint, even when several tables start on it.
-pub(in crate::format::xls) type Rows = BTreeMap<(usize, u16), Vec<(u16, u16, usize)>>;
+pub(in crate::format::xls) type Rows = BTreeMap<(usize, u16), Vec<(u16, u16, Boundary)>>;
+#[derive(Clone, Copy)]
+pub(in crate::format::xls) enum Boundary {
+    Heading(usize),
+    Total(usize),
+}
 
 impl Xls {
-    pub(super) fn table_cell(&self, sheet: usize, at: Reference) -> Result<Option<usize>> {
+    pub(super) fn table_cell(&self, sheet: usize, at: Reference) -> Result<Option<Boundary>> {
         let cache = &self.0.table_rows;
         if cache.get().is_none() {
             // The normal cell scan has already checked the worksheet through EOF.
@@ -41,7 +46,12 @@ impl Xls {
                     if t.has_header_row() {
                         rows.entry((tab.workbook_index(), r.first_row()))
                             .or_default()
-                            .push((r.first_column(), r.last_column(), index));
+                            .push((r.first_column(), r.last_column(), Boundary::Heading(index)));
+                    }
+                    if t.has_totals_row() {
+                        rows.entry((tab.workbook_index(), r.last_row()))
+                            .or_default()
+                            .push((r.first_column(), r.last_column(), Boundary::Total(index)));
                     }
                 }
             }
@@ -65,32 +75,38 @@ impl Changes {
         file: &Xls,
         sheet: usize,
         at: Reference,
-    ) -> Result<bool> {
-        let Some(index) = file.table_cell(sheet, at)? else {
-            return Ok(false);
-        };
-        self.0.entry((sheet, index)).or_default().push(at);
-        Ok(true)
+    ) -> Result<Option<Boundary>> {
+        let cell = file.table_cell(sheet, at)?;
+        if let Some(Boundary::Heading(index) | Boundary::Total(index)) = cell {
+            self.0.entry((sheet, index)).or_default().push(at);
+        }
+        Ok(cell)
     }
+    /// Excel drops the totals row if a number is stored as a scalar. A
+    /// constant formula is a numeric cell and a custom column total.
     pub(super) fn scalar(
         &mut self,
         file: &Xls,
         sheet: usize,
         at: Reference,
         value: &mut NativeValue,
-    ) -> Result<()> {
-        if self.track(file, sheet, at)? {
+    ) -> Result<Option<String>> {
+        let role = self.track(file, sheet, at)?;
+        if let Some(role) = role {
             let text = match value {
                 NativeValue::Number(n) => n.to_string(),
                 NativeValue::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.into(),
                 NativeValue::Error(e) => litchi_sheet::formula::ErrorValue::from_code(e.code())
                     .map_or("", |v| v.text())
                     .to_owned(),
-                _ => return Ok(()),
+                _ => return Ok(None),
             };
+            if matches!(role, Boundary::Total(_)) {
+                return Ok(Some(text));
+            }
             *value = NativeValue::Text(text);
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(in crate::format::xls) fn finish(
@@ -108,21 +124,13 @@ impl Changes {
                 .saturating_sub(commit.snapshot_bytes),
         )?;
         for ((sheet, index), cells) in self.0 {
-            let grid = SheetHandle::at(&commit.after, sheet)?
-                .ok_or_else(|| Error::new(Code::PathNotFound, "missing worksheet"))?
-                .eager_worksheet()?;
-            let old = grid
-                .list_objects()
-                .get(index)
-                .ok_or_else(|| Error::new(Code::CorruptFile, "missing table definition"))?;
             let fail = |msg: &str| match key {
                 Some(k) => {
                     Error::new(Code::UnsupportedProperty, msg.to_owned()).with_property_wire(k)
                 },
                 None => Error::new(Code::UnsupportedCapability, msg.to_owned()),
             };
-            let new = old.follow_cells(grid, &cells).map_err(fail)?;
-            edit.change_table(sheet, Some(old), Some(&new))
+            edit.follow_table_cells(sheet, index, &cells)
                 .map_err(|e| match e {
                     litchi_xls::sheet_features::edit::Error::Refused(r) => fail(r.reason()),
                     e => native(e),

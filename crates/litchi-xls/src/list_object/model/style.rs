@@ -30,6 +30,15 @@ impl ListObjectColumn {
     /// # Errors
     ///
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
+    pub fn with_name(mut self, name: String) -> Result<Self> {
+        validate_column_name(&name)?;
+        self.name = name;
+        Ok(self)
+    }
+    /// Set the totals function of this column.
+    ///
+    /// # Errors
+    /// Refuses an aggregation incompatible with the stored total.
     pub fn with_total_aggregation(mut self, value: ListTotalAggregation) -> Result<Self> {
         self.aggregation = value;
         self.validate_totals()?;

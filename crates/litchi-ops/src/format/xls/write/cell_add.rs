@@ -242,9 +242,13 @@ pub(crate) fn add_cell(
             let mut value = inferred
                 .filter(|_| !text)
                 .map_or(value, NativeValue::Number);
-            tables.scalar(file, sheet, at, &mut value)?;
-            edit.insert_cell(sheet, at, value)
-                .map_err(native_edit_error)?
+            if let Some(formula) = tables.scalar(file, sheet, at, &mut value)? {
+                edit.insert_formula(sheet, at, &formula)
+                    .map_err(formula_error)?;
+            } else {
+                edit.insert_cell(sheet, at, value)
+                    .map_err(native_edit_error)?;
+            }
         },
         CellAssignment::Retype(_) => {
             return Err(invalid(Code::MissingProperty, "a cell type needs a value")

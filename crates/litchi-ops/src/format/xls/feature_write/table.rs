@@ -211,11 +211,11 @@ fn headings(
             }
             headings.push((c, caption.clone()));
         }
-        let cid = column.map_or(ListColumnId::try_new(i as u32 + 1)?, ListObjectColumn::id);
-        cols.push(
-            ListObjectColumn::try_new(cid, caption)
-                .map_err(|_| invalid(column_key, "invalid table heading"))?,
-        );
+        let named = match column {
+            Some(c) => c.clone().with_name(caption),
+            None => ListObjectColumn::try_new(ListColumnId::try_new(i as u32 + 1)?, caption),
+        };
+        cols.push(named.map_err(|_| invalid(column_key, "invalid table heading"))?);
     }
     if supplied.next().is_some() {
         return Err(invalid(column_key, "too many headings for the table width"));

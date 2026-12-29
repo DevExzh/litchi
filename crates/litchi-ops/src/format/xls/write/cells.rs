@@ -322,7 +322,7 @@ pub(super) fn set_cells_with_limits(
             CellAssignment::Format(_) => unreachable!("format handled above"),
             CellAssignment::Noop => unreachable!("no-op handled above"),
         };
-        tables.scalar(file, target.sheet, target.reference, &mut value)?;
+        let constant = tables.scalar(file, target.sheet, target.reference, &mut value)?;
         if let Some(change) = format.as_ref().or(date_format.as_ref()) {
             let apply = if explicit || !target.present {
                 true
@@ -343,7 +343,10 @@ pub(super) fn set_cells_with_limits(
                 styled.push((target.sheet, target.reference), change);
             }
         }
-        if target.present {
+        if let Some(formula) = constant {
+            edit.set_formula(selector, target.reference, &formula)
+                .map_err(formula_error)?;
+        } else if target.present {
             edit.set_value(selector, target.reference, value)
                 .map_err(native_edit_error)?;
         } else {

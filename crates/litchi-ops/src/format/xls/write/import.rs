@@ -137,12 +137,16 @@ pub(crate) fn import(
                     Written::DateAsText,
                 ),
             };
-            tables.scalar(&base, sheet, reference, &mut value)?;
+            let constant = tables.scalar(&base, sheet, reference, &mut value)?;
+            refuse_formula(stored)?;
+            if let Some(formula) = constant {
+                edit.set_formula(selector(), reference, &formula)
+                    .map_err(formula_error)?;
+                summary.count(written);
+                continue;
+            }
             match stored {
-                Some(formula) => {
-                    refuse_formula(Some(formula))?;
-                    edit.set_value(selector(), reference, value)
-                },
+                Some(_) => edit.set_value(selector(), reference, value),
                 None => edit.insert_cell(selector(), reference, value),
             }
             .map_err(native_edit_error)?;

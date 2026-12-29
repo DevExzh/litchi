@@ -54,6 +54,15 @@ impl ListObject {
                 }
                 data[at + 24] = (data[at + 24] & !1) | u8::from(table.autofilter);
             }
+            let total = old.aggregation != col.aggregation
+                || old.total_formula != col.total_formula
+                || old.total_string != col.total_string;
+            if total {
+                data[at + 12..at + 16].copy_from_slice(&col.aggregation.code().to_le_bytes());
+                data[at + 24] =
+                    (data[at + 24] & !0x80) | (u8::from(col.total_formula.is_some()) << 7);
+                data[at + 25] = (data[at + 25] & !4) | (u8::from(col.total_string.is_some()) << 2);
+            }
             if old.name != col.name {
                 out.extend_from_slice(&data[cursor..caption]);
                 append_string(&mut out, &col.name);
@@ -65,6 +74,11 @@ impl ListObject {
                     out.extend_from_slice(&[0, 0, 0, 0, 255, 255]);
                 }
                 cursor = tail;
+            }
+            if total {
+                out.extend_from_slice(&data[cursor..tail]);
+                col.append_total(&mut out);
+                cursor = cache;
             }
             if self.has_header != table.has_header {
                 out.extend_from_slice(&data[cursor..cache]);
@@ -84,10 +98,15 @@ impl ListObject {
             let length = (out.len() - 35) as u32;
             out[21..25].copy_from_slice(&length.to_le_bytes());
         }
-        let rt = if table.has_header {
-            rt
-        } else {
+        let rt = if !table.has_header
+            || table
+                .columns
+                .iter()
+                .any(|c| c.total_formula.is_some() || c.total_string.is_some())
+        {
             FEATURE12_RECORD_TYPE
+        } else {
+            rt
         };
         out[..2].copy_from_slice(&rt.to_le_bytes());
         Ok(Self::feature_records(rt, out)?.concat())
