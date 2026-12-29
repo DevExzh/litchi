@@ -98,7 +98,7 @@ struct Band {
     first: litchi_sheet::Column,
     last: litchi_sheet::Column,
     width: Option<litchi_xlsx::Width>,
-    format: Option<String>,
+    format: Option<std::sync::Arc<str>>,
     level: u8,
     hidden: bool,
     collapsed: bool,
@@ -107,11 +107,16 @@ struct Band {
 impl Band {
     #[cold]
     fn path(&self) -> String {
-        let (index, first, last) = (self.sheet, self.first.a1(), self.last.a1());
-        if first == last {
-            format!("/sheet[{index}]/col[{first}]")
+        #[cfg(test)]
+        formats::PATHS.set(formats::PATHS.get() + 1);
+        use crate::format::workbook::Label;
+        let sheet = self.sheet;
+        let first = Label::column(self.first.get());
+        if self.first == self.last {
+            format!("/sheet[{sheet}]/col[{}]", first.as_str())
         } else {
-            format!("/sheet[{index}]/{first}:{last}")
+            let last = Label::column(self.last.get());
+            format!("/sheet[{sheet}]/{}:{}", first.as_str(), last.as_str())
         }
     }
 
@@ -122,12 +127,12 @@ impl Band {
             formats::COMMANDS.set(formats::COMMANDS.get() + 1);
         }
         let path = self.path();
-        let mut props = Props::with_capacity(1);
+        let mut props = Props::with_capacity(1 + usize::from(self.format.is_some()));
         if let Some(w) = self.width {
             props.push(Key::wire("width"), w.get());
         }
         if let Some(code) = self.format {
-            props.push(Key::wire("numberformat"), code);
+            props.push(Key::wire("numberformat"), code.to_string());
         }
         if self.hidden {
             props.push(Key::wire("hidden"), true);
@@ -291,7 +296,7 @@ impl Sheets {
         let mut code = |col: litchi_xlsx::Column<'_>| {
             codes
                 .entry(col.style_key())
-                .or_insert_with(|| node.dump_column_code(col))
+                .or_insert_with(|| node.dump_column_code(col).map(std::sync::Arc::from))
                 .clone()
         };
         let mut cols = cols.bands().peekable();
@@ -311,8 +316,8 @@ impl Sheets {
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
             };
-            let mut formats = Vec::new();
             let styled = col.has_style() && col.width().is_some() && !out.xlsx_core;
+            let mut formats = Vec::with_capacity(usize::from(styled));
             if styled {
                 formats::push(&mut formats, index, col, last, code(col));
             }

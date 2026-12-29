@@ -1,12 +1,25 @@
 //! Optional column number formats share the width command. Layout and
 //! cell formatting have priority, even when a width spans several formats.
 use super::{Band, BatchItem, Key, Out, Props, SemanticLimits, history, sheet_number, trial};
+use litchi_sheet::Column;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Formats {
     omitted: super::Omissions,
-    replacements: HashMap<String, Vec<Band>>,
+    replacements: HashMap<(usize, Column), Vec<Band>>,
+}
+
+// Column commands keep their original first column after ordering.
+// Resolve only column paths, never a row band or a cell in that column.
+fn first_column(path: &str) -> Option<(usize, Column)> {
+    let (sheet, step) = path.rsplit_once('/')?;
+    let letters = if let Some(col) = step.strip_prefix("col[") {
+        col.strip_suffix(']')?
+    } else {
+        step.split_once(':')?.0
+    };
+    Some((sheet_number(sheet)?, Column::from_a1(letters).ok()?))
 }
 
 impl Formats {
@@ -24,7 +37,8 @@ impl Formats {
             }
         }
         if kept {
-            self.replacements.insert(layout.path(), bands);
+            self.replacements
+                .insert((layout.sheet, layout.first), bands);
         }
     }
 
@@ -107,7 +121,9 @@ impl Formats {
                             || selected[sheet].get(cell.column().get() as usize) == Some(&true),
                     );
                 }
-            } else if let Some(parts) = self.replacements.get(path) {
+            } else if let Some(parts) =
+                first_column(path).and_then(|key| self.replacements.get(&key))
+            {
                 for _ in parts.iter().filter(|p| p.format.is_some()) {
                     add(COLUMN, true);
                 }
@@ -175,7 +191,8 @@ impl Formats {
             if let Some(parts) = item
                 .path
                 .as_deref()
-                .and_then(|path| self.replacements.remove(path))
+                .and_then(first_column)
+                .and_then(|key| self.replacements.remove(&key))
             {
                 old.push((result.len(), parts.len(), item));
                 result.extend(parts.into_iter().map(Band::command));
@@ -221,8 +238,8 @@ impl Band {
     pub(super) fn new(
         sheet: usize,
         col: litchi_xlsx::Column<'_>,
-        last: litchi_sheet::Column,
-        format: Option<String>,
+        last: Column,
+        format: Option<std::sync::Arc<str>>,
     ) -> Self {
         Self {
             sheet,
@@ -242,8 +259,8 @@ pub(super) fn push(
     groups: &mut Vec<Band>,
     sheet: usize,
     column: litchi_xlsx::Column<'_>,
-    end: litchi_sheet::Column,
-    code: Option<String>,
+    end: Column,
+    code: Option<std::sync::Arc<str>>,
 ) {
     if let Some(last) = groups.last_mut()
         && last.format == code
@@ -289,7 +306,6 @@ fn protect_cells(items: &mut [BatchItem<'static>], selected: &[Vec<bool>]) -> Ve
 #[cfg(test)]
 #[test]
 fn oversized_grid_does_not_try_column_formats_before_the_layout() {
-    use litchi_sheet::Column;
     let mut out = Out::new(litchi_core::FileFormat::Xlsx);
     out.items.push(super::super::meta());
     let mut formats = Formats::default();
@@ -304,7 +320,7 @@ fn oversized_grid_does_not_try_column_formats_before_the_layout() {
         collapsed: false,
     };
     let layout = band(None);
-    formats.record(&layout, vec![band(Some("0.0%".to_owned()))]);
+    formats.record(&layout, vec![band(Some("0.0%".into()))]);
     out.items.push(layout.command());
     for row in 1..=5000 {
         out.set(
@@ -333,13 +349,13 @@ fn oversized_grid_does_not_try_column_formats_before_the_layout() {
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static PATHS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     pub(super) static COMMANDS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
 }
 
 #[cfg(test)]
 #[test]
 fn a_wide_layout_keeps_one_width_without_building_unaffordable_splits() {
-    use litchi_sheet::Column;
     let mut out = Out::new(litchi_core::FileFormat::Xlsx);
     let mut formats = Formats::default();
     let layout = Band {
@@ -358,7 +374,7 @@ fn a_wide_layout_keeps_one_width_without_building_unaffordable_splits() {
             Band {
                 first: at,
                 last: at,
-                format: Some(if i % 2 == 0 { "0%" } else { "0.0%" }.to_owned()),
+                format: Some(if i % 2 == 0 { "0%" } else { "0.0%" }.into()),
                 ..layout
             }
         })
@@ -369,4 +385,30 @@ fn a_wide_layout_keeps_one_width_without_building_unaffordable_splits() {
     assert!(!formats.apply(&mut out, 0, false));
     assert_eq!(out.items.len(), 1);
     assert_eq!(COMMANDS.get(), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn collecting_column_formats_only_renders_the_first_warning_path() {
+    let mut formats = Formats::default();
+    PATHS.set(0);
+    for i in 0..60 {
+        let at = Column::new(i).unwrap();
+        let layout = Band {
+            sheet: 1,
+            first: at,
+            last: at,
+            width: Some(litchi_xlsx::Width::new(8.0 + f64::from(i % 7)).unwrap()),
+            format: None,
+            level: 0,
+            hidden: false,
+            collapsed: false,
+        };
+        let part = Band {
+            format: Some("0%".into()),
+            ..layout
+        };
+        formats.record(&layout, vec![part]);
+    }
+    assert_eq!(PATHS.get(), 1);
 }
