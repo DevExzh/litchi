@@ -8,6 +8,20 @@ pub(crate) fn apply_changes(
     source: &crate::core::OwnedPackage,
     changes: &[Change],
 ) -> Result<Option<Vec<u8>>> {
+    apply_reporting(
+        source,
+        changes,
+        &mut Vec::new(),
+        &litchi_odf_common::XmlStreamLimits::owner_default_value(),
+    )
+}
+
+pub(crate) fn apply_reporting(
+    source: &crate::core::OwnedPackage,
+    changes: &[Change],
+    unchanged: &mut Vec<usize>,
+    annotation_limits: &litchi_odf_common::XmlStreamLimits,
+) -> Result<Option<Vec<u8>>> {
     use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 
     let part = XmlSourcePart::load(source, "content.xml")?;
@@ -22,7 +36,14 @@ pub(crate) fn apply_changes(
     } else {
         Scene::parse(content)?
     };
-    let mut plan = change::plan_in(content, &scene, changes, Some(source))?;
+    let mut plan = change::plan_in(
+        content,
+        &scene,
+        changes,
+        Some(source),
+        unchanged,
+        annotation_limits,
+    )?;
     if plan.is_empty() {
         return Ok(None);
     }
@@ -85,5 +106,6 @@ pub(crate) fn apply_changes(
             litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
         layout.finish(stage, &updated, &joins)?
     };
-    change::frame::embed(bytes, changes).map(Some)
+    let bytes = change::frame::embed(bytes, changes)?;
+    crate::model::page_layout::slide::define(bytes, &scene, changes).map(Some)
 }

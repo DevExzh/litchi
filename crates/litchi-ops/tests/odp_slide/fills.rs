@@ -607,6 +607,8 @@ fn new_slide_content_and_styled_group_replay_together() {
     check(&saved, &slide, "title", "Route");
     check(&saved, &slide, "notes", "Pause here");
     let verify = |deck: &File| {
+        check(deck, &slide, "title", "Route");
+        check(deck, &slide, "notes", "Pause here");
         check(deck, &slide, "text", "Route\nNorth & south\nStart\nFinish");
         check(deck, &format!("{slide}/group[1]"), "name", "Stops");
         let member = format!("{slide}/group[1]/shape[1]");
@@ -617,7 +619,7 @@ fn new_slide_content_and_styled_group_replay_together() {
     verify(&saved);
     let dump = saved.dump().unwrap();
     for omitted in ["speaker notes", "placeholder roles"] {
-        assert!(dump.warnings().iter().any(
+        assert!(!dump.warnings().iter().any(
             |warning| warning.message().contains(omitted) && warning.message().contains(&slide)
         ));
     }

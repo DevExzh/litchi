@@ -490,6 +490,10 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "odp")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
+                            edit.odp_replay = item.dump_version == Some(2);
+                        }
                         #[cfg(feature = "odt")]
                         if index == 0 && verb == Verb::Meta {
                             edit.odt_replay = true;

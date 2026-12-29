@@ -43,6 +43,7 @@ pub(crate) enum Setter {
     Span(u8),
     Comment(usize),
     Slide(usize),
+    Placeholder,
     Strike,
     Align,
     /// Bold, through a derived automatic style.
@@ -362,7 +363,7 @@ static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
     }
     entries[0].access = Access::SetAndAdd(Setter::Name);
     entries[2].access = Access::Add(Setter::Slide(2));
-    entries[3].access = Access::Add(Setter::Slide(3));
+    entries[3].access = Access::SetAndAdd(Setter::Slide(3));
     entries[5].access = Access::Add(Setter::Slide(5));
     entries[6].access = Access::Add(Setter::Slide(6));
     compact(entries, [])
@@ -397,6 +398,7 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 2> = {
         }
         i += 1;
     }
+    entries[5].access = Access::Set(Setter::Placeholder);
     place_placement(&mut entries, SHAPE_PROPS.len());
     compact(
         entries,

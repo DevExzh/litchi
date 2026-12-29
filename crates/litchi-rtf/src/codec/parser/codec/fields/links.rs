@@ -12,7 +12,7 @@ use crate::model::provenance::{LinkFormat, LinkPart, LinkSpan};
 pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
     format: LinkFormat,
-    stack: SmallVec<[(LinkFormat, Story); 2]>,
+    stack: SmallVec<[(LinkFormat, Story); 3]>,
     deletions: Vec<std::ops::Range<u32>>,
     story: Story,
     rich: bool,
@@ -176,7 +176,9 @@ impl Capture {
                 match parser.tokens.get(token) {
                     Some(Token::OpenBrace) if parser.pos != token + 1 => {
                         self.loss.destination(parser, token);
-                        if let Some(bytes) = parser.token_bytes(&(token..parser.pos)) {
+                        if !self.rich
+                            && let Some(bytes) = parser.token_bytes(&(token..parser.pos))
+                        {
                             self.spans.push(LinkSpan {
                                 field: 0,
                                 bytes,
@@ -197,12 +199,17 @@ impl Capture {
             }
             return;
         }
+        if result {
+            self.loss.text();
+            // Once the label is read-only, only revision offsets and
+            // omissions are needed. Do not allocate spans to discard later.
+            if self.rich && !self.format.deleted {
+                return;
+            }
+        }
         let Some(bytes) = parser.token_bytes(&(token..parser.pos)) else {
             return;
         };
-        if result {
-            self.loss.text();
-        }
         if result && self.hidden() {
             self.spans.push(LinkSpan {
                 field: 0,
@@ -320,6 +327,20 @@ impl Capture {
                 }
             },
             ControlWord::Revised(true) => self.loss.omit(token),
+            // These describe the revision or destination, never the run.
+            ControlWord::RevisionAuthor(_)
+            | ControlWord::DeletedRevisionAuthor(_)
+            | ControlWord::RevisionDate(_)
+            | ControlWord::DeletedRevisionDate(_)
+            | ControlWord::IgnorableDestination
+            | ControlWord::MathZoneInline
+            | ControlWord::MathZoneDisplay
+            | ControlWord::UnicodeAlternate
+            | ControlWord::UnicodeAlternateDestination
+            | ControlWord::ShapePicture(_)
+            | ControlWord::Object
+            | ControlWord::Result => {},
+            _ if self.story == Story::Math && Parser::is_math_scoped_control(word) => {},
             ControlWord::Bold(b) => f.bold = Some(b),
             ControlWord::Italic(b) => f.italic = Some(b),
             ControlWord::FontSize(n) => {

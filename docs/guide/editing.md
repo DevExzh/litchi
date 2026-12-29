@@ -568,7 +568,7 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-`File::dump` (DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes
+`File::dump` (DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT, ODS and ODP) writes
 a document out as such a batch: replaying it onto
 `litchi::create(format)` rebuilds the body, sheets or slides. Content the
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
