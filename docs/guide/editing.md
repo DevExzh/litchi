@@ -289,6 +289,26 @@ Removing a worksheet also removes its pivot slicers. Views on other
 sheets keep their shared cache. Table slicers are read-only. A dump
 warns when it cannot recreate a slicer, including one resized in Excel.
 
+## Chart layout
+
+On ordinary DOCX, PPTX, XLSX and XLSB charts, give positions and sizes as
+fractions of the chart frame. For example, place the inner plot 12% from
+the left and 18% from the top, with 75% of the width and 60% of the height.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop title=Sales \
+  --prop 'data=East:8,9;West:5,7' --prop plotLayout=0.12,0.18,0.75,0.6
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop title.x=0.25 --prop title.y=0.02 \
+  --prop legend.x=0.15 --prop legend.y=0.82 --prop legend.w=0.7 --prop legend.h=0.1
+```
+
+Use `plotLayout` or its four separate properties `plotArea.x`, `plotArea.y`,
+`plotArea.w` and `plotArea.h` in that order. To move the plot horizontally,
+supply a width if the chart has none. To move it vertically, supply a height
+if needed. Values range from 0 to 1 and sizes must be positive. A title or
+legend must be present to position it. Use `get` or `query` to read the
+individual coordinates.
+
 ## Chart presets
 
 On DOCX, PPTX, XLSX and XLSB charts, use `preset` with `add` or `set`.

@@ -778,3 +778,43 @@ fn slice_color_selects_by_point_index_and_preserves_explosion_and_extensions() {
     assert!(result.contains(r#"<c:explosion val="20"/><c:spPr>"#));
     assert!(result.contains(r#"</c:spPr><c:extLst><c:ext uri="future"/>"#));
 }
+
+#[test]
+fn manual_layout_keeps_unedited_modes_extensions_and_numeric_spellings() {
+    use crate::chart::{Layout, authoring::Layouts, types::LayoutMode};
+    let src = std::str::from_utf8(CHART).unwrap().replace(
+        "<c:plotArea>",
+        concat!(
+            r#"<c:plotArea><c:layout><c:manualLayout><c:xMode val="edge"/>"#,
+            r#"<c:x val="1.25E-1"/><c:w x:keep="yes" val="0.70"/>"#,
+            r#"<c:extLst><c:ext uri="opaque"><x:future/></c:ext></c:extLst>"#,
+            "</c:manualLayout></c:layout>"
+        ),
+    );
+    let change = Layouts {
+        plot: Some(Layout {
+            x: Some(0.125),
+            x_mode: Some(LayoutMode::Edge),
+            width: Some(0.7),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut edit = Package::from_xml(src.as_bytes()).unwrap().edit();
+    edit.set_layouts(&change).unwrap();
+    let first = edit.commit().unwrap();
+    assert_eq!(first.package().xml_bytes(), src.as_bytes());
+    let mut edit = first.package().edit();
+    edit.set_layouts(&Layouts {
+        plot: Some(Layout {
+            width: Some(0.65),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().xml_bytes(),
+        src.replace("0.70", "0.65").as_bytes()
+    );
+}

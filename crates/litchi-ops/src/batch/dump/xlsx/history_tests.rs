@@ -317,14 +317,15 @@ fn slicer_beside_formatted_cells_with_distinct_styles_uses_imports() {
 
 #[test]
 fn a_chart_on_a_formatted_grid_does_not_run_a_trial() {
-    for cells in [8, 1600] {
+    for (cells, kind) in [(8, "funnel"), (1600, "funnel"), (1600, "column")] {
+        let mut chart = crate::NewNode::wire("chart")
+            .prop(Key::wire("chartType"), kind)
+            .prop(Key::wire("data"), "A:3,2,1");
+        if kind == "column" {
+            chart = chart.prop(Key::wire("plotLayout"), "0.1,0.1,0.8,0.8");
+        }
         let file = workbook(cells, 8, |_, _| true, 0)
-            .add(
-                "/Sheet1",
-                crate::NewNode::wire("chart")
-                    .prop(Key::wire("chartType"), "funnel")
-                    .prop(Key::wire("data"), "A:3,2,1"),
-            )
+            .add("/Sheet1", chart)
             .unwrap()
             .file;
         trial::REPLAYS.set(0);

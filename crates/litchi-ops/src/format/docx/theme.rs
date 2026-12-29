@@ -58,7 +58,7 @@ impl Read {
 }
 
 impl Docx {
-    fn theme_xml(&self) -> Result<Option<Arc<Vec<u8>>>> {
+    pub(super) fn theme_xml(&self) -> Result<Option<Arc<Vec<u8>>>> {
         Ok(match self.owner() {
             DocxOwner::Eager(p) => p.theme_xml()?,
             DocxOwner::Source(p) => p.theme_xml()?,

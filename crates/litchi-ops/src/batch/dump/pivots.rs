@@ -80,7 +80,7 @@ impl Pivots {
 
     /// Returns the sheets and areas of the pivots that the commands recreate
     /// together with their merged labels.
-    pub(super) fn ordinary(&mut self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+    pub(super) fn ordinary(&mut self, out: &mut Out, file: &File) -> Vec<(usize, Rect)> {
         if self.sheets.is_empty() || !self.controls.is_empty() {
             return Vec::new();
         }
@@ -88,7 +88,7 @@ impl Pivots {
     }
 
     #[cold]
-    fn replay(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+    fn replay(self, out: &mut Out, file: &File) -> Vec<(usize, Rect)> {
         // A report add owns a workbook history entry. Limit the number of
         // entries and their input, including all escaped worksheet text.
         let bounded = self.sheets.len() <= 8
