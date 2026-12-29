@@ -65,7 +65,7 @@ impl Docx {
             Some(action) if all => self.review_stories(&mut bulk, action, &mut budget)?,
             _ => Vec::new(),
         };
-        self.publish_main(
+        self.publish_stories(
             editor,
             budget,
             nodes.len(),

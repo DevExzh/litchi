@@ -42,10 +42,26 @@ impl Docx {
             &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
-        self.publish_main(editor, budget, operations, None, change)
+        self.publish_main(editor, budget, operations, false, change)
     }
 
     pub(super) fn publish_main(
+        &self,
+        editor: DocxEditor,
+        budget: usize,
+        operations: usize,
+        review: bool,
+        change: impl FnOnce(
+            &Arc<Vec<u8>>,
+            &litchi_docx::SemanticLimits,
+            &litchi_docx::document::Snapshot,
+            &WorkEdit,
+        ) -> Result<Arc<Vec<u8>>>,
+    ) -> Result<Commit> {
+        self.publish_stories(editor, budget, operations, review.then(Vec::new), change)
+    }
+
+    pub(super) fn publish_stories(
         &self,
         editor: DocxEditor,
         budget: usize,
