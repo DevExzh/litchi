@@ -407,7 +407,14 @@ impl Parser<'_> {
                                     self.current_field_drawing_capture_mut()?.story_offset =
                                         result.len();
                                     self.pos += 1;
+                                    // The nested field inherits the label run at its
+                                    // position, which may have reset the outer \v.
+                                    let hidden = self.current_state()?.formatting.hidden;
+                                    if let Some(link) = &link {
+                                        self.current_state_mut()?.formatting.hidden = link.hidden();
+                                    }
                                     self.parse_field()?;
+                                    self.current_state_mut()?.formatting.hidden = hidden;
                                     self.skip_until_close_brace()?;
                                 },
                                 Token::OpenBrace => {

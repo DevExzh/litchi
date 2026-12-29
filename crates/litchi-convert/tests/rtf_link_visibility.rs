@@ -1,7 +1,7 @@
 //! Visibility belongs to the cached field runs, independently of the link target.
 #![cfg(all(feature = "rtf", feature = "odt"))]
 
-use litchi_convert::{FileFormat, Options, convert};
+use litchi_convert::{Category, FileFormat, Options, Reason, convert};
 use roxmltree::{Document, Node};
 
 fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
@@ -76,6 +76,13 @@ fn check(story: &str, outer: &str, result: &str, full: &str, shown: &str) {
             };
             package.part_xml(part).unwrap().unwrap().to_vec()
         } else {
+            if nested && !shown.contains('1') {
+                assert!(
+                    out.report
+                        .findings_in(Category::Fields)
+                        .any(|f| f.reason == Reason::CachedValueOnly)
+                );
+            }
             let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
             package
                 .get_file(if story.contains(r"\header") {
@@ -144,5 +151,19 @@ fn rtf_link_visibility_in_notes() {
             full,
             shown,
         );
+    }
+}
+
+#[test]
+fn rtf_nested_fields_inherit_the_label_visibility_at_their_position() {
+    for (outer, result, shown) in [
+        (
+            r"\v ",
+            r"\v0 A{\field{\*\fldinst PAGE}{\fldrslt 1}}Z",
+            "A1Z",
+        ),
+        ("", r"A{\v {\field{\*\fldinst PAGE}{\fldrslt 1}}}Z", "AZ"),
+    ] {
+        check(r"\pard @\par", outer, result, "A1Z", shown);
     }
 }
