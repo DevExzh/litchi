@@ -150,7 +150,14 @@ fn admit_parts<'p, 'v, 'r>(
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
-        assigned.record(index, entry.spec.name, key.as_str())?;
+        // Direction already accepts several equivalent switches. The level
+        // writer checks for contradictory values after coercion.
+        if !matches!(
+            entry.access,
+            crate::registry::Access::Add(PartSetter::Level(LevelKey::Direction))
+        ) {
+            assigned.record(index, entry.spec.name, key.as_str())?;
+        }
         // Coerce and check the value now; the staged write repeats it.
         entry
             .prepare(operation, value, |_, _| Ok(()))

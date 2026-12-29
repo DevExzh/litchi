@@ -264,3 +264,71 @@ fn gridspan_requires_free_columns_and_warns_without_dropping_other_edits() {
         assert_eq!(layout_value(blocked.file(), CELL_PATH, "colspan"), None);
     }
 }
+
+#[test]
+fn section_aliases_keep_the_last_assignment_in_wire_order() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    for (main, alias, a, b) in [
+        ("pageWidth", "width", "7in", "8in"),
+        ("pageHeight", "height", "10in", "11in"),
+        ("type", "break", "continuous", "nextPage"),
+        ("columns", "columns.count", "2", "3"),
+        ("columnSpace", "columns.space", "10pt", "12pt"),
+    ] {
+        for (first, last) in [(main, alias), (alias, main)] {
+            for value in [a, b] {
+                let both = litchi_ops::Props::from_wire([(first, a), (last, value)]);
+                let only = litchi_ops::Props::from_wire([(main, value)]);
+                let edit = |props| file.set("/section[1]", props).unwrap().to_bytes().unwrap();
+                assert!(edit(both.clone()) == edit(only.clone()), "{first}, {last}");
+                let add = |props| {
+                    file.add("/body", NewNode::wire("section").with_props(props).unwrap())
+                        .unwrap()
+                        .file
+                        .to_bytes()
+                        .unwrap()
+                };
+                assert!(add(both) == add(only), "{first}, {last}");
+            }
+        }
+    }
+}
+
+#[test]
+fn level_direction_can_be_repeated_without_disabling_other_duplicate_checks() {
+    let doc = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("id"), 42),
+        )
+        .unwrap()
+        .file;
+    let add = |pairs: &[(&str, &str)]| {
+        let mut level = NewNode::wire("level").prop(Key::wire("ilvl"), 1);
+        for &(key, value) in pairs {
+            level = level.prop(Key::wire(key), value);
+        }
+        doc.add("/numbering/abstractNum[@id=42]", level)
+    };
+    let expected = add(&[("direction", "rtl")])
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    for (a, b) in [("direction", "dir"), ("direction", "bidi"), ("dir", "bidi")] {
+        for (first, last) in [(a, b), (b, a)] {
+            let edited = add(&[(first, "rtl"), (last, "true")]).unwrap();
+            assert!(edited.file.to_bytes().unwrap() == expected);
+            assert_eq!(
+                add(&[(first, "rtl"), (last, "ltr")]).unwrap_err().code(),
+                Code::InvalidValue
+            );
+        }
+    }
+    for (a, b) in [("format", "fmt"), ("numFmt", "format"), ("fmt", "numFmt")] {
+        let err = add(&[(a, "decimal"), (b, "decimal")]).unwrap_err();
+        assert_eq!(err.property_wire(), Some(b));
+        assert!(err.message().contains("one spelling"));
+    }
+}

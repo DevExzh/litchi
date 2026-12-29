@@ -273,7 +273,7 @@ section_properties! {
 
 // Share the read table with write admission. Only the selected property's
 // setter is needed, and its constraints are already in the schema.
-fn resolve(key: &str) -> Result<(usize, Entry<SectionKey>)> {
+fn resolve(key: &str) -> Result<Entry<SectionKey>> {
     let index = SECTION_PROPS
         .iter()
         .position(|p| p.name.eq_ignore_ascii_case(key))
@@ -294,24 +294,21 @@ fn resolve(key: &str) -> Result<(usize, Entry<SectionKey>)> {
             }
         })?;
     let spec = SECTION_PROPS[index];
-    Ok((
-        index,
-        Entry {
-            spec,
-            access: if spec.access.set {
-                Access::SetAndAdd(KEYS[index])
-            } else {
-                Access::ReadOnly
-            },
-            clear: spec.admission.clear,
-            constraint: spec.admission.constraint,
+    Ok(Entry {
+        spec,
+        access: if spec.access.set {
+            Access::SetAndAdd(KEYS[index])
+        } else {
+            Access::ReadOnly
         },
-    ))
+        clear: spec.admission.clear,
+        constraint: spec.admission.constraint,
+    })
 }
 
 pub(super) fn valid_input(key: &str, value: &crate::props::PropValue<'_>) -> bool {
     resolve(key)
-        .and_then(|(_, entry)| entry.prepare(crate::registry::Operation::Set, value, |_, _| Ok(())))
+        .and_then(|entry| entry.prepare(crate::registry::Operation::Set, value, |_, _| Ok(())))
         .is_ok()
 }
 
