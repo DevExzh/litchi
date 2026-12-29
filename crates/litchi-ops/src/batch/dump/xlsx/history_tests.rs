@@ -381,11 +381,12 @@ fn charts_and_slicers_share_the_formatted_grid_budget() {
 
 #[test]
 fn oversized_formatted_grids_go_straight_to_imports() {
-    for name in ["49609", "Excel_file_with_trash_item"] {
-        let path = format!(
-            "{}/../../test-data/poi/test-data/spreadsheet/{name}.xlsx",
-            env!("CARGO_MANIFEST_DIR")
-        );
+    for name in [
+        "poi/test-data/spreadsheet/49609",
+        "poi/test-data/spreadsheet/Excel_file_with_trash_item",
+        "ooxml/xlsx/Tables",
+    ] {
+        let path = format!("{}/../../test-data/{name}.xlsx", env!("CARGO_MANIFEST_DIR"));
         let source = open_bytes(std::fs::read(path).unwrap()).unwrap();
         trial::REPLAYS.set(0);
         let dump = source.dump().unwrap();
