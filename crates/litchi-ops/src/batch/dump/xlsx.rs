@@ -17,6 +17,7 @@ mod reports;
 mod rows;
 pub(super) use reports::{Room, keep_merges, keep_reports};
 
+use formats::Band;
 use omitted::Omissions;
 use omitted::{fallback, place};
 pub(super) use rows::Rows;
@@ -122,65 +123,6 @@ fn print_name(props: &Props<'_>) -> Option<bool> {
         Some(false)
     } else {
         None
-    }
-}
-
-// A span of columns needs no path and property list before the whole dump
-// is known.
-struct Band {
-    sheet: usize,
-    first: litchi_sheet::Column,
-    last: litchi_sheet::Column,
-    width: Option<litchi_xlsx::Width>,
-    format: Option<std::sync::Arc<str>>,
-    level: u8,
-    hidden: bool,
-    collapsed: bool,
-}
-
-impl Band {
-    #[cold]
-    fn path(&self) -> String {
-        #[cfg(test)]
-        formats::PATHS.set(formats::PATHS.get() + 1);
-        use crate::format::workbook::Label;
-        let sheet = self.sheet;
-        let first = Label::column(self.first.get());
-        if self.first == self.last {
-            format!("/sheet[{sheet}]/col[{}]", first.as_str())
-        } else {
-            let last = Label::column(self.last.get());
-            format!("/sheet[{sheet}]/{}:{}", first.as_str(), last.as_str())
-        }
-    }
-
-    #[cold]
-    fn command(self) -> BatchItem<'static> {
-        #[cfg(test)]
-        if self.format.is_some() {
-            formats::COMMANDS.set(formats::COMMANDS.get() + 1);
-        }
-        let path = self.path();
-        let mut props = Props::with_capacity(1 + usize::from(self.format.is_some()));
-        if let Some(w) = self.width {
-            props.push(Key::wire("width"), w.get());
-        }
-        if let Some(code) = self.format {
-            props.push(Key::wire("numberformat"), code.to_string());
-        }
-        if self.hidden {
-            props.push(Key::wire("hidden"), true);
-        }
-        if self.level > 0 {
-            props.push(Key::wire("outlineLevel"), i64::from(self.level));
-        }
-        if self.collapsed {
-            props.push(Key::wire("collapsed"), true);
-        }
-        let mut item = BatchItem::new("set");
-        item.path = Some(path.into());
-        item.props = Some(props);
-        item
     }
 }
 
