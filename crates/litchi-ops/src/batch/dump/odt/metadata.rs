@@ -1,7 +1,7 @@
 //! Publish document properties after the body, so earlier snapshots
 //! do not retain their bytes.
 
-mod limits;
+pub(super) mod limits;
 use super::super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, PropValue, Result};
 use super::{BatchItem, Props};
 use crate::transaction::SemanticLimits;

@@ -1669,6 +1669,13 @@ impl Edit {
         Ok(path)
     }
 
+    #[cfg(feature = "odt")]
+    pub(crate) fn legacy_odt_marks(&self) -> Result<bool> {
+        self.current
+            .odt_family()
+            .map_or(Ok(false), |file| Ok(file.body()?.has_rebound_prefixes()))
+    }
+
     pub(crate) fn appending_odt(&self) -> bool {
         #[cfg(feature = "odt")]
         if let RunState::Odt(run) = &self.pending {
