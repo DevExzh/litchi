@@ -41,6 +41,7 @@ pub(crate) mod metadata;
 mod objects;
 mod picture;
 pub(crate) mod removal;
+mod run_order;
 mod scripts;
 mod sections;
 mod story;
@@ -1265,6 +1266,15 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     file.admit_edit()?;
     let nav = Nav::new(file);
     let selected = resolve_exact(file, &path)?;
+    if let Some(run) = selected.run_position() {
+        return run_order::reorder(
+            file,
+            selected,
+            run,
+            run_order::Destination::Move(&placement),
+            limits,
+        );
+    }
     let from = paragraph_position(selected)?;
     let count = file.0.package.paragraph_count();
     if count == 0 {
@@ -1320,6 +1330,9 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     file.admit_edit()?;
     let left = resolve_exact(file, &left)?;
     let right = resolve_exact(file, &right)?;
+    if let Some(run) = left.run_position() {
+        return run_order::reorder(file, left, run, run_order::Destination::Swap(right), limits);
+    }
     let left_bytes = left.body_paragraph().map_or(0, |paragraph| paragraph.len());
     let right_bytes = right
         .body_paragraph()

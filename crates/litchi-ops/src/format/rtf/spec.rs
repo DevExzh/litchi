@@ -1673,7 +1673,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "run edits require isolated uncompressed text outside fields, tables, drawings and review content. Inline line breaks, native mixed-operation composition and durable replay remain unsupported",
+        "run edits need identifiable text boundaries outside tracked changes and detached field results",
     ),
     operation_gap(
         "set",
@@ -1708,21 +1708,21 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "run removal preserves containing paragraphs through native empty text replacement; overlapping fields, other dependent destinations, compressed transport, inline line breaks and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits",
+        "run removal preserves the paragraph and inline objects and cannot cut through a field result or an ambiguous text boundary",
     ),
     operation_gap(
         "move",
         "run",
         "native-run-edit",
         "RTF atomic native run edits",
-        "run reordering requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls",
+        "runs move within one paragraph when their character formatting can be reproduced at the destination. Moving text through range boundaries and durable native patches are unsupported",
     ),
     operation_gap(
         "swap",
         "run",
         "native-run-edit",
         "RTF atomic native run edits",
-        "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls",
+        "runs swap within one paragraph when their character formatting can be reproduced at both positions. Moving text through range boundaries and durable native patches are unsupported",
     ),
     operation_gap(
         "set",

@@ -3812,7 +3812,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "run edits require isolated uncompressed text outside fields, tables, drawings and review content. Inline line breaks, native mixed-operation composition and durable replay remain unsupported"
+      "reason": "run edits need identifiable text boundaries outside tracked changes and detached field results"
     },
     {
       "subject": "operation",
@@ -3857,7 +3857,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "run removal preserves containing paragraphs through native empty text replacement; overlapping fields, other dependent destinations, compressed transport, inline line breaks and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits"
+      "reason": "run removal preserves the paragraph and inline objects and cannot cut through a field result or an ambiguous text boundary"
     },
     {
       "subject": "operation",
@@ -3866,7 +3866,7 @@
       "context": "native-run-edit",
       "code": "unsupported_capability",
       "followUp": "RTF atomic native run edits",
-      "reason": "run reordering requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls"
+      "reason": "runs move within one paragraph when their character formatting can be reproduced at the destination. Moving text through range boundaries and durable native patches are unsupported"
     },
     {
       "subject": "operation",
@@ -3875,7 +3875,7 @@
       "context": "native-run-edit",
       "code": "unsupported_capability",
       "followUp": "RTF atomic native run edits",
-      "reason": "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls"
+      "reason": "runs swap within one paragraph when their character formatting can be reproduced at both positions. Moving text through range boundaries and durable native patches are unsupported"
     },
     {
       "subject": "operation",
