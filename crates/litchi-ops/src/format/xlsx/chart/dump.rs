@@ -126,7 +126,7 @@ fn classic(key: Option<FormatKey>, separate_alpha: bool) -> bool {
     match key {
         Some(K::Colors) => !separate_alpha,
         None | Some(K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
-        Some(K::Formatting(Field::PlotLayout)) => false,
+        Some(K::Formatting(Field::PlotLayout | Field::TitleLayout | Field::LegendLayout)) => false,
         Some(K::Formatting(
             Field::TitleBold
             | Field::TitleColor

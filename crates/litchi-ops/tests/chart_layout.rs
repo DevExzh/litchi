@@ -91,8 +91,17 @@ fn reject_duplicate_and_invalid_layout_properties() {
         .add("/Sheet1", chart())
         .unwrap()
         .file;
+    let auto = set(Props::from_wire([
+        ("titleLayout", "none"),
+        ("legend.x", "auto"),
+        ("plotLayout", "auto"),
+    ]));
+    assert!(!file.apply(auto).unwrap().value().changed);
     for fields in [
         [("plotLayout", "0,0,1,1"), ("plotArea.x", "0")],
+        [("legend.x", "none"), ("legendLayout", "auto")],
+        [("titleLayout", "auto"), ("title.y", "0.15")],
+        [("plotArea.w", "auto"), ("plotLayout", "0,0,1,1")],
         [("title.x", "0"), ("Title.X", "0.1")],
     ] {
         for props in [fields, [fields[1], fields[0]]] {
@@ -103,6 +112,9 @@ fn reject_duplicate_and_invalid_layout_properties() {
         }
     }
     for (key, value) in [
+        ("plotLayout", "none,garbage"),
+        ("titleLayout", "auto,garbage"),
+        ("legendLayout", "none,0,1,1"),
         ("plotLayout", "0,0,1"),
         ("plotLayout", "0,0,1,1,1"),
         ("title.x", "1.1"),
@@ -182,6 +194,35 @@ fn shared_hosts_keep_manual_layout_during_data_edits() {
         let node = chart().with_props(Props::from_wire(LAYOUT)).unwrap();
         let added = file.add(parent, node).unwrap();
         let path = added.path.to_string();
+        let original = added.file.to_bytes().unwrap();
+        let before = open_bytes(original.clone()).unwrap();
+        for changes in [
+            [
+                ("titleLayout", "auto"),
+                ("legendLayout", "none"),
+                ("plotLayout", "auto"),
+            ],
+            [
+                ("title.x", "none"),
+                ("legend", "top"),
+                ("plotArea.x", "auto"),
+            ],
+        ] {
+            let mut clear = set(Props::from_wire(changes));
+            clear.path = Some(path.clone().into());
+            let cleared = before.apply(&clear).unwrap();
+            assert!(cleared.value().changed, "{fmt:?}");
+            let restored = cleared.patch().inverse().apply(cleared.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), original, "{fmt:?}");
+            assert!(!cleared.file().apply(&clear).unwrap().value().changed);
+            let chart = cleared.file().get(path.as_str()).unwrap();
+            assert!(
+                chart.view().format().unwrap().all(|p| !matches!(
+                    p.key(),
+                    "title.x" | "plotArea.x" | "legend.x" | "legend.w"
+                ))
+            );
+        }
         let mut edit = set(Props::from_wire([
             ("data", "Sales:5,9,2;Plan:7,8,1"),
             ("plotArea.y", "0.15"),
@@ -242,5 +283,122 @@ fn replay_keeps_the_secondary_axis_and_exact_alpha_on_manual_plots() {
                 .as_text(),
             Some(setting.1)
         );
+    }
+}
+
+#[test]
+fn automatic_layout_preserves_other_fields_and_replays() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let node = chart().with_props(Props::from_wire(LAYOUT)).unwrap();
+    let file = blank.add("/Sheet1", node).unwrap().file;
+    assert_eq!(
+        file.query("chart[plotArea.layoutTarget=inner]")
+            .unwrap()
+            .count(),
+        1
+    );
+    let same = set(Props::from_wire([
+        ("titleLayout", "0.25,0.02"),
+        ("legendLayout", "0.15,0.82,0.7,0.1"),
+        ("legend", "bottom"),
+    ]));
+    assert!(!file.apply(&same).unwrap().value().changed);
+    let clear = set(Props::from_wire([
+        ("title.x", "auto"),
+        ("plotArea.y", "none"),
+        ("legend", "top"),
+    ]));
+    let moved = file.apply(&clear).unwrap();
+    let moved = moved.file();
+    for (key, expected) in [
+        ("title.y", "0.02"),
+        ("legend", "top"),
+        ("plotArea.x", "0.12"),
+        ("plotArea.h", "0.6"),
+    ] {
+        assert_eq!(
+            moved
+                .query(format!("chart[{key}={expected}]").as_str())
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+    let dump = moved.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let restored = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            restored.file().query("chart[legend=top]").unwrap().count(),
+            1
+        );
+        let remove = set(Props::from_wire(LAYOUT.map(|(k, _)| (k, "auto"))));
+        let restore = set(Props::from_wire(LAYOUT));
+        check(file.batch([&remove, &restore], mode).unwrap().file());
+    }
+}
+
+#[test]
+fn legend_position_and_layout_are_resolved_together() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let file = blank
+        .add(
+            "/Sheet1",
+            chart().with_props(Props::from_wire(LAYOUT)).unwrap(),
+        )
+        .unwrap()
+        .file;
+    for (key, value) in [("legend.x", "0.15"), ("legendLayout", "0.15,0.82,0.7,0.1")] {
+        let a = ("legend", "top");
+        let b = (key, value);
+        for props in [[a, b], [b, a]] {
+            let edited = file.set(PATH, Props::from_wire(props)).unwrap();
+            check(&edited);
+            assert_eq!(edited.query("chart[legend=top]").unwrap().count(), 1);
+        }
+    }
+    for props in [
+        [("legend", "top"), ("data", "Sales:5,2,1")],
+        [("data", "Sales:5,2,1"), ("legend", "top")],
+    ] {
+        let edited = file.set(PATH, Props::from_wire(props)).unwrap();
+        assert_eq!(edited.query("chart[legend.x=0.15]").unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn inline_layout_after_an_automatic_chart_keeps_its_own_frame() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let first = blank.add("/Sheet1", chart()).unwrap();
+    let second = NewNode::wire("chart")
+        .with_props(Props::from_wire([
+            ("data", "East:2,3;West:4,5"),
+            ("title", "Net & gross"),
+            ("x", "9"),
+            ("y", "12"),
+            ("legendLayout", "0.1,0.7,0.6,0.2"),
+        ]))
+        .unwrap();
+    let file = first.file.add("/Sheet1", second).unwrap().file;
+    let file = open_bytes(file.to_bytes().unwrap()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let node = replay.file().get(PATH).unwrap();
+        for (key, value) in [
+            ("title", "Net & gross"),
+            ("x", "9"),
+            ("y", "12"),
+            ("legend.x", "0.1"),
+        ] {
+            let field = node
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(field.value().to_string(), value);
+        }
     }
 }

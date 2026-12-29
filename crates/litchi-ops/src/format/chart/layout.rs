@@ -2,10 +2,11 @@
 use super::{
     Assigned, Chart, Result, admission::unsupported, formatting::Field, invalid, text_value,
 };
-use crate::node::Value;
+use crate::{node::Value, value::Scalar};
 use litchi_drawingml::chart::{
     Layout,
     authoring::Layouts,
+    edit::LayoutReset,
     types::{LayoutMode, LayoutTarget},
 };
 
@@ -20,12 +21,10 @@ impl<S, const N: usize, const A: usize> super::ChartTable<S, N, A> {
     }
 }
 
-#[cfg(feature = "xlsx")]
 pub(crate) fn is_layout_key(key: &str) -> bool {
     super::format_index(key).is_some_and(|i| super::FORMAT_PROPS[i].0.is_layout())
 }
 
-#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "docx"))]
 impl super::FormatKey {
     pub(crate) fn is_layout(self) -> bool {
         matches!(self, Self::Formatting(f) if f.is_layout())
@@ -34,7 +33,7 @@ impl super::FormatKey {
 
 impl Field {
     pub(super) fn is_layout(self) -> bool {
-        (Self::PlotX as u8..=Self::PlotLayout as u8).contains(&(self as u8))
+        (Self::PlotX as u8..=Self::PlotTarget as u8).contains(&(self as u8))
     }
 }
 
@@ -47,7 +46,35 @@ fn fraction(n: f64, i: usize) -> bool {
     (0.0..=1.).contains(&n) && (i < 2 || n > 0.)
 }
 
-pub(super) fn assign(layouts: &mut Layouts, field: Field, number: f64, text: &str) -> Result<()> {
+#[derive(Debug, Default)]
+pub(super) struct Changes {
+    pub(super) set: Layouts,
+    pub(super) reset: LayoutReset,
+}
+
+impl super::ChartEdit {
+    // A new position replaces a manual legend unless this same request
+    // specifies coordinates. Repeating the current position is a no-op.
+    pub(super) fn position_legend(&mut self, old: Option<super::LegendPosition>) {
+        if let Some(Some(next)) = self.legend
+            && old.is_some_and(|position| position != next)
+        {
+            let change = self.formatting.get_or_insert_default();
+            let layouts = change.layouts.get_or_insert_default();
+            if layouts.set.legend.is_none() && !layouts.reset.legend.contains(&true) {
+                layouts.reset.legend = [true; 4];
+                change.mark_legend_layout();
+            }
+        }
+    }
+}
+
+pub(super) fn assign(
+    layouts: &mut Changes,
+    field: Field,
+    value: Option<Scalar<'_>>,
+    text: &str,
+) -> Result<()> {
     use Field::*;
     let bad = || {
         invalid(
@@ -56,12 +83,16 @@ pub(super) fn assign(layouts: &mut Layouts, field: Field, number: f64, text: &st
         )
     };
     let duplicate = || Assigned::duplicate(field.name(), field.name());
-    let target = match field {
-        TitleX | TitleY => &mut layouts.title,
-        LegendX | LegendY | LegendW | LegendH => &mut layouts.legend,
-        _ => &mut layouts.plot,
+    let (target, reset) = match field {
+        TitleX | TitleY | TitleLayout => (&mut layouts.set.title, &mut layouts.reset.title),
+        LegendX | LegendY | LegendW | LegendH | LegendLayout => {
+            (&mut layouts.set.legend, &mut layouts.reset.legend)
+        },
+        _ => (&mut layouts.set.plot, &mut layouts.reset.plot),
     };
-    let layout = target.get_or_insert_default();
+    let mut layout = target.take().unwrap_or_default();
+    let whole = matches!(field, PlotLayout | TitleLayout | LegendLayout);
+    let auto = text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("auto");
     let mut parts = text.split(',');
     let fields = [
         &mut layout.x,
@@ -70,24 +101,35 @@ pub(super) fn assign(layouts: &mut Layouts, field: Field, number: f64, text: &st
         &mut layout.height,
     ];
     for (i, v) in fields.into_iter().enumerate() {
-        let n = if field == PlotLayout {
+        if (!whole && i != slot(field)) || (field == TitleLayout && i >= 2 && !auto) {
+            continue;
+        }
+        if v.is_some() || reset[i] {
+            return Err(duplicate());
+        }
+        if auto {
+            reset[i] = true;
+            continue;
+        }
+        let n = if whole {
             parts
                 .next()
                 .and_then(|p| p.trim().parse().ok())
                 .ok_or_else(bad)?
-        } else if i == slot(field) {
-            number
         } else {
-            continue;
+            match value {
+                Some(Scalar::Number(n)) => n,
+                Some(Scalar::Int(n)) => n as f64,
+                Some(Scalar::Text(_)) => crate::value::parse_number(text).map_err(|_| bad())?,
+                _ => return Err(bad()),
+            }
         };
         if !fraction(n, i) {
             return Err(bad());
         }
-        if v.replace(n).is_some() {
-            return Err(duplicate());
-        }
+        *v = Some(n);
     }
-    if field == PlotLayout && parts.next().is_some() {
+    if whole && !auto && parts.next().is_some() {
         return Err(bad());
     }
     if layout.x.is_some() {
@@ -96,14 +138,17 @@ pub(super) fn assign(layouts: &mut Layouts, field: Field, number: f64, text: &st
     if layout.y.is_some() {
         layout.y_mode = Some(LayoutMode::Edge)
     }
+    *target = (layout != Layout::default()).then_some(layout);
     Ok(())
 }
 
 pub(super) fn value(chart: &Chart, field: Field) -> Option<Value<'static>> {
     use Field::*;
     let layout = match field {
-        TitleX | TitleY => chart.title_layout.as_ref()?,
-        LegendX | LegendY | LegendW | LegendH => chart.legend.as_ref()?.layout.as_ref()?,
+        TitleX | TitleY | TitleLayout => chart.title_layout.as_ref()?,
+        LegendX | LegendY | LegendW | LegendH | LegendLayout => {
+            chart.legend.as_ref()?.layout.as_ref()?
+        },
         _ => {
             let p = chart.plot_area.layout.as_ref()?;
             if (field == PlotX && p.width.is_none_or(|w| w <= 0.))
@@ -126,7 +171,14 @@ pub(super) fn value(chart: &Chart, field: Field) -> Option<Value<'static>> {
     let get = |i: usize| {
         values[i].filter(|&n| fraction(n, i) && (modes[i] == Some(LayoutMode::Edge)) == (i < 2))
     };
-    if field == PlotLayout {
+    if field == PlotTarget {
+        values
+            .iter()
+            .any(Option::is_some)
+            .then(|| text_value(layout.target.unwrap_or(LayoutTarget::Outer).xml_value()))
+    } else if field == TitleLayout {
+        Some(text_value(format!("{},{}", get(0)?, get(1)?)))
+    } else if matches!(field, PlotLayout | LegendLayout) {
         Some(text_value(format!(
             "{},{},{},{}",
             get(0)?,
@@ -141,16 +193,21 @@ pub(super) fn value(chart: &Chart, field: Field) -> Option<Value<'static>> {
 
 // Excel honors a manual plot origin only on an axis with an explicit span.
 // Check the complete request before looking at the original dimensions.
-pub(super) fn prepare(layouts: &mut Layouts, chart: Option<&Chart>) -> Result<()> {
+pub(super) fn prepare(change: &mut Changes, chart: Option<&Chart>) -> Result<()> {
+    let layouts = &mut change.set;
     if let Some(plot) = &mut layouts.plot {
         let old = chart.and_then(|c| c.plot_area.layout.as_ref());
-        if plot.x.is_some() && plot.width.or_else(|| old?.width).is_none_or(|w| w <= 0.) {
+        if plot.x.is_some()
+            && (change.reset.plot[2] || plot.width.or_else(|| old?.width).is_none_or(|w| w <= 0.))
+        {
             return Err(unsupported(
                 Field::PlotX.name(),
                 "plotArea.x requires plotArea.w",
             ));
         }
-        if plot.y.is_some() && plot.height.or_else(|| old?.height).is_none_or(|h| h <= 0.) {
+        if plot.y.is_some()
+            && (change.reset.plot[3] || plot.height.or_else(|| old?.height).is_none_or(|h| h <= 0.))
+        {
             return Err(unsupported(
                 Field::PlotY.name(),
                 "plotArea.y requires plotArea.h",

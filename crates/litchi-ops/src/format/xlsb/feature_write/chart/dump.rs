@@ -138,7 +138,7 @@ fn differences(chart: &ChartItem, plain: &ChartItem, props: &mut Props<'static>)
     for (index, spec) in CHART_TABLE.props.iter().enumerate() {
         let known = matches!(spec.name, "categories" | "legend");
         if known
-            || spec.name == "plotLayout"
+            || matches!(spec.name, "plotLayout" | "titleLayout" | "legendLayout")
             || !(spec.access.add && spec.access.get)
             || props.get(Key::wire(spec.name)).is_some()
         {
