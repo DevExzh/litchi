@@ -67,10 +67,11 @@ pub(super) struct Coverage {
     pub after: Cell,
     pub parts: Vec<(u32, u32, u32, u32)>,
     pub validation: bool,
+    pub stationary: bool,
 }
 
 impl Coverage {
-    fn new(old: &str, new: &str, validation: bool) -> GridResult<Self> {
+    fn new(old: &str, new: Option<&str>, validation: bool) -> GridResult<Self> {
         let mut before = Origins::default();
         let mut after = Origins::default();
         let mut parts = Vec::new();
@@ -79,13 +80,21 @@ impl Coverage {
             before.include(part.0, part.1);
             parts.push(part);
         }
-        for range in new.split_ascii_whitespace() {
+        for range in new.unwrap_or_default().split_ascii_whitespace() {
             let (r, c, ..) = litchi_sheet::formula::text::parse_range(range).ok_or(INVALID)?;
             after.include(r, c);
         }
+        if parts.is_empty() {
+            return Err("missing rule range");
+        }
         Ok(Self {
             before: before.corner,
-            after: after.corner,
+            after: if new.is_some() {
+                after.corner
+            } else {
+                before.corner
+            },
+            stationary: new.is_none(),
             parts,
             validation,
         })
@@ -110,6 +119,32 @@ impl Rule {
         edits: &mut Edits,
     ) -> GridResult<bool> {
         let area = xml.get(self.area.clone()).ok_or(INVALID)?;
+        // Other sheets keep every cell of the original rule, even at
+        // coordinates that would be removed on the edited sheet.
+        if change.is_none() {
+            if !self
+                .formulas
+                .iter()
+                .any(|r| xml[r.clone()].contains(['!', '&']))
+            {
+                return Ok(true);
+            }
+            if !shift.live.is_empty() {
+                return Err("worksheet metadata needs individual shifts");
+            }
+            let coverage = Coverage::new(area, None, self.validation)?;
+            let step = [(
+                shift,
+                Offsets {
+                    rule: Some(&coverage),
+                    ..Offsets::default()
+                },
+            )];
+            for range in self.formulas {
+                edits.formula(xml, range, &step, sheet, Some(false))?;
+            }
+            return Ok(true);
+        }
         if area.trim().is_empty() {
             return Err("missing rule range");
         }
@@ -122,7 +157,7 @@ impl Rule {
         };
         let (new, delta) = shift.ranges(area, RangeKind::Reference)?;
         let coverage = if shift.band.is_some() && !self.formulas.is_empty() && !new.is_empty() {
-            Some(Coverage::new(area, &new, self.validation)?)
+            Some(Coverage::new(area, Some(&new), self.validation)?)
         } else {
             None
         };

@@ -1,7 +1,7 @@
 use super::{Change, Shift, apply, xml};
 use litchi_sheet::Rect;
 
-fn cut(addr: &str, up: bool) -> Shift<'static> {
+pub(super) fn cut(addr: &str, up: bool) -> Shift<'static> {
     let area = Rect::from_a1(addr).unwrap();
     let (at, count) = if up {
         (area.start().row().get(), area.rows())
@@ -224,5 +224,51 @@ fn unreadable_link_containers_do_not_count_as_independent() {
                 .links(broken.as_bytes(), "Data", Some(false))
                 .is_err()
         );
+    }
+}
+
+pub(super) fn remote(body: &str, addr: &str, up: bool) -> crate::Result<String> {
+    let source = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData/>{body}</worksheet>"#
+    );
+    let result = xml::rewrite(source.as_bytes(), cut(addr, up), None, "Data", 0, false)?;
+    Ok(String::from_utf8(result.unwrap_or_else(|| source.into_bytes())).unwrap())
+}
+
+#[test]
+fn remote_rules_check_every_relative_target_without_moving_the_rule() {
+    for (rule, kind) in [
+        (
+            r#"<conditionalFormatting sqref="A1:C5"><cfRule><formula>Data!A6&gt;A1</formula></cfRule></conditionalFormatting>"#,
+            "conditional format",
+        ),
+        (
+            r#"<dataValidations><dataValidation sqref="A1:C5"><formula1>Data!A6:A7</formula1></dataValidation></dataValidations>"#,
+            "data validation",
+        ),
+        (
+            r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule><xm:f>Data!A6&gt;A1</xm:f></x14:cfRule><xm:sqref>A1:C5</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#,
+            "conditional format",
+        ),
+        (
+            r#"<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations><x14:dataValidation><x14:formula1><xm:f>Data!A6:A7</xm:f></x14:formula1><xm:sqref>A1:C5</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#,
+            "data validation",
+        ),
+    ] {
+        let error = remote(rule, "A3", true).unwrap_err();
+        assert!(error.to_string().contains(kind), "{error}");
+        let one = rule
+            .replace("A1:C5", "A1:A3")
+            .replace("Data!A6", "Data!B6")
+            .replace(":A7", ":B7");
+        let shifted = remote(&one, "B2", true).unwrap();
+        assert!(
+            shifted.contains("A1:A3") && shifted.contains("Data!B5"),
+            "{shifted}"
+        );
+        let crossing = one.replace("A1:A3", "A1:A5").replace("B6", "B2");
+        assert!(remote(&crossing, "B3", true).is_err());
+        assert!(remote(&one.replace("B6", "B2"), "B3", false).is_err());
+        assert!(remote(&one, "A2", true).unwrap().contains(&one));
     }
 }

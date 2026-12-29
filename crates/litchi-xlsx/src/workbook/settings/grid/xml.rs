@@ -443,7 +443,9 @@ fn scan(
             }
         }
         let mut remove = false;
-        if selected && matches!(name, "conditionalFormatting" | "dataValidation") {
+        if (selected || (!workbook && shift.band.is_some()))
+            && matches!(name, "conditionalFormatting" | "dataValidation")
+        {
             if rule.is_some() {
                 return Err(INVALID);
             }

@@ -324,6 +324,9 @@ impl Shift<'_> {
         dest: Option<Target>,
         local: bool,
     ) -> bool {
+        if rule.stationary && !local {
+            return true;
+        }
         let (r0, c0) = rule.before;
         let (r1, c1) = rule.after;
         let Some((low, high)) = self.bounds() else {
@@ -364,7 +367,7 @@ impl Shift<'_> {
             for row in probes(r, s, true) {
                 for col in probes(c, d, false) {
                     let (mut nr, mut nc) = (row, col);
-                    if self.inside(row, col, row, col) {
+                    if !rule.stationary && self.inside(row, col, row, col) {
                         let axis = if self.rows { &mut nr } else { &mut nc };
                         let Some(n) = self.point(*axis) else { continue };
                         *axis = n;
