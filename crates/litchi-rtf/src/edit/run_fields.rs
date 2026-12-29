@@ -206,6 +206,9 @@ impl Scope {
             },
             // Unstarred versions are ordinary text to the reader.
             Some(Token::Control(C::BookmarkStart | C::BookmarkEnd | C::AnnotationInitials)) => {},
+            // The reader takes a group as ordinary text when a blank or a line
+            // break stands before its destination word.
+            Some(Token::Text(_)) => {},
             _ => {
                 return super::ordinary_run_group_is_destination(tokens, open)
                     || super::marks::inline::holds_no_text(after);

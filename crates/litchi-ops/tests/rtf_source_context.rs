@@ -480,6 +480,45 @@ fn visible_entries_keep_the_addresses_of_surrounding_runs() {
 }
 
 #[test]
+fn blanks_before_a_destination_word_leave_other_runs_editable() {
+    for blank in ["\r\n", "\n", "\r", " ", "\t"] {
+        for (group, kept) in [
+            (r"\pict\pngblip 89504e47", "89504e47"),
+            (r"\header Head", "Head"),
+            (r"\*\bkmkstart b", "b"),
+            (r"\footnote Note", "Note"),
+            (r"\xe idx", "idx"),
+            (r"\tc Head", "Head"),
+            (r"\field{\*\fldinst PAGE}{\fldrslt 1}", "1"),
+        ] {
+            let group = format!("{{{blank}{group}}}");
+            let input = format!(r"{{\rtf1\ansi\pard One\par z{group}\par}}");
+            let file = open_bytes(input.as_bytes()).unwrap();
+            let path = "/body/p[1]/r[1]";
+            for changed in [
+                file.set(path, wire_props! {"text"=>"New"}),
+                file.set(path, wire_props! {"bold"=>true}),
+                file.remove(path),
+                file.add("/body/p[1]", add_run()).map(|a| a.file),
+            ] {
+                let edited = changed.unwrap_or_else(|e| panic!("{group:?} {e}"));
+                let bytes = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+                assert!(bytes.contains(&group), "{bytes}");
+                assert!(text(&edited, "/body/p[2]").contains(kept), "{group:?}");
+            }
+        }
+        for entry in [r"\xe idx", r"\tc Head"] {
+            let entry = format!("{{{blank}{entry}}}");
+            let input = format!(r"{{\rtf1\ansi\pard z{entry}\par}}");
+            let file = open_bytes(input.as_bytes()).unwrap();
+            let added = file.add("/body/p[1]", add_run()).unwrap();
+            let bytes = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+            assert!(bytes.contains(&entry), "{bytes}");
+        }
+    }
+}
+
+#[test]
 fn run_text_and_insertions_never_write_inside_an_entry() {
     use litchi_ops::Placement;
     for entry in [
