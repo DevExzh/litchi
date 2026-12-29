@@ -78,10 +78,24 @@ impl Body<'_> {
     /// The index ranges, including cached paragraphs, in document order.
     #[doc(hidden)]
     pub fn contents_ranges(self) -> impl ExactSizeIterator<Item = Range<usize>> {
-        self.tree()
-            .contents
-            .iter()
-            .map(|r| r.start as usize..r.end as usize)
+        self.tree().contents.iter().map(move |&i| {
+            let r = &self.tree().indexes[i as usize];
+            r.start as usize..r.end as usize
+        })
+    }
+
+    // Paragraphs in a generated result are visible through the normal body
+    // paths. They are not insertion points for permanent body content.
+    pub(super) fn check_index_boundary(self, at: usize) -> Result<()> {
+        let ranges = &self.tree().indexes;
+        let i = ranges.partition_point(|r| (r.start as usize) < at);
+        if let Some(r) = ranges[..i].last().filter(|r| at < r.end as usize) {
+            let name = xml::tag_name(&self.content()[r.start as usize..]);
+            return Err(invalid(format!(
+                "cannot insert inside {name}. Choose a position outside the index"
+            )));
+        }
+        Ok(())
     }
 
     fn check_contents(self) -> Result<()> {
@@ -125,19 +139,11 @@ impl BodyEdits {
             Placement::Start => super::first_offset(root).unwrap_or(root.content_range().start),
             Placement::End => root.content_range().end,
         };
-        let ordinal = body
-            .tree()
+        body.check_index_boundary(at)?;
+        let tree = body.tree();
+        let ordinal = tree
             .contents
-            .partition_point(|r| r.end as usize <= at);
-        if body
-            .contents_ranges()
-            .nth(ordinal)
-            .is_some_and(|r| r.start < at)
-        {
-            return Err(invalid(
-                "a table of contents cannot be nested in another index",
-            ));
-        }
+            .partition_point(|&i| (tree.indexes[i as usize].start as usize) < at);
         let p = body.prefixes();
         let t = p.prefix(Ns::Text);
         let mut names = std::collections::HashSet::new();

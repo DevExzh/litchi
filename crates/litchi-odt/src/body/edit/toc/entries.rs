@@ -66,14 +66,17 @@ impl BodyEdits {
                 }
             }
         }
-        let mut indexes = body.contents_ranges().peekable();
+        let mut indexes = body.tree().indexes.iter().peekable();
         for node in body.nodes().filter(|n| n.kind() == Kind::Heading) {
-            while indexes.peek().is_some_and(|r| r.end <= node.range().start) {
+            while indexes
+                .peek()
+                .is_some_and(|r| r.end as usize <= node.range().start)
+            {
                 indexes.next();
             }
             if indexes
                 .peek()
-                .is_some_and(|r| r.contains(&node.range().start))
+                .is_some_and(|r| r.contains(&(node.range().start as u32)))
             {
                 continue;
             }

@@ -944,6 +944,11 @@ impl BodyEdits {
                 true,
             ),
         };
+        if parent.kind() == Kind::Body
+            && let Some(at) = offset
+        {
+            body.check_index_boundary(at)?;
+        }
         if self
             .nodes
             .get(&parent.id().0)
@@ -1382,14 +1387,11 @@ fn first_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().start);
     }
     if parent.kind() == Kind::Body
-        && let Some(first) = parent.body().contents_ranges().next()
+        && let Some(first) = parent.body().tree().indexes.first()
     {
-        return Some(
-            parent
-                .children()
-                .next()
-                .map_or(first.start, |n| first.start.min(n.block_range().start)),
-        );
+        return Some(parent.children().next().map_or(first.start as usize, |n| {
+            (first.start as usize).min(n.block_range().start)
+        }));
     }
     match parent.children().next() {
         Some(child) => Some(child.block_range().start),
@@ -1408,7 +1410,7 @@ fn last_offset(parent: Node<'_>) -> Option<usize> {
     if let Some(last) = parent.children().last() {
         let mut end = last.block_range().end;
         if parent.kind() == Kind::Body
-            && let Some(index) = parent.body().tree().contents.last()
+            && let Some(index) = parent.body().tree().indexes.last()
         {
             end = end.max(index.end as usize);
         }

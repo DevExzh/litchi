@@ -389,3 +389,64 @@ fn heading_controls_and_inline_content_replay() {
         );
     }
 }
+
+#[test]
+fn placements_stay_outside_indexes() {
+    for name in [
+        "illustration-index",
+        "table-index",
+        "object-index",
+        "user-index",
+        "alphabetical-index",
+        "bibliography",
+        "table-of-content",
+    ] {
+        let xml = format!(
+            r#"<text:{name} text:name="A"><text:{name}-source/><text:index-body><text:p>cached</text:p></text:index-body></text:{name}>"#
+        );
+        let source = String::from_utf8(document("", &xml).to_bytes().unwrap()).unwrap();
+        let source = source.replacen(
+            "<office:document ",
+            r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+            1,
+        );
+        let file = litchi_ops::open_bytes(source.into_bytes()).unwrap();
+        let comment = add("/body/p[1]", "comment", &[("text", "Note")]);
+        assert!(file.apply(comment).unwrap_err().message().contains(name));
+        let mut first = add("/body", "toc", &[("title", "New")]);
+        first.index = Some(0);
+        let inserted = apply(&file, &[first]);
+        let bytes = String::from_utf8(inserted.to_bytes().unwrap()).unwrap();
+        assert!(
+            bytes.contains(&xml) && bytes.find(">New<") < bytes.find(&xml),
+            "{name}"
+        );
+        for (kind, pairs) in [
+            ("toc", &[][..]),
+            ("paragraph", &[("text", "next")][..]),
+            ("table", &[("rows", "1"), ("cols", "1")][..]),
+        ] {
+            for before in [true, false] {
+                let mut item = add("/body", kind, pairs);
+                let path = Some("/body/p[1]".into());
+                if before {
+                    item.before = path;
+                } else {
+                    item.after = path;
+                }
+                let error = file.apply(item).unwrap_err();
+                assert!(error.message().contains(name), "{kind} {name}: {error}");
+            }
+            let appended = file
+                .apply(add("/body", kind, pairs))
+                .unwrap_or_else(|e| panic!("{kind} {name}: {e}"))
+                .into_file();
+            assert!(
+                String::from_utf8(appended.to_bytes().unwrap())
+                    .unwrap()
+                    .contains(&xml),
+                "{kind} {name}"
+            );
+        }
+    }
+}

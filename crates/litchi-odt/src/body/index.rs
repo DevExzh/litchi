@@ -20,7 +20,7 @@ enum Open {
     HeaderRows,
     Numbered(u32),
     CommentEnd(u32),
-    Contents(u32),
+    Index(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -42,7 +42,8 @@ struct Builder<'x> {
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
     comment_ends: Vec<(u32, std::ops::Range<u32>)>,
-    contents: Vec<std::ops::Range<u32>>,
+    indexes: Vec<std::ops::Range<u32>>,
+    contents: Vec<u32>,
     native_ids: Vec<(Box<str>, u32)>,
     list_ids: Vec<(Box<str>, u32)>,
     styles: Vec<StyleData>,
@@ -76,6 +77,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         list_ids: Vec::new(),
         comment_ends: Vec::new(),
         native_ids: Vec::new(),
+        indexes: Vec::new(),
         contents: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
@@ -125,6 +127,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         numbered: builder.numbered,
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
+        indexes: builder.indexes,
         contents: builder.contents,
         lists: Default::default(),
         comments: Default::default(),
@@ -210,7 +213,7 @@ impl Builder<'_> {
                 | Open::HeaderRows
                 | Open::Space
                 | Open::Numbered(_)
-                | Open::Contents(_)
+                | Open::Index(_)
                 | Open::CommentEnd(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
             }
@@ -362,12 +365,26 @@ impl Builder<'_> {
                 return Ok(Open::Numbered(i as u32));
             }
         }
-        if ns == Ns::Text && local == b"table-of-content" {
-            let index = self.contents.len();
-            self.contents.push(start..end);
-            return Ok(Open::Contents(index as u32));
-        }
         let Some(kind) = self.kind(ns, local, start, end) else {
+            if ns == Ns::Text
+                && matches!(
+                    local,
+                    b"table-of-content"
+                        | b"illustration-index"
+                        | b"table-index"
+                        | b"object-index"
+                        | b"user-index"
+                        | b"alphabetical-index"
+                        | b"bibliography"
+                )
+            {
+                let index = self.indexes.len() as u32;
+                if local == b"table-of-content" {
+                    self.contents.push(index);
+                }
+                self.indexes.push(start..end);
+                return Ok(Open::Index(index));
+            }
             return Ok(Open::Plain);
         };
         let Some((mut parent, _)) = self.container() else {
@@ -547,7 +564,7 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
-            Open::Contents(i) => self.contents[i as usize].end = end,
+            Open::Index(i) => self.indexes[i as usize].end = end,
             Open::CommentEnd(i) => self.comment_ends[i as usize].1.end = end,
             Open::Numbered(i) => {
                 let wrapper = &mut self.numbered[i as usize];

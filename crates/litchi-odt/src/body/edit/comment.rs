@@ -301,6 +301,8 @@ impl BodyEdits {
             Some(count) => last.boundary(count)?,
             None => Placement::End,
         };
+        body.check_index_boundary(parent.range().start)?;
+        body.check_index_boundary(last.range().start)?;
         let (markup, end) = self.render_comment(body, new)?;
         self.place(body, parent, start, Fragment::Markup(markup))?;
         if !end.is_empty() {
