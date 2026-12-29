@@ -40,7 +40,8 @@ fn execution_options_keep_the_ordinary_docx_edit_route() {
         {"command":"swap","path":"/body/p[1]","path2":"/body/tbl[1]/tr[1]/tc[1]/p[1]"},
         {"command":"remove","path":"/body/p[2]"},
         {"command":"remove","path":"/body/tbl[1]/tr[2]/tc[1]/p[1]"},
-        {"command":"add","parent":"/body/tbl[1]/tr[2]/tc[1]/p[1]","type":"run","props":{"text":"!"}}
+        {"command":"add","parent":"/body/tbl[1]/tr[2]/tc[1]/p[1]","type":"run","props":{"text":"!"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[2]/tc[1]/p[1]","type":"run","props":{"text":"?"}}
     ]"#, &Default::default()).unwrap();
     let commands = litchi_ops::batch::from_bytes(
         br#"[
