@@ -279,6 +279,12 @@ impl Xlsx {
                 Change::Cells { area, up },
                 limits,
             )
+            .map_err(|error| match error.code() {
+                Code::UnsupportedCapability | Code::DocumentProtected => {
+                    error.caused_by_argument(Code::UnsupportedProperty)
+                },
+                _ => error,
+            })
         })
     }
 }
@@ -461,4 +467,50 @@ pub(crate) fn remove_batch(
         .ok()?
     };
     Some((commit, results, Vec::new()))
+}
+
+/// The command grouper checked the envelope, direction and fixed coordinate.
+/// Resolve the sheet once and map all successive positions in worksheet order.
+pub(crate) fn shift_batch(
+    file: &Xlsx,
+    items: &[crate::BatchItem<'_>],
+    limits: &SemanticLimits,
+    at: &mut usize,
+) -> Option<super::super::BatchWrite> {
+    let source = file
+        .editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())
+        .ok()?;
+    let first = items.first()?;
+    let path = PathArg::parse(first.path.as_deref()?).ok()?;
+    if path.path().steps().len() != 2 {
+        return None;
+    }
+    let (sheet, cell) = resolve_path(file, &path).ok()?.write_cell_target()?;
+    let up = first.props.as_ref()?.as_slice()[0]
+        .1
+        .as_text()?
+        .eq_ignore_ascii_case("up");
+    let mut positions = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        *at = i;
+        check_grid_limits(i + 1, limits).ok()?;
+        let address =
+            litchi_sheet::Cell::from_a1(item.path.as_deref()?.rsplit_once('/')?.1).ok()?;
+        positions.push(if up {
+            address.row().get()
+        } else {
+            address.column().get()
+        });
+    }
+    *at = items.len();
+    let change = Change::DeleteBand {
+        area: xlsx::Rect::single(cell),
+        up,
+        positions: &positions,
+    };
+    Some((
+        file.grid_edit(source, sheet, change, limits).ok()?,
+        vec![(true, None); items.len()],
+        Vec::new(),
+    ))
 }
