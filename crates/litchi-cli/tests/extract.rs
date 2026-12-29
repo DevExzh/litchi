@@ -16,15 +16,21 @@ fn save_one_or_all() {
     };
     let saved = run("picture", &[]);
     assert!(saved.status.success(), "{saved:?}");
-    let files: Vec<std::path::PathBuf> = serde_json::from_slice(&saved.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    let files: Vec<_> = report["saved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
     assert_eq!(files.len(), 2);
-    assert!(std::fs::read(&files[0]).unwrap().starts_with(&[0xff, 0xd8]));
+    assert!(std::fs::read(files[0]).unwrap().starts_with(&[0xff, 0xd8]));
     let path = "/body/p[3]/picture[1]";
-    std::fs::write(&files[0], b"existing").unwrap();
+    std::fs::write(files[0], b"existing").unwrap();
     assert!(!run(path, &[]).status.success());
-    assert_eq!(std::fs::read(&files[0]).unwrap(), b"existing");
+    assert_eq!(std::fs::read(files[0]).unwrap(), b"existing");
     assert!(run(path, &["--force"]).status.success());
-    assert!(std::fs::read(&files[0]).unwrap().starts_with(&[0xff, 0xd8]));
+    assert!(std::fs::read(files[0]).unwrap().starts_with(&[0xff, 0xd8]));
 }
 
 #[test]
@@ -41,4 +47,44 @@ fn output_dash_is_not_a_filename() {
         .unwrap();
     assert!(!output.status.success());
     assert!(!dir.path().join("-").exists());
+}
+
+#[test]
+fn partial_and_empty_extractions_are_explicit() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |selector: &str, name: &str, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_litchi"))
+            .args([
+                "get",
+                "../../test-data/ole/doc/testPictures.doc",
+                selector,
+                "--save",
+            ])
+            .arg(dir.path().join(name))
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let mixed = run("picture", "out", &["--json"]);
+    assert_eq!(mixed.status.code(), Some(9));
+    let result: serde_json::Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(result["saved"].as_array().unwrap().len(), 6);
+    assert_eq!(result["skipped"].as_array().unwrap().len(), 2);
+    for key in ["saved", "skipped"] {
+        assert!(result[key][0]["node"].as_str().unwrap().contains("picture"));
+    }
+    assert!(result["skipped"][0]["reason"].is_string());
+    let text = run("picture", "text", &[]);
+    let stdout = String::from_utf8(text.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().filter(|l| l.starts_with("saved ")).count(),
+        6
+    );
+    assert_eq!(
+        stdout.lines().filter(|l| l.starts_with("skipped ")).count(),
+        2
+    );
+    let miss = run("picture[999]", "none", &["--json"]);
+    assert_eq!(miss.status.code(), Some(3));
+    assert!(!dir.path().join("none").exists());
 }

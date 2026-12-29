@@ -144,6 +144,8 @@ pub mod error;
     feature = "odp"
 ))]
 mod extract;
+#[path = "extract/report.rs"]
+pub mod extraction;
 mod file;
 mod find;
 pub mod format;

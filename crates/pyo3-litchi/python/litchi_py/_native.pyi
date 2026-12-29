@@ -9,7 +9,6 @@ written by ``scripts/generate_vocabulary.py``.
 
 import builtins as _builtins
 import datetime
-import pathlib
 from types import GenericAlias, TracebackType
 from typing import (
     Callable,
@@ -55,6 +54,7 @@ from ._enums import (
     ViewMode,
 )
 from . import vocabulary as _v
+from ._extract import ExtractionReport as _ExtractionReport
 from .types import (
     AnnotatedView,
     CellValue,
@@ -852,8 +852,8 @@ class File:
         ...
     def extract(
         self, target: str, output: StrPath, *, overwrite: bool = False
-    ) -> List[pathlib.Path]:
-        """Save one node or a selector's matches and return the output paths."""
+    ) -> _ExtractionReport:
+        """Report saved files, skipped nodes and any error that stopped extraction."""
         ...
     def get(
         self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None

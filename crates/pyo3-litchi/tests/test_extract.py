@@ -15,7 +15,10 @@ class ExtractTests(unittest.TestCase):
             expected = [package.read(n) for n in package.namelist() if n.startswith("word/media/")]
         with tempfile.TemporaryDirectory() as folder:
             doc = L.open(source)
-            images = doc.extract("picture", Path(folder) / "images")
+            report = doc.extract("picture", Path(folder) / "images")
+            images = [Path(item["path"]) for item in report["saved"]]
+            self.assertEqual(report["skipped"], [])
+            self.assertIsNone(report["stopped"])
             self.assertEqual(len(images), 2)
             self.assertIn(images[0].read_bytes(), expected)
             path = "/body/p[3]/picture[1]"
@@ -23,3 +26,13 @@ class ExtractTests(unittest.TestCase):
                 doc.extract(path, images[1])
             doc.extract(path, images[1], overwrite=True)
             self.assertEqual(images[0].read_bytes(), images[1].read_bytes())
+
+    def test_partial_selector(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            doc = L.open(fixture("ole/doc/testPictures.doc"))
+            report = doc.extract("picture", folder)
+            self.assertEqual(len(report["saved"]), 6)
+            self.assertEqual(len(report["skipped"]), 2)
+            for item in report["skipped"]:
+                self.assertIn("picture", item["node"])
+                self.assertTrue(item["reason"])

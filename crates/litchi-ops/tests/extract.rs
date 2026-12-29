@@ -22,10 +22,10 @@ fn packages_restore_unicode_names_and_never_clobber_a_match() {
     }
     let out = dir.path().join("files");
     let files = file.extract("ole", &out, Overwrite::Refuse).unwrap();
-    assert_eq!(files.len(), 2);
-    assert_eq!(files[0], out.join("résumé.txt"));
-    assert_eq!(fs::read(&files[0]).unwrap(), b"one");
-    assert_eq!(fs::read(&files[1]).unwrap(), b"two");
+    assert_eq!(files.saved.len(), 2);
+    assert_eq!(files.saved[0].path, out.join("résumé.txt"));
+    assert_eq!(fs::read(&files.saved[0].path).unwrap(), b"one");
+    assert_eq!(fs::read(&files.saved[1].path).unwrap(), b"two");
     let path = file
         .query("ole[2]")
         .unwrap()
@@ -35,19 +35,20 @@ fn packages_restore_unicode_names_and_never_clobber_a_match() {
         .path()
         .to_string();
     assert_eq!(
-        file.extract(&path, &files[0], Overwrite::Refuse)
+        file.extract(&path, &files.saved[0].path, Overwrite::Refuse)
             .unwrap_err()
             .code(),
         Code::FileExists
     );
-    assert_eq!(fs::read(&files[0]).unwrap(), b"one");
-    file.extract(&path, &files[0], Overwrite::Replace).unwrap();
-    assert_eq!(fs::read(&files[0]).unwrap(), b"two");
+    assert_eq!(fs::read(&files.saved[0].path).unwrap(), b"one");
+    file.extract(&path, &files.saved[0].path, Overwrite::Replace)
+        .unwrap();
+    assert_eq!(fs::read(&files.saved[0].path).unwrap(), b"two");
     assert_eq!(
         file.extract("ole", &out, Overwrite::Replace).unwrap(),
         files
     );
-    assert_eq!(fs::read(&files[0]).unwrap(), b"one");
+    assert_eq!(fs::read(&files.saved[0].path).unwrap(), b"one");
 }
 
 #[test]
@@ -75,7 +76,7 @@ fn extracting_a_book_keeps_its_bytes_and_the_input() {
         &mut expected,
     )
     .unwrap();
-    assert_eq!(fs::read(&output[0]).unwrap(), expected);
+    assert_eq!(fs::read(&output.saved[0].path).unwrap(), expected);
 }
 
 #[test]
@@ -116,8 +117,8 @@ fn pictures_use_the_same_node_on_disk_and_in_memory() {
         let output = file
             .extract("picture[1]", dir.path(), Overwrite::Refuse)
             .unwrap();
-        assert_eq!(output.len(), 1, "{fixture}");
-        let bytes = fs::read(&output[0]).unwrap();
+        assert_eq!(output.saved.len(), 1, "{fixture}");
+        let bytes = fs::read(&output.saved[0].path).unwrap();
         assert!(!bytes.is_empty(), "{fixture}");
         let other = dir.path().join("copy");
         litchi_ops::open_bytes(fs::read(source).unwrap())
@@ -145,7 +146,10 @@ fn sheet_picture_is_the_original_file() {
     let result = file
         .extract("picture", dir.path(), Overwrite::Refuse)
         .unwrap();
-    assert_eq!(fs::read(&result[0]).unwrap(), fs::read(image).unwrap());
+    assert_eq!(
+        fs::read(&result.saved[0].path).unwrap(),
+        fs::read(image).unwrap()
+    );
 }
 
 #[cfg(feature = "odp")]
@@ -160,7 +164,7 @@ fn the_preview_does_not_replace_an_object() {
         .extract("/slide[2]/ole[1]", dir.path(), Overwrite::Refuse)
         .unwrap();
     assert!(
-        fs::read(&result[0])
+        fs::read(&result.saved[0].path)
             .unwrap()
             .starts_with(litchi_core::detection::utils::OLE2_SIGNATURE)
     );
@@ -177,8 +181,8 @@ fn a_legacy_slide_contains_a_native_workbook() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let result = file.extract("ole", dir.path(), Overwrite::Refuse).unwrap();
-    assert_eq!(result[0].extension().unwrap(), "xlsx");
-    assert!(fs::read(&result[0]).unwrap().starts_with(b"PK"));
+    assert_eq!(result.saved[0].path.extension().unwrap(), "xlsx");
+    assert!(fs::read(&result.saved[0].path).unwrap().starts_with(b"PK"));
 }
 
 #[cfg(feature = "xlsx")]
@@ -196,11 +200,11 @@ fn sheet_objects_keep_the_file_inside_each_package() {
             litchi_ops::open(format!("../../test-data/poi/test-data/spreadsheet/{book}")).unwrap();
         let out = tempfile::tempdir().unwrap();
         let paths = file.extract("ole", out.path(), Overwrite::Refuse).unwrap();
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths.saved.len(), 2);
         let first = out.path().join(name);
-        assert!(paths.contains(&first));
+        assert!(paths.saved.iter().any(|entry| entry.path == first));
         assert!(fs::read(first).unwrap().starts_with(signature));
-        assert_ne!(paths[0], paths[1]);
+        assert_ne!(paths.saved[0].path, paths.saved[1].path);
     }
 }
 
@@ -452,4 +456,41 @@ fn extracted_names_are_visible_short_and_distinct() {
             .any(|s| s.starts_with("2-cafe") || s.starts_with("2-café"))
     );
     assert!(names.iter().all(|n| n.len() <= 200 && n.ends_with(".txt")));
+}
+
+#[cfg(feature = "doc")]
+#[test]
+fn every_missing_and_saved_picture_is_identified() {
+    let file = litchi_ops::open("../../test-data/ole/doc/testPictures.doc").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let report = file
+        .extract("picture", out.path(), Overwrite::Refuse)
+        .unwrap();
+    assert_eq!(report.saved.len(), 6);
+    assert_eq!(report.skipped.len(), 2);
+    assert!(report.stopped.is_none());
+    for item in report.saved {
+        assert!(item.path.is_file());
+        assert!(file.get(item.node.as_str()).is_ok());
+    }
+    for item in report.skipped {
+        assert!(!item.reason.is_empty());
+        assert!(file.get(item.node.as_str()).is_ok());
+    }
+}
+
+#[test]
+fn output_failure_retains_the_earlier_success() {
+    let file =
+        litchi_ops::open("../../test-data/microsoft-office/word/word-visual-objects.docx").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::create_dir(out.path().join("image2.png")).unwrap();
+    let report = file
+        .extract("picture", out.path(), Overwrite::Replace)
+        .unwrap();
+    assert_eq!(report.saved.len(), 1);
+    assert!(report.saved[0].path.is_file());
+    let failure = report.stopped.unwrap();
+    assert_eq!(failure.code, Code::IoError);
+    assert_eq!(failure.node, "/body/p[4]/picture[1]");
 }

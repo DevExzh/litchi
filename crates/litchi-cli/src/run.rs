@@ -392,15 +392,40 @@ fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
         } else {
             Overwrite::Refuse
         };
-        let saved = file.extract(&args.path, path, mode)?;
+        let report = file.extract(&args.path, path, mode)?;
         if json {
-            render::json(out, &saved)?;
+            render::json(out, &report)?;
         } else {
-            for path in saved {
-                writeln!(out, "saved {}", path.display()).map_err(|e| render::io(&e))?;
+            for file in &report.saved {
+                writeln!(out, "saved {} to {}", file.node, file.path.display())
+                    .map_err(|e| render::io(&e))?;
+            }
+            for issue in &report.skipped {
+                writeln!(
+                    out,
+                    "skipped {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+            if let Some(issue) = &report.stopped {
+                writeln!(
+                    out,
+                    "stopped at {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
             }
         }
-        return Ok(exit::OK);
+        return Ok(match report.stopped {
+            Some(issue) => exit::of(issue.code),
+            None if !report.skipped.is_empty() => exit::PARTIAL,
+            None => exit::OK,
+        });
     }
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));

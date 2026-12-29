@@ -282,23 +282,24 @@ impl File {
 
     /// Save a picture or embedded file by path, or a selector's matches in a directory.
     #[pyo3(signature = (target, output, *, overwrite = false))]
-    fn extract(
+    fn extract<'py>(
         &self,
-        py: Python<'_>,
+        py: Python<'py>,
         target: &str,
         output: PathBuf,
         overwrite: bool,
-    ) -> PyResult<Vec<PathBuf>> {
+    ) -> PyResult<Bound<'py, PyAny>> {
         let file = self.handle()?;
         let mode = if overwrite {
             Overwrite::Replace
         } else {
             Overwrite::Refuse
         };
-        Ok(py.detach(|| {
+        let report = py.detach(|| {
             file.extract(target, &output, mode)
                 .map_err(|e| Failure::read(&e))
-        })?)
+        })?;
+        pyser::to_py(py, &report)
     }
 
     /// The node view of the element at ``path``.

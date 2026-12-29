@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use litchi_core::atomic;
 
+use crate::extraction::{Issue, Report, Saved};
 use crate::node::Node;
 use crate::{Code, ElementKind, Error, File, Overwrite, Result};
 
@@ -23,37 +24,33 @@ impl File {
     ///
     /// A node path accepts an output file or an existing directory. A selector
     /// takes a directory, created if missing. Files are published individually
-    /// in document order. Earlier files remain if a later one fails.
+    /// in document order. A selector skips unreadable nodes and name conflicts.
+    /// Check the report for skips or a failure that stopped a partially saved run.
     /// Use a private destination and [`Overwrite::Refuse`] for untrusted files.
     /// Linked resources are never fetched.
     ///
     /// # Errors
-    /// Returns a navigation, payload or output error, including `file_exists`
-    /// when an output already exists under [`Overwrite::Refuse`].
-    pub fn extract(
-        &self,
-        target: &str,
-        output: &Path,
-        overwrite: Overwrite,
-    ) -> Result<Vec<PathBuf>> {
+    /// Returns an error for a single node failure, an empty selection or a
+    /// failure before any result was recorded.
+    pub fn extract(&self, target: &str, output: &Path, overwrite: Overwrite) -> Result<Report> {
         if let Self::Signed(signed) = self {
             return signed.file().extract(target, output, overwrite);
         }
-        let mut files = Vec::new();
+        let mut report = Report::default();
         #[cfg(feature = "xlsx")]
         let workbook = std::cell::OnceCell::new();
         let mut names = HashSet::new();
         let origin = crate::save::origin_path(self, self.format())
             .ok()
             .and_then(|p| p.canonicalize().ok());
-        let mut save = |node: Node<'_>, directory: bool| -> Result<()> {
+        let mut save = |node: &Node<'_>, directory: bool| -> Result<PathBuf> {
             let data = payload(
-                &node,
+                node,
                 #[cfg(feature = "xlsx")]
                 &workbook,
             )?;
             let path = if directory {
-                let name = data.filename(&node);
+                let name = data.filename(node);
                 let mut candidate = name.clone();
                 let mut number = names.len();
                 while !names.insert(crate::path::vocabulary::caseless_key(&candidate)) {
@@ -71,35 +68,72 @@ impl File {
                 ));
             }
             publish(&path, &data.bytes, overwrite)?;
-            files.push(path);
-            Ok(())
+            Ok(path)
         };
         if let Ok(parsed) = crate::TargetArg::parse(target)
             && let Some(path) = parsed.path()
         {
-            if output.is_dir() && output.is_symlink() {
+            if output.is_dir() && output.components().as_path().is_symlink() {
                 return Err(Error::new(
                     Code::InvalidArgument,
                     "choose a directory that is not a symbolic link",
                 ));
             }
-            save(self.get(path.path())?, output.is_dir())?;
+            let node = self.get(path.path())?;
+            let path = save(&node, output.is_dir())?;
+            report.saved.push(Saved {
+                node: node.path().to_string(),
+                path,
+            });
         } else {
-            let matches = self.query(target)?;
+            let mut matches = self.query(target)?;
+            let first = matches.next().transpose()?.ok_or_else(|| {
+                Error::new(Code::ZeroMatches, format!("no nodes match {target:?}"))
+            })?;
             if !output.try_exists()? {
                 std::fs::create_dir_all(output)?;
             }
-            if !output.symlink_metadata()?.is_dir() {
+            if !output.components().as_path().symlink_metadata()?.is_dir() {
                 return Err(Error::new(
                     Code::InvalidArgument,
                     "choose a directory for a selector",
                 ));
             }
-            for node in matches {
-                save(node?, true)?;
+            for entry in std::iter::once(Ok(first)).chain(matches) {
+                let navigation_error = entry.is_err();
+                let (node, result) = match entry {
+                    Ok(n) => (n.path().to_string(), save(&n, true)),
+                    Err(e) => (target.to_owned(), Err(e)),
+                };
+                match result {
+                    Ok(path) => report.saved.push(Saved { node, path }),
+                    Err(e) => {
+                        let issue = Issue {
+                            node,
+                            code: e.code(),
+                            reason: e.message().to_owned(),
+                        };
+                        if navigation_error
+                            || matches!(
+                                e.code(),
+                                Code::IoError
+                                    | Code::FileLocked
+                                    | Code::FileNotFound
+                                    | Code::Cancelled
+                            )
+                        {
+                            if report.saved.is_empty() && report.skipped.is_empty() {
+                                return Err(e);
+                            }
+                            report.stopped = Some(issue);
+                            break;
+                        }
+                        report.skipped.push(issue);
+                    },
+                }
             }
         }
-        Ok(files)
+        Ok(report)
     }
 }
 
