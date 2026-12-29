@@ -1932,6 +1932,9 @@ fn pptx_reports_selection_and_structural_writes() {
     );
     for (verb, element, context) in [
         ("add", "shape", "non-append-placement"),
+        ("remove", "shape", "dependency-topology"),
+        ("remove", "shape", "master-or-layout"),
+        ("add", "shape", "non-slide-parent"),
         ("set", "table", "merged-table-dividers"),
     ] {
         assert!(!caps.gaps().any(|gap| {
@@ -1998,40 +2001,6 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .unwrap_or_else(|| panic!("slide removal gap {context} is missing"));
         assert_eq!(gap.code(), Code::UnsupportedCapability);
-        assert_eq!(gap.follow_up(), follow_up);
-        assert_eq!(gap.reason(), reason);
-    }
-    for (context, follow_up, reason) in [
-        (
-            "dependency-topology",
-            "PPTX dependency-aware shape removal",
-            "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
-        ),
-        (
-            "master-or-layout",
-            "PPTX master and layout shape removal",
-            "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint.",
-        ),
-    ] {
-        let gap = caps
-            .gaps()
-            .find(|gap| {
-                gap.subject()
-                    == litchi_ops::capabilities::Subject::OperationWire {
-                        verb: "remove",
-                        element: "shape",
-                        context,
-                    }
-            })
-            .unwrap_or_else(|| panic!("shape removal gap {context} is missing"));
-        assert_eq!(
-            gap.code(),
-            if context == "dependency-topology" {
-                Code::UnsupportedType
-            } else {
-                Code::UnsupportedCapability
-            }
-        );
         assert_eq!(gap.follow_up(), follow_up);
         assert_eq!(gap.reason(), reason);
     }
