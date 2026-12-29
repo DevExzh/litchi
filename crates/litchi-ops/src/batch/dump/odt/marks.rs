@@ -14,7 +14,7 @@ pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
-    comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
+    pub(super) comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
     // Source ends of additional replay runs, in document order.
     pub(super) extra_runs: Vec<usize>,
     // Path, trailing edge, column rather than page.

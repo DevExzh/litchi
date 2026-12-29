@@ -10,6 +10,11 @@ use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
+    if let Some(plan) = &out.marks.contents
+        && out.marks.comments.is_empty()
+    {
+        plan.reserve_headings(&mut out.items, &mut out.warnings);
+    }
     if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
     }

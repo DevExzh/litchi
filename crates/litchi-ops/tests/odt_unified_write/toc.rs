@@ -616,6 +616,19 @@ fn large_outline_reserves_the_body_before_the_generated_cache() {
             .iter()
             .any(|w| w.message().contains("/toc[1]"))
     );
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item.kind.as_deref() == Some("heading"))
+            .count(),
+        4999
+    );
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("toc"))
+    );
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let done = create(FileFormat::Odt)
             .unwrap()
@@ -720,6 +733,20 @@ fn cached_links_and_rich_runs_count_towards_the_operation_limit() {
                 .iter()
                 .any(|w| w.message().contains("cached entries") && w.message().contains("/toc[1]"))
         );
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|item| item.kind.as_deref() == Some("heading"))
+                .count(),
+            n
+        );
+        if n == 3000 {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.property_wire() == Some("color"))
+            );
+        }
         let expected = if n == 3400 { "plain" } else { "first red last" };
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let done = create(FileFormat::Odt)
@@ -733,6 +760,7 @@ fn cached_links_and_rich_runs_count_towards_the_operation_limit() {
             );
             assert_eq!(text(done.file(), &format!("/body/p[{n}]")), expected);
             if n == 3000 {
+                assert_eq!(text(done.file(), "/body/p[1]"), expected);
                 check(done.file(), "/body/p[3000]/r[2]", &[("color", "#FF0000")]);
             }
         }

@@ -125,6 +125,71 @@ impl Plan {
         Some(Box::new(plan))
     }
 
+    // Spend fewer commands on short direct runs before sacrificing a
+    // heading. Never merge through a mark, a link or a comment endpoint.
+    pub(super) fn reserve_headings(
+        &self,
+        items: &mut Vec<BatchItem<'static>>,
+        warnings: &mut Vec<Error>,
+    ) {
+        let mut excess = (items.len() + self.pending.len() + self.indexes.len())
+            .saturating_sub(crate::transaction::SemanticLimits::default().max_operations());
+        if excess == 0 {
+            return;
+        }
+        let mut color = false;
+        let mut size = false;
+        items.dedup_by(|run, paragraph| {
+            if excess == 0
+                || run.kind.as_deref() != Some("run")
+                || paragraph.kind.as_deref() != Some("paragraph")
+                || paragraph.parent.as_deref() != Some("/body")
+                || !run
+                    .parent
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with("/body/p["))
+            {
+                return false;
+            }
+            let Some(props) = &run.props else {
+                return false;
+            };
+            if props
+                .iter()
+                .any(|(k, _)| !matches!(k.as_str(), "text" | "color" | "size"))
+            {
+                return false;
+            }
+            let normalized = crate::batch::inline_text_props(props);
+            let Some(text) = normalized
+                .get(crate::keys::TEXT)
+                .and_then(crate::PropValue::as_text)
+            else {
+                return false;
+            };
+            let target = paragraph.props.get_or_insert_default();
+            let start = target
+                .get(crate::keys::TEXT)
+                .and_then(crate::PropValue::as_text)
+                .unwrap_or("");
+            if start.len() + text.len() > 1024 {
+                return false;
+            }
+            let joined = format!("{start}{text}");
+            target.retain(&mut |key, _| key != "text");
+            target.push(Key::wire("text"), joined);
+            color |= props.get(Key::wire("color")).is_some();
+            size |= props.get(Key::wire("size")).is_some();
+            excess -= 1;
+            true
+        });
+        for (lost, key) in [(color, "color"), (size, "size")] {
+            if lost {
+                warnings.push(Error::new(Code::UnsupportedProperty, format!("dump skipped some run {key} formatting to keep the headings within the replay limits")).with_property_wire(key));
+            }
+        }
+    }
+
     // Called before emitting a body block, with its actual replay ordinals.
     pub(in crate::batch::dump) fn block(
         &mut self,
@@ -268,9 +333,25 @@ pub(super) fn finish(out: &mut Out, required: usize) {
         }
     }
     let before = out.items.len();
-    plan.pending.append(&mut plan.bookmarks);
-    let count = plan.pending.len();
-    out.items.extend(plan.pending);
+    let mut indexes = crate::transaction::SemanticLimits::default()
+        .max_operations()
+        .saturating_sub(before + plan.headings);
+    // Keep wire order: an empty index and the following heading can
+    // share an anchor. Spare slots go to indexes, then to bookmarks.
+    for (item, origin) in plan.pending.into_iter().zip(&mut plan.origins) {
+        if origin.0 != 0 {
+            if indexes == 0 {
+                skipped(&mut out.warnings, origin.0);
+                *origin = (0, 0);
+                continue;
+            }
+            indexes -= 1;
+        }
+        out.items.push(item);
+    }
+    plan.origins.retain(|&pair| pair != (0, 0));
+    let count = plan.origins.len() + plan.bookmarks.len();
+    out.items.extend(plan.bookmarks);
     metadata::limits::settle_tail(out, required, before, plan.settings);
     let kept = out.items.len().saturating_sub(before);
     for &(toc, heading) in plan.origins.iter().skip(kept) {
