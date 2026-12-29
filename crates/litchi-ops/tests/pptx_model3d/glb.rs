@@ -227,3 +227,10 @@ fn changing_a_frame_keeps_native_scene_settings_and_dump_names_loss() {
         );
     }
 }
+
+#[test]
+fn empty_payload_is_a_source_error() {
+    let err = add_glb(&new(), "data:model/gltf-binary;base64,").expect_err("missing GLB");
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert_eq!(err.property_wire(), Some("path"));
+}

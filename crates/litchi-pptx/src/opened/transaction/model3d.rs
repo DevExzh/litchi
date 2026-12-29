@@ -117,7 +117,10 @@ pub(super) fn attach(
                 }
             }
             if !valid(&data.content_type) || data.data.is_empty() {
-                return Err(invalid("invalid model resource"));
+                return Err(Error::ModelInput {
+                    property: if model { "src" } else { "preview" },
+                    reason: "expected a nonempty model resource of the correct type".into(),
+                });
             }
             let name = PackURI::new(&data.part_name)?;
             if package.part_metadata(&name).is_none() {
