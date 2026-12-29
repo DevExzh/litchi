@@ -664,6 +664,11 @@ impl Xls {
                     .map(Some);
             },
         };
+        if let Data::Run(run) = &feature.data {
+            return commit
+                .follow_table_cell(sheet, run.reference()?, None, limits)
+                .map(Some);
+        }
         Ok(Some(commit))
     }
 }

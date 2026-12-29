@@ -109,6 +109,7 @@ pub(super) fn set_cells_with_limits(
             1,
             &budget,
         )?;
+        result = result.follow_table_cell(cell.sheet, cell.reference, Some("display"), &budget)?;
         result.patch = super::StepPatch::Sequence(Box::new((commit.patch, result.patch)));
         result.before = commit.before;
         result.snapshot_bytes += commit.snapshot_bytes;
@@ -247,10 +248,13 @@ pub(super) fn set_cells_with_limits(
             limits,
         );
     }
+    let mut tables = super::table_cells::Changes::default();
+    let key = super::table_cells::key(props);
     if let CellAssignment::Formula(expression) = &plan.assignment {
         // Each coordinate is written once: an absent cell gains a Formula,
         // and a scalar cell is replaced with one keeping its XF.
         for target in targets {
+            tables.track(file, target.sheet, target.reference)?;
             edit.set_formula(
                 Selector::Position(Position::new(target.sheet)),
                 target.reference,
@@ -259,7 +263,7 @@ pub(super) fn set_cells_with_limits(
             .map_err(|e| formula_error(e).with_property_wire(props.as_slice()[0].0.as_str()))?;
         }
         let native = edit.commit().map_err(native_edit_error)?;
-        return finish_commit(file, native, 1, limits);
+        return tables.finish(finish_commit(file, native, 1, limits)?, Some(key), limits);
     }
     let explicit = format.is_some() && props.get(crate::Key::wire("numberformat")).is_some();
     let mut styled = typed::DateGroups::default();
@@ -267,6 +271,7 @@ pub(super) fn set_cells_with_limits(
     for target in &targets {
         let selector = Selector::Position(Position::new(target.sheet));
         if matches!(&plan.assignment, CellAssignment::Clear) {
+            tables.track(file, target.sheet, target.reference)?;
             // Keep an explicit BIFF8 blank record so the existing cell's
             // style survives and the read projection retains its `empty`
             // fact. A virtual coordinate is already clear and stays a no-op.
@@ -277,7 +282,7 @@ pub(super) fn set_cells_with_limits(
             continue;
         }
         let mut date_format = None;
-        let value = match &plan.assignment {
+        let mut value = match &plan.assignment {
             CellAssignment::Value(value) => {
                 let mut value = value.clone();
                 if let Some(number) = inferred {
@@ -317,6 +322,7 @@ pub(super) fn set_cells_with_limits(
             CellAssignment::Format(_) => unreachable!("format handled above"),
             CellAssignment::Noop => unreachable!("no-op handled above"),
         };
+        tables.scalar(file, target.sheet, target.reference, &mut value)?;
         if let Some(change) = format.as_ref().or(date_format.as_ref()) {
             let apply = if explicit || !target.present {
                 true
@@ -346,7 +352,7 @@ pub(super) fn set_cells_with_limits(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    styled.publish(file, native, limits)
+    tables.finish(styled.publish(file, native, limits)?, Some(key), limits)
 }
 
 // A color accepted by admission can still be missing from this workbook's

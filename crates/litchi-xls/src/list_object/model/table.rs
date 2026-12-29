@@ -250,3 +250,48 @@ impl ListObject {
         self.source_metadata.as_ref()
     }
 }
+
+impl ListObject {
+    /// Update the captions of the specified cells from their new worksheet values.
+    ///
+    /// # Errors
+    /// Returns the reason a cell cannot serve as a heading.
+    pub fn follow_cells(
+        &self,
+        grid: &crate::Worksheet,
+        cells: &[crate::cell_values::Reference],
+    ) -> std::result::Result<Self, &'static str> {
+        use litchi_core::sheet::Cell as _;
+        use litchi_sheet::table_heading;
+        let mut updated = self.clone();
+        for &at in cells {
+            let row = at.row();
+            let col = u16::from(at.column());
+            let Some(i) = col
+                .checked_sub(self.range.first_column())
+                .map(usize::from)
+                .filter(|i| *i < self.columns.len())
+            else {
+                return Err("missing table column");
+            };
+            let cell = grid.get_cell(row.into(), col.into());
+            if self.has_header && row == self.range.first_row() {
+                if cell.is_some_and(|c| c.is_formula()) {
+                    return Err(table_heading::FORMULA);
+                }
+                let name = cell.and_then(|c| c.value().as_str()).unwrap_or("");
+                table_heading::check(name)?;
+                updated.columns[i].name = name.to_owned();
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        if updated
+            .columns
+            .iter()
+            .any(|c| !seen.insert(crate::sheet_name::key(&c.name)))
+        {
+            return Err(table_heading::DUPLICATE);
+        }
+        Ok(updated)
+    }
+}

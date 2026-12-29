@@ -243,7 +243,9 @@ fn commit(
             .editable_package_for_write_with_snapshot_limit(remaining)?
             .edit()
             .map_err(native_edit_error)?;
+        let mut tables = super::table_cells::Changes::default();
         for (sheet, reference, text) in chunk {
+            tables.track(&base, *sheet, *reference)?;
             edit.set_value(
                 Selector::Position(Position::new(*sheet)),
                 *reference,
@@ -252,7 +254,11 @@ fn commit(
             .map_err(native_edit_error)?;
         }
         let native = edit.commit().map_err(native_edit_error)?;
-        commits.push(finish_commit(&base, native, chunk.len(), &chunk_limits)?);
+        commits.push(tables.finish(
+            finish_commit(&base, native, chunk.len(), &chunk_limits)?,
+            Some("replace"),
+            &chunk_limits,
+        )?);
     }
     Ok(commits)
 }
