@@ -125,7 +125,9 @@ impl<'a> Package<'a> {
             ));
         };
         let mut placements = Vec::new();
+        // A single chart does not need a separate collection of placements.
         let frames = if ordinary.is_some()
+            && drawing.rels.len() > 1
             && drawing.rels.iter().all(|rel| {
                 frames::is_chart_relationship(rel.reltype())
                     && rel.reltype() != chartex::RELATIONSHIP_TYPE
