@@ -25,8 +25,10 @@ impl Dependencies {
             };
             let scene = owner.scene(file)?;
             let xml = litchi_pptx::shape::owned::raw::xml(&scene);
-            let timing = memchr::memmem::find(xml, b"timing").is_some();
-            if !timing && memchr::memmem::find(xml, b"Cxn").is_none() {
+            let timing = memchr::memmem::find(xml, b"spTgt").is_some();
+            let connected = memchr::memmem::find(xml, b"stCxn").is_some()
+                || memchr::memmem::find(xml, b"endCxn").is_some();
+            if !timing && !connected {
                 continue;
             }
             let mut removed = HashSet::new();
@@ -52,7 +54,7 @@ impl Dependencies {
                         "the drawing shares its ID with a retained drawing. Resolve the duplicate ID before removal",
                     ));
                 }
-                if !matches!(shape, Shape::Connector(_)) {
+                if !connected || !matches!(shape, Shape::Connector(_)) {
                     continue;
                 }
                 let mut ends = [false; 2];
@@ -83,7 +85,15 @@ impl Dependencies {
             }
             if timing && let Some(slide) = owner.slide() {
                 let slide = slide as usize;
-                for (index, effect) in file.animation_effects(slide)?.iter().enumerate() {
+                // This read only names effects in warnings. A broken unrelated
+                // sequence must not block the native removal, which independently
+                // checks every reference and refuses uneditable target timing.
+                let effects = match file.animation_effects(slide) {
+                    Ok(effects) => effects,
+                    Err(e) if e.code() == crate::Code::CorruptFile => continue,
+                    Err(e) => return Err(e),
+                };
+                for (index, effect) in effects.iter().enumerate() {
                     let id = effect.timing.shape_id;
                     if let SequenceContext::Interactive {
                         trigger_shape_id, ..
