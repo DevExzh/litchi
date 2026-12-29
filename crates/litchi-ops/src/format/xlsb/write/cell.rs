@@ -151,7 +151,7 @@ pub(super) fn admit_cell_properties(
                             .staged_bytes
                             .checked_add(text.len())
                             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-                        assignments.formula = Some(text.to_owned());
+                        assignments.formula = Some(text.trim_start().to_owned());
                     },
                     CellSetter::Bold => format.bold = Some(cell_bool(value, property)?),
                     CellSetter::Italic => format.italic = Some(cell_bool(value, property)?),

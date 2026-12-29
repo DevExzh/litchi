@@ -369,3 +369,24 @@ fn ambiguous_number_format_suffixes_explain_how_to_quote_the_unit() {
         assert!(error.message().contains("closing quote"), "{error}");
     }
 }
+
+#[test]
+fn a_space_before_the_formula_marker_preserves_the_expression() {
+    for format in [
+        FileFormat::Ods,
+        FileFormat::Xlsb,
+        FileFormat::Xls,
+        FileFormat::Xlsx,
+    ] {
+        let file = create(format).unwrap();
+        let path = "/Sheet1/B1";
+        let write = |v| {
+            file.apply(set(path, "formula", v))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap()
+        };
+        assert!(write(" =A1+1") == write("=A1+1"), "{format:?}");
+    }
+}
