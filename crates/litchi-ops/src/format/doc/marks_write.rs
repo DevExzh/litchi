@@ -10,6 +10,7 @@
 mod breaks;
 pub(crate) mod contents;
 pub(super) mod field;
+mod review;
 pub(crate) mod section;
 pub(super) mod table;
 
@@ -334,6 +335,11 @@ impl Doc {
         if !names_mark(path) {
             return Ok(None);
         }
+        if let [step] = path.path().steps()
+            && step.name().eq_ignore_ascii_case("revision")
+        {
+            return review::set(self, path, props, limits).map(Some);
+        }
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
@@ -355,7 +361,6 @@ impl Doc {
                 | Kind::Bookmark
                 | Kind::Tab
                 | Kind::Section
-                | Kind::Revision
                 | Kind::Picture
                 | Kind::Field
                 | Kind::Toc
@@ -397,43 +402,6 @@ impl Doc {
                 limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
                 table::stage(&mut edit, &node, props, limits)?;
                 operations = props.len();
-            },
-            (Kind::Revision, Item::Revision(revision)) => {
-                let (key, value) = props
-                    .iter()
-                    .next()
-                    .ok_or_else(|| unsupported("a revision needs an action"))?;
-                if let Some((other, _)) = props
-                    .iter()
-                    .find(|(name, _)| !name.eq_ignore_ascii_case("action"))
-                {
-                    return Err(super::edit::unsupported_property(
-                        other.as_str(),
-                        "set the DOC revision action to accept or reject",
-                    ));
-                }
-                if props.len() != 1 {
-                    return Err(invalid("a DOC revision takes one action", key.as_str()));
-                }
-                let action = token(
-                    value,
-                    ValueType::Token(&super::spec::REVISION_ACTION),
-                    key.as_str(),
-                )?;
-                if revision.end_cp > self.parsed().fib().get_main_doc_range().1 {
-                    return Err(super::edit::unsupported_property(
-                        key.as_str(),
-                        "DOC revisions outside the main story are read-only",
-                    ));
-                }
-                let disposition = if action == "accept" {
-                    litchi_doc::body_text::RevisionDisposition::Accept
-                } else {
-                    litchi_doc::body_text::RevisionDisposition::Reject
-                };
-                edit.dispose_revision_range(revision, disposition)
-                    .map_err(|e| section::state_error(e.into(), key.as_str()))?;
-                operations += 1;
             },
             (Kind::Picture, Item::Picture(pic)) => {
                 let (key, value) = props

@@ -13,6 +13,10 @@ const HIDDEN: &str = "del😀";
 const STORIES: [&str; 4] = ["/header[1]", "/footer[1]", "/footnote[1]", "/endnote[1]"];
 
 fn source(left: &str, right: &str) -> Vec<u8> {
+    marked(left, right, "del", true)
+}
+
+fn marked(left: &str, right: &str, kind: &str, textbox: bool) -> Vec<u8> {
     let body = format!("{left}{HIDDEN}{right}");
     let mut writer = Builder::new();
     let change = TextRevision::new("Ada").with_timestamp(DateTime {
@@ -29,7 +33,13 @@ fn source(left: &str, right: &str) -> Vec<u8> {
                 (
                     "seed".into(),
                     CharacterFormatting {
-                        deletion_revision: Some(change),
+                        preserved_properties_for_revision: (kind == "format")
+                            .then(|| Box::new(CharacterFormatting::default())),
+                        bold: (kind == "format").then_some(true),
+                        insertion_revision: (kind == "ins").then_some(change.clone()),
+                        deletion_revision: (kind == "del").then_some(change),
+                        formatting_revision: (kind == "format")
+                            .then(|| litchi_doc::writer::FormattingRevision::new("Ada")),
                         ..Default::default()
                     },
                 ),
@@ -43,13 +53,15 @@ fn source(left: &str, right: &str) -> Vec<u8> {
     writer.add_footnote(FootnoteEntry::new(5, &body, 1));
     writer.add_endnote(FootnoteEntry::new(6, &body, 1));
     writer.add_comment(CommentEntry::new(7, &body, "Amy", "A"));
-    writer
-        .insert_floating_text_box(
-            Shape::new(Kind::Rectangle, 2000, 1000).unwrap(),
-            FloatingPosition::new(1440, 1440),
-            &body,
-        )
-        .unwrap();
+    if textbox {
+        writer
+            .insert_floating_text_box(
+                Shape::new(Kind::Rectangle, 2000, 1000).unwrap(),
+                FloatingPosition::new(1440, 1440),
+                &body,
+            )
+            .unwrap();
+    }
     let mut bytes = writer.build().unwrap().to_bytes().unwrap();
     // The builder writes revision properties in the body only. Copy the
     // seed's CHPX to the marked text in the other stories on the same page.
@@ -319,11 +331,6 @@ fn each_story_revision_has_a_readable_path() {
         assert_eq!(path, &format!("/revision[{}]", index + 1));
         if index > 0 {
             assert_eq!(text(&file, path), HIDDEN);
-            let err = file
-                .set(path.as_str(), Props::from_wire([("AcTion", "accept")]))
-                .unwrap_err();
-            assert_eq!(err.property_wire(), Some("AcTion"));
-            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
         }
     }
 }
@@ -338,4 +345,99 @@ fn removing_a_note_reference_run_names_the_tracked_text() {
     let err = file.remove("/body/p[1]/r[2]").unwrap_err();
     assert!(err.message().contains("tracked text"), "{err}");
     assert_eq!(file.to_bytes().unwrap(), NOTE);
+}
+const TARGETS: [&str; 5] = [
+    "/footnote[1]",
+    "/header[1]",
+    "/footer[1]",
+    "/comments/comment[1]",
+    "/endnote[1]",
+];
+
+#[test]
+fn review_one_story_preserves_body_and_other_stories() {
+    for kind in ["del", "ins", "format"] {
+        let original = marked("😀", "b", kind, true);
+        for action in ["accept", "reject"] {
+            let keeps = kind == "format" || (action == "accept") == (kind == "ins");
+            for (i, path) in TARGETS.iter().enumerate() {
+                let rev = format!("/revision[{}]", i + 2);
+                let saved =
+                    checked_edit(&original, set(&rev, Props::from_wire([("AcTion", action)])));
+                assert_eq!(text(&saved, "/revision[1]"), "seed");
+                assert_eq!(saved.query("revision").unwrap().count(), 6);
+                if kind == "format" {
+                    let native = Package::from_bytes(&saved.to_bytes().unwrap()).unwrap();
+                    let doc = native.document();
+                    let runs = doc.paragraphs().unwrap();
+                    let bold = runs
+                        .iter()
+                        .flat_map(|p| p.iter_runs())
+                        .filter(|r| {
+                            r.text().unwrap() == HIDDEN && r.properties().is_bold == Some(true)
+                        })
+                        .count();
+                    assert_eq!(bold, if action == "accept" { 6 } else { 5 });
+                }
+                for other in TARGETS {
+                    let visible = if *path == other { keeps } else { kind != "del" };
+                    assert_eq!(
+                        text(&saved, other),
+                        if visible { "😀del😀b" } else { "😀b" },
+                        "{kind} {action} {path} -> {other}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn review_all_uses_the_original_ranges_and_refuses_text_boxes_atomically() {
+    let original = marked("a", "b", "del", false);
+    for path in [
+        "/revision",
+        "/revision[@author=ada][@type=del]",
+        "/revision[@type=del][@author=Ada]",
+    ] {
+        let saved = checked_edit(
+            &original,
+            set(path, Props::from_wire([("action", "accept")])),
+        );
+        assert_eq!(saved.query("revision").unwrap().count(), 0);
+        for story in TARGETS {
+            assert_eq!(text(&saved, story), "ab");
+        }
+    }
+    let original = source("a", "b");
+    let file = open_bytes(original.clone()).unwrap();
+    for path in ["/revision[7]", "/revision", "/revision[@author=Ada]"] {
+        let err = file
+            .set(path, Props::from_wire([("AcTion", "reject")]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("AcTion"));
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+        assert!(err.message().contains("text box"));
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn mixed_changes_in_one_footnote() {
+    let original = NOTE;
+    for (filter, action, deleted, inserted, count) in [
+        ("/revision[@type=ins]", "reject", false, false, 1),
+        ("/revision[@type=del]", "reject", true, true, 1),
+        ("/revision", "reject", true, false, 0),
+        ("/revision", "accept", false, true, 0),
+    ] {
+        let saved = checked_edit(
+            original,
+            set(filter, Props::from_wire([("action", action)])),
+        );
+        let note = text(&saved, "/footnote[1]");
+        assert_eq!(note.contains("dolor sit amet"), deleted);
+        assert_eq!(note.contains("newly added text here"), inserted);
+        assert_eq!(saved.query("revision").unwrap().count(), count);
+    }
 }

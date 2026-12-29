@@ -8,6 +8,23 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Accept or reject a selection from [`crate::Document::all_story_revisions`]
+    /// in document order. All ranges refer to the same staged document.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale ranges, text boxes or edits that would
+    /// split a structural element or discard another change.
+    pub fn dispose_revision_ranges(
+        &mut self,
+        selected: &[crate::Revision],
+        action: body_text::RevisionDisposition,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .dispose_revision_ranges(selected, action)
+            .map_err(Error::from)
+    }
+
     /// Give a section a header or footer of its own. A first-page or
     /// even-page one also turns on different first pages in the section, or
     /// different odd and even pages in the document. Undo restores the exact

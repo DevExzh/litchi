@@ -6,6 +6,8 @@
 //! change of length moves every later CP of that space, the CPs relative to
 //! the edited story, and the length the FIB records for it.
 
+mod review;
+
 use super::reclaim::Reclaimed;
 use super::{
     CpTable, FIB_CCP_TEXT, FcRun, MAX_TEXT_UNITS, PLCFFLD_MOM, PapxRun, Result, RevisionEditor,
@@ -25,6 +27,7 @@ pub(crate) enum StorySlot {
     Main = 0,
     Footnote = 1,
     Header = 2,
+    Comment = 4,
     Endnote = 5,
 }
 
@@ -36,6 +39,7 @@ impl StorySlot {
             Self::Main => &[],
             Self::Footnote => &[(3, 0), (18, 2)],
             Self::Header => &[(PLCFHDD, 0), (17, 2), (41, 26)],
+            Self::Comment => &[(5, 0), (19, 2)],
             Self::Endnote => &[(47, 0), (48, 2)],
         }
     }
@@ -45,6 +49,7 @@ impl StorySlot {
             Self::Main => None,
             Self::Footnote => Some(3),
             Self::Header => Some(PLCFHDD),
+            Self::Comment => Some(5),
             Self::Endnote => Some(47),
         }
     }
@@ -63,6 +68,7 @@ impl StorySlot {
             Self::Main => PLCFFLD_MOM,
             Self::Footnote => 18,
             Self::Header => 17,
+            Self::Comment => 19,
             Self::Endnote => 48,
         }
     }
