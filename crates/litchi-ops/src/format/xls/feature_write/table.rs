@@ -45,76 +45,15 @@ fn invalid(key: &str, msg: &str) -> Error {
     error(Code::InvalidValue, msg).with_property_wire(key)
 }
 
-impl Xls {
-    fn identity(
-        &self,
-        old: Option<&ListObject>,
-        name: Option<&str>,
-        key: &str,
-    ) -> Result<(ListObjectId, String)> {
-        if let Some(t) = old
-            && name.is_none_or(|s| s == t.name())
-        {
-            return Ok((t.id(), t.name().into()));
-        }
-        let book = self.owner().reader_ref()?;
-        let mut names = HashSet::new();
-        let mut id = 0;
-        for i in 0..book.worksheet_count() {
-            for t in book.xls_worksheet(i)?.list_objects() {
-                if old.is_some_and(|o| std::ptr::eq(o, t)) {
-                    continue;
-                }
-                id = id.max(t.id().value());
-                names.insert(t.name().to_lowercase());
-            }
-        }
-        for n in book.defined_names() {
-            names.insert(n.name.to_lowercase());
-        }
-        let id = match old {
-            Some(t) => t.id(),
-            None => ListObjectId::try_new(id.checked_add(1).unwrap_or(0))
-                .map_err(|_| unsupported(key, "no free table identifier"))?,
-        };
-        if let Some(s) = name {
-            if names.contains(&s.to_lowercase()) {
-                return Err(unsupported(key, "table name already in use"));
-            }
-            return Ok((id, s.to_owned()));
-        }
-        let mut n = 1;
-        while names.contains(&format!("table{n}")) {
-            n += 1;
-        }
-        Ok((id, format!("Table{n}")))
-    }
+struct Request<'a> {
+    keys: [Option<&'a str>; 12],
+    text: [Option<&'a str>; 12],
+    filter: Option<bool>,
+    change: table::Change,
+}
 
-    pub(super) fn table(
-        &self,
-        sheet: usize,
-        index: Option<usize>,
-        props: Option<&Props<'_>>,
-        limits: &SemanticLimits,
-    ) -> Result<(WriteCommit, usize)> {
-        let grid = SheetHandle::at(self, sheet)?
-            .ok_or_else(|| error(Code::PathNotFound, "missing sheet"))?
-            .eager_worksheet()?;
-        let tables = grid.list_objects();
-        let old = index
-            .map(|i| {
-                tables
-                    .get(i)
-                    .ok_or_else(|| error(Code::PathNotFound, "missing table"))
-            })
-            .transpose()?;
-        let index = index.unwrap_or(tables.len());
-        let max = limits.max_snapshot_bytes();
-        let Some(props) = props else {
-            let mut edit = self.feature_edit(max)?;
-            edit.change_table(sheet, old, None).map_err(native)?;
-            return Ok((self.commit_features(edit, limits)?, index));
-        };
+impl<'a> Request<'a> {
+    fn read(props: &'a Props<'_>) -> Result<Self> {
         let mut keys = [None; 12];
         let mut text = [None; 12];
         let mut layout = Props::new();
@@ -165,6 +104,244 @@ impl Xls {
                 e
             }
         })?;
+        Ok(Self {
+            keys,
+            text,
+            filter,
+            change,
+        })
+    }
+}
+
+struct Headings {
+    cols: Vec<ListObjectColumn>,
+    headings: Vec<(u16, String)>,
+}
+
+/// Resolve header captions before changing cells. Equal comma-joined
+/// captions keep the original column boundaries, even on a range move.
+fn headings(
+    grid: &litchi_xls::Worksheet,
+    old: Option<&ListObject>,
+    area: sf::Area,
+    header: bool,
+    requested: Option<&str>,
+    column_key: &str,
+) -> Result<Headings> {
+    let same = old.is_some_and(|t| {
+        t.range().first_row() == area.first_row && t.range().first_column() == area.first_column
+    });
+    let mut headings = Vec::new();
+    let mut cols = Vec::new();
+    let mut taken = HashSet::new();
+    let names = requested.filter(|s| {
+        old.is_none_or(|t| {
+            *s != t
+                .columns()
+                .iter()
+                .map(ListObjectColumn::name)
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    });
+    let mut supplied = names.into_iter().flat_map(|s| s.split(','));
+    let mut duplicates = std::collections::HashMap::new();
+    for (i, c) in (area.first_column..=area.last_column).enumerate() {
+        let column = old.and_then(|t| t.columns().get(i));
+        let cell = grid.get_cell(area.first_row.into(), c.into());
+        let shown = cell.and_then(|v| v.value().as_str()).unwrap_or("");
+        let mut caption = supplied
+            .next()
+            .unwrap_or_else(|| {
+                if requested.is_some() && names.is_none() || same || !header {
+                    column.map_or("", ListObjectColumn::name)
+                } else {
+                    shown
+                }
+            })
+            .to_owned();
+        if caption.is_empty() {
+            caption = format!("Column{}", i + 1);
+        }
+        if !taken.insert(caption.to_lowercase()) {
+            if requested.is_some() {
+                return Err(invalid(column_key, "expected distinct table headings"));
+            }
+            let base = caption;
+            let count = duplicates.entry(base.to_lowercase()).or_insert(1);
+            loop {
+                *count += 1;
+                caption = format!("{base}{count}");
+                if taken.insert(caption.to_lowercase()) {
+                    break;
+                }
+            }
+        }
+        if header
+            && (requested.is_some() || !same || old.is_some_and(|t| !t.has_header_row()))
+            && shown != caption
+        {
+            if same && requested.is_none() && !shown.is_empty() {
+                return Err(unsupported(
+                    column_key,
+                    "clear the header cells before restoring the table headings",
+                ));
+            }
+            if cell.is_some_and(|v| {
+                v.is_formula() || !matches!(v.value(), CellValue::String(_) | CellValue::Empty)
+            }) {
+                return Err(unsupported(
+                    column_key,
+                    "the table header would overwrite a formula or non-text value",
+                ));
+            }
+            headings.push((c, caption.clone()));
+        }
+        let cid = column.map_or(ListColumnId::try_new(i as u32 + 1)?, ListObjectColumn::id);
+        cols.push(
+            ListObjectColumn::try_new(cid, caption)
+                .map_err(|_| invalid(column_key, "invalid table heading"))?,
+        );
+    }
+    if supplied.next().is_some() {
+        return Err(invalid(column_key, "too many headings for the table width"));
+    }
+    Ok(Headings { cols, headings })
+}
+
+impl Xls {
+    fn identity(
+        &self,
+        old: Option<&ListObject>,
+        name: Option<&str>,
+        key: &str,
+    ) -> Result<(ListObjectId, String)> {
+        if let Some(t) = old
+            && name.is_none_or(|s| s == t.name())
+        {
+            return Ok((t.id(), t.name().into()));
+        }
+        let book = self.owner().reader_ref()?;
+        let mut names = HashSet::new();
+        let mut id = 0;
+        for i in 0..book.worksheet_count() {
+            for t in book.xls_worksheet(i)?.list_objects() {
+                if old.is_some_and(|o| std::ptr::eq(o, t)) {
+                    continue;
+                }
+                id = id.max(t.id().value());
+                names.insert(t.name().to_lowercase());
+            }
+        }
+        for n in book.defined_names() {
+            names.insert(n.name.to_lowercase());
+        }
+        let id = match old {
+            Some(t) => t.id(),
+            None => ListObjectId::try_new(id.checked_add(1).unwrap_or(0))
+                .map_err(|_| unsupported(key, "no free table identifier"))?,
+        };
+        if let Some(s) = name {
+            if names.contains(&s.to_lowercase()) {
+                return Err(unsupported(key, "table name already in use"));
+            }
+            return Ok((id, s.to_owned()));
+        }
+        let mut n = 1;
+        while names.contains(&format!("table{n}")) {
+            n += 1;
+        }
+        Ok((id, format!("Table{n}")))
+    }
+
+    fn table_style(
+        &self,
+        old: Option<&ListObject>,
+        change: &table::Change,
+        key: &str,
+    ) -> Result<Style> {
+        let previous = old.and_then(ListObject::style);
+        let style_name = match &change.name {
+            None => previous.map_or("TableStyleMedium2", Style::name),
+            Some(Some(s)) => s.as_str(),
+            Some(None) => return Err(unsupported(key, "choose a named Excel table style")),
+        };
+        if previous.is_none_or(|s| s.name() != style_name)
+            && !Style::is_builtin(style_name)
+            && !self
+                .owner()
+                .reader_ref()?
+                .table_styles()
+                .is_some_and(|set| {
+                    set.custom_styles()
+                        .iter()
+                        .any(|s| s.name() == style_name && s.is_available_for_tables())
+                })
+        {
+            return Err(unsupported(
+                key,
+                "choose a built-in table style or a table style in this workbook",
+            ));
+        }
+        Ok(Style::try_new(style_name)
+            .map_err(|_| invalid(key, "invalid table style"))?
+            .with_row_stripes(
+                change
+                    .rows
+                    .unwrap_or(previous.is_none_or(Style::shows_row_stripes)),
+            )
+            .with_column_stripes(
+                change
+                    .columns
+                    .unwrap_or(previous.is_some_and(Style::shows_column_stripes)),
+            )
+            .with_first_column(
+                change
+                    .first
+                    .unwrap_or(previous.is_some_and(Style::shows_first_column)),
+            )
+            .with_last_column(
+                change
+                    .last
+                    .unwrap_or(previous.is_some_and(Style::shows_last_column)),
+            )
+            .with_default_style(
+                previous.is_some_and(|s| s.is_default_style() && s.name() == style_name),
+            ))
+    }
+
+    pub(super) fn table(
+        &self,
+        sheet: usize,
+        index: Option<usize>,
+        props: Option<&Props<'_>>,
+        limits: &SemanticLimits,
+    ) -> Result<(WriteCommit, usize)> {
+        let grid = SheetHandle::at(self, sheet)?
+            .ok_or_else(|| error(Code::PathNotFound, "missing sheet"))?
+            .eager_worksheet()?;
+        let tables = grid.list_objects();
+        let old = index
+            .map(|i| {
+                tables
+                    .get(i)
+                    .ok_or_else(|| error(Code::PathNotFound, "missing table"))
+            })
+            .transpose()?;
+        let index = index.unwrap_or(tables.len());
+        let max = limits.max_snapshot_bytes();
+        let Some(props) = props else {
+            let mut edit = self.feature_edit(max)?;
+            edit.change_table(sheet, old, None).map_err(native)?;
+            return Ok((self.commit_features(edit, limits)?, index));
+        };
+        let Request {
+            keys,
+            text,
+            filter,
+            change,
+        } = Request::read(props)?;
+        let key = |i: usize| keys[i].unwrap_or(PROPS[i].name);
         let name_key = keys[0].or(keys[1]).unwrap_or("name");
         let (id, name) = self.identity(old, text[0].or(text[1]), name_key)?;
         let header = change
@@ -288,133 +465,10 @@ impl Xls {
                 ));
             }
         }
-        let previous = old.and_then(ListObject::style);
-        let style_name = match &change.name {
-            None => previous.map_or("TableStyleMedium2", Style::name),
-            Some(Some(s)) => s.as_str(),
-            Some(None) => return Err(unsupported(key(3), "choose a named Excel table style")),
-        };
-        if previous.is_none_or(|s| s.name() != style_name)
-            && !Style::is_builtin(style_name)
-            && !self
-                .owner()
-                .reader_ref()?
-                .table_styles()
-                .is_some_and(|set| {
-                    set.custom_styles()
-                        .iter()
-                        .any(|s| s.name() == style_name && s.is_available_for_tables())
-                })
-        {
-            return Err(unsupported(
-                key(3),
-                "choose a built-in table style or a table style in this workbook",
-            ));
-        }
-        let style = Style::try_new(style_name)
-            .map_err(|_| invalid(key(3), "invalid table style"))?
-            .with_row_stripes(
-                change
-                    .rows
-                    .unwrap_or(previous.is_none_or(Style::shows_row_stripes)),
-            )
-            .with_column_stripes(
-                change
-                    .columns
-                    .unwrap_or(previous.is_some_and(Style::shows_column_stripes)),
-            )
-            .with_first_column(
-                change
-                    .first
-                    .unwrap_or(previous.is_some_and(Style::shows_first_column)),
-            )
-            .with_last_column(
-                change
-                    .last
-                    .unwrap_or(previous.is_some_and(Style::shows_last_column)),
-            )
-            .with_default_style(
-                previous.is_some_and(|s| s.is_default_style() && s.name() == style_name),
-            );
-        let same = old.is_some_and(|t| {
-            t.range().first_row() == area.first_row && t.range().first_column() == area.first_column
-        });
-        let mut headings = Vec::new();
-        let mut cols = Vec::new();
-        let mut taken = HashSet::new();
-        let names = text[10].filter(|s| {
-            old.is_none_or(|t| {
-                *s != t
-                    .columns()
-                    .iter()
-                    .map(ListObjectColumn::name)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-        });
-        let mut supplied = names.into_iter().flat_map(|s| s.split(','));
-        let mut duplicates = std::collections::HashMap::new();
+        let style = self.table_style(old, &change, key(3))?;
+        let style_len = style.name().len();
         let column_key = keys[10].unwrap_or(range_key);
-        for (i, c) in (area.first_column..=area.last_column).enumerate() {
-            let column = old.and_then(|t| t.columns().get(i));
-            let cell = grid.get_cell(area.first_row.into(), c.into());
-            let shown = cell.and_then(|v| v.value().as_str()).unwrap_or("");
-            let mut caption = supplied
-                .next()
-                .unwrap_or_else(|| {
-                    if text[10].is_some() && names.is_none() || same || !header {
-                        column.map_or("", ListObjectColumn::name)
-                    } else {
-                        shown
-                    }
-                })
-                .to_owned();
-            if caption.is_empty() {
-                caption = format!("Column{}", i + 1);
-            }
-            if !taken.insert(caption.to_lowercase()) {
-                if text[10].is_some() {
-                    return Err(invalid(column_key, "expected distinct table headings"));
-                }
-                let base = caption;
-                let count = duplicates.entry(base.to_lowercase()).or_insert(1);
-                loop {
-                    *count += 1;
-                    caption = format!("{base}{count}");
-                    if taken.insert(caption.to_lowercase()) {
-                        break;
-                    }
-                }
-            }
-            if header
-                && (text[10].is_some() || !same || old.is_some_and(|t| !t.has_header_row()))
-                && shown != caption
-            {
-                if same && text[10].is_none() && !shown.is_empty() {
-                    return Err(unsupported(
-                        key(8),
-                        "clear the header cells before restoring the table headings",
-                    ));
-                }
-                if cell.is_some_and(|v| {
-                    v.is_formula() || !matches!(v.value(), CellValue::String(_) | CellValue::Empty)
-                }) {
-                    return Err(unsupported(
-                        column_key,
-                        "the table header would overwrite a formula or non-text value",
-                    ));
-                }
-                headings.push((c, caption.clone()));
-            }
-            let cid = column.map_or(ListColumnId::try_new(i as u32 + 1)?, ListObjectColumn::id);
-            cols.push(
-                ListObjectColumn::try_new(cid, caption)
-                    .map_err(|_| invalid(column_key, "invalid table heading"))?,
-            );
-        }
-        if supplied.next().is_some() {
-            return Err(invalid(key(10), "too many headings for the table width"));
-        }
+        let Headings { cols, headings } = headings(grid, old, area, header, text[10], column_key)?;
         let table = ListObject::try_new(id, name, range, cols, style)
             .map_err(|_| invalid(name_key, "invalid Excel table name"))?
             .with_header_row(header)?
@@ -427,7 +481,7 @@ impl Xls {
             .sum::<usize>();
         crate::format::xls::structure::admit(
             1 + headings.len(),
-            column_bytes + table.name().len() + style_name.len(),
+            column_bytes + table.name().len() + style_len,
             limits,
         )?;
         if !headings.is_empty() && grid.protection().is_protected() {
