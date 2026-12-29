@@ -1,0 +1,101 @@
+//! Array-result invalidation on worksheets other than the edited sheet.
+
+use super::support::two_sheet_workbook;
+use crate::{Cell, Package, WorksheetKind};
+
+fn with_cell(body: &str) -> Package {
+    let source = two_sheet_workbook(WorksheetKind::Worksheet);
+    let mut opc = source.inner.package.clone();
+    let sheet = opc.get_part_mut(&source.inner.sheets[1].part_uri).unwrap();
+    sheet.set_blob(format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" {body}</c></row></sheetData></worksheet>"#
+    ).into_bytes());
+    Package::from_opc(opc).unwrap()
+}
+
+fn change_input(source: &Package, value: i32) -> Package {
+    let mut edit = source.edit().unwrap();
+    edit.sheet(0usize)
+        .unwrap()
+        .unwrap()
+        .set("A3", value)
+        .unwrap();
+    edit.commit().unwrap().into_package()
+}
+
+#[test]
+fn ordinary_text_does_not_materialize_an_unedited_sheet() {
+    for text in ["plain", "array", "&#65;", "&lt;f t=&quot;array&quot;&gt;"] {
+        let source = with_cell(&format!(r#"t="inlineStr"><is><t>{text}</t></is>"#));
+        let sheet = source.sheet(1usize).unwrap().unwrap();
+        assert!(sheet.data.cells.get().is_none());
+        let after = change_input(&source, 97);
+        assert!(sheet.data.cells.get().is_none(), "{text}");
+        let _ = change_input(&after, 98);
+        assert!(after.inner.sheets[1].cells.get().is_none(), "{text}");
+    }
+}
+
+#[test]
+fn only_a_cell_array_attribute_requires_the_store() {
+    for body in [
+        r#"t="inlineStr"><is><t><![CDATA[<f t="array">]]></t></is>"#,
+        r#"><!--<f t="array">--><v>5</v>"#,
+        r#"t="str"><f>"array"</f><v>array</v>"#,
+        r#"t="str"><f t="normal">"array"</f><v>array</v>"#,
+    ] {
+        let source = with_cell(body);
+        let _ = change_input(&source, 97);
+        assert!(source.inner.sheets[1].cells.get().is_none(), "{body}");
+    }
+}
+
+#[test]
+fn prefixed_and_escaped_array_types_still_invalidate() {
+    let source = with_cell(
+        r#"><s:f xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        ref="A1" t='arr&#97;y'>Sheet1!A3</s:f><v>5</v>"#,
+    );
+    let after = change_input(&source, 97);
+    let sheet = after.sheet(1usize).unwrap().unwrap();
+    let Some(Cell::Formula(f)) = sheet.cell("A1").unwrap().stored() else {
+        panic!("lost array formula");
+    };
+    assert!(f.cached().is_none());
+}
+
+#[test]
+fn presence_follows_unchanged_xml_and_expires_on_replacement() {
+    let source = with_cell("><v>1</v>");
+    let mut formatting = source.edit().unwrap();
+    formatting
+        .sheet(0usize)
+        .unwrap()
+        .unwrap()
+        .number_format("A3", Some("0.00"))
+        .unwrap();
+    let styled = formatting.commit().unwrap().into_package();
+    assert_eq!(styled.inner.sheets[1].has_arrays.get(), None);
+    let after = change_input(&styled, 97);
+    assert_eq!(after.inner.sheets[1].has_arrays.get(), Some(&false));
+
+    let mut edit = after.edit().unwrap();
+    edit.sheet(1usize)
+        .unwrap()
+        .unwrap()
+        .edit_array(
+            crate::Rect::from_a1("B1").unwrap(),
+            Some("Sheet1!A3"),
+            &[97.into()],
+            false,
+        )
+        .unwrap();
+    let updated = edit.commit().unwrap().into_package();
+    assert_eq!(updated.inner.sheets[1].has_arrays.get(), None);
+    let changed = change_input(&updated, 98);
+    let sheet = changed.sheet(1usize).unwrap().unwrap();
+    let Some(Cell::Formula(f)) = sheet.cell("B1").unwrap().stored() else {
+        panic!("lost new array formula");
+    };
+    assert!(f.cached().is_none());
+}

@@ -1,5 +1,6 @@
 //! Semantic regression tests for worksheet transactions and package rewrites.
 
+mod arrays;
 mod cells;
 mod lane;
 mod layout;

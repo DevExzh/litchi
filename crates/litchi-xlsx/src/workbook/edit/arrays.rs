@@ -9,6 +9,8 @@ use crate::formula::Kind;
 use litchi_sheet::formula::{Expr, Function, SheetScope, Target, text};
 use std::collections::BTreeMap;
 
+mod presence;
+
 type Edits = BTreeMap<usize, SheetActions>;
 
 // Refresh writes derived caches without changing the formula or its inputs.
@@ -62,18 +64,21 @@ impl<'a> Inputs<'a> {
         let mut result = Vec::new();
         for sheet in self.book.sheets() {
             if sheet.kind() != WorksheetKind::Worksheet
-                || sheet.data.cells.get().is_some_and(|s| s.arrays.is_none())
-                || matches!(sheet.data.scalar_rows.get(), Some(Some(_)))
+                || !*sheet.data.has_arrays.get_or_init(|| {
+                    if let Some(store) = sheet.data.cells.get() {
+                        return store.arrays.is_some();
+                    }
+                    if matches!(sheet.data.scalar_rows.get(), Some(Some(_))) {
+                        return false;
+                    }
+                    self.book
+                        .inner
+                        .package
+                        .get_part(sheet.part_uri())
+                        .is_ok_and(|part| presence::has_array(part.blob()))
+                })
             {
                 continue;
-            }
-            if sheet.data.cells.get().is_none() {
-                let xml = self.book.inner.package.get_part(sheet.part_uri())?.blob();
-                if memchr::memmem::find(xml, b"array").is_none()
-                    && memchr::memmem::find(xml, b"&#").is_none()
-                {
-                    continue;
-                }
             }
             let Ok(store) = sheet.store() else {
                 // An unrelated unreadable worksheet is never an edit target.
