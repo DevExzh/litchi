@@ -160,12 +160,12 @@ impl Deck<'_> {
                 let mut copied = graph::part(original, &mapping[name], &mapping)?;
                 if planned.is_none()
                     && original.content_type() == ct::PML_SLIDE
-                    && memchr::memmem::find(original.blob(), b"creationId").is_some()
+                    && super::identities::present(original.blob())
                 {
                     copied.set_blob(super::identities::rewrite(
                         original.blob(),
                         id,
-                        super::identities::Owner::Slide,
+                        super::identities::Owner::Slide(slide.id()),
                     )?);
                 }
                 if original.content_type() == ct::DML_DIAGRAM_DATA {

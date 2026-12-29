@@ -32,13 +32,13 @@ impl ShapeBatch<'_> {
         maximum: usize,
     ) -> Result<(Vec<u8>, usize, usize)> {
         let scene = Scene::read(bytes, limits)?;
-        if scene.is_rewritten() || !scene.tolerance_report().is_clean() {
+        if !scene.tolerance_report().is_clean() {
             return Err(invalid("shape commands require a direct slide scene"));
         }
         let shapes = scene.roots().filter(|s| matches!(s, Shape::Auto(_)));
         let updated = match self {
             Self::Append(items) => {
-                let first = next_shape_id(&scene, "text box")?;
+                let first = next_shape_id(&scene, bytes, "text box")?;
                 let (conformance, _) = crate::media_parts::slide_conformance_usage(
                     bytes,
                     crate::media_parts::Limits::DEFAULT,
@@ -77,7 +77,6 @@ impl ShapeBatch<'_> {
                 let published = Scene::read(&result, limits)?;
                 let appended = published.roots().skip(scene.roots().count());
                 if !published.tolerance_report().is_clean()
-                    || published.is_rewritten()
                     || published.len() != scene.len() + items.len()
                     || appended
                         .enumerate()
@@ -96,7 +95,10 @@ impl ShapeBatch<'_> {
                 result
             },
             Self::Remove(ordinals) => {
-                removal_proof::validate_removal_source(bytes, &scene)?;
+                let targets = crate::opened::mixed::Targets::new(&scene, bytes)?;
+                if !scene.is_rewritten() {
+                    removal_proof::validate_removal_source(bytes, &scene)?;
+                }
                 if scene.iter().any(|s| s.id().is_none()) {
                     return Err(invalid("shape removal requires identifiable shapes"));
                 }
@@ -108,7 +110,7 @@ impl ShapeBatch<'_> {
                     let index = remaining
                         .remove(ordinal)
                         .ok_or_else(|| invalid("missing direct shape"))?;
-                    let shape = scene.at(direct[index])?;
+                    let shape = targets.direct(scene.at(direct[index])?, "remove_shape")?;
                     let span = shape.span()?.range(bytes.len())?;
                     // Any qualified attribute may point at a relationship.
                     // Leave those shapes to the dependency-aware single edit.

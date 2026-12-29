@@ -144,26 +144,55 @@ pub(super) fn layout(
         .map_err(|e| decoration::layout_error(e, props))
 }
 
-/// Replace the text of a paragraph that holds only text.
-pub(super) fn replace(edit: &mut Edit, paragraph: &Paragraph, text: &str) -> Result<()> {
-    if has_marks(paragraph)? {
+/// Keep the note reference and tracked deletions in their original pieces.
+pub(super) fn replace(
+    node: &Node<'_>,
+    edit: &mut Edit,
+    paragraph: &Paragraph,
+    text: &str,
+    props: &Props<'_>,
+) -> Result<()> {
+    let key = key_of(props, |k| k.eq_ignore_ascii_case("text"));
+    let mut content = paragraph
+        .content_cp_range()
+        .ok_or_else(|| unsupported(key, "the DOC paragraph has no text"))?;
+    let doc = node.doc;
+    let raw = paragraph.text()?;
+    let note = matches!(node.element_kind(), Kind::Footnote | Kind::Endnote);
+    let tracked = doc.has_deletion(content);
+    let body = if note || tracked {
+        raw.trim_start_matches('\u{2}')
+    } else {
+        raw
+    };
+    if (!note || tracked)
+        && body
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\u{b}' | '\r'))
+    {
         return Err(unsupported(
-            "text",
+            key,
             "the DOC paragraph holds a field, a note or a drawing; set the text of one of its runs",
         ));
     }
-    let content = paragraph
-        .content_cp_range()
-        .ok_or_else(|| error(Code::UnsupportedCapability, "the DOC paragraph has no text"))?;
-    edit.replace_story_text(content, text)
-        .map_err(|e| named(e.into(), "text"))
-}
-
-fn has_marks(paragraph: &Paragraph) -> Result<bool> {
-    Ok(paragraph
-        .text()?
-        .chars()
-        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\u{b}' | '\r')))
+    if body.len() != raw.len() {
+        content = CpRange::new(
+            content.start() + (raw.len() - body.len()) as u32,
+            content.end(),
+        )
+        .ok_or_else(|| unsupported(key, "the DOC note has no text"))?;
+    }
+    if !tracked {
+        return edit
+            .replace_story_text(content, text)
+            .map_err(|e| named(e.into(), key));
+    }
+    super::tracked::replace_visible(doc, content, text, &mut |start, end, value| {
+        let span = CpRange::new(content.start() + start, content.start() + end)
+            .ok_or_else(|| unsupported(key, "the DOC text has no stored range"))?;
+        edit.replace_story_text(span, value)
+            .map_err(|e| named(e.into(), key))
+    })
 }
 
 fn is_story(kind: Kind) -> bool {
@@ -277,7 +306,7 @@ pub(in crate::format::doc) fn set(
             && node.paragraph_text()?.as_deref()
                 != Some(litchi_doc::parts::text::display_text_breaks(text).as_ref())
         {
-            replace(&mut edit, paragraph, text)?;
+            replace(node, &mut edit, paragraph, text, props)?;
         }
     }
     doc.publish(edit, props.len(), limits)
@@ -433,7 +462,7 @@ pub(in crate::format::doc) fn saved_run(
     let index = saved
         .native_paragraph()?
         .and_then(|paragraph| {
-            paragraph.iter_runs().position(|run| {
+            super::super::tracked::runs(paragraph).position(|run| {
                 run.cp_range()
                     .is_some_and(|run| run.contains(range.start()))
             })
@@ -505,9 +534,12 @@ pub(in crate::format::doc) fn run_place(
     let at = match placement {
         None | Some(Placement::End) => content.end(),
         Some(Placement::Start) => content.start(),
-        Some(Placement::Position(at)) if at.get() == paragraph.iter_runs().len() => content.end(),
-        Some(Placement::Position(at)) => paragraph
-            .iter_runs()
+        Some(Placement::Position(at))
+            if at.get() == super::super::tracked::run_count(doc, paragraph) =>
+        {
+            content.end()
+        },
+        Some(Placement::Position(at)) => super::super::tracked::runs(paragraph)
             .nth(at.get())
             .and_then(litchi_doc::Run::cp_range)
             .ok_or_else(missing)?

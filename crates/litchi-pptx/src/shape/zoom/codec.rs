@@ -28,18 +28,20 @@ const MAX_STRING_BYTES: usize = 1024 * 1024;
 const MAX_UNKNOWN_BYTES: usize = 16 * 1024 * 1024;
 const WRAPPER_NS: &str = "urn:litchi:pptx:zoom:wrapper";
 
-const PML: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
-const PML_STRICT: &str = "http://purl.oclc.org/ooxml/presentationml/main";
-const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const DML_STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/main";
-const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const REL_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
-const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+pub(crate) const PML: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+pub(crate) const PML_STRICT: &str = "http://purl.oclc.org/ooxml/presentationml/main";
+pub(crate) const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+pub(crate) const DML_STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+pub(crate) const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(crate) const REL_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+pub(crate) const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
-const MAIN: &str = "http://schemas.microsoft.com/office/powerpoint/2016/6/main";
-const SECTION_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2016/sectionzoom";
-const SLIDE_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2016/slidezoom";
-const SUMMARY_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2016/summaryzoom";
+pub(crate) const MAIN: &str = "http://schemas.microsoft.com/office/powerpoint/2016/6/main";
+pub(crate) const SECTION_NS: &str =
+    "http://schemas.microsoft.com/office/powerpoint/2016/sectionzoom";
+pub(crate) const SLIDE_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2016/slidezoom";
+pub(crate) const SUMMARY_NS: &str =
+    "http://schemas.microsoft.com/office/powerpoint/2016/summaryzoom";
 
 const IMAGE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const IMAGE_REL_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/image";

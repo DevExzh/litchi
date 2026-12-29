@@ -58,6 +58,54 @@ pub(in crate::format::pptx) fn frame_key(key: &str) -> &str {
     }
 }
 
+/// Only the owning setter knows which keys are still being applied.
+/// A whole drawing can move even when none of its properties are writable.
+/// A direct shape with alternate text can still change its frame and paint.
+pub(super) fn alternate<'a>(
+    mut keys: impl Iterator<Item = &'a str>,
+    err: crate::Error,
+) -> crate::Error {
+    let crate::error::Source::Pptx(litchi_pptx::Error::Refused(r)) = err.leaf() else {
+        return err;
+    };
+    if err.property_wire().is_some() {
+        return err;
+    }
+    let body = match r.operation() {
+        "edit_alternate_content" => false,
+        "edit_alternate_text" => true,
+        _ => return err,
+    };
+    let rejected = |key: &str| {
+        if super::super::stacking::key(key) {
+            return false;
+        }
+        if !body {
+            return true;
+        }
+        match SHAPE_WRITE_TABLE.lookup(key).map(|(_, e)| e.access) {
+            Some(Access::Set(s) | Access::SetAndAdd(s)) => match s {
+                ShapeSetter::Text => true,
+                ShapeSetter::Format(f) => !matches!(
+                    f,
+                    TextSetter::Style(_)
+                        | TextSetter::Drawing(_)
+                        | TextSetter::ShapeFill
+                        | TextSetter::Geometry
+                        | TextSetter::Adjustments
+                        | TextSetter::Picture(_)
+                ),
+                _ => false,
+            },
+            _ => true,
+        }
+    };
+    let Some(key) = keys.find(|k| rejected(k)) else {
+        return err;
+    };
+    error(Code::UnsupportedProperty, r.reason()).with_property_wire(key)
+}
+
 /// A warning can only remove an assignment if it names the supplied key.
 pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
     if let Some(key) = err.property_wire()
