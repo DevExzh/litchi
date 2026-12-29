@@ -1,0 +1,202 @@
+//! Cache decisions at original coordinates, including worksheet boundaries.
+
+use super::support::two_sheet_workbook;
+use crate::workbook::settings::{
+    Update,
+    grid::{Change, NewRow},
+};
+use crate::{Cell, EditOptions, Package, WorksheetKind};
+
+fn book(first: &str, second: &str) -> Package {
+    let source = two_sheet_workbook(WorksheetKind::Worksheet);
+    let mut opc = source.inner.package.clone();
+    for (sheet, rows) in source.inner.sheets.iter().zip([first, second]) {
+        opc.get_part_mut(&sheet.part_uri).unwrap().set_blob(format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#
+        ).into_bytes());
+    }
+    Package::from_opc(opc).unwrap()
+}
+
+fn cached(book: &Package, sheet: usize, at: &str) -> bool {
+    let sheet = book.sheet(sheet).unwrap().unwrap();
+    let Some(Cell::Formula(f)) = sheet.cell(at).unwrap().stored() else {
+        panic!("lost formula at {at}")
+    };
+    f.cached().is_some()
+}
+
+#[test]
+fn change_follows_uncached_links_ranges_and_array_followers_in_both_orders() {
+    let source = book(
+        r#"<row r="1"><c r="A1"><v>4</v></c><c r="B1"><f>Sheet2!A2</f><v>8</v></c>
+        <c r="C1"><f>SUM(D:D)</f><v>3</v></c><c r="D1"><f>1+2</f><v>3</v></c>
+        <c r="E1"><f>SUM(A:A)</f><v>4</v></c><c r="F1"><f>Opaque()</f><v>6</v></c>
+        <c r="G1"><f>NOW()</f><v>6</v></c><c r="H1"><f>UnknownName</f><v>6</v></c></row>"#,
+        r#"<row r="1"><c r="A1"><f t="array" ref="A1:A2">B1*2</f><v>8</v></c>
+        <c r="B1"><f>Sheet1!A1</f></c></row><row r="2"><c r="A2"><v>8</v></c></row>"#,
+    );
+    let bytes = source.to_bytes().unwrap();
+    for (a, b) in [("A1", "Z9"), ("Z9", "A1")] {
+        let mut edit = source.edit().unwrap();
+        let mut sheet = edit.sheet(0usize).unwrap().unwrap();
+        sheet.set(a, 5).unwrap().set(b, 5).unwrap();
+        let commit = edit.commit().unwrap();
+        let after = commit.package();
+        for at in ["B1", "E1", "F1", "G1", "H1"] {
+            assert!(!cached(after, 0, at), "{at}");
+        }
+        for at in ["C1", "D1"] {
+            assert!(cached(after, 0, at), "{at}");
+        }
+        assert!(!cached(after, 1, "A1"));
+        assert!(matches!(
+            after
+                .sheet(1usize)
+                .unwrap()
+                .unwrap()
+                .cell("A2")
+                .unwrap()
+                .stored(),
+            Some(Cell::Empty)
+        ));
+        assert_eq!(
+            after
+                .apply(&commit.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    let mut edit = source.edit().unwrap();
+    edit.sheet(0usize).unwrap().unwrap().set("A1", 4).unwrap();
+    assert_eq!(edit.commit().unwrap().package().to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn position_changes_but_a_reference_translated_with_its_input_keeps_the_result() {
+    let source = book(
+        r#"<row r="2"><c r="A2"><v>4</v></c><c r="B2"><f>ROW()</f><v>2</v></c>
+      <c r="C2"><f>A2+2</f><v>6</v></c><c r="D2"><f t="array" ref="D2">COLUMN()</f><v>4</v></c></row>"#,
+        r#"<row r="1"><c r="A1"><f>ROW(Sheet1!A2)</f><v>2</v></c><c r="B1"><f>Sheet1!B2</f><v>2</v></c></row>"#,
+    );
+    let (after, patch) = source
+        .edit_grid(
+            0,
+            Change::Rows(1, &[NewRow::default()]),
+            EditOptions::default(),
+        )
+        .unwrap()
+        .into_parts();
+    assert!(!cached(&after, 0, "B3"));
+    assert!(cached(&after, 0, "C3"));
+    assert!(cached(&after, 0, "D3"));
+    assert!(!cached(&after, 1, "A1"));
+    assert!(!cached(&after, 1, "B1"));
+    assert!(
+        after
+            .apply_opc(&patch.inverse())
+            .unwrap()
+            .package()
+            .same_content(&source)
+            .unwrap()
+    );
+    let after = source
+        .edit_grid(0, Change::Column(0, None, false), EditOptions::default())
+        .unwrap()
+        .into_package();
+    assert!(!cached(&after, 0, "E2"));
+    assert!(cached(&after, 0, "C2"));
+}
+
+#[test]
+fn changing_a_refresh_cache_or_row_visibility_invalidates_only_its_readers() {
+    let source = book(
+        r#"<row r="1"><c r="A1"><f>3+4</f><v>5</v></c>
+      <c r="B1"><f t="array" ref="B1:B2">A1*2</f><v>10</v></c>
+      <c r="C1"><f>SUBTOTAL(109,D1:D2)</f><v>9</v></c><c r="D1"><v>3</v></c></row>
+      <row r="2"><c r="B2"><v>10</v></c><c r="D2"><v>6</v></c></row>"#,
+        "",
+    );
+    for refresh in [false, true] {
+        let mut edit = source.edit().unwrap();
+        let mut sheet = edit.sheet(0usize).unwrap().unwrap();
+        if refresh {
+            sheet.set_cached("A1", 7).unwrap();
+        } else {
+            sheet.row(1u32).unwrap().hide();
+        }
+        let after = edit.commit().unwrap().into_package();
+        assert!(cached(&after, 0, "A1"));
+        assert_eq!(cached(&after, 0, "B1"), !refresh);
+        assert_eq!(cached(&after, 0, "C1"), refresh);
+    }
+}
+
+#[test]
+fn date_system_reaches_dependents_and_settings_undo_restores_every_part() {
+    let source = book(
+        r#"<row r="1"><c r="A1"><f>DATE(2024,2,29)</f><v>45351</v></c>
+        <c r="B1"><f>A1+1</f><v>45352</v></c><c r="C1"><f>1+2</f><v>3</v></c></row>"#,
+        "",
+    );
+    let commit = source
+        .set_workbook_settings(
+            Update {
+                date_1904: Some(true),
+                ..Update::default()
+            },
+            EditOptions::default(),
+        )
+        .unwrap();
+    let after = commit.package();
+    assert!(!cached(after, 0, "A1"));
+    assert!(!cached(after, 0, "B1"));
+    assert!(cached(after, 0, "C1"));
+    let restored = after
+        .apply_workbook_settings(&commit.patch().inverse())
+        .unwrap();
+    assert!(restored.same_content(&source).unwrap());
+}
+
+#[test]
+fn source_editors_clear_scalar_and_array_results() {
+    use crate::{Address, SourceBackedWorkbook, cell_values::SheetChange};
+    let source = book(
+        r#"<row r="1"><c r="A1"><v>3</v></c><c r="B1"><f>A1*2</f><v>6</v></c>
+        <c r="C1"><f t="array" ref="C1:C2">B1</f><v>6</v></c></row>
+        <row r="2"><c r="C2"><v>6</v></c></row>"#,
+        "",
+    );
+    let bytes = source.to_bytes().unwrap();
+    let source = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+    let a = Address::from_a1("A1").unwrap();
+    let mut one = source.edit_sheet_values("Sheet1").unwrap();
+    one.set(a, 4).unwrap();
+    let mut many = source.edit_cell_values(["Sheet1".into()]).unwrap();
+    many.set("Sheet1", a, 4).unwrap();
+    let batch = source
+        .edit_cell_values_batch([SheetChange::set("Sheet1", a, 4)])
+        .unwrap();
+    for bytes in [
+        one.commit().unwrap().package().to_bytes().unwrap(),
+        many.commit().unwrap().package().to_bytes().unwrap(),
+        batch.commit().unwrap().package().to_bytes().unwrap(),
+    ] {
+        let after = Package::from_bytes(&bytes).unwrap();
+        assert!(!cached(&after, 0, "B1"));
+        assert!(!cached(&after, 0, "C1"));
+        assert!(matches!(
+            after
+                .sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .cell("C2")
+                .unwrap()
+                .stored(),
+            Some(Cell::Empty)
+        ));
+    }
+}
