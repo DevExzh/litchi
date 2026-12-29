@@ -685,3 +685,22 @@ fn warning_mode_keeps_existing_edits_when_a_shorthand_overlaps() {
         }
     }
 }
+
+#[test]
+fn added_cells_check_alias_pairs_before_coercing_values() {
+    let doc = duplicate_source();
+    let row = "/body/tbl[1]/tr[1]";
+    let expected = doc
+        .add(row, NewNode::wire("cell").prop(Key::wire("text"), "Kept"))
+        .unwrap()
+        .file;
+    for ((a, x), (b, y)) in [
+        (("dir", "0"), ("bidi", "true")),
+        (("bidi", "true"), ("dir", "0")),
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","parent":"{row}","type":"cell","props":{{"text":"Kept","{a}":"{x}","{b}":"{y}"}}}}]"#
+        );
+        check_skip(&doc, &json, &expected, &[a, b]);
+    }
+}

@@ -1150,12 +1150,17 @@ fn new_cell<'a>(
         let (_, entry) = super::spec::CELL_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        // Seed these through the cell formatter as a group. Validating a
+        // single spelling first could skip it before seeing its duplicate.
+        if matches!(
+            entry.access,
+            crate::registry::Access::SetAndAdd(Setter::ParagraphDirection | Setter::TableBorderAll)
+        ) {
+            format.push(key.reborrow(), input.reborrow());
+            continue;
+        }
         let mut entry = *entry;
-        let normalized = if key.eq_ignore_ascii_case("bidi") {
-            super::aliases::normalize(key.as_str(), &entry, input)?
-        } else {
-            super::setters::table::input(&mut entry, input)
-        };
+        let normalized = super::setters::table::input(&mut entry, input);
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
                 if !matches!(
