@@ -9,6 +9,8 @@ use crate::advanced::{TABLE, children, resolved_attribute};
 pub(super) struct Origin {
     pub local: bool,
     pub fixed_offsets: bool,
+    /// The result tracker follows ranges across unedited sheet endpoints.
+    pub planes: bool,
 }
 
 /// One end of a reference as it is spelled: `$'It''s'`, `.` or `!`, `$A$1`.
@@ -83,6 +85,15 @@ impl Cell {
     }
 }
 
+/// Whether the referenced cells can vary with a name's caller or a repeated formula.
+pub(super) fn relative(token: &str) -> bool {
+    let raw = token.trim_start_matches('[').trim_end_matches(']');
+    sf::split_unquoted(raw, ':').iter().any(|part| {
+        let cell = part.rsplit_once('.').map_or(part.as_str(), |(_, c)| c);
+        Cell::read(cell).is_some_and(|c| c.fixed != [true, true])
+    })
+}
+
 /// The cells of a reference, or nothing when its ends do not fit together.
 fn cells(ends: &[End<'_>]) -> Option<(Cell, Cell)> {
     let (first, last) = match ends {
@@ -92,6 +103,38 @@ fn cells(ends: &[End<'_>]) -> Option<(Cell, Cell)> {
     };
     let (a, b) = (Cell::read(first.cell)?, Cell::read(last.cell)?);
     (a.shape() == b.shape() && (ends.len() == 2 || a.shape() == [true; 2])).then_some((a, b))
+}
+
+/// Borrow ordinary local references for both the rewrite and its dependency
+/// scan. Leave sheet names, lists and other separators to the address parser.
+fn local_ends(raw: &str) -> Option<([End<'_>; 2], usize)> {
+    let cell = raw.strip_prefix('.')?;
+    let (a, b, n) = match cell.split_once(":.") {
+        Some((a, b)) => (a, b, 2),
+        None => (cell, cell, 1),
+    };
+    let end = |cell| End {
+        sheet: "",
+        separator: ".",
+        cell,
+    };
+    let ends = [end(a), end(b)];
+    ends[..n]
+        .iter()
+        .all(|e| {
+            e.cell
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'$')
+        })
+        .then_some((ends, n))
+}
+
+pub(super) fn local_rect(raw: &str) -> Option<sf::Rect> {
+    let (ends, n) = local_ends(raw)?;
+    let (a, b) = cells(&ends[..n])?;
+    let [r, c] = a.at;
+    let [y, x] = b.at;
+    Some((r?.min(y?), c?.min(x?), r?.max(y?), c?.max(x?)))
 }
 
 /// The length of a cell at the start of a formula fragment. A function name
@@ -216,6 +259,9 @@ impl Grid<'_> {
                 first.is_none_or(|first| first.to_lowercase() != last.to_lowercase())
             })
         {
+            if origin.planes && !local && !last_local && !ends[0].sheet.is_empty() {
+                return Ok(None);
+            }
             return invalid(format!(
                 "unsupported ODS cross-sheet range endpoints '{}'",
                 text()
@@ -405,10 +451,17 @@ impl Grid<'_> {
                         let inner = &text[1..=n];
                         let sheet = inner.rfind('.').map_or("", |dot| &inner[..dot]);
                         let origin = chained(sheet);
-                        new = Some(format!(
-                            "[{}]",
-                            self.addresses(inner, change, origin, false)?
-                        ));
+                        new = if origin.planes
+                            && let Some((ends, n)) = local_ends(inner)
+                        {
+                            self.reference(&ends[..n], change, origin, false)?
+                                .map(|address| format!("[{address}]"))
+                        } else {
+                            Some(format!(
+                                "[{}]",
+                                self.addresses(inner, change, origin, false)?
+                            ))
+                        };
                         left = Some(owner(sheet).map_or(origin.local, |n| self.is_sheet(&n)));
                     } else {
                         left = None;
