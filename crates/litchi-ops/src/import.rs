@@ -924,5 +924,5 @@ pub(crate) fn canonical_number(field: &str) -> bool {
 mod calendar;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) use calendar::clock_seconds;
-#[cfg(any(feature = "xlsb", feature = "xls", feature = "ods"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) use calendar::date;
