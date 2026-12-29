@@ -7765,7 +7765,8 @@ fn lower_style_requests(
         "worksheet style staged bytes",
     )?;
     let mut plan = StyleRequestPlan::default();
-    for (position, actions) in sheets.iter() {
+    for (position, actions) in sheets.iter_mut() {
+        column_format::inherit(base, *position, actions)?;
         if !has_typed_style_requests(actions) {
             continue;
         }
@@ -7791,7 +7792,7 @@ fn lower_style_requests(
             plan.add_sheet(StyleTarget::Added(index), &added.actions, None)?;
         }
     }
-    let defaults = column_format::queue(columns, base, sheets, &mut plan.requests)?;
+    let defaults = column_format::queue(columns, base, sheets, &mut plan)?;
     let StyleRequestPlan {
         requests, pending, ..
     } = plan;

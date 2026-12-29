@@ -503,8 +503,14 @@ the replay limits.
 Read or set `numberformat` (also `numfmt` or `format`) on a column such
 as `/Sheet1/col[B]` or set it across `/Sheet1/B:D`. Use an Excel format
 code such as `0.00%`, or a cell format keyword such as `date`. Supply a
-`width` in the same edit if the column has no stored width. Existing
-cells with their own styles keep them.
+`width` in the same edit if the column has no stored width.
+
+Cells using General or the previous column number format follow the
+change. Cells with a different number format keep it. Fonts, fills and
+other formatting stay in place. Use `General` or `null` to reset the
+column and the cells that follow it. When `set` or `add` creates a
+value in the column, an explicit cell format takes precedence, followed
+by a custom row style and then the column number format.
 
 On a worksheet picture, `anchoredTo` gives the cell or range path
 from the drawing markers. Absolute positions have no cell address. Set `src` to replace the image file.

@@ -8,7 +8,7 @@ pub(super) struct Formats<'a> {
 
 impl Edit {
     /// Commit a layout edit with one number format for the selected columns.
-    /// Cells with local styles retain those styles.
+    /// A distinct cell number format overrides the column. Other facets stay local.
     ///
     /// # Errors
     /// As for [`Self::commit`]. The columns must belong to existing sheets and
@@ -35,64 +35,199 @@ impl Edit {
     }
 }
 
+/// Resolve each source XF once. All cells sharing it can use the same
+/// number-format rewrite, without changing any existing stylesheet entry.
+struct Styles<'a> {
+    book: &'a Workbook,
+    code: Option<Arc<str>>,
+    requests: &'a mut Vec<raw::styles_edit::StyleRequest>,
+    mapped: HashMap<u32, (u32, Option<usize>)>,
+}
+
+impl Styles<'_> {
+    fn request(
+        &mut self,
+        style: u32,
+        previous: Option<u32>,
+    ) -> Result<Option<(u32, Option<usize>)>> {
+        use crate::style::cell_format::raw::number_format_id;
+        if let Some(&(id, request)) = self.mapped.get(&style) {
+            return Ok((id == 0 || previous.is_none_or(|v| v == id)).then_some((id, request)));
+        }
+        let format = self.book.inner.format(style)?;
+        let number = format.number_format();
+        let id = if number.code() == Some("General") {
+            0
+        } else {
+            number_format_id(&number)
+        };
+        if id != 0 && previous.is_some_and(|old| id != old) {
+            return Ok(None);
+        }
+        let index = if self
+            .code
+            .as_deref()
+            .map_or(number.is_general(), |code| number.code() == Some(code))
+        {
+            None
+        } else {
+            let i = self.requests.len();
+            self.requests.push(raw::styles_edit::StyleRequest {
+                style,
+                change: Default::default(),
+                fill: Default::default(),
+                border: Default::default(),
+                alignment: Default::default(),
+                protection: Default::default(),
+                quote_prefix: None,
+                number_format: Some(self.code.clone()),
+            });
+            Some(i)
+        };
+        self.mapped.insert(style, (id, index));
+        Ok(Some((id, index)))
+    }
+}
+
 #[cold]
 pub(super) fn queue(
     formats: Option<Formats<'_>>,
     book: &Workbook,
-    sheets: &std::collections::BTreeMap<usize, super::SheetActions>,
-    requests: &mut Vec<raw::styles_edit::StyleRequest>,
+    sheets: &mut std::collections::BTreeMap<usize, super::SheetActions>,
+    plan: &mut super::StyleRequestPlan,
 ) -> Result<Vec<(usize, ColumnIndex, usize)>> {
     let Some(Formats { targets, code }) = formats else {
         return Ok(Vec::new());
     };
-    let mut indices = HashMap::new();
+    let mut styles = Styles {
+        book,
+        code,
+        requests: &mut plan.requests,
+        mapped: HashMap::new(),
+    };
     let mut pending = Vec::new();
-    for &(position, column) in targets {
+    // The dimension adapter resolves, sorts and deduplicates the selection.
+    for group in targets.chunk_by(|a, b| a.0 == b.0) {
+        let position = group[0].0;
         let sheet = book
             .sheet(position)?
             .ok_or_else(|| invalid("missing column worksheet"))?;
-        if sheets
-            .get(&position)
-            .and_then(|s| s.columns.get(&column))
-            .is_some_and(|c| c.style.is_some())
-        {
-            return Err(invalid("a column style was assigned twice"));
-        }
-        let style = sheet
-            .store()?
-            .column_entry(column)
-            .and_then(|c| c.properties.style)
-            .unwrap_or(0);
-        let request = if let Some(&old) = indices.get(&style) {
-            old
-        } else {
-            let format = book.inner.format(style)?;
-            let number = format.number_format();
-            let next = if code
-                .as_deref()
-                .map_or(number.is_general(), |code| number.code() == Some(code))
+        let store = sheet.store()?;
+        let actions = sheets.entry(position).or_default();
+        let mut selected = HashMap::with_capacity(group.len());
+        for &(_, column) in group {
+            if actions
+                .columns
+                .get(&column)
+                .is_some_and(|c| c.style.is_some())
             {
-                None
-            } else {
-                let i = requests.len();
-                requests.push(raw::styles_edit::StyleRequest {
-                    style,
-                    change: Default::default(),
-                    fill: Default::default(),
-                    border: Default::default(),
-                    alignment: Default::default(),
-                    protection: Default::default(),
-                    quote_prefix: None,
-                    number_format: Some(code.clone()),
-                });
-                Some(i)
+                return Err(invalid("a column style was assigned twice"));
+            }
+            let style = store
+                .column_entry(column)
+                .and_then(|c| c.properties.style)
+                .unwrap_or(0);
+            if let Some((id, request)) = styles.request(style, None)? {
+                selected.insert(column, id);
+                if let Some(i) = request {
+                    pending.push((position, column, i));
+                }
+            }
+        }
+        // Column defaults apply to future input in Excel. Existing records
+        // must also reference a matching cell XF for Excel to display it.
+        for cell in store.entries() {
+            let Some(&previous) = selected.get(&cell.address.column()) else {
+                continue;
             };
-            indices.insert(style, next);
-            next
-        };
-        if let Some(i) = request {
-            pending.push((position, column, i));
+            let source_style = cell.style.unwrap_or(0);
+            if let Some((_, Some(request_index))) = styles.request(source_style, Some(previous))? {
+                plan.pending.push(super::PendingStyleRequest {
+                    target: super::StyleTarget::Base(position),
+                    address: cell.address,
+                    source_style,
+                    request_index,
+                });
+            }
         }
     }
     Ok(pending)
+}
+
+/// Apply just the number format when a payload creates a cell. Do this at
+/// the shared lowering boundary so coalesced writes and rich text agree.
+pub(super) fn inherit(
+    book: &Workbook,
+    position: usize,
+    actions: &mut super::SheetActions,
+) -> Result<()> {
+    use super::{Action, Cell, Payload};
+    if actions.cells.is_empty() {
+        return Ok(());
+    }
+    let sheet = book
+        .sheet(position)?
+        .ok_or_else(|| invalid("missing cell worksheet"))?;
+    // A scalar row projection excludes the surrounding column records.
+    // Leave large sheets without any column style on the scalar path.
+    if sheet.data.cells.get().is_none()
+        && memchr::memmem::find(
+            book.inner.package.get_part(&sheet.data.part_uri)?.blob(),
+            b"style",
+        )
+        .is_none()
+    {
+        return Ok(());
+    }
+    let store = sheet.store()?;
+    if store.column_entries().is_empty() {
+        return Ok(());
+    }
+    let mut codes: HashMap<u32, Arc<str>> = HashMap::new();
+    for (&at, action) in &actions.cells {
+        let Action::Update {
+            style: None,
+            payload: Some(Payload::Set(_) | Payload::Rich(_)),
+        } = action
+        else {
+            continue;
+        };
+        let Some(column) = store
+            .column_entry(at.column())
+            .and_then(|c| c.properties.style)
+        else {
+            continue;
+        };
+        if actions.number_formats.contains_key(&at) {
+            continue;
+        }
+        if let Some(cell) = store.entry(at) {
+            if !matches!(cell.cell, Cell::Empty) {
+                continue;
+            }
+            if let Some(local) = cell.style
+                && !book.inner.format(local)?.number_format().is_general()
+            {
+                continue;
+            }
+        }
+        let row = store
+            .row_entry(at.row())
+            .and_then(|r| r.properties.style)
+            .filter(|_| store.row(at.row()).custom_format());
+        let style = row.unwrap_or(column);
+        let code = if let Some(code) = codes.get(&style) {
+            Arc::clone(code)
+        } else {
+            let format = book.inner.format(style)?;
+            let Some(code) = format.number_format().code().filter(|s| *s != "General") else {
+                continue;
+            };
+            let code = Arc::<str>::from(code);
+            codes.insert(style, Arc::clone(&code));
+            code
+        };
+        actions.number_formats.insert(at, Some(code));
+    }
+    Ok(())
 }
