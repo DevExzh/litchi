@@ -3,40 +3,46 @@
 use litchi_core::FileFormat;
 
 use super::Xlsx;
-use crate::create::{Conformance, CreateOptions, Flavor};
-use crate::error::{Code, Error, Result};
+use crate::Result;
+use crate::create::{CreateOptions, Flavor};
 use crate::options::OpenOptions;
+
+impl Xlsx {
+    pub(crate) fn template_extension(&self) -> Option<&'static str> {
+        let flavor = match &self.0.owner {
+            super::XlsxOwner::Source(book) => book.flavor(),
+            super::XlsxOwner::Eager(package) => package.workbook_ref().flavor(),
+        };
+        flavor.is_template().then_some(if flavor.allows_macros() {
+            "xltm"
+        } else {
+            "xltx"
+        })
+    }
+}
 
 /// Build and adopt the native minimal XLSX workbook directly.
 pub(crate) fn create(options: &CreateOptions) -> Result<Xlsx> {
-    if options.flavor_value() != Flavor::Document {
-        return Err(unsupported_option(
-            "the XLSX creator does not author template workbooks",
-            "use Flavor::Document; template authoring is not integrated",
-        ));
-    }
-    if options.conformance_value() == Conformance::Strict {
-        return Err(unsupported_option(
-            "the XLSX creator does not author Strict conformance",
-            "use Conformance::Transitional; Strict authoring is not integrated",
-        ));
-    }
-    let workbook = litchi_xlsx::Package::new().map_err(Error::from)?;
+    let workbook = litchi_xlsx::Package::new()?;
+    let workbook = if options.flavor == Flavor::Document {
+        workbook
+    } else {
+        litchi_xlsx::Package::from_opc(crate::create::ooxml::blank(
+            workbook.into_plain_opc(),
+            FileFormat::Xlsx,
+            options.flavor,
+        )?)?
+    };
     match options.metadata_value() {
         Some(metadata) => super::metadata::create(workbook, metadata),
         None => Xlsx::from_workbook(workbook, &OpenOptions::new()),
     }
 }
 
-fn unsupported_option(message: &'static str, suggestion: &'static str) -> Error {
-    Error::new(Code::UnsupportedCapability, message)
-        .with_format(FileFormat::Xlsx)
-        .with_suggestion(suggestion)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Code, Conformance};
 
     #[test]
     fn default_creator_adopts_the_native_workbook() {
@@ -73,11 +79,12 @@ mod tests {
 
     #[test]
     fn unsupported_creator_options_are_typed_refusals() {
-        for options in [
-            CreateOptions::new().flavor(Flavor::Template),
-            CreateOptions::new().conformance(Conformance::Strict),
-        ] {
-            let error = create(&options).expect_err("unsupported option");
+        for flavor in [Flavor::Document, Flavor::Template, Flavor::MacroTemplate] {
+            let options = CreateOptions::new()
+                .flavor(flavor)
+                .conformance(Conformance::Strict);
+            let error =
+                crate::create_with(FileFormat::Xlsx, &options).expect_err("unsupported option");
             assert_eq!(error.code(), Code::UnsupportedCapability);
             assert_eq!(error.format(), Some(FileFormat::Xlsx));
         }

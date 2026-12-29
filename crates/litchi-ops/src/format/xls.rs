@@ -387,32 +387,7 @@ impl Xls {
     }
 
     pub(crate) fn create(options: &crate::CreateOptions) -> Result<Self> {
-        use crate::create::{Conformance, Flavor};
-        use crate::error::{Code, Error};
-        let refusal = if options.flavor_value() != Flavor::Document {
-            Some((
-                "the XLS creator does not author templates",
-                "use Flavor::Document",
-            ))
-        } else if options.conformance_value() == Conformance::Strict {
-            Some((
-                "legacy XLS does not support OOXML Strict conformance",
-                "use Conformance::Transitional",
-            ))
-        } else {
-            None
-        };
-        if let Some((message, suggestion)) = refusal {
-            return Err(Error::new(Code::UnsupportedCapability, message)
-                .with_format(FileFormat::Xls)
-                .with_suggestion(suggestion));
-        }
-        match options.metadata_value() {
-            Some(metadata) => Ok(Self(Opened::new(XlsState::new(metadata::create(
-                metadata,
-            )?)))),
-            None => Ok(Self(Opened::new(XlsState::new(Package::new()?)))),
-        }
+        Ok(Self(Opened::new(XlsState::new(metadata::create(options)?))))
     }
 
     pub(crate) fn with_origin(&self, origin: Option<Arc<std::path::Path>>) -> Self {

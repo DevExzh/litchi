@@ -8,12 +8,16 @@
 
 use std::fmt;
 
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+pub(crate) mod ooxml;
+pub(crate) mod template;
+
 use litchi_core::{FileFormat, Metadata};
 
 use crate::File;
 use crate::error::{Code, Error, Result};
 
-/// Whether [`create_with`] makes an ordinary document or a template.
+/// Whether [`create_with`] makes a document, template or macro-enabled template.
 ///
 /// The content flavor is explicit.  It is never inferred from a destination
 /// filename, because creation has no destination and a filename cannot alter
@@ -26,6 +30,8 @@ pub enum Flavor {
     Document,
     /// A format-native template.
     Template,
+    /// An OOXML template that can contain macros. No VBA project is added.
+    MacroTemplate,
 }
 
 impl fmt::Debug for Flavor {
@@ -33,6 +39,7 @@ impl fmt::Debug for Flavor {
         formatter.write_str(match self {
             Self::Document => "Flavor::Document",
             Self::Template => "Flavor::Template",
+            Self::MacroTemplate => "Flavor::MacroTemplate",
         })
     }
 }
@@ -96,7 +103,7 @@ impl CreateOptions {
         }
     }
 
-    /// Select an ordinary document or a template.
+    /// Select a document, template or macro-enabled template.
     #[must_use]
     pub const fn flavor(mut self, flavor: Flavor) -> Self {
         self.flavor = flavor;
@@ -141,8 +148,7 @@ impl CreateOptions {
 /// Every format has a unified creator when its feature is enabled: DOC,
 /// DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT, OTH, ODM, ODS, ODP, the ODF
 /// object formats (ODG, ODC, ODI, ODB, ODF) and Pages, Keynote and Numbers.
-/// The DOC creator emits one ordinary blank document paragraph; template and
-/// Strict options are refused explicitly.
+/// Use [`create_with`] to create an Office template.
 ///
 /// # Errors
 ///
@@ -155,20 +161,47 @@ pub fn create(format: FileFormat) -> Result<File> {
 
 /// Create a new package using `options`.
 ///
-/// The selected creator validates every option before publication. DOCX
-/// supports ordinary documents, templates, Transitional conformance, and
-/// the core metadata fields its leaf stores. DOC, XLS and PPT support
-/// ordinary Transitional documents with initial metadata written to their
-/// OLE property sets (fields without a property-set slot are refused). ODS
-/// creates one empty `Sheet1` with optional initial `meta.xml` metadata. RTF,
-/// XLSX, XLSB and PPTX support ordinary Transitional documents; template,
-/// Strict and initial metadata requests are refused explicitly by those
-/// creators.
+/// Word, Excel and PowerPoint accept [`Flavor::Template`] for binary
+/// and OOXML files. DOCX, XLSX and PPTX also accept [`Flavor::MacroTemplate`].
+/// OOXML creation uses Transitional conformance. Initial metadata is
+/// validated against the selected format's property fields.
 ///
 /// # Errors
 ///
 /// See [`create`].
 pub fn create_with(format: FileFormat, options: &CreateOptions) -> Result<File> {
+    if options.flavor == Flavor::MacroTemplate
+        && !matches!(
+            format,
+            FileFormat::Docx | FileFormat::Xlsx | FileFormat::Pptx
+        )
+    {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "macro-enabled template creation requires DOCX, XLSX or PPTX",
+        )
+        .with_format(format));
+    }
+    if options.conformance == Conformance::Strict
+        && matches!(
+            format,
+            FileFormat::Docx
+                | FileFormat::Xlsx
+                | FileFormat::Pptx
+                | FileFormat::Doc
+                | FileFormat::Xls
+                | FileFormat::Ppt
+        )
+        && format_feature_enabled(format)
+    {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "Strict is unavailable. For Office XML files litchi writes Transitional OOXML for wider compatibility with older Office versions and other readers.",
+        )
+        .with_format(format)
+        .with_suggestion("use the default conformance (Conformance::Transitional)"));
+    }
+
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
         return crate::format::xls::Xls::create(options).map(File::Xls);

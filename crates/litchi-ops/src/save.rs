@@ -342,7 +342,7 @@ impl File {
                 SaveTo::Origin => origin_path(self, format)?,
                 SaveTo::Path(path) => {
                     if let Some(format) = format {
-                        same_format(path, format)?;
+                        same_format(path, format, self)?;
                     }
                     path.to_path_buf()
                 },
@@ -701,9 +701,8 @@ fn validate_xls_destination(destination: &Path) -> Result<()> {
     }
 }
 
-/// Refuse a destination whose extension names a different format.  Flavour
-/// extensions of the same format, unknown extensions and no extension are
-/// accepted because content, rather than a filename, chooses the format.
+/// A known extension must match the file's format and template kind.
+/// Unknown extensions and paths without extensions remain valid.
 #[cfg(any(
     feature = "doc",
     feature = "docx",
@@ -719,7 +718,7 @@ fn validate_xls_destination(destination: &Path) -> Result<()> {
     odf_objects,
     iwork_adapter
 ))]
-fn same_format(path: &Path, format: FileFormat) -> Result<()> {
+fn same_format(path: &Path, format: FileFormat, _file: &File) -> Result<()> {
     let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
         return Ok(());
     };
@@ -730,8 +729,16 @@ fn same_format(path: &Path, format: FileFormat) -> Result<()> {
                 "the destination extension names another format; a save keeps the document's own format",
             )
             .with_format(format)
-            .with_suggestion("conversion is explicit: `export` is not supported yet"));
+            .with_suggestion("use convert to change document formats"));
         }
+        #[cfg(any(
+            feature = "doc",
+            feature = "xls",
+            feature = "docx",
+            feature = "xlsx",
+            feature = "pptx"
+        ))]
+        crate::create::template::check_destination(_file, extension)?;
     }
     Ok(())
 }

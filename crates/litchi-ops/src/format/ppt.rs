@@ -567,27 +567,7 @@ impl Ppt {
     /// package, so the returned handle owns the same canonical package that
     /// the builder produced.
     pub(crate) fn create(options: &crate::CreateOptions) -> Result<Self> {
-        use crate::create::{Conformance, Flavor};
-        use crate::error::{Code, Error};
-
-        let refusal = if options.flavor_value() != Flavor::Document {
-            Some((
-                "the PPT creator does not author template presentations",
-                "use Flavor::Document; template authoring is not integrated",
-            ))
-        } else if options.conformance_value() == Conformance::Strict {
-            Some((
-                "legacy PPT does not support OOXML Strict conformance",
-                "use Conformance::Transitional; Strict authoring is not integrated",
-            ))
-        } else {
-            None
-        };
-        if let Some((message, suggestion)) = refusal {
-            return Err(Error::new(Code::UnsupportedCapability, message)
-                .with_format(FileFormat::Ppt)
-                .with_suggestion(suggestion));
-        }
+        // PowerPoint 97–2003 distinguishes .pot from .ppt by filename.
 
         let package = match options.metadata_value() {
             Some(metadata) => metadata::create(metadata)?,

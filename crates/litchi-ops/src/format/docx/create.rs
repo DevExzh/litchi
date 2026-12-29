@@ -1,26 +1,37 @@
 //! DOCX's typed creator for the unified operations surface.
 
-use litchi_core::Metadata;
+use litchi_core::{FileFormat, Metadata};
 
 use super::Docx;
-use crate::create::{self, Conformance, CreateOptions, Flavor};
-use crate::error::{Error, Result};
+use crate::Result;
+use crate::create::{self, CreateOptions, Flavor};
 use crate::options::OpenOptions;
+
+impl Docx {
+    pub(crate) fn template_extension(&self) -> Result<Option<&'static str>> {
+        let content_type = match self.owner() {
+            super::DocxOwner::Source(doc) => doc
+                .source_backed_package()?
+                .main_document_part()?
+                .content_type(),
+            super::DocxOwner::Eager(doc) => doc.opc_package().main_document_part()?.content_type(),
+        };
+        self.owner()
+            .finish(Ok(create::ooxml::extension(content_type)))
+    }
+}
 
 /// Build and adopt a DOCX package without a ZIP serialization round trip.
 pub(crate) fn create(options: &CreateOptions) -> Result<Docx> {
-    if options.conformance_value() == Conformance::Strict {
-        return Err(create::unsupported_docx_option(
-            "the DOCX creator does not author Strict conformance",
-            "use Conformance::Transitional; Strict authoring is not integrated",
-        ));
-    }
-
-    let mut package = match options.flavor_value() {
-        Flavor::Document => litchi_docx::Package::new().map_err(Error::from)?,
-        Flavor::Template => litchi_docx::Package::new_template().map_err(Error::from)?,
+    let mut package = match options.flavor {
+        Flavor::Document => litchi_docx::Package::new()?,
+        Flavor::Template => litchi_docx::Package::new_template()?,
+        Flavor::MacroTemplate => litchi_docx::Package::from_opc_package(create::ooxml::blank(
+            litchi_docx::Package::new()?.opc_package().clone(),
+            FileFormat::Docx,
+            options.flavor,
+        )?)?,
     };
-
     if let Some(metadata) = options.metadata_value() {
         apply_metadata(&mut package, metadata)?;
     }

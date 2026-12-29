@@ -1,6 +1,6 @@
 //! XLS metadata: initial metadata at creation and the `/metadata` set path.
 
-use litchi_core::{FileFormat, Metadata};
+use litchi_core::FileFormat;
 use litchi_xls::Package;
 use std::mem::size_of;
 
@@ -11,17 +11,25 @@ use crate::error::{Error, Result};
 use crate::format::ole_metadata;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
-/// Build the minimal workbook with creation-time metadata.
-pub(super) fn create(metadata: &Metadata) -> Result<Package> {
+/// Build the minimal workbook with its environment and property sets.
+pub(super) fn create(options: &crate::CreateOptions) -> Result<Package> {
     let mut builder = litchi_xls::Builder::new();
-    builder
-        .set_metadata(metadata.clone())
-        .map_err(|error| match &error {
-            litchi_xls::Error::Metadata(inner) => {
-                ole_metadata::metadata_error(inner, FileFormat::Xls)
-            },
-            _ => Error::from(error),
+    if options.flavor_value() == crate::Flavor::Template {
+        builder.set_workbook_environment(litchi_xls::writer::WorkbookEnvironmentOptions {
+            template: true,
+            ..Default::default()
         })?;
+    }
+    if let Some(metadata) = options.metadata_value() {
+        builder
+            .set_metadata(metadata.clone())
+            .map_err(|error| match &error {
+                litchi_xls::Error::Metadata(inner) => {
+                    ole_metadata::metadata_error(inner, FileFormat::Xls)
+                },
+                _ => Error::from(error),
+            })?;
+    }
     Ok(builder.build()?)
 }
 

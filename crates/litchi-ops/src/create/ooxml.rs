@@ -1,0 +1,161 @@
+//! Only the main part changes type when making a document from a template.
+
+use super::{Code, Error, File, FileFormat, Flavor, Result};
+use litchi_opc::{OpcPackage, constants::content_type as ct};
+
+struct Kind {
+    format: FileFormat,
+    template: &'static str,
+    document: &'static str,
+    template_type: &'static str,
+    document_type: &'static str,
+}
+
+impl Kind {
+    const fn new(
+        format: FileFormat,
+        template: &'static str,
+        document: &'static str,
+        template_type: &'static str,
+        document_type: &'static str,
+    ) -> Self {
+        Self {
+            format,
+            template,
+            document,
+            template_type,
+            document_type,
+        }
+    }
+}
+
+static KINDS: &[Kind] = &[
+    Kind::new(
+        FileFormat::Docx,
+        "dotx",
+        "docx",
+        ct::WML_TEMPLATE_MAIN,
+        ct::WML_DOCUMENT_MAIN,
+    ),
+    Kind::new(
+        FileFormat::Docx,
+        "dotm",
+        "docm",
+        ct::WML_TEMPLATE_MACRO_MAIN,
+        ct::WML_DOCUMENT_MACRO_MAIN,
+    ),
+    Kind::new(
+        FileFormat::Xlsx,
+        "xltx",
+        "xlsx",
+        ct::SML_TEMPLATE_MAIN,
+        ct::SML_SHEET_MAIN,
+    ),
+    Kind::new(
+        FileFormat::Xlsx,
+        "xltm",
+        "xlsm",
+        ct::SML_TEMPLATE_MACRO_MAIN,
+        ct::SML_SHEET_MACRO_MAIN,
+    ),
+    Kind::new(
+        FileFormat::Pptx,
+        "potx",
+        "pptx",
+        ct::PML_TEMPLATE_MAIN,
+        ct::PML_PRESENTATION_MAIN,
+    ),
+    Kind::new(
+        FileFormat::Pptx,
+        "potm",
+        "pptm",
+        ct::PML_TEMPLATE_MACRO_MAIN,
+        ct::PML_PRES_MACRO_MAIN,
+    ),
+];
+
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(crate) fn extension(content_type: &str) -> Option<&'static str> {
+    KINDS
+        .iter()
+        .find(|kind| kind.template_type == content_type)
+        .map(|kind| kind.template)
+}
+
+pub(crate) fn blank(
+    mut package: OpcPackage,
+    format: FileFormat,
+    flavor: Flavor,
+) -> Result<OpcPackage> {
+    let kind = KINDS
+        .iter()
+        .find(|kind| {
+            kind.format == format
+                && kind.template.ends_with('m') == (flavor == Flavor::MacroTemplate)
+        })
+        .expect("template kind for each OOXML creator");
+    let name = package.main_document_part()?.partname().clone();
+    package
+        .get_part_mut(&name)?
+        .set_content_type(kind.template_type.to_owned())?;
+    Ok(package)
+}
+
+impl File {
+    /// Create a document from an unencrypted, unsigned Office Open XML template.
+    /// Returns the new file without an origin and its required extension, including
+    /// the macro-enabled suffix when the source allows macros.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the template cannot be opened or changing its main part type
+    /// would invalidate a signature.
+    pub fn from_template(path: &std::path::Path) -> Result<(Self, &'static str)> {
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.len() == 3 && Flavor::template_for_extension(ext).is_some())
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "binary templates cannot be instantiated here",
+            )
+            .with_suggestion("save the template in Office as DOTX, XLTX or POTX first"));
+        }
+        let mut package = OpcPackage::open(path, litchi_opc::SourceLimits::default())?;
+        let main = package.main_document_part()?;
+        let kind = KINDS
+            .iter()
+            .find(|kind| kind.template_type == main.content_type())
+            .ok_or_else(|| {
+                Error::new(
+                    Code::InvalidArgument,
+                    "expected a Word, Excel or PowerPoint OOXML template",
+                )
+            })?;
+        if package.is_signed() {
+            return Err(Error::signed(kind.format));
+        }
+        let name = main.partname().clone();
+        let limits = package.read_limits();
+        let original = package.source_content_types(limits)?;
+        let update = litchi_opc::ContentTypeEdit {
+            part_name: &name,
+            content_type: kind.document_type,
+        };
+        let updated = original
+            .plan_edit(&[update], std::slice::from_ref(&name), limits)?
+            .materialize(limits)?;
+        package.try_replace_content_types(original.bytes(), &updated, limits)?;
+        package
+            .get_part_mut(&name)?
+            .set_content_type(kind.document_type.to_owned())?;
+        let file = crate::open::ooxml_from_eager_package_with_origin(
+            kind.format,
+            package,
+            &crate::OpenOptions::new(),
+            None,
+        )?;
+        Ok((file, kind.document))
+    }
+}

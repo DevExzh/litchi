@@ -129,21 +129,8 @@ impl Doc {
     /// paragraph is structural document content, not a visible placeholder;
     /// it gives the native paragraph editor a real formatting run to replace.
     pub(crate) fn create(options: &crate::CreateOptions) -> Result<Self> {
-        if options.flavor != crate::Flavor::Document {
-            return Err(crate::Error::new(
-                crate::Code::UnsupportedCapability,
-                "DOC creation does not support template flavor",
-            )
-            .with_format(FileFormat::Doc));
-        }
-        if options.conformance != crate::Conformance::Transitional {
-            return Err(crate::Error::new(
-                crate::Code::UnsupportedCapability,
-                "DOC creation does not support Strict conformance",
-            )
-            .with_format(FileFormat::Doc));
-        }
         let mut builder = litchi_doc::Builder::new();
+        builder.set_template(options.flavor == crate::Flavor::Template);
         if let Some(metadata) = &options.metadata {
             metadata::author(&mut builder, metadata)?;
         }
@@ -154,7 +141,11 @@ impl Doc {
     /// Font registration belongs to replay into the canonical empty DOC.
     /// A version marker alone must not enable resource changes in a user file.
     pub(crate) fn is_replay_template(&self) -> Result<bool> {
-        let blank = Self::create(&crate::CreateOptions::new())?;
+        let mut options = crate::CreateOptions::new();
+        if self.parsed().fib().is_template() {
+            options = options.flavor(crate::Flavor::Template);
+        }
+        let blank = Self::create(&options)?;
         Ok(self.retained_source_len() == blank.retained_source_len()
             && self.to_bytes()? == blank.to_bytes()?)
     }
