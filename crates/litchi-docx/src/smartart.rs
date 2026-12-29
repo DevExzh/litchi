@@ -39,8 +39,8 @@ const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const AS: &str = "http://purl.oclc.org/ooxml/drawingml/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const RS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
-const DOCUMENT_CT: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+#[cfg(test)]
+const DOCUMENT_CT: &str = litchi_opc::constants::content_type::WML_DOCUMENT_MAIN;
 const DIAGRAM_PART_PREFIX: &str = "/word/diagrams/";
 const MAX_DOCUMENT_XML: usize = 32 * 1024 * 1024;
 const MAX_SMART_ARTS: usize = 64;
@@ -199,11 +199,7 @@ struct DiagramAnchor {
 pub fn load_smart_arts(package: &OpcPackage, document_name: &PackURI) -> Result<Vec<Diagram>> {
     let limits = Limits::default();
     let document = package.get_part(document_name)?;
-    if document.content_type() != DOCUMENT_CT {
-        return Err(invalid(
-            "SmartArt inventory requires a macro-free DOCX main part",
-        ));
-    }
+    crate::package::validate_document_main_content_type(document.content_type())?;
     let (conformance, anchors) = document_anchors(document.blob())?;
     if anchors.len() > MAX_SMART_ARTS {
         return Err(limit("SmartArt count"));

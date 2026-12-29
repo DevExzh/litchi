@@ -234,6 +234,21 @@ impl Package {
         self.workbook.opc_package()
     }
 
+    /// Whether the workbook links to a VBA project. Reads only the
+    /// workbook's relationship catalog.
+    ///
+    /// # Errors
+    ///
+    /// Returns a package error if the workbook part is unavailable.
+    pub fn has_vba_project(&self) -> Result<bool> {
+        Ok(self
+            .opc()
+            .main_document_part()?
+            .rels()
+            .iter()
+            .any(|rel| rel.reltype() == rt::VBA_PROJECT))
+    }
+
     /// Conservative retained-data charge for one immutable package endpoint.
     /// This is used by format adapters when a private signed no-op probe is
     /// discarded after its native identity patch is rebuilt. It does not
