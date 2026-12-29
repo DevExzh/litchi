@@ -194,6 +194,17 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "rtf")]
+impl super::Edit {
+    pub(crate) fn bookmark_warning(&self) -> Option<&crate::Error> {
+        match &self.steps.last.as_ref()?.after {
+            File::Rtf(file) => file.bookmark_warning(),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
+    }
+}
+
 #[cfg(feature = "ods")]
 impl super::Edit {
     pub(crate) fn calc_only_rule(&self) -> Option<&str> {

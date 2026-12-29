@@ -695,18 +695,14 @@ use super::super::user_property::{
     MAX_USER_PROPERTY_VALUE_BYTES, UserProperty, UserPropertyValue,
 };
 
-struct OpenBookmark {
+struct BookmarkSpan {
     name: String,
     position: usize,
     first_column: Option<i32>,
     last_column: Option<i32>,
     is_public: bool,
-    order: usize,
-}
-
-struct BookmarkSpan {
-    bookmark: OpenBookmark,
-    end: usize,
+    end: Option<usize>,
+    markers: (u32, u32),
 }
 
 struct OpenSmartTag {
@@ -819,6 +815,8 @@ struct State {
     font_selector: Option<CharacterType>,
     /// A zero foreground index can mean either automatic or explicit cf0.
     explicit_zero: bool,
+    /// Distinguish an explicit \v0 from style inheritance.
+    explicit_visibility: bool,
     /// Whether generic border controls currently belong to `chbrdr`.
     character_border_active: bool,
     /// Components already supplied for the current character border.
@@ -1278,6 +1276,9 @@ const MAX_LOGICAL_TABLE_ROWS: usize = 65_536;
 
 #[derive(Default)]
 struct DrawingStoryCapture<'a> {
+    link_hidden: Option<bool>,
+    link_deletion: Option<usize>,
+    link_insertion: Option<usize>,
     pictures: Vec<crate::CellStoryReference>,
     shapes: Vec<crate::Shape<'a>>,
     shape_groups: Vec<crate::ShapeGroup<'a>>,
@@ -1674,6 +1675,7 @@ impl Default for State {
             formatting: Formatting::default(),
             font_selector: None,
             explicit_zero: false,
+            explicit_visibility: false,
             character_border_active: false,
             character_border_seen: 0,
             paragraph: Paragraph::default(),
@@ -1989,8 +1991,8 @@ pub(crate) struct Parser<'a> {
     /// Bookmarks
     bookmarks: super::super::bookmark::BookmarkTable<'a>,
     /// Open bookmark ranges, indexed by name.
-    open_bookmarks: HashMap<String, Vec<OpenBookmark>>,
-    /// Completed bookmark ranges awaiting content reconstruction.
+    open_bookmarks: HashMap<String, Vec<usize>>,
+    /// Bookmark ranges in opening order, including those still open.
     bookmark_spans: Vec<BookmarkSpan>,
     /// Completed SmartTag ranges with body content attached.
     smart_tags: Vec<crate::SmartTag<'a>>,
@@ -2025,8 +2027,6 @@ pub(crate) struct Parser<'a> {
     body_after_last_paragraph_break: usize,
     /// Structural paragraph and line breaks retained independently from text.
     body_boundaries: Vec<crate::story::Boundary>,
-    /// Stable source order for bookmark ranges.
-    next_bookmark_order: usize,
     /// Stable source order for SmartTag ranges.
     next_smart_tag_order: usize,
     /// Stable source order for tracked-move ranges.  This is separate from
@@ -2052,6 +2052,7 @@ pub(crate) struct Parser<'a> {
     /// Stylesheet
     stylesheet: super::super::stylesheet::StyleSheet<'a>,
     style_declarations: crate::stylesheet::DeclarationTable,
+    link_styles: std::cell::OnceCell<crate::model::provenance::visibility::Styles>,
     /// Document information
     info: super::super::info::DocumentInfo<'a>,
     /// Annotations
