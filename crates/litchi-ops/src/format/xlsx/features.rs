@@ -44,6 +44,7 @@ use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
 use super::{Xlsx, XlsxOwner};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::rule_formula::Thresholds;
 use crate::node::spec::{GapSpec, PropSpec};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
@@ -214,7 +215,7 @@ impl Feature {
                 Kind::Picture => picture::picture_value(element, index),
                 _ => shape_value(element, *SHAPE_KEYS.get(index)?),
             },
-            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
+            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?, Thresholds::All),
             Data::Validation(validation) => {
                 validation_value(validation, *VALIDATION_KEYS.get(index)?)
             },
@@ -1347,19 +1348,6 @@ fn color_value(color: &xlsx::conditional_formatting::Color) -> Option<Value<'sta
     color.rgb.map(rgb)
 }
 
-fn threshold(value: &xlsx::conditional_formatting::Value) -> Option<Value<'static>> {
-    match value.kind {
-        ValueKind::Number | ValueKind::Percent | ValueKind::Percentile | ValueKind::Formula => {
-            value
-                .value
-                .clone()
-                .or_else(|| value.formula.clone())
-                .map(owned)
-        },
-        _ => None,
-    }
-}
-
 /// OfficeCLI's `type` of a conditional format's first rule.
 fn rule_type(formatting: &Formatting) -> &'static str {
     use xlsx::conditional_formatting::Kind as RuleKind;
@@ -1371,7 +1359,23 @@ fn rule_type(formatting: &Formatting) -> &'static str {
     }
 }
 
-pub(super) fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
+pub(super) fn cf_value<'a>(
+    cf: &'a CfData,
+    key: CfKey,
+    thresholds: Thresholds,
+) -> Option<Value<'a>> {
+    let threshold = |value: &'a xlsx::conditional_formatting::Value| match (thresholds, value.kind)
+    {
+        (_, ValueKind::Formula)
+        | (Thresholds::All, ValueKind::Number | ValueKind::Percent | ValueKind::Percentile) => {
+            value
+                .value
+                .as_deref()
+                .or(value.formula.as_deref())
+                .map(text)
+        },
+        _ => None,
+    };
     let rule = cf.formatting.rules.first()?;
     let dxf = cf.dxf.as_ref();
     let flag = |value: bool| value.then_some(Value::Bool(true));

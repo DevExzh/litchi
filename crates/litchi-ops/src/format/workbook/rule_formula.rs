@@ -43,6 +43,14 @@ pub(crate) const fn gap(element: &'static str) -> crate::node::spec::GapSpec {
     }
 }
 
+/// A read projects all numeric and formula operands as text. Only formulas
+/// need their original spelling preserved when that text is written back.
+#[derive(Clone, Copy)]
+pub(crate) enum Thresholds {
+    All,
+    Formulas,
+}
+
 /// True if the caller repeated a restricted operand verbatim. Preserve
 /// its stored representation instead of recompiling its display text.
 pub(crate) fn conditional<'a>(

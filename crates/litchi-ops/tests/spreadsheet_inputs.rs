@@ -249,3 +249,112 @@ fn an_unknown_font_only_prevents_physical_width_conversion() {
     assert_eq!(property(result.file(), path, "hidden"), "true");
     file.apply(set(path, "width", "11")).unwrap();
 }
+
+#[test]
+fn a_bare_bound_changes_percent_and_percentile_to_number() {
+    let path = "/Sheet1/cf[1]";
+    for format in [FileFormat::Xlsx, FileFormat::Xls, FileFormat::Xlsb] {
+        for (kind, key, initial, explicit) in [
+            ("dataBar", "min", "10%", "num:10"),
+            ("dataBar", "min", "percentile:10", "num:10"),
+            ("dataBar", "max", "10%", "num:10"),
+            ("dataBar", "max", "percentile:10", "num:10"),
+            ("colorScale", "midpoint", "10%", "percentile:10"),
+        ] {
+            let rule = NewNode::wire(kind).prop(Key::wire(key), initial);
+            let book = create(format)
+                .unwrap()
+                .add("/Sheet1/C1:C3", rule)
+                .unwrap()
+                .file;
+            let before = book.to_bytes().unwrap();
+            let expected = book
+                .apply(set(path, key, explicit))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap();
+            assert!(expected != before, "{format:?} {key} {initial}");
+            let item = set(path, key, "10");
+            let single = book.apply(item.clone()).unwrap();
+            assert!(
+                single.file().to_bytes().unwrap() == expected,
+                "{format:?} {key} {initial}"
+            );
+            assert!(
+                single
+                    .patch()
+                    .inverse()
+                    .apply(single.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = book.batch([item.clone()], mode).unwrap();
+                assert!(
+                    batch.file().to_bytes().unwrap() == expected,
+                    "{format:?} {key} {initial} {mode:?}"
+                );
+                assert!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(batch.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == before
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mixed_bound_edit_updates_both_kinds_and_preserves_repeated_formulas() {
+    for format in [FileFormat::Xlsx, FileFormat::Xls, FileFormat::Xlsb] {
+        let make_bar = |min: &'static str, max: &'static str| {
+            create(format)
+                .unwrap()
+                .add(
+                    "/Sheet1/C1:C3",
+                    NewNode::wire("dataBar")
+                        .prop(Key::wire("min"), min)
+                        .prop(Key::wire("max"), max),
+                )
+                .unwrap()
+                .file
+        };
+        let path = "/Sheet1/cf[1]";
+        let book = make_bar("10%", "90%");
+        let expected = book
+            .set(path, Props::from_wire([("min", "num:10"), ("max", "95")]))
+            .unwrap();
+        for props in [
+            [("min", "10"), ("max", "95")],
+            [("max", "95"), ("min", "10")],
+        ] {
+            let actual = book.set(path, Props::from_wire(props)).unwrap();
+            assert!(
+                actual.to_bytes().unwrap() == expected.to_bytes().unwrap(),
+                "{format:?}"
+            );
+        }
+        let book = make_bar("formula:=$A$1", "formula:=50%");
+        let repeated = book
+            .set(
+                path,
+                Props::from_wire([
+                    ("min", property(&book, path, "min")),
+                    ("max", property(&book, path, "max")),
+                ]),
+            )
+            .unwrap();
+        assert!(
+            repeated.to_bytes().unwrap() == book.to_bytes().unwrap(),
+            "{format:?}"
+        );
+    }
+}

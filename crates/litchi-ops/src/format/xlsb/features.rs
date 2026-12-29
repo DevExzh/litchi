@@ -37,6 +37,7 @@ use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
 use super::{Xlsb, XlsbOwner};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::rule_formula::Thresholds;
 use crate::node::spec::{GapSpec, PropSpec, Subject};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
@@ -235,7 +236,7 @@ impl Feature {
                 Kind::Picture => picture_value(element, *PICTURE_KEYS.get(index)?),
                 _ => shape_value(element, *SHAPE_KEYS.get(index)?),
             },
-            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
+            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?, Thresholds::All),
             Data::Validation(validation) => {
                 validation_value(validation, *VALIDATION_KEYS.get(index)?)
             },
@@ -1106,13 +1107,6 @@ fn color_record(color: &xlsb::conditional_formatting::Color) -> Option<Value<'st
     color.argb.map(argb_value)
 }
 
-/// A threshold's value: a number, percent, percentile or formula.
-fn threshold(value: &xlsb::conditional_formatting::Value) -> Option<Value<'static>> {
-    matches!(value.cfvo_type, 1 | 4 | 5 | 7)
-        .then(|| value.value.clone().map(owned))
-        .flatten()
-}
-
 /// OfficeCLI's `type` of a conditional format's first rule.
 pub(super) fn rule_type(formatting: &Formatting) -> &'static str {
     use xlsb::conditional_formatting::RuleType;
@@ -1145,8 +1139,17 @@ pub(super) fn rule_type(formatting: &Formatting) -> &'static str {
     }
 }
 
-pub(super) fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
+pub(super) fn cf_value<'a>(
+    cf: &'a CfData,
+    key: CfKey,
+    thresholds: Thresholds,
+) -> Option<Value<'a>> {
     use xlsb::conditional_formatting::RuleType;
+    let threshold =
+        |value: &'a xlsb::conditional_formatting::Value| match (thresholds, value.cfvo_type) {
+            (_, 7) | (Thresholds::All, 1 | 4 | 5) => value.value.as_deref().map(text),
+            _ => None,
+        };
     let rule = cf.formatting.rules.first()?;
     let dxf = cf.dxf.as_ref();
     let flag = |value: bool| value.then_some(Value::Bool(true));

@@ -1971,7 +1971,9 @@ fn cf_request(
                 None,
                 &|| {
                     previous.and_then(|feature| match &feature.data {
-                        Data::Cf(cf) => features::cf_value(cf, key),
+                        Data::Cf(cf) => {
+                            features::cf_value(cf, key, rule_formula::Thresholds::Formulas)
+                        },
                         _ => None,
                     })
                 },

@@ -712,8 +712,11 @@ It warns about other charts.
 ## Excel rule formulas
 
 Conditional formats accept an optional leading `=` in the formula, comparison
-values and formula thresholds such as `min=formula:=$A$1`. For a list
-validation, use `formula1=Red,Green` for literal choices or
+values and formula thresholds. For data bars, `min=10` sets a number,
+`min=10%` a percentage, `min=percentile:10` a percentile and
+`min=formula:=$A$1` a formula. The same applies to `max`.
+
+For a list validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
 also be a condition. In XLSX, a `time` validation accepts clock bounds such
 as `09:00:00` and returns the fraction of a day Excel stores, here `0.375`.
