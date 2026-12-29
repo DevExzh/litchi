@@ -361,8 +361,10 @@ or retain only their fallback text or picture.
 PowerPoint refuses to open after an equation is added, even when
 LibreOffice Impress displays the preview.
 
-On a PPTX slide, you can add or edit other drawings alongside an equation.
-Use the equation path to change the formula. Its fallback shape is read-only.
+On a PPTX slide, you can add, edit and remove other drawings alongside an
+equation, embedded object or zoom. Use the equation path to change or remove
+the formula. Removing its entire shape also removes the matching preview.
+You cannot edit the preview independently.
 
 To include all formats and OLE equation objects, install with
 `cargo install --git https://github.com/DevExzh/litchi --features equation litchi-cli`.
