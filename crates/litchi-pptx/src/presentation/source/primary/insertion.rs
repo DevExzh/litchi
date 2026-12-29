@@ -79,12 +79,7 @@ pub(super) fn plan(
 
     let presentation_uri = package.owner._presentation.source_partname();
     let presentation = source.part(presentation_uri)?;
-    if presentation.content_type() != ct::PML_PRESENTATION_MAIN {
-        return Err(Error::ContentType {
-            expected: ct::PML_PRESENTATION_MAIN.to_owned(),
-            actual: presentation.content_type().to_owned(),
-        });
-    }
+    crate::parts::validate_slide_edit_main(presentation.content_type())?;
     let physical_root = package.owner._presentation.source_data().as_bytes();
     crate::source_limits::validate_xml_limits(physical_root, package.owner.limits)?;
 
@@ -175,8 +170,7 @@ pub(super) fn plan(
         presentation_uri,
         &root,
         &relationship_id,
-    )
-    .map_err(map_error)?;
+    )?;
 
     let key = stable_slide_key(part_uri, slide_id, relationship_id.clone());
     let mut order = Vec::new();
@@ -333,6 +327,15 @@ pub(super) fn map_error(error: Error) -> Error {
         // Invalid XML/OPC validation failures are malformed input, rather
         // than a supported-operation refusal.  Keep those errors intact.
         Error::Refused(ref r) if r.operation() == "select_slide_layout" => error,
+        Error::Refused(ref r)
+            if Error::slide_removal_refused(crate::SlideRemovalRefusal::MacroEnabledPackage)
+                .refusal()
+                == Some(r) =>
+        {
+            unsafe_edit(
+                "the slide order may be used by VBA. Insert the slide in PowerPoint to preserve the macro project",
+            )
+        },
         Error::Refused(_) => unsafe_edit(
             "the source is outside the supported dependency-free slide insertion topology",
         ),

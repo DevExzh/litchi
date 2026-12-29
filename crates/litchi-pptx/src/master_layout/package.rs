@@ -1085,8 +1085,10 @@ fn relative_target(source_dir: &str, target: &str) -> Result<String> {
 fn require_presentation_part(content_type: &str) -> Result<()> {
     if matches!(
         content_type,
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
-            | "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml"
+        ct::PML_PRESENTATION_MAIN
+            | ct::PML_PRES_MACRO_MAIN
+            | ct::PML_TEMPLATE_MAIN
+            | ct::PML_TEMPLATE_MACRO_MAIN
     ) {
         Ok(())
     } else {
