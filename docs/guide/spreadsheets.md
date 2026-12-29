@@ -772,6 +772,8 @@ Conditional formats accept an optional leading `=` in the formula, comparison
 values and formula thresholds. For data bars, `min=10` sets a number,
 `min=10%` a percentage, `min=percentile:10` a percentile and
 `min=formula:=$A$1` a formula. The same applies to `max`.
+Repeating the text of a stored formula threshold keeps its formula kind,
+so use `num:10`, `percentile:10` or `percent:50` to change the kind.
 
 For a list validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
