@@ -2411,15 +2411,17 @@ fn commit_native(
             ))
         },
         NativeEdit::Eager(edit) => {
-            let (target, patch) = edit.commit().map_err(native_error)?.into_parts();
+            let (target, patch) = base.commit_splice(edit).map_err(native_error)?.into_parts();
             let changed = !patch.is_noop();
             let target = Editable::Eager(Arc::new(target));
             let after = if changed {
                 match &target {
                     Editable::Eager(package) => base.adopt_opened(
                         package.clone(),
-                        base.resumed()
-                            || matches!(&source, Editable::Source(p) if p.slide_batch_full()),
+                        base.0.resumed.or_else(|| {
+                            matches!(&source, Editable::Source(p) if p.slide_batch_full())
+                                .then_some(super::super::Resume::SlideLimit)
+                        }),
                     ),
                     Editable::Source(_) => unreachable!("eager edit produced source target"),
                 }

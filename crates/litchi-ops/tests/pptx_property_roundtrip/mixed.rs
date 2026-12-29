@@ -491,11 +491,13 @@ fn deleting_the_just_added_equation_shape_cancels_the_add() {
     add.parent = Some("/slide[1]".into());
     add.kind = Some("equation".into());
     add.props = Some(Props::from_wire([("formula", "x^2")]));
-    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        let batch = file.batch(&[add.clone(), remove(SHAPE)], mode).unwrap();
-        assert!(batch.file().to_bytes().unwrap() == bytes);
-        assert!(batch.patch().is_noop());
-        assert!(!batch.diagnostics().changed());
+    for path in [SHAPE, "/slide[1]/equation[1]"] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch(&[add.clone(), remove(path)], mode).unwrap();
+            assert!(batch.file().to_bytes().unwrap() == bytes);
+            assert!(batch.patch().is_noop(), "{path} {mode:?}");
+            assert!(!batch.diagnostics().changed());
+        }
     }
 }
 
@@ -510,4 +512,126 @@ fn a_followup_after_the_last_zoom_keeps_the_same_slide_bytes() {
         ],
     );
     assert!(file.get("/slide[2]/zoom[1]").is_err());
+}
+
+fn deck_with_zooms_and_pictures() -> Vec<u8> {
+    let mut file = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    for _ in 0..4 {
+        file = file
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+            )
+            .unwrap()
+            .file;
+    }
+    for slide in ["/slide[1]", "/slide[2]", "/slide[3]"] {
+        file = file
+            .add(slide, NewNode::wire("zoom").prop(Key::wire("target"), 4))
+            .unwrap()
+            .file;
+    }
+    for _ in 0..4 {
+        file = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), "data:image/png;base64,iVBORw0KGgo="),
+            )
+            .unwrap()
+            .file;
+    }
+    file.to_bytes().unwrap()
+}
+
+#[test]
+fn removing_a_zoom_keeps_the_native_patch_and_editor() {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-master-motion.pptx");
+    let mut files = owners(&bytes);
+    let auto = files.next().unwrap();
+    let eager = files.next().unwrap();
+    let item = remove("/slide[2]/zoom[1]");
+    let direct = eager.apply(&item).unwrap();
+    let result = auto.apply(&item).unwrap();
+    assert_eq!(
+        result.diagnostics().snapshot_bytes(),
+        direct.diagnostics().snapshot_bytes()
+    );
+    assert!(matches!(result.file(), File::Pptx(p) if !p.is_source_backed()));
+    assert!(result.file().to_bytes().unwrap() == direct.file().to_bytes().unwrap());
+    assert!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+}
+
+#[test]
+fn zoom_removals_leave_the_history_budget_for_pictures_and_slides() {
+    let bytes = deck_with_zooms_and_pictures();
+    let mut files = owners(&bytes);
+    let auto = files.next().unwrap();
+    let eager = files.next().unwrap();
+    for last in [
+        vec![
+            remove("/slide[1]/picture[5]"),
+            remove("/slide[1]/picture[4]"),
+        ],
+        vec![remove("/slide[1]")],
+    ] {
+        let mut items = vec![remove("/slide[2]/zoom[1]"), remove("/slide[3]/zoom[1]")];
+        items.extend(last);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let reference = eager.batch(&items, mode).unwrap();
+            let charge = reference.diagnostics().snapshot_bytes();
+            let limits = litchi_ops::transaction::SemanticLimits::builder()
+                .max_snapshot_bytes(charge.max(bytes.len() + 1024))
+                .unwrap()
+                .build()
+                .unwrap();
+            let options = litchi_ops::EditOptions::new().semantic_limits(limits);
+            let result = auto.batch_with_options(&items, mode, options).unwrap();
+            assert_eq!(result.diagnostics().snapshot_bytes(), charge);
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, litchi_ops::ItemResult::Applied(_)))
+            );
+            assert!(result.file().to_bytes().unwrap() == reference.file().to_bytes().unwrap());
+            let undo = result.patch().inverse().apply(result.file()).unwrap();
+            assert!(undo.to_bytes().unwrap() == bytes);
+            assert!(
+                result.patch().apply(&undo).unwrap().to_bytes().unwrap()
+                    == reference.file().to_bytes().unwrap()
+            );
+            if mode == BatchMode::BestEffort {
+                let mut partial = items.clone();
+                partial.insert(2, remove("/slide[1]/picture[99]"));
+                let kept = auto.batch_with_options(&partial, mode, options).unwrap();
+                assert!(
+                    kept.value()
+                        .iter()
+                        .enumerate()
+                        .all(|(index, r)| matches!(r, litchi_ops::ItemResult::Applied(_))
+                            == (index != 2))
+                );
+                assert!(kept.file().to_bytes().unwrap() == reference.file().to_bytes().unwrap());
+                assert!(
+                    kept.patch()
+                        .inverse()
+                        .apply(kept.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            }
+        }
+    }
 }

@@ -100,6 +100,12 @@ pub struct Edit {
     planned: Option<(Snapshot, Patch)>,
 }
 
+#[derive(Clone, Copy)]
+enum SlideXml {
+    Compact,
+    Preserve,
+}
+
 #[derive(Clone)]
 struct SceneRead {
     payload: Weak<Vec<u8>>,
@@ -2901,7 +2907,18 @@ impl Edit {
     /// for a changed commit over a signed package, and an error if a
     /// dependency changed, the patch exceeds bounds, or the complete staged
     /// package cannot be captured as a coherent snapshot.
-    pub fn commit(mut self) -> Result<Commit> {
+    pub fn commit(self) -> Result<Commit> {
+        self.commit_with_slide_xml(SlideXml::Compact)
+    }
+
+    /// Continue a source splice on the opened package without compacting
+    /// unrelated XML. Validation and the retained patch limits still apply.
+    #[doc(hidden)]
+    pub fn commit_preserving_slide_xml(self) -> Result<Commit> {
+        self.commit_with_slide_xml(SlideXml::Preserve)
+    }
+
+    fn commit_with_slide_xml(mut self, slide_xml: SlideXml) -> Result<Commit> {
         self.ensure_ready()?;
         let source = self
             .source
@@ -2939,6 +2956,7 @@ impl Edit {
             &self.slides,
             &self.scene_read,
             shape_limits,
+            slide_xml,
         )?;
         // The staged package shares every untouched payload allocation with
         // the source snapshot, so the source memo answers every part the
@@ -3170,6 +3188,7 @@ fn compact_changed_slides(
         slides,
         scene_read,
         crate::shape::Limits::DEFAULT,
+        SlideXml::Compact,
     )
 }
 
@@ -3179,6 +3198,7 @@ fn compact_changed_slides_with_limits(
     slides: &[Slide],
     scene_read: &HashMap<PackURI, SceneRead>,
     shape_limits: crate::shape::Limits,
+    slide_xml: SlideXml,
 ) -> Result<()> {
     for slide in slides {
         let Ok(before) = source.get_part(&slide.part_name) else {
@@ -3214,7 +3234,9 @@ fn compact_changed_slides_with_limits(
             Some(compaction_scene_with_limits(after.blob(), shape_limits)?)
         };
         // Compaction would also serialize unselected branches.
-        if memchr::memmem::find(after_blob, b"AlternateContent").is_some() {
+        if matches!(slide_xml, SlideXml::Preserve)
+            || memchr::memmem::find(after_blob, b"AlternateContent").is_some()
+        {
             continue;
         }
         let compacted = super::xml::compact_changed_slide_xml(after.blob())?;
