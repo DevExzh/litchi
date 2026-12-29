@@ -63,6 +63,7 @@ pub(crate) static CONNECTOR_ALIASES: &[crate::registry::PropAlias] =
     &spec::CONNECTOR_FRAME.prop_aliases();
 pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
+pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] = &spec::TABLE_FRAME.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
@@ -96,6 +97,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "table",
     "paragraph",
     "run",
     "connector",
