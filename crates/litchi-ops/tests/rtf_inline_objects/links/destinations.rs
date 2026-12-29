@@ -579,3 +579,63 @@ fn inserted_links_override_a_hidden_style_without_restyling_neighbors() {
         }
     }
 }
+
+#[cfg(feature = "markdown")]
+#[test]
+fn rtf_facade_and_markdown_keep_cached_labels_separate_from_body_runs() {
+    use litchi_ops::markdown::ToMarkdown;
+    use litchi_ops::merge;
+    let mut data = merge::Record::new();
+    data.insert_wire("Name", "Ada");
+    for (result, stored, markdown) in [
+        (r"{\v Hidden}", "Hidden", "Hidden"),
+        (r"A{\v Hidden}B", "AHiddenB", "AHiddenB"),
+        (r"{\v A{\v0 B}C}", "ABC", "ABC"),
+        (
+            r"A{\v Hidden}{\mmath{\*\moMath{\mr E}}}",
+            "AHiddenE",
+            "AHiddenE",
+        ),
+        (
+            r"A{\v Hidden}{\pict\pngblip 89504e47}",
+            "AHidden",
+            "AHidden",
+        ),
+        (
+            r"A{\v Hidden}{\object{\*\objdata 0102}{\result B}}",
+            "AHiddenB",
+            "AHiddenB",
+        ),
+        (
+            r"A{\v Hidden}{\deleted Old}{\revised New}",
+            "AHiddenOldNew",
+            "AHiddenOldNew",
+        ),
+        (
+            r"A{\v Hidden}{\field{\*\fldinst MERGEFIELD Name}{\fldrslt B}}",
+            "AHidden",
+            "AHiddenB",
+        ),
+    ] {
+        let raw = format!(
+            r#"{{\rtf1\ansi\pard a{{\field{{\*\fldinst HYPERLINK "http://q/"}}{{\fldrslt {result}}}}}b\par}}"#
+        );
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        let doc = litchi_rtf::Package::from_bytes(raw.as_bytes())
+            .unwrap()
+            .document();
+        let field = doc.fields().last().unwrap();
+        assert_eq!(field.hyperlink().unwrap().cached_result(), Some(stored));
+        assert_eq!(file.text().unwrap().trim(), "ab");
+        assert_eq!(
+            file.to_markdown().unwrap().trim(),
+            format!("a[{markdown}](<http://q/>)b")
+        );
+        let merged = file.merge(&data, &merge::Options::new()).unwrap();
+        assert_eq!(merged.file().to_bytes().unwrap(), raw.as_bytes());
+        let replaced = file
+            .set("/", wire_props! {"find"=>"Hidden","replace"=>"New"})
+            .unwrap();
+        assert_eq!(replaced.to_bytes().unwrap(), raw.as_bytes());
+    }
+}

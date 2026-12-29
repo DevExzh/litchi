@@ -174,3 +174,23 @@ fn rtf_nested_fields_inherit_the_label_visibility_at_their_position() {
         check(r"\pard @\par", outer, result, "A1Z", shown);
     }
 }
+
+#[test]
+fn rtf_hidden_link_runs_survive_binary_word() {
+    for (outer, result, full, shown) in [
+        (r"\v ", "Lab", "Lab", ""),
+        ("", r"A{\v B}C", "ABC", "AC"),
+        ("", r"A{\cs2 B}C", "ABC", "AC"),
+        ("", r"A{\v X{\v0 Y}Z}B", "AXYZB", "AYB"),
+    ] {
+        let rtf = format!(
+            r#"{{\rtf1\ansi{STYLES}\pard a{{{outer}{{\field{{\*\fldinst HYPERLINK "http://q/"}}{{\fldrslt {result}}}}}}}b\par}}"#
+        );
+        let doc = convert(rtf.as_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+        let docx = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+        let package = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+        let xml = package.part_xml("/word/document.xml").unwrap().unwrap();
+        let (all, visible) = label(std::str::from_utf8(&xml).unwrap(), true, false);
+        assert_eq!((all.as_str(), visible.as_str()), (full, shown), "{rtf}");
+    }
+}
