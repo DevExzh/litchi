@@ -58,11 +58,20 @@ pub(in crate::format::doc) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, Path<'static>)> {
+    let doc = parent.doc;
+    let nav = Nav::new(doc);
+    let source = node
+        .copy_source()
+        .map(|path| crate::path::resolve::get(&nav, &PathArg::parse(path)?))
+        .transpose()?;
+    let copy = match source.as_ref().map(Node::item) {
+        None => None,
+        Some(Item::Row(row)) => Some(row.as_ref()),
+        _ => return Err(unsupported("DOC supports copying only table rows")),
+    };
     let Item::Table(table) = parent.item() else {
         return Err(unsupported("add a DOC row directly under its table"));
     };
-    let doc = parent.doc;
-    let nav = Nav::new(doc);
     let count = table.row_count()?;
     let index = match node.placement() {
         None | Some(Placement::End) => count,
@@ -89,15 +98,6 @@ pub(in crate::format::doc) fn add(
             Error::new(Code::OutOfRange, "row index outside the DOC table")
                 .with_format(FileFormat::Doc)
         })?;
-    let source = node
-        .copy_source()
-        .map(|path| crate::path::resolve::get(&nav, &PathArg::parse(path)?))
-        .transpose()?;
-    let copy = match source.as_ref().map(Node::item) {
-        None => None,
-        Some(Item::Row(row)) => Some(row.as_ref()),
-        _ => return Err(unsupported("a DOC table accepts a copy of a row")),
-    };
     let columns = copy.unwrap_or(template).cell_count()?;
     limit(
         LimitKind::ExpandedTargets,

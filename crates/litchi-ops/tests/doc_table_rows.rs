@@ -437,3 +437,17 @@ fn removing_a_row_cannot_orphan_a_following_nested_table() {
         "inner"
     );
 }
+
+#[test]
+fn copy_reports_the_source_kind_before_the_destination() {
+    let file = new_table();
+    for parent in ["/body", TABLE] {
+        let err = file
+            .add(parent, NewNode::copy_from("/body/p[2]"))
+            .unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+        assert!(err.message().contains("only table rows"), "{err}");
+    }
+    let err = file.add("/body", NewNode::copy_from(FIRST)).unwrap_err();
+    assert!(err.message().contains("under its table"), "{err}");
+}
