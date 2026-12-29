@@ -119,7 +119,12 @@ pub(crate) fn edit(
             let tag = if ty.is_some() {
                 original.to_owned()
             } else {
-                set_attr(original, "office:value-type", Some("string"))?
+                super::super::attributes::scope(xml, &spans, c.span)?.set(
+                    original,
+                    OFFICE,
+                    "office:value-type",
+                    Some("string"),
+                )?
             };
             let mut replacement = markup;
             let range = if let Some(range) = range {
@@ -151,9 +156,8 @@ pub(crate) fn edit(
         };
         let cell = run_markup(
             xml,
-            s,
-            c.first,
-            c.repeat,
+            &spans,
+            c,
             "table:number-columns-repeated",
             &[Group {
                 first: col,
@@ -193,14 +197,7 @@ pub(crate) fn edit(
                 tag,
                 body,
             };
-            let markup = run_markup(
-                xml,
-                s,
-                r.first,
-                r.repeat,
-                "table:number-rows-repeated",
-                &[part],
-            )?;
+            let markup = run_markup(xml, &spans, r, "table:number-rows-repeated", &[part])?;
             edits.push((s.start..s.end, split_markup(markup)?));
         }
     } else {

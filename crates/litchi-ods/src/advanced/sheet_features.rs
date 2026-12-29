@@ -14,6 +14,7 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+mod attributes;
 pub mod charts;
 mod content;
 pub mod drawing;
@@ -24,6 +25,7 @@ pub(crate) mod maps;
 pub(crate) use content::splice_sheet;
 pub use maps::map_namespaces;
 pub mod runs;
+mod validations;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
 pub use litchi_core::selector::column_letters;
@@ -366,8 +368,8 @@ pub(super) struct RowRun {
 /// One cell run of a row.
 type CellRun = RowRun;
 
-fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
-    Ok(match attribute(xml, span, name)? {
+fn repeat_of(xml: &str, spans: &[Span], index: usize, name: &str) -> Result<u32> {
+    Ok(match attributes::field(xml, spans, index, name)? {
         Some(value) => value
             .trim()
             .parse::<u32>()
@@ -391,10 +393,10 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
     let mut out = Vec::new();
     let mut first = 0u32;
     let mut walk = crate::worksheet::lines::Lines::new(table, rows);
-    let key: &[u8] = if rows {
-        b"table:number-rows-repeated"
+    let key = if rows {
+        "table:number-rows-repeated"
     } else {
-        b"table:number-columns-repeated"
+        "table:number-columns-repeated"
     };
     for (index, span) in spans.iter().enumerate().skip(table + 1) {
         if span.start >= spans[table].end {
@@ -403,7 +405,7 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
         if span.namespace.as_deref() == Some(TABLE)
             && walk.visit(span.parent, index, span.local.as_bytes())
         {
-            let repeat = repeat_of(xml, span, key)?;
+            let repeat = repeat_of(xml, spans, index, key)?;
             out.push(RowRun {
                 span: index,
                 first,
@@ -465,7 +467,7 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         {
             continue;
         }
-        let repeat = repeat_of(xml, span, b"table:number-columns-repeated")?;
+        let repeat = repeat_of(xml, spans, index, "table:number-columns-repeated")?;
         out.push(CellRun {
             span: index,
             first: next,
@@ -535,7 +537,7 @@ fn style_properties(
         if !is_element(span, STYLE, "style") {
             continue;
         }
-        if attribute(xml, span, b"style:family")
+        if attributes::field(xml, spans, index, "style:family")
             .ok()
             .flatten()
             .as_deref()
@@ -543,7 +545,10 @@ fn style_properties(
         {
             continue;
         }
-        let Some(name) = attribute(xml, span, b"style:name").ok().flatten() else {
+        let Some(name) = attributes::field(xml, spans, index, "style:name")
+            .ok()
+            .flatten()
+        else {
             continue;
         };
         let tags: String = drawing::direct(spans, index, STYLE, properties)
@@ -613,10 +618,18 @@ fn read_spans(
     let mut bound: BTreeMap<String, Vec<(u32, u32, u32)>> = BTreeMap::new();
     for run in row_runs(xml, spans, table)? {
         for cell in cell_runs(xml, spans, run.span)? {
-            if let Some(name) = attribute(xml, &spans[cell.span], b"table:content-validation-name")?
+            if let Some(name) =
+                attributes::field(xml, spans, cell.span, "table:content-validation-name")?
             {
+                if cell.repeat > MAX_COLUMNS.saturating_sub(cell.first)
+                    || run.repeat > MAX_ROWS.saturating_sub(run.first)
+                {
+                    return invalid(format!(
+                        "ODS validation '{name}' spans cells outside the sheet"
+                    ));
+                }
                 let last_column = cell.first + cell.repeat - 1;
-                for row in run.first..run.first.saturating_add(run.repeat).min(MAX_ROWS) {
+                for row in run.first..run.first + run.repeat {
                     bound
                         .entry(name.clone())
                         .or_default()
@@ -628,8 +641,8 @@ fn read_spans(
     if !bound.is_empty() {
         for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations")
         {
-            for definition in children(spans, container, TABLE, "content-validation") {
-                let Some(name) = attribute(xml, &spans[definition], b"table:name")? else {
+            for definition in drawing::direct(spans, container, TABLE, "content-validation") {
+                let Some(name) = attributes::field(xml, spans, definition, "table:name")? else {
                     continue;
                 };
                 if let Some(cells) = bound.get(&name) {
@@ -647,14 +660,14 @@ fn read_spans(
     // The auto-filter: a database range with filter buttons on this sheet.
     for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "database-ranges") {
         for range in children(spans, container, TABLE, "database-range") {
-            let span = &spans[range];
             if !matches!(
-                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                attributes::field(xml, spans, range, "table:display-filter-buttons")?.as_deref(),
                 Some("true" | "1")
             ) {
                 continue;
             }
-            let Some(target) = attribute(xml, span, b"table:target-range-address")? else {
+            let Some(target) = attributes::field(xml, spans, range, "table:target-range-address")?
+            else {
                 continue;
             };
             let Some((Some(owner), rect)) = parse_address(&target) else {
@@ -662,7 +675,7 @@ fn read_spans(
             };
             if owner == sheet {
                 out.auto_filter = Some(AutoFilter {
-                    name: attribute(xml, span, b"table:name")?.unwrap_or_default(),
+                    name: attributes::field(xml, spans, range, "table:name")?.unwrap_or_default(),
                     range: rect,
                 });
             }
@@ -678,7 +691,7 @@ fn read_spans(
     for run in row_runs(xml, spans, table)? {
         if breaks(
             &row_styles,
-            attribute(xml, &spans[run.span], b"table:style-name")?,
+            attributes::field(xml, spans, run.span, "table:style-name")?,
         ) {
             out.row_breaks
                 .extend(run.first..run.first.saturating_add(run.repeat.min(1_024)));
@@ -687,7 +700,7 @@ fn read_spans(
     for run in column_runs(xml, spans, table)? {
         if breaks(
             &column_styles,
-            attribute(xml, &spans[run.span], b"table:style-name")?,
+            attributes::field(xml, spans, run.span, "table:style-name")?,
         ) {
             out.column_breaks
                 .extend(run.first..run.first.saturating_add(run.repeat.min(1_024)));
@@ -965,36 +978,42 @@ fn validation(
     name: String,
     ranges: Vec<(u32, u32, u32, u32)>,
 ) -> Result<Validation> {
-    let span = &spans[index];
+    let field = |i, key: &str| attributes::field(xml, spans, i, key);
     let message = |local: &str| children(spans, index, TABLE, local).first().copied();
     let help = message("help-message")
         .map(|help| -> Result<_> {
-            let help_span = &spans[help];
             Ok((
-                attribute(xml, help_span, b"table:title")?,
+                field(help, "table:title")?,
                 child_text(xml, spans, help, TEXT, "p")?,
-                attribute(xml, help_span, b"table:display")?.as_deref() != Some("false"),
+                !matches!(
+                    field(help, "table:display")?.as_deref(),
+                    Some("false" | "0")
+                ),
             ))
         })
         .transpose()?;
     let error = message("error-message")
         .map(|error| -> Result<_> {
-            let error_span = &spans[error];
             Ok((
-                attribute(xml, error_span, b"table:message-type")?
-                    .unwrap_or_else(|| "stop".to_owned()),
-                attribute(xml, error_span, b"table:title")?,
+                field(error, "table:message-type")?.unwrap_or_else(|| "stop".to_owned()),
+                field(error, "table:title")?,
                 child_text(xml, spans, error, TEXT, "p")?,
-                attribute(xml, error_span, b"table:display")?.as_deref() != Some("false"),
+                !matches!(
+                    field(error, "table:display")?.as_deref(),
+                    Some("false" | "0")
+                ),
             ))
         })
         .transpose()?;
     Ok(Validation {
         name,
-        condition: attribute(xml, span, b"table:condition")?.unwrap_or_default(),
+        condition: field(index, "table:condition")?.unwrap_or_default(),
         ranges,
-        allow_empty: attribute(xml, span, b"table:allow-empty-cell")?.as_deref() != Some("false"),
-        display_list: attribute(xml, span, b"table:display-list")?.as_deref() != Some("none"),
+        allow_empty: !matches!(
+            field(index, "table:allow-empty-cell")?.as_deref(),
+            Some("false" | "0")
+        ),
+        display_list: field(index, "table:display-list")?.as_deref() != Some("none"),
         help,
         error,
     })
@@ -1729,19 +1748,23 @@ fn groups<K: PartialEq + Clone>(hits: &BTreeMap<u32, K>) -> Vec<(u32, u32, K)> {
 /// covers keep the run's tag and body with their own repeat count.
 fn run_markup(
     xml: &str,
-    span: &Span,
-    first: u32,
-    repeat: u32,
+    spans: &[Span],
+    run: &RowRun,
     repeat_name: &str,
     groups: &[Group],
 ) -> Result<String> {
+    let span = &spans[run.span];
+    let first = run.first;
+    let repeat = run.repeat;
+    let mut scope = attributes::scope(xml, spans, run.span)?;
     let tag = xml
         .get(span.start..span.tag_end)
         .ok_or_else(|| invalid_error("ODS run tag is invalid"))?;
     let body = xml.get(span.tag_end..span.end).unwrap_or("");
-    let repeated = |tag: &str, count: u32| {
-        set_attr(
+    let mut repeated = |tag: &str, count: u32| {
+        scope.set(
             tag,
+            TABLE,
             repeat_name,
             (count > 1).then(|| count.to_string()).as_deref(),
         )
@@ -1774,7 +1797,7 @@ fn retag_runs<K: PartialEq + Clone>(
     runs: &[RowRun],
     repeat_name: &str,
     hits: &BTreeMap<u32, K>,
-    retag: &dyn Fn(&str, &K) -> Result<String>,
+    retag: &dyn Fn(usize, &str, &K) -> Result<String>,
 ) -> Result<Vec<Splice>> {
     let mut edits = Vec::new();
     for run in runs {
@@ -1795,7 +1818,10 @@ fn retag_runs<K: PartialEq + Clone>(
             && *first == run.first
             && *length == run.repeat
         {
-            edits.push((span.start..span.tag_end, retag(tag, key)?.into_bytes()));
+            edits.push((
+                span.start..span.tag_end,
+                retag(run.span, tag, key)?.into_bytes(),
+            ));
             continue;
         }
         let body = xml.get(span.tag_end..span.end).unwrap_or("");
@@ -1804,11 +1830,11 @@ fn retag_runs<K: PartialEq + Clone>(
             parts.push(Group {
                 first,
                 length,
-                tag: retag(tag, &key)?,
+                tag: retag(run.span, tag, &key)?,
                 body: body.to_owned(),
             });
         }
-        let markup = run_markup(xml, span, run.first, run.repeat, repeat_name, &parts)?;
+        let markup = run_markup(xml, spans, run, repeat_name, &parts)?;
         edits.push((span.start..span.end, markup.into_bytes()));
     }
     Ok(edits)
@@ -1911,7 +1937,8 @@ fn set_cell_attribute(
             cursor = first + length;
         }
         let at = spans[last.span].end;
-        edits.push((at..at, markup.into_bytes()));
+        let scope = attributes::scope(xml, spans, spans[last.span].parent.unwrap_or(table))?;
+        edits.push((at..at, attributes::grid_markup(&scope, markup).into_bytes()));
     }
     for run in &runs {
         let last = run.first.saturating_add(run.repeat);
@@ -1953,14 +1980,7 @@ fn set_cell_attribute(
                 body,
             });
         }
-        let markup = run_markup(
-            xml,
-            span,
-            run.first,
-            run.repeat,
-            "table:number-rows-repeated",
-            &parts,
-        )?;
+        let markup = run_markup(xml, spans, run, "table:number-rows-repeated", &parts)?;
         edits.push((span.start..span.end, markup.into_bytes()));
     }
     Ok(edits)
@@ -2051,7 +2071,8 @@ fn cell_edits(
             beyond.push(((*first).max(width), *last));
         }
     }
-    let retag = |tag: &str, (): &()| set_attr(tag, name, value);
+    let retag =
+        |i, tag: &str, (): &()| attributes::scope(xml, spans, i)?.set(tag, TABLE, name, value);
     let mut edits = retag_runs(
         xml,
         spans,
@@ -2071,7 +2092,11 @@ fn cell_edits(
         let at = spans[row].close_start;
         edits.push((
             at..at,
-            cells_markup(width, &beyond, name, value).into_bytes(),
+            attributes::grid_markup(
+                &attributes::scope(xml, spans, row)?,
+                cells_markup(width, &beyond, name, value),
+            )
+            .into_bytes(),
         ));
     }
     Ok(edits)
@@ -2099,6 +2124,15 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
         },
         escape_xml(&base)
     );
+    let (help, error) = messages(spec);
+    markup.push_str(&help);
+    markup.push_str(&error);
+    markup.push_str("</table:content-validation>");
+    markup
+}
+
+fn messages(spec: &ValidationSpec) -> (String, String) {
+    let mut markup = String::new();
     let paragraph = |text: &Option<String>| {
         text.as_ref().map_or_else(String::new, |text| {
             format!("<text:p>{}</text:p>", litchi_odf_common::text::inline(text))
@@ -2115,6 +2149,8 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
             paragraph(text)
         ));
     }
+    let help = markup;
+    let mut markup = String::new();
     let (kind, title, text, display) = &spec.error;
     markup.push_str(&format!(
         "<table:error-message table:message-type=\"{}\"",
@@ -2127,27 +2163,7 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
         " table:display=\"{display}\">{}</table:error-message>",
         paragraph(text)
     ));
-    markup.push_str("</table:content-validation>");
-    markup
-}
-
-/// The content-validation definitions of a document, by name.
-fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)>) {
-    let container = descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations")
-        .first()
-        .copied();
-    let entries = container.map_or_else(Vec::new, |container| {
-        children(spans, container, TABLE, "content-validation")
-            .into_iter()
-            .filter_map(|index| {
-                attribute(xml, &spans[index], b"table:name")
-                    .ok()
-                    .flatten()
-                    .map(|name| (index, name))
-            })
-            .collect()
-    });
-    (container, entries)
+    (help, markup)
 }
 
 /// The definitions bound in a sheet, in catalog order.
@@ -2165,16 +2181,8 @@ pub(crate) fn add_validation(
 ) -> Result<(Vec<u8>, usize)> {
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let (container, entries) = definitions(&xml, &spans);
-    let mut number = entries.len() + 1;
-    while entries
-        .iter()
-        .any(|(_, name)| *name == format!("val{number}"))
-    {
-        number += 1;
-    }
-    let name = format!("val{number}");
-    let markup = bind(validation_markup(&name, sheet, spec), &xml, "text", TEXT);
+    let (container, name) = validations::next_rule(&xml, &spans)?;
+    let markup = validation_markup(&name, sheet, spec);
     let mut edits = set_cell_attribute(
         &xml,
         &spans,
@@ -2186,6 +2194,7 @@ pub(crate) fn add_validation(
     match container {
         Some(container) if !is_self_closing_span(&xml, &spans[container])? => {
             let at = spans[container].close_start;
+            let markup = attributes::validation(&xml, &spans, container, markup)?;
             edits.push((at..at, markup.into_bytes()));
         },
         Some(_) => return invalid("ODS content-validations container is empty"),
@@ -2204,17 +2213,13 @@ pub(crate) fn add_validation(
                 .map(|span| span.start)
                 .min()
                 .unwrap_or(spans[spreadsheet].close_start);
-            let markup = bind(
-                bind(
-                    format!("<table:content-validations>{markup}</table:content-validations>"),
-                    &xml,
-                    "table",
-                    TABLE,
-                ),
+            let markup = bind(markup, &xml, "text", TEXT);
+            let markup = attributes::validation(
                 &xml,
-                "text",
-                TEXT,
-            );
+                &spans,
+                spreadsheet,
+                format!("<table:content-validations>{markup}</table:content-validations>"),
+            )?;
             edits.push((at..at, markup.into_bytes()));
         },
     }
@@ -2240,12 +2245,7 @@ pub(crate) fn set_validation(
     let held = current
         .get(index)
         .ok_or_else(|| invalid_error("ODS validation is missing"))?;
-    let (_, entries) = definitions(&xml, &spans);
-    let definition = entries
-        .iter()
-        .find(|(_, name)| *name == held.name)
-        .map(|(span, _)| *span)
-        .ok_or_else(|| invalid_error("ODS validation definition is missing"))?;
+    let definition = validations::definition(&xml, &spans, &held.name)?;
     if used_elsewhere(&xml, &spans, table, &held.name) {
         return Err(Error::Refused(litchi_core::edit::Refusal::new(
             litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -2253,40 +2253,21 @@ pub(crate) fn set_validation(
             "an ODS validation another sheet binds is not rewritten",
         )));
     }
-    let markup = bind(
-        validation_markup(&held.name, sheet, spec),
-        &xml,
-        "text",
-        TEXT,
-    );
-    let mut edits = vec![(
-        spans[definition].start..spans[definition].end,
-        markup.into_bytes(),
-    )];
+    let mut edits = validations::replacement(&xml, &spans, definition, sheet, held, spec)?;
     if spec.ranges != held.ranges {
         // Rebind: clear the old cells, then bind the new ones.
-        let cleared = splice_part(
-            source,
-            "content.xml",
-            set_cell_attribute(
-                &xml,
-                &spans,
-                table,
-                &held.ranges,
-                "table:content-validation-name",
-                None,
-            )?,
-            max_output,
-        )?;
+        edits.extend(set_cell_attribute(
+            &xml,
+            &spans,
+            table,
+            &held.ranges,
+            "table:content-validation-name",
+            None,
+        )?);
+        let cleared = splice_part(source, "content.xml", edits, max_output)?;
         let (xml, spans) = content(&cleared)?;
         let table = select_sheet(&xml, &spans, sheet)?;
-        let (_, entries) = definitions(&xml, &spans);
-        let definition = entries
-            .iter()
-            .find(|(_, name)| *name == held.name)
-            .map(|(span, _)| *span)
-            .ok_or_else(|| invalid_error("ODS validation definition is missing"))?;
-        let mut edits = set_cell_attribute(
+        let edits = set_cell_attribute(
             &xml,
             &spans,
             table,
@@ -2294,26 +2275,20 @@ pub(crate) fn set_validation(
             "table:content-validation-name",
             Some(&held.name),
         )?;
-        edits.push((
-            spans[definition].start..spans[definition].end,
-            bind(
-                validation_markup(&held.name, sheet, spec),
-                &xml,
-                "text",
-                TEXT,
-            )
-            .into_bytes(),
-        ));
         return splice_part(&cleared, "content.xml", edits, max_output);
     }
-    edits.truncate(1);
     splice_part(source, "content.xml", edits, max_output)
 }
 
 fn used_elsewhere(xml: &str, spans: &[Span], table: usize, name: &str) -> bool {
-    let needle = format!("table:content-validation-name=\"{}\"", escape_xml(name));
-    let table_span = &spans[table];
-    xml[..table_span.start].contains(&needle) || xml[table_span.end..].contains(&needle)
+    let owner = &spans[table];
+    spans.iter().enumerate().any(|(i, span)| {
+        (span.start < owner.start || span.start >= owner.end)
+            && span.namespace.as_deref() == Some(TABLE)
+            && matches!(span.local.as_str(), "table-cell" | "covered-table-cell")
+            && attributes::field(xml, spans, i, "table:content-validation-name")
+                .is_ok_and(|value| value.as_deref() == Some(name))
+    })
 }
 
 /// Remove the validation at `index` of a sheet: its bindings, and its
@@ -2330,6 +2305,7 @@ pub(crate) fn remove_validation(
     let held = current
         .get(index)
         .ok_or_else(|| invalid_error("ODS validation is missing"))?;
+    let definition = validations::definition(&xml, &spans, &held.name)?;
     let mut edits = set_cell_attribute(
         &xml,
         &spans,
@@ -2339,16 +2315,11 @@ pub(crate) fn remove_validation(
         None,
     )?;
     if !used_elsewhere(&xml, &spans, table, &held.name) {
-        let (container, entries) = definitions(&xml, &spans);
-        if let Some((definition, _)) = entries.iter().find(|(_, name)| *name == held.name) {
-            let range = match container {
-                Some(container) if entries.len() == 1 => {
-                    spans[container].start..spans[container].end
-                },
-                _ => spans[*definition].start..spans[*definition].end,
-            };
-            edits.push((range, Vec::new()));
-        }
+        let removed = spans[definition]
+            .parent
+            .filter(|&parent| super::direct_children(&spans, parent).nth(1).is_none())
+            .unwrap_or(definition);
+        edits.push((spans[removed].start..spans[removed].end, Vec::new()));
     }
     splice_part(source, "content.xml", edits, max_output)
 }
@@ -2381,8 +2352,7 @@ fn auto_filter_span(
     if let Some(container) = container {
         for index in children(spans, container, TABLE, "database-range") {
             count += 1;
-            let span = &spans[index];
-            let name = attribute(xml, span, b"table:name")?;
+            let name = attributes::field(xml, spans, index, "table:name")?;
             if let Some(n) = name
                 .as_deref()
                 .and_then(|s| s.strip_prefix("__Anonymous_Sheet_DB__"))
@@ -2391,14 +2361,14 @@ fn auto_filter_span(
                 largest = largest.max(n);
                 collision |= name.as_deref() == Some(anonymous.as_str());
             }
-            let owner = attribute(xml, span, b"table:target-range-address")?
+            let owner = attributes::field(xml, spans, index, "table:target-range-address")?
                 .and_then(|address| parse_address(&address))
                 .and_then(|(owner, _)| owner);
             if owner.as_deref() != Some(sheet) {
                 continue;
             }
             let buttons = matches!(
-                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                attributes::field(xml, spans, index, "table:display-filter-buttons")?.as_deref(),
                 Some("true" | "1")
             );
             if buttons || name.as_deref() == Some(anonymous.as_str()) {
@@ -2455,12 +2425,14 @@ pub(crate) fn set_auto_filter(
             let tag = xml
                 .get(span.start..span.tag_end)
                 .ok_or_else(|| invalid_error("ODS database range tag is invalid"))?;
-            let tag = set_attr(
+            let mut scope = attributes::scope(&xml, &spans, index)?;
+            let tag = scope.set(
                 tag,
+                TABLE,
                 "table:target-range-address",
                 Some(&address(sheet, rect)),
             )?;
-            let tag = set_attr(&tag, "table:display-filter-buttons", Some("true"))?;
+            let tag = scope.set(&tag, TABLE, "table:display-filter-buttons", Some("true"))?;
             (span.start..span.tag_end, tag.into_bytes())
         },
         (Some(rect), None) => {
@@ -2525,7 +2497,11 @@ fn automatic_styles(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<String>) {
     let names = container.map_or_else(Vec::new, |container| {
         children(spans, container, STYLE, "style")
             .into_iter()
-            .filter_map(|index| attribute(xml, &spans[index], b"style:name").ok().flatten())
+            .filter_map(|index| {
+                attributes::field(xml, spans, index, "style:name")
+                    .ok()
+                    .flatten()
+            })
             .collect()
     });
     (container, names)
@@ -2535,24 +2511,22 @@ fn automatic_styles(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<String>) {
 fn append_automatic_styles(xml: &str, spans: &[Span], markup: String) -> Result<Splice> {
     let (container, _) = automatic_styles(xml, spans);
     match container {
-        Some(container) if !is_self_closing_span(xml, &spans[container])? => {
-            let at = spans[container].close_start;
-            Ok((at..at, markup.into_bytes()))
+        Some(container) => {
+            drawing::insert(xml, &spans[container], spans[container].close_start, markup)
         },
-        Some(container) => Ok((
-            spans[container].start..spans[container].end,
-            format!("<office:automatic-styles>{markup}</office:automatic-styles>").into_bytes(),
-        )),
         None => {
             let body = spans
                 .iter()
                 .position(|span| is_element(span, OFFICE, "body"))
                 .ok_or_else(|| invalid_error("ODS content has no office:body"))?;
             let at = spans[body].start;
-            Ok((
-                at..at,
-                format!("<office:automatic-styles>{markup}</office:automatic-styles>").into_bytes(),
-            ))
+            let root = attributes::scope(xml, spans, 0)?;
+            let p = root.prefix(OFFICE).unwrap_or("office");
+            let mut block = format!("<{p}:automatic-styles>{markup}</{p}:automatic-styles>");
+            if root.prefix(OFFICE).is_none() {
+                block = bind_local(block, p, OFFICE);
+            }
+            Ok((at..at, block.into_bytes()))
         },
     }
 }
@@ -2594,9 +2568,9 @@ pub(crate) fn set_breaks(
     if breaks.len() > MAX_BREAK_INDEXES {
         return invalid("ODS page break count exceeds the edit bound");
     }
-    let styles = style_properties(&xml, &spans, family, properties);
+    let mut styles = style_properties(&xml, &spans, family, properties);
     let style_of = |run: &RowRun| -> Result<Option<String>> {
-        attribute(&xml, &spans[run.span], b"table:style-name")
+        attributes::field(&xml, &spans, run.span, "table:style-name")
     };
     let breaking = |name: &Option<String>| {
         name.as_ref()
@@ -2650,7 +2624,11 @@ pub(crate) fn set_breaks(
         return Ok(source.to_vec());
     }
     // A derived style per (base, break) pair, reusing an equal one.
-    let (_, names) = automatic_styles(&xml, &spans);
+    let (container, names) = automatic_styles(&xml, &spans);
+    if let Some(container) = container {
+        attributes::bind_break_properties(&xml, &spans, container, family, &mut styles)?;
+    }
+    let unbound = !root_namespace_declared(&xml, "table");
     let mut created: BTreeMap<(Option<String>, bool), String> = BTreeMap::new();
     let mut new_styles = String::new();
     let mut next = 1u32;
@@ -2663,6 +2641,17 @@ pub(crate) fn set_breaks(
             .and_then(|name| styles.get(name))
             .cloned()
             .unwrap_or_default();
+        // This writer copies properties into a new canonical style. Do
+        // not enable a formerly unbound run edit if that copy would
+        // discard the layout or rely on a locally bound style prefix.
+        if base.is_some()
+            && unbound
+            && (base_tag.is_empty()
+                || attributes::scope(&xml, &spans, container.unwrap_or(0))?.prefix(STYLE)
+                    != Some("style"))
+        {
+            return invalid("unbound ODS prefix 'table'");
+        }
         let mut attributes: Vec<(String, String)> = if base_tag.is_empty() {
             Vec::new()
         } else {
@@ -2716,9 +2705,10 @@ pub(crate) fn set_breaks(
         .iter()
         .map(|(index, key)| (*index, created[key].clone()))
         .collect();
-    let retag = |tag: &str, name: &String| {
-        set_attr(
+    let retag = |i, tag: &str, name: &String| {
+        attributes::scope(&xml, &spans, i)?.set(
             tag,
+            TABLE,
             "table:style-name",
             (!name.is_empty()).then_some(name.as_str()),
         )
@@ -2768,7 +2758,12 @@ pub(crate) fn set_breaks(
                 })
                 .map_or(spans[table].close_start, |span| span.start),
         };
-        edits.push((at..at, markup.into_bytes()));
+        let owner = runs
+            .last()
+            .and_then(|run| spans[run.span].parent)
+            .unwrap_or(table);
+        let scope = attributes::scope(&xml, &spans, owner)?;
+        edits.push((at..at, attributes::grid_markup(&scope, markup).into_bytes()));
     }
     if !new_styles.is_empty() {
         edits.push(append_automatic_styles(&xml, &spans, new_styles)?);
@@ -2788,9 +2783,9 @@ fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Ve
     };
     let mut candidates = BTreeMap::new();
     for i in children(&spans, container, STYLE, "style") {
-        if let Some(name) = attribute(&xml, &spans[i], b"style:name")?
+        if let Some(name) = attributes::field(&xml, &spans, i, "style:name")?
             && name.starts_with(LITCHI_BREAK_STYLE)
-            && attribute(&xml, &spans[i], b"style:display-name")?.is_none()
+            && attributes::field(&xml, &spans, i, "style:display-name")?.is_none()
         {
             candidates.insert(name, i);
         }
@@ -2865,39 +2860,23 @@ fn drawing_names(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<String>> 
         .collect())
 }
 
-/// Add a picture frame or custom shape to the sheet's `table:shapes`;
-/// returns the package and its position among the sheet's drawings of its
-/// kind.
-#[inline(never)]
-pub(crate) fn add_drawing(
-    source: &[u8],
+fn drawing_element(
+    xml: &str,
+    spans: &[Span],
     sheet: &str,
     spec: &DrawingSpec,
     placement: &drawing::Placement,
     standard: bool,
-    max_output: usize,
-) -> Result<(Vec<u8>, usize)> {
-    let (xml, spans) = content(source)?;
-    let table = select_sheet(&xml, &spans, sheet)?;
-    validate_geometry(&spec.frame)?;
+    edits: &mut Vec<Splice>,
+) -> Result<String> {
     let cm = |v| drawing_cm(v, standard);
     let bind_local = |markup, prefix, uri| {
         if standard {
             bind_local(markup, prefix, uri)
         } else {
-            bind(markup, &xml, prefix, uri)
+            bind(markup, xml, prefix, uri)
         }
     };
-    if spec.name.is_empty() || drawing_names(&xml, &spans, sheet)?.contains(&spec.name) {
-        return invalid("ODS drawing name is empty or already used on the sheet");
-    }
-    let picture = spec.image.is_some();
-    let kind = if picture {
-        DrawingKind::Picture
-    } else {
-        DrawingKind::Shape
-    };
-    let positions = drawing_spans(&xml, &spans, sheet, kind)?;
     let mut attributes = format!(
         " draw:name=\"{}\" svg:x=\"{}\" svg:y=\"{}\" svg:width=\"{}\" svg:height=\"{}\"",
         escape_xml(&spec.name),
@@ -2915,9 +2894,8 @@ pub(crate) fn add_drawing(
     if placement.cell.is_some() && spec.end_cell.is_some() {
         attributes.push_str(r#" table:end-x="0cm" table:end-y="0cm""#);
     }
-    let mut edits = Vec::new();
-    if !picture && (spec.fill.is_some() || spec.line.is_some()) {
-        let (_, names) = automatic_styles(&xml, &spans);
+    if spec.image.is_none() && (spec.fill.is_some() || spec.line.is_some()) {
+        let (_, names) = automatic_styles(xml, spans);
         let mut number = 1;
         let name = loop {
             let candidate = format!("{LITCHI_SHAPE_STYLE}{number}");
@@ -2956,7 +2934,7 @@ pub(crate) fn add_drawing(
             SVG,
         );
         let markup = bind_local(markup, "style", STYLE);
-        edits.push(append_automatic_styles(&xml, &spans, markup)?);
+        edits.push(append_automatic_styles(xml, spans, markup)?);
         attributes.push_str(&format!(" draw:style-name=\"{name}\""));
     }
     let mut body = String::new();
@@ -3001,24 +2979,7 @@ pub(crate) fn add_drawing(
     ] {
         element = bind_local(element, prefix, namespace);
     }
-    let insertion = match placement.cell {
-        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
-        None => drawing::insert_drawing(&xml, &spans, table, element)?,
-    };
-    let position = positions.partition_point(|loc| {
-        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.start
-    });
-    let split = positions.get(position).is_some_and(|loc| {
-        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.end
-    });
-    edits.push(insertion);
-    let bytes = splice_sheet(source, edits, max_output)?;
-    let position = if split {
-        drawing::inserted(&bytes, sheet, kind, &spec.name)?
-    } else {
-        position
-    };
-    Ok((bytes, position))
+    Ok(element)
 }
 
 /// Change a drawing's frame, end cell, name or alternative text.

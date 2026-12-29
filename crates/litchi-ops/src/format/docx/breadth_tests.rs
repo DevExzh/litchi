@@ -494,7 +494,10 @@ fn paragraph_mark_dispositions_merge_only_adjacent_paragraphs_of_the_same_story(
                 merged
             );
             assert!(f.find("/revision[1]").unwrap().is_none());
-            assert_eq!(values(&f, "/body/tbl[1]/tr[1]/tc[1]/p[1]")["align"], "left");
+            assert_eq!(
+                values(&f, "/body/tbl[1]/tr[1]/tc[1]/p[1]")["align"],
+                if merged { "right" } else { "left" }
+            );
         }
     }
 }
@@ -553,7 +556,7 @@ fn deleting_a_mark_preserves_an_unreviewed_deletion_before_the_survivor() {
 }
 
 #[test]
-fn merged_paragraphs_keep_inline_anchors_and_the_first_occupied_paragraph() {
+fn merged_paragraphs_keep_inline_anchors_and_the_surviving_mark() {
     let prefix = r#"<w:p xmlns:ext="urn:range" w:rsidR="11111111"><w:pPr><w:pStyle w:val="Erased"/><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:bookmarkStart w:id="10" w:name="here" ext:flag="keep"/><w:r><w:rPr><w:b/></w:rPr><w:t><![CDATA[]]></w:t></w:r></w:p>"#;
     let tail = r#"<w:p><w:pPr><w:pStyle w:val="Tail"/><w:rPr><w:i/></w:rPr></w:pPr><w:r><w:t>Tail</w:t></w:r><w:bookmarkEnd w:id="10"/></w:p>"#;
     for content in [
@@ -567,9 +570,9 @@ fn merged_paragraphs_keep_inline_anchors_and_the_first_occupied_paragraph() {
         let file = open(&format!("{prefix}{middle}{tail}<w:sectPr/>"), false);
         let reviewed = reopened(&put(&file, "/revision", "action", "accept"));
         let xml = doc_xml(&reviewed);
-        assert!(xml.contains(r#"<w:p w:rsidR="22222222">"#), "{xml}");
-        assert!(xml.contains(r#"<w:pStyle w:val="Middle"/><w:rPr><w:i/></w:rPr>"#));
-        assert!(!xml.contains(r#"w:val="Erased""#) && !xml.contains(r#"w:val="Tail""#));
+        assert!(!xml.contains("22222222"), "{xml}");
+        assert!(xml.contains(r#"<w:pStyle w:val="Tail"/><w:rPr><w:i/></w:rPr>"#));
+        assert!(!xml.contains(r#"w:val="Erased""#) && !xml.contains(r#"w:val="Middle""#));
         assert!(xml.contains(r#"xmlns:ext="urn:range""#) && xml.contains(r#"ext:flag="keep""#));
         assert!(xml.contains(content) && xml.contains(r#"<w:bookmarkEnd w:id="10"/>"#));
         assert!(reviewed.find("/body/p[2]").unwrap().is_none());
