@@ -1,5 +1,5 @@
 //! Validate assignments against the same registry indices on add and set.
-use super::super::spec::{CELL_PROPS, ROW_PROPS, TABLE_PROPS, index_of};
+use super::super::spec::{CELL_PROPS, TABLE_PROPS, index_of};
 use super::{
     Assignment, CELL_REGISTRY, Code, Error, Kind, Operation, Props, ROW_REGISTRY, Result, Setter,
     TABLE_REGISTRY,
@@ -52,12 +52,6 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             ));
         }
         let overlaps = match (kind, entry.spec.name) {
-            // Clearing any height spelling removes the whole trHeight.
-            (Kind::Row, "height" | "height.exact" | "height.atLeast") if input.is_null() => {
-                1 << const { index_of(ROW_PROPS, "height") }
-                    | 1 << const { index_of(ROW_PROPS, "height.exact") }
-                    | 1 << const { index_of(ROW_PROPS, "height.atLeast") }
-            },
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
             (Kind::Cell, "colspan") => {

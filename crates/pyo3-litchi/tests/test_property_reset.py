@@ -33,3 +33,22 @@ class PropertyReset(unittest.TestCase):
                 source, path, {"border.all": None, "border.top": border}))
             self.assertNotIn(b"<w:top ", self.check_write(
                 source, path, {"border.top": border, "border.all": None}))
+
+    def test_switch_row_height_rule(self) -> None:
+        path = "/body/tbl[1]/tr[1]"
+        source = L.open(fixture("microsoft-office/word/word-tables-layout.docx"))
+        source = source.set(path, {"height.exact": "20pt"})
+        for reset in ("height.exact", "height.atLeast", "height"):
+            for setting in ("height.atLeast", "height.exact", "height"):
+                if setting == reset:
+                    continue
+                with self.subTest(reset=reset, setting=setting):
+                    props: BatchProps = {reset: None, setting: "40pt"}
+                    row = self.check_write(source, path, props).split(b"</w:tr>", 1)[0]
+                    self.assertIn(b'w:val="800"', row)
+                    if setting == "height":
+                        self.assertNotIn(b"w:hRule", row)
+                    else:
+                        self.assertIn(f'w:hRule="{setting.split(".")[1]}"'.encode(), row)
+                    row = self.check_write(source, path, dict(reversed(list(props.items()))))
+                    self.assertNotIn(b"w:trHeight", row.split(b"</w:tr>", 1)[0])

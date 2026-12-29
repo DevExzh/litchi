@@ -145,7 +145,6 @@ fn a_reset_cannot_compete_with_an_assignment() {
         .unwrap()
         .file;
     for (path, reset, key, value) in [
-        (ROW, "height", "height.exact", "40"),
         (ROW, "header", "Header", "true"),
         (TABLE_PATH, "tblLook", "firstColumn", "true"),
     ] {
@@ -209,5 +208,36 @@ fn reset_preserves_unowned_xml_and_warns_on_the_wire_key() {
                 6
             );
         }
+    }
+}
+
+#[test]
+fn switching_the_height_rule_replaces_the_old_height() {
+    let file = litchi_ops::create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("table").prop(Key::wire("data"), "A,B"),
+        )
+        .unwrap()
+        .file
+        .set(ROW, Props::from_wire([("height.exact", "20pt")]))
+        .unwrap();
+    for (reset, setting, rule) in [
+        ("height.exact", "height.atLeast", Some("atLeast")),
+        ("height.atLeast", "height.exact", Some("exact")),
+        ("height.exact", "height", None),
+        ("height", "height.exact", Some("exact")),
+    ] {
+        let mut pair = [(reset, PropValue::Null), (setting, "40pt".into())];
+        let changed = file.set(ROW, Props::from_wire(pair.clone())).unwrap();
+        assert_eq!(
+            layout_value(&changed, ROW, "height").as_deref(),
+            Some("800dxa")
+        );
+        assert_eq!(layout_value(&changed, ROW, "height.rule").as_deref(), rule);
+        pair.reverse();
+        let cleared = file.set(ROW, Props::from_wire(pair)).unwrap();
+        assert_eq!(layout_value(&cleared, ROW, "height"), None);
     }
 }

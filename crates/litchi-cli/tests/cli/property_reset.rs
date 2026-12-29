@@ -214,3 +214,14 @@ fn interleaved_clears_preserve_their_positions_with_option_values() {
         assert!(std::fs::read(&file).unwrap() == expected);
     }
 }
+
+#[test]
+fn row_height_rule_changes_follow_assignment_order() {
+    for clear in ["height.exact", "height.atLeast", "height"] {
+        for set in ["height.exact", "height.atLeast", "height"] {
+            if clear != set {
+                ordered_pair("/body/tbl[1]/tr[1]", clear, set, "40pt", 0);
+            }
+        }
+    }
+}
