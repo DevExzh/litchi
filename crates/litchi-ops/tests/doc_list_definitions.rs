@@ -457,3 +457,51 @@ fn a_dump_keeps_the_lists_in_use_when_not_all_fit() {
         Some("1")
     );
 }
+
+#[test]
+fn restarting_after_every_upper_level_uses_words_default_encoding() {
+    let base = add(&blank(), "/numbering", "num", &[("name", "Steps")]);
+    for depth in 1..=8 {
+        let path = format!("/numbering/abstractNum[1]/level[{}]", depth + 1);
+        let reset = Props::from_wire([("lvlRestart", depth.to_string())]);
+        let same = base.set(path.as_str(), reset.clone()).unwrap();
+        assert!(same.to_bytes().unwrap() == base.to_bytes().unwrap());
+        let never = base
+            .set(path.as_str(), Props::from_wire([("lvlRestart", "0")]))
+            .unwrap();
+        assert_eq!(prop(&never, &path, "lvlRestart").as_deref(), Some("0"));
+        let restored = never.set(path.as_str(), reset).unwrap();
+        assert_eq!(prop(&restored, &path, "lvlRestart"), None);
+        assert_eq!(
+            restored.dump().unwrap().items(),
+            base.dump().unwrap().items()
+        );
+    }
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/numbering/abstractNum[1]/level[2]","props":{"lvlRestart":0}},
+        {"command":"set","path":"/numbering/abstractNum[1]/level[2]","props":{"lvlRestart":1,"lvlText":"%1-%2)"}},
+        {"command":"set","path":"/body/p[1]","props":{"numId":1,"text":"First"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Nested","numId":1,"numLevel":1}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Second","numId":1,"numLevel":0}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Restarted","numId":1,"numLevel":1}}
+    ]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let saved = base.batch(&commands, mode).unwrap();
+        assert_eq!(
+            prop(
+                saved.file(),
+                "/numbering/abstractNum[1]/level[2]",
+                "lvlRestart"
+            ),
+            None
+        );
+        assert_eq!(
+            labels(&replayed(saved.file())),
+            ["1.", "1-a)", "2.", "2-a)"]
+        );
+        let original = saved.patch().inverse().apply(saved.file()).unwrap();
+        assert!(original.to_bytes().unwrap() == base.to_bytes().unwrap());
+    }
+}

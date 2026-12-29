@@ -245,8 +245,18 @@ impl ListEdits<'_> {
             if restart > level {
                 return Err(refuse("lvlRestart"));
             }
-            head[5] |= 8;
-            head[26] = restart;
+            // Word drops a nested level if fNoRestart is set with
+            // ilvlRestartLim equal to the level itself. Clearing the flag
+            // means every upper level restarts the counter.
+            if restart == level && level != 0 {
+                if head[5] & 8 != 0 {
+                    head[5] &= !8;
+                    head[26] = 0;
+                }
+            } else {
+                head[5] |= 8;
+                head[26] = restart;
+            }
         }
         if let Some(follow) = change.follow {
             head[15] = follow as u8;
