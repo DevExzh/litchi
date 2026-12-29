@@ -301,13 +301,20 @@ impl Docx {
         data: &mut litchi_core::Metadata,
         custom: &mut properties::Custom,
     ) -> Result<()> {
-        if let Some(app) = self.app_props()? {
-            app.project_into(data);
-        }
         match self.owner() {
-            DocxOwner::Eager(package) => properties::ooxml(custom, package.custom_props()),
+            DocxOwner::Eager(package) => {
+                if let Some(app) = self.app_props()? {
+                    app.project_into(data);
+                }
+                properties::ooxml(custom, package.custom_props());
+            },
             DocxOwner::Source(package) => {
-                metadata::source_custom(package.source_backed_package()?, FileFormat::Docx, custom)?
+                let source = match self.0.property_source.as_deref() {
+                    Some(source) => source,
+                    None => package.source_backed_package()?,
+                };
+                *data = metadata::with_source_app_props(std::mem::take(data), source);
+                metadata::source_custom(source, FileFormat::Docx, custom)?;
             },
         }
         self.owner().check_source()

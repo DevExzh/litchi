@@ -300,3 +300,28 @@ fn integral_custom_numbers_keep_their_storage_on_read_back() {
         assert_eq!(read(&changed, "/metadata")["custom.Score"], 2);
     }
 }
+
+#[test]
+fn word_body_edits_keep_the_property_parts_visible() {
+    let original = create(Docx)
+        .unwrap()
+        .add(
+            "/body",
+            litchi_ops::NewNode::wire("paragraph").prop(Key::wire("text"), "Report"),
+        )
+        .unwrap()
+        .into_file()
+        .set(
+            "/metadata",
+            props! {Key::wire("custom.Region")=>"East", Key::wire("company")=>"Studio"},
+        )
+        .unwrap();
+    let source = open_bytes(original.to_bytes().unwrap()).unwrap();
+    let changed = source
+        .set("/body/p[1]", props! {Key::wire("tabs")=>"720:left"})
+        .unwrap();
+    let props = read(&changed, "/metadata");
+    assert_eq!(props["company"], "Studio");
+    assert_eq!(props["custom.Region"], "East");
+    assert!(changed.dump().unwrap().warnings().is_empty());
+}

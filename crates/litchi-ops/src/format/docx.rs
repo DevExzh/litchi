@@ -192,6 +192,9 @@ pub(crate) struct DocxState {
     /// at open; the source owner reads the selected part once and is then
     /// bound to the opened revision by [`DocxOwner::finish`].
     metadata: OnceLock<Box<Metadata>>,
+    // Body edits can overlay the source graph. Only an eager metadata
+    // commit changes the document property parts.
+    property_source: Option<Arc<litchi_opc::SourceBackedPackage>>,
     /// Successful explicit signature removal, shared by repeated publications.
     /// Failures are not cached, and source fences guard every use.
     unsigned: OnceLock<litchi_docx::Package>,
@@ -534,6 +537,7 @@ impl Docx {
         DocxState {
             owner,
             metadata: OnceLock::new(),
+            property_source: None,
             unsigned: OnceLock::new(),
             promoted: OnceLock::new(),
             tolerance: tolerance.map_or_else(OnceLock::new, OnceLock::from),
@@ -596,6 +600,13 @@ impl Docx {
         // `Docx::edit` only creates an unsigned editor for a removal-
         // authorized state after the leaf has removed the signature parts.
         let mut state = Self::state(owner, tolerance, &options, self.0.ooxml_limits);
+        if let (DocxOwner::Source(previous), DocxOwner::Source(_)) = (self.owner(), &state.owner) {
+            state.property_source = self
+                .0
+                .property_source
+                .clone()
+                .or_else(|| previous.source_backed_package().ok().cloned().map(Arc::new));
+        }
         state.control_ids = self.0.control_ids.clone();
         Self(self.0.committed(state))
     }
