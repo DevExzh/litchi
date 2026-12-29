@@ -42,14 +42,25 @@ pub(super) fn group(out: &mut Out, first: usize) {
     // References to an earlier picture must stay after its add, including
     // when the first use is in a table and the second in a body paragraph.
     if !out.frames.nested {
-        // Leave the leading outline link with its paragraph. Best effort
-        // can then recognize the outline before a long run of empty slots.
-        let leading = out.marks.contents.is_some()
-            && out.items.get(first + 1).is_some_and(|item| {
-                item.kind.as_deref() == Some("hyperlink")
-                    && crate::format::odt::write::coalesce::starts_outline(item)
-            });
-        group_inlines(out, if leading { first + 2 } else { first });
+        // Start the outline's packed paragraphs with their initial text,
+        // even when the first paragraph gets all of its text from later
+        // inline adds. Best effort can then group them from the start.
+        if out.marks.contents.is_some()
+            && let Some(item) = out.items[first..].iter_mut().find(|item| {
+                item.kind.as_deref() == Some(paragraph)
+                    && item.parent.as_deref() == Some("/body")
+                    && crate::format::odt::write::coalesce::replay_group(item).is_some()
+            })
+            && item
+                .props
+                .as_ref()
+                .is_none_or(|props| props.get(crate::keys::TEXT).is_none())
+        {
+            item.props
+                .get_or_insert_default()
+                .push(crate::Key::wire("text"), "");
+        }
+        group_inlines(out, first);
     }
 }
 

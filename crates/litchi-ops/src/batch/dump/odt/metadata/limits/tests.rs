@@ -429,3 +429,29 @@ fn an_uncertain_comment_and_outline_share_the_trial_budget() {
     }
     check_charge(&blank, dump.items(), "combined");
 }
+
+#[test]
+fn styled_paragraphs_fit_even_without_cached_links() {
+    use crate::batch::dump::trial::REPLAYS;
+    let body = r#"<text:p><text:span text:style-name="C">red</text:span></text:p>"#.repeat(1800);
+    let xml = format!(
+        r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <office:automatic-styles><style:style style:name="C" style:family="text"><style:text-properties fo:color="#ff0000"/></style:style></office:automatic-styles>
+        <office:body><office:text>{body}<text:h text:outline-level="1">Last</text:h><text:table-of-content text:name="Table of Contents1"><text:table-of-content-source text:outline-level="3"/><text:index-body/></text:table-of-content></office:text></office:body></office:document>"##
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert!(certainly_fits(dump.items()));
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("toc"))
+    );
+    assert_eq!(REPLAYS.get(), 0);
+    check_charge(
+        &create(FileFormat::Odt).unwrap(),
+        dump.items(),
+        "empty index",
+    );
+}
