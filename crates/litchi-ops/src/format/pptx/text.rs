@@ -241,11 +241,8 @@ pub(super) fn character_targets(
         .chain(mark)
 }
 
-pub(super) fn uniform_character<'a>(
-    paragraphs: impl IntoIterator<Item = &'a Paragraph>,
-    key: RunKey,
-) -> Option<Value<'a>> {
-    let mut targets = paragraphs.into_iter().flat_map(character_targets);
+pub(super) fn uniform_character<'a>(paragraphs: &'a [Paragraph], key: RunKey) -> Option<Value<'a>> {
+    let mut targets = paragraphs.iter().flat_map(character_targets);
     let first = targets.next()??;
     let reported = run_value(first, key)?;
     targets
@@ -435,11 +432,7 @@ pub(super) fn paragraph_properties_value(
 
 /// OfficeCLI reads exact spacing (`a:spcPts`) only.
 pub(super) fn uniform_paragraph_value(body: &Body, key: ParagraphKey) -> Option<Value<'static>> {
-    uniform_paragraph(&body.paragraphs, key)
-}
-
-fn uniform_paragraph(paragraphs: &[Paragraph], key: ParagraphKey) -> Option<Value<'static>> {
-    let mut paragraphs = paragraphs.iter();
+    let mut paragraphs = body.paragraphs.iter();
     let reported = paragraph_properties_value(&paragraphs.next()?.properties, key)?;
     paragraphs
         .all(|p| paragraph_properties_value(&p.properties, key).as_ref() == Some(&reported))

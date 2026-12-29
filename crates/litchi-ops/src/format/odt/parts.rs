@@ -329,14 +329,27 @@ pub(super) fn children<'f>(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Ve
                 }
             }
         },
-        (Kind::Paragraph | Kind::Heading, Target::Body(_, id)) if wants(Kind::Tab) => {
-            for ordinal in 0..tab_count(odt, id)? {
-                out.push(node(
-                    parent,
-                    Kind::Tab,
-                    Part::Tab(id, count(ordinal)),
-                    ordinal,
-                ));
+        (Kind::Paragraph | Kind::Heading, Target::Body(body, id)) => {
+            if wants(Kind::Break)
+                && let Some(p) = body.node(id)
+            {
+                for (i, part) in super::write::breaks::positions(p, false)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    out.push(node(parent, Kind::Break, part, i));
+                }
+            }
+            if wants(Kind::Tab) {
+                for ordinal in 0..tab_count(odt, id)? {
+                    out.push(node(
+                        parent,
+                        Kind::Tab,
+                        Part::Tab(id, count(ordinal)),
+                        ordinal,
+                    ));
+                }
             }
         },
         (Kind::Table, Target::Body(_, id)) if wants(Kind::Column) => {
@@ -388,7 +401,7 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
         .iter()
         .any(|kind| kinds.contains(*kind)),
         Kind::Body => kinds.contains(Kind::Shape) || kinds.contains(Kind::Equation),
-        Kind::Paragraph | Kind::Heading => kinds.contains(Kind::Tab),
+        Kind::Paragraph | Kind::Heading => kinds.contains(Kind::Tab) || kinds.contains(Kind::Break),
         Kind::Table => kinds.contains(Kind::Column),
         Kind::Numbering => kinds.contains(Kind::AbstractNum) || kinds.contains(Kind::Num),
         Kind::AbstractNum => kinds.contains(Kind::Level),
@@ -401,6 +414,7 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
 pub(super) fn text<'f>(odt: &'f Odt, part: Part) -> Result<Option<Cow<'f, str>>> {
     let (body, view, index) = view(odt)?;
     Ok(match part {
+        Part::Break(..) => None,
         Part::Region(region) => match view.regions().nth(region as usize) {
             Some(region) => Some(Cow::Owned(region.text().map_err(core_error)?)),
             None => None,
@@ -457,6 +471,9 @@ fn color(raw: Option<&str>) -> Option<Value<'static>> {
 
 /// The value at `index` of a part's property table.
 pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> Option<Value<'f>> {
+    if let Part::Break(_, _, column) = part {
+        return (index == 0).then_some(Value::Token(if column { "column" } else { "page" }));
+    }
     let (body, view, parts) = view(odt).ok()?;
     match (kind, part) {
         (Kind::Header | Kind::Footer, Part::Region(region)) => {

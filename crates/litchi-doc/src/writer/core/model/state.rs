@@ -1,5 +1,5 @@
 use super::{
-    BookmarkEntry, CommentEntry, DocumentAssociatedStrings, FootnoteEntry, FormattingRevision,
+    BookmarkEntry, CommentEntry, DocumentAssociatedStrings, FormattedNote, FormattingRevision,
     GlossaryMetadata, HeaderAnchor, HeaderFooterBlockData, NumberingWriter, ProofingTables,
     SavedByTable, SectionHeaderFooter, SmartTagEntry, SmartTagRecognizerRange, WritableParagraph,
     WritableTable, WriterPicture, WriterShape,
@@ -35,11 +35,12 @@ pub struct Builder {
     /// Section-specific header/footer stories.
     pub(in crate::writer::core) section_header_footers: Vec<SectionHeaderFooter>,
     /// Footnote entries
-    pub(in crate::writer::core) footnotes: Vec<FootnoteEntry>,
+    pub(in crate::writer::core) footnotes: Vec<FormattedNote>,
     /// Endnote entries
-    pub(in crate::writer::core) endnotes: Vec<FootnoteEntry>,
+    pub(in crate::writer::core) endnotes: Vec<FormattedNote>,
     /// Comments
-    pub(in crate::writer::core) comments: Vec<CommentEntry>,
+    pub(in crate::writer::core) comments:
+        Vec<(CommentEntry, Option<crate::writer::footnotes::MarkFormat>)>,
     /// Standard bookmarks
     pub(in crate::writer::core) bookmarks: Vec<BookmarkEntry>,
     /// Embedded smart-tag bookmarks and property bags.

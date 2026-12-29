@@ -1,10 +1,13 @@
-//! Track table omissions by source path, independent of replay ordinals.
-use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, history};
+//! Add the rectangular grid, then replay cell formats and merge anchors.
+//! Omissions are tracked by source path, independent of replay ordinals.
+use super::{Command, ElementKind, FileFormat, Node, Out, Props, Result, children, history};
 use crate::batch::dump::{BatchItem, trial};
-use crate::{BatchMode, Key, Props};
+use crate::format::pptx::{TextLoss, fits_attribute, has_least_height, paragraph_props};
+use crate::{BatchMode, Key};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Tables(Vec<Entry>);
@@ -15,36 +18,68 @@ struct Entry {
     add: Option<usize>,
     kept: bool,
     preceding: Option<usize>,
+    /// Items format its cells.
+    formatted: bool,
     loss: Loss,
 }
 
 #[derive(Default)]
 struct Loss {
-    formatting: bool,
-    merges: bool,
-    heights: bool,
+    text: TextLoss,
+    /// Only the texts are written, although the cells have more.
+    plain: bool,
     style: bool,
     alt: bool,
     frame: bool,
 }
 
 impl Tables {
+    /// Write a table at its place on the slide: its number, how many of the
+    /// placeholders it follows if others are above it, and its `zorder`.
     pub(super) fn push(
         &mut self,
         out: &mut Out,
         node: &Node<'_>,
         slide: &str,
-        preceding: Option<usize>,
-    ) {
+        (index, preceding, order): (usize, Option<usize>, Option<i64>),
+        full: bool,
+        dropped: &HashSet<String>,
+    ) -> bool {
+        let start = out.items.len();
         let mut entry = Entry {
             path: node.positional_path().to_string(),
             add: None,
             kept: false,
             preceding,
+            formatted: false,
             loss: Loss::default(),
         };
-        entry.stage(out, node, slide);
+        if !dropped.contains(&entry.path) {
+            // A table whose formatting cannot be written still has its texts.
+            for full in [true, false].into_iter().skip(usize::from(!full)) {
+                entry.loss = Loss::default();
+                entry.kept = write(out, node, slide, index, full, &mut entry.loss).unwrap_or(false);
+                if entry.kept {
+                    break;
+                }
+                out.items.truncate(start);
+            }
+        }
+        if entry.kept {
+            entry.add = Some(start);
+            entry.formatted = out.items[start + 1..].iter().any(|i| !is_description(i));
+            if let Some(order) = order
+                && let Some(props) = &mut out.items[start].props
+            {
+                props.push(Key::wire("zorder"), order);
+            }
+        }
         self.0.push(entry);
+        self.0.last().is_some_and(|entry| entry.kept)
+    }
+
+    pub(super) fn formatted(&self) -> bool {
+        self.0.iter().any(|entry| entry.formatted)
     }
 
     /// Number the tables and leave out those that a replay does not take.
@@ -92,9 +127,9 @@ impl Tables {
         // The strings of each slide without tables, and of each table.
         let mut slides = vec![0];
         let mut tables = Vec::new();
-        let mut copied = 0;
+        let mut before = history::Before::default();
         for item in &out.items {
-            let size = history::size(item, &mut copied).strings;
+            let size = history::size(item, &mut before).strings;
             match item.kind.as_deref() {
                 Some("slide") => slides.push(size),
                 Some("table") => tables.push((slides.len() - 1, size)),
@@ -147,58 +182,53 @@ impl Tables {
         (ranks, by_rank)
     }
 
-    /// Translate an input drawing position past any tables omitted on replay.
-    pub(super) fn dropped(&self) -> Vec<usize> {
+    /// The tables that did not fit, by their source paths.
+    pub(super) fn dropped(&self) -> HashSet<String> {
         self.0
             .iter()
-            .enumerate()
-            .filter_map(|(i, e)| (!e.kept).then_some(i))
+            .filter(|e| e.add.is_some() && !e.kept)
+            .map(|e| e.path.clone())
             .collect()
     }
 
-    fn warn(&self, out: &mut Out) {
-        let mut counts = [(0usize, None); 7];
-        for entry in &self.0 {
-            let omitted = !entry.kept;
-            let loss = &entry.loss;
-            for (slot, lost) in counts.iter_mut().zip([
-                omitted,
-                loss.formatting,
-                loss.merges,
-                loss.heights,
-                loss.style,
-                loss.alt,
-                loss.frame,
-            ]) {
-                if lost {
-                    slot.0 += 1;
-                    slot.1.get_or_insert(&entry.path);
-                }
-                if omitted {
-                    break;
-                }
-            }
-        }
-        for ((count, first), what) in counts.into_iter().zip([
-            "",
-            "cell formatting in ",
-            "cell merges in ",
-            "uneven row heights in ",
-            "a custom style in ",
-            "alternative text in ",
-            "frame properties in ",
-        ]) {
-            if let Some(first) = first {
-                let plural = if count == 1 { "" } else { "s" };
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("dump omitted {what}{count} table{plural}, first at {first}"),
-                    )
-                    .with_format(FileFormat::Pptx)
-                    .with_property_wire("table"),
-                );
-            }
+    /// Positions among tables actually written, before the history trials.
+    pub(super) fn removed(&self) -> Vec<usize> {
+        self.0
+            .iter()
+            .filter(|entry| entry.add.is_some())
+            .enumerate()
+            .filter_map(|(n, entry)| (!entry.kept).then_some(n))
+            .collect()
+    }
+
+    pub(super) fn warn(&self, out: &mut Out) {
+        let mut warn = |what: &str, lost: &dyn Fn(&Entry) -> bool| {
+            let mut affected = self.0.iter().filter(|entry| lost(entry));
+            let Some(Entry { path: first, .. }) = affected.next() else {
+                return;
+            };
+            let count = 1 + affected.count();
+            let plural = if count == 1 { "" } else { "s" };
+            super::warn(
+                out,
+                FileFormat::Pptx,
+                Some("table"),
+                format!("dump omitted {what}{count} table{plural}, first at {first}"),
+            );
+        };
+        warn("", &|entry| !entry.kept);
+        let reasons: [(_, fn(&Loss) -> bool); 6] = [
+            ("cell formatting in ", |loss| loss.text.formatting),
+            ("theme or system text colors in ", |loss| loss.text.colors),
+            ("cell formatting, merges or row heights in ", |loss| {
+                loss.plain
+            }),
+            ("a custom style in ", |loss| loss.style),
+            ("alternative text in ", |loss| loss.alt),
+            ("frame properties in ", |loss| loss.frame),
+        ];
+        for (what, lost) in reasons {
+            warn(what, &|entry| entry.kept && lost(&entry.loss));
         }
     }
 }
@@ -238,16 +268,22 @@ fn alone(items: &[BatchItem<'static>], add: Option<usize>) -> bool {
 pub(super) fn others<'a>(
     items: &'a [BatchItem<'static>],
 ) -> impl Iterator<Item = &'a BatchItem<'static>> {
-    let table = |item: &BatchItem<'_>| item.kind.as_deref() == Some("table");
-    items
-        .iter()
-        .filter(move |item| !table(item) && !is_description(item))
+    let part = |path: &Option<std::borrow::Cow<'_, str>>| {
+        path.as_deref().is_some_and(|path| path.contains("/table["))
+    };
+    items.iter().filter(move |item| {
+        item.kind.as_deref() != Some("table") && !part(&item.path) && !part(&item.parent)
+    })
 }
 
-/// A table has one more item only for its description.
+/// Without formatting, a table has one more item only for its description.
 fn is_description(item: &BatchItem<'_>) -> bool {
     let path = item.path.as_deref();
-    item.kind.is_none() && path.is_some_and(|path| path.contains("/table["))
+    item.kind.is_none()
+        && path.is_some_and(|path| {
+            path.rsplit_once('/')
+                .is_some_and(|(_, step)| step.starts_with("table[") && step.ends_with(']'))
+        })
 }
 
 /// Give the kept tables their places on the slides. A table or layout that
@@ -278,91 +314,252 @@ fn number(items: &mut [BatchItem<'static>], entries: &[Entry]) {
     }
 }
 
-impl Entry {
-    fn stage(&mut self, out: &mut Out, node: &Node<'_>, slide: &str) -> Option<()> {
-        // Many tables have texts that `data` cannot spell. Reading all of the
-        // properties costs much more.
-        let pptx = node.as_pptx()?;
-        let data = pptx.table_text()?;
-        let mut add = out
-            .props(
-                node,
-                ElementKind::Table,
-                Command::Add,
-                &[
-                    "zorder",
-                    "border.all",
-                    "border.horizontal",
-                    "border.vertical",
-                    "border.top",
-                    "border.bottom",
-                    "border.left",
-                    "border.right",
-                ],
-            )
-            .ok()?;
-        pptx.table_data(&mut add, data)?;
-        let index = pptx.dump_table_index()?;
-        self.loss.style = index
-            .properties()
-            .ok()?
-            .is_some_and(|p| p.style_id.is_some())
-            && add.get(Key::wire("style")).is_none();
-        self.loss.heights =
-            add.get(Key::wire("rowHeight")).is_none() && index.row_count().ok()? > 1;
-        self.loss.inspect(index.frame_reader().ok()?);
-        let frame = pptx.shape()?.view();
-        self.loss.frame |= frame.name().is_none_or(str::is_empty)
-            || frame.transform().ok()?.is_some_and(|t| {
+fn one(key: &'static str, value: String) -> Props<'static> {
+    Props::new().with(Key::wire(key), value)
+}
+
+fn write(
+    out: &mut Out,
+    node: &Node<'_>,
+    slide: &str,
+    index: usize,
+    full: bool,
+    flags: &mut Loss,
+) -> Result<bool> {
+    let mut add = out.props(
+        node,
+        ElementKind::Table,
+        Command::Add,
+        &[
+            "zorder",
+            "border.all",
+            "border.horizontal",
+            "border.vertical",
+            "border.top",
+            "border.bottom",
+            "border.left",
+            "border.right",
+        ],
+    )?;
+    let Some(table) = node.as_pptx() else {
+        return Ok(false);
+    };
+    let Some((rows, cols)) = table.replay_table(&mut add, full, &mut flags.style) else {
+        return Ok(false);
+    };
+    let Some(grid) = table.dump_table_index() else {
+        return Ok(false);
+    };
+    let mut data = String::new();
+    let plain = flags.inspect(grid.frame_reader()?, &mut data, cols);
+    let loss = &mut flags.text;
+    if let Some(shape) = table.shape() {
+        let frame = shape.view();
+        flags.frame |= frame.name().is_none_or(str::is_empty)
+            || frame.transform()?.is_some_and(|t| {
                 t.flip_horizontal() || t.flip_vertical() || t.rotation().value() != 0
             });
         if frame.name().is_some_and(|name| !fits_attribute(name)) {
-            self.loss.frame = true;
-            add = add
-                .into_iter()
-                .filter(|(key, _)| key.as_str() != "name")
-                .collect();
+            flags.frame = true;
+            add.retain(&mut |key, _| key != "name");
         }
-        let alt = frame.description().ok()?;
-        self.add = Some(out.items.len());
+    }
+    let uniform = add.get(Key::wire("rowHeight")).is_some();
+    let path = format!("{slide}/table[{index}]");
+
+    let max_items = crate::transaction::SemanticLimits::default().max_operations();
+    let mut formats = Vec::new();
+    let mut merges = Vec::new();
+    let start = out.items.len();
+    if let Some(shape) = table.shape()
+        && let Some(alt) = shape.view().description()?
+        && !alt.is_empty()
+    {
+        if fits_attribute(&alt) {
+            out.set(&path, one("alt", alt.into_owned()));
+        } else {
+            flags.alt = true;
+        }
+    }
+    let exact = uniform && plain.is_some();
+    if !full && !exact {
+        let Some(text) = table.table_text() else {
+            return Ok(false);
+        };
+        data = text;
+        *loss = TextLoss::default();
+    }
+    flags.plain = !(full || exact && plain == Some(false));
+    if exact || !full {
+        if full && plain == Some(true) {
+            // The frame scan proved the same single run properties in every
+            // cell. Admit them once and scope the assignment to this grid.
+            let Some(cell) = table.replay_cell(0, 0, &mut String::new(), loss)? else {
+                return Ok(false);
+            };
+            out.set(&format!("{path} > tr > tc"), cell.props);
+        }
+        add.push(Key::wire("data"), data);
         out.add(slide, ElementKind::Table, add);
-        if let Some(alt) = alt.filter(|s| !s.is_empty()) {
-            if fits_attribute(&alt) {
-                out.set(
-                    &self.path,
-                    Props::new().with(Key::wire("alt"), alt.into_owned()),
-                );
+        out.items[start..].rotate_right(1);
+        return Ok(true);
+    }
+    // Even an empty grid needs a text body in each cell. Do not project
+    // rich cells for a frame whose minimum markup exceeds the replay limit.
+    if rows.saturating_mul(cols) > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes / 100
+    {
+        return Ok(false);
+    }
+    data.clear();
+    let mut covered_until = vec![0; cols];
+    for (r, row) in children(node).enumerate() {
+        let row = row?;
+        let tr = format!("{path}/tr[{}]", r + 1);
+        if !uniform {
+            // The text alone gives such a row its height. The writer needs
+            // one, and the text exceeds the least.
+            let props = if has_least_height(grid, r) {
+                one("height", "1emu".to_owned())
             } else {
-                self.loss.alt = true;
+                out.props(&row, ElementKind::Tr, Command::Set, &[])?
+            };
+            out.set(&tr, props);
+        }
+        for c in 0..cols {
+            let tc = format!("{tr}/tc[{}]", c + 1);
+            if c > 0 {
+                data.push(',');
+            } else if r > 0 {
+                data.push(';');
+            }
+            let Some(cell) = table.replay_cell(r, c, &mut data, loss)? else {
+                return Ok(false);
+            };
+            if data.len() > litchi_pptx::opened::Limits::DEFAULT.max_text_bytes() {
+                return Ok(false);
+            }
+            if out.items.len() > max_items {
+                return Ok(false);
+            }
+            for (i, para) in cell.paragraphs.iter().enumerate() {
+                if out.items.len() > max_items {
+                    return Ok(false);
+                }
+                let path = format!("{tc}/paragraph[{}]", i + 1);
+                let props = paragraph_props(para, loss);
+                let first = out.items.len();
+                let Some(text) = super::runs::emit(out, &path, para, loss, None) else {
+                    return Ok(false);
+                };
+                let edits = out.items.len() - first;
+                if i == 0 {
+                    // Replacing the seeded paragraph's text is a separate
+                    // operation from setting its indent or bullet list.
+                    out.set(&path, one("text", text));
+                    out.set(&path, props)
+                } else {
+                    out.add(
+                        &tc,
+                        ElementKind::Paragraph,
+                        props.with(Key::wire("text"), text),
+                    )
+                }
+                out.items[first..].rotate_left(edits);
+            }
+            if let Some((w, h)) = cell.span {
+                // Reject overlapping rectangles before emitting a merge
+                // that would target a continuation on replay.
+                if w > cols - c
+                    || h > rows - r
+                    || covered_until[c..c + w].iter().any(|&end| end > r)
+                {
+                    return Ok(false);
+                }
+                covered_until[c..c + w].fill(r + h);
+                let span = Props::new()
+                    .with(Key::wire("colspan"), w as i64)
+                    .with(Key::wire("rowspan"), h as i64);
+                merges.push((tc.clone(), span));
+            }
+            // Text replacement cannot share an item with borders or wrap.
+            if let Some(text) = cell.text {
+                out.set(&tc, one("text", text));
+            }
+            if !cell.props.is_empty() {
+                formats.push((tc, cell.props));
             }
         }
-        Some(())
     }
-}
-
-// OPC checks the encoded value. Both frame setters use DrawingML's
-// double-quoted attribute spelling, even for single-quoted source XML.
-fn fits_attribute(value: &str) -> bool {
-    let limit = litchi_opc::SourceLimits::default().max_xml_attribute_bytes();
-    value.len() <= limit / 6 || litchi_drawingml::lexical::escape_attribute(value).len() <= limit
+    add.push(Key::wire("data"), data);
+    out.add(slide, ElementKind::Table, add);
+    out.items[start..].rotate_right(1);
+    // Consecutive cell assignments share a native edit. Merging changes the
+    // addressed cells, so wait until all their text and styles are in place.
+    if out.items.len() + formats.len() + merges.len() > max_items {
+        loss.formatting = true;
+        formats.clear();
+        merges.clear();
+    }
+    for (path, props) in formats.into_iter().chain(merges) {
+        out.set(&path, props);
+    }
+    Ok(true)
 }
 
 impl Loss {
     // Inspect the entire graphic frame. A table's visibility and click
-    // actions live outside the grid. Keep looking for merges after the
-    // first formatting loss, and for frame properties after the table.
-    fn inspect(&mut self, mut reader: quick_xml::NsReader<&[u8]>) {
+    // actions live outside the grid. Stop once both kinds of loss are known.
+    fn inspect(
+        &mut self,
+        mut reader: quick_xml::NsReader<&[u8]>,
+        data: &mut String,
+        cols: usize,
+    ) -> Option<bool> {
+        // The frame scan already sees the plain cell text in grid order.
+        // Switch to the indexed rich reader for formatting, multiple runs,
+        // escaped text and values the data grammar would split or trim.
+        let mut plain = true;
+        let mut cells = 0;
+        let mut marks = 0;
+        let mut first = None;
+        let mut in_cell = false;
+        let mut paragraph = false;
+        let mut run = false;
         let mut stack: Vec<quick_xml::events::BytesStart<'_>> = Vec::new();
         let mut grid = None;
         loop {
             let Ok((namespace, event)) = reader.read_resolved_event() else {
                 self.frame = true;
-                break;
+                return None;
             };
             let open = matches!(event, Event::Start(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
-                Event::End(_) => {
+                Event::Text(text)
+                    if plain
+                        && in_cell
+                        && stack
+                            .last()
+                            .is_some_and(|tag| tag.local_name().as_ref() == b"t") =>
+                {
+                    let Ok(text) = std::str::from_utf8(&text) else {
+                        plain = false;
+                        continue;
+                    };
+                    plain = text.trim() == text && !text.contains([',', ';', '\n', '\r', '&']);
+                    if plain {
+                        data.push_str(text);
+                    }
+                    continue;
+                },
+                Event::CData(_) | Event::GeneralRef(_) if in_cell => {
+                    plain = false;
+                    continue;
+                },
+                Event::End(end) => {
+                    if in_cell && end.local_name().as_ref() == b"tc" {
+                        in_cell = false;
+                    }
                     stack.pop();
                     if grid == Some(stack.len()) {
                         grid = None;
@@ -376,13 +573,50 @@ impl Loss {
             if name.as_ref() == b"tbl" && open {
                 grid.get_or_insert(stack.len());
             }
+            if plain && grid.is_some() {
+                match name.as_ref() {
+                    b"tc" => {
+                        if cells != 0 {
+                            data.push(if cells % cols == 0 { ';' } else { ',' });
+                        }
+                        cells += 1;
+                        in_cell = open;
+                        paragraph = false;
+                        run = false;
+                        plain = tag.attributes_raw().is_empty();
+                    },
+                    b"p" if in_cell => plain = !std::mem::replace(&mut paragraph, true),
+                    b"r" if in_cell => plain = !std::mem::replace(&mut run, true),
+                    b"rPr" if in_cell && !open => {
+                        marks += 1;
+                        let reference = first.get_or_insert_with(|| tag.clone());
+                        plain =
+                            marks == cells && tag.attributes_raw() == reference.attributes_raw();
+                    },
+                    b"txBody" | b"t" => {},
+                    b"bodyPr" | b"tcPr" | b"endParaRPr" | b"lstStyle" => {
+                        plain = tag.attributes_raw().is_empty()
+                    },
+                    _ if in_cell => plain = false,
+                    _ => {},
+                }
+            }
             let parent = stack.last().map(|t| t.local_name());
             let allowed = attributes(
                 namespace,
                 parent.as_ref().map_or(b"", |n| n.as_ref()),
                 name.as_ref(),
             );
+            // A run cannot be set to noFill. A theme colour can be
+            // assigned to a cell, but not to a line or a run.
             let mut lost = allowed.is_none();
+            if name.as_ref() == b"schemeClr" {
+                lost |= stack
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_none_or(|owner| owner.local_name().as_ref() != b"tcPr");
+            }
             for attr in tag.checked_attributes() {
                 let Ok(attr) = attr else {
                     lost = true;
@@ -392,102 +626,148 @@ impl Loss {
                 if key == b"xmlns" || key.starts_with(b"xmlns:") {
                     continue;
                 }
-                match (name.as_ref(), key) {
-                    (b"tc", b"gridSpan" | b"rowSpan") => self.merges |= attr.value.as_ref() != b"1",
-                    (b"tc", b"hMerge" | b"vMerge") => {
-                        self.merges |= !matches!(attr.value.as_ref(), b"0" | b"false" | b"off");
-                    },
-                    _ => lost |= !allowed.unwrap_or_default().contains(&key),
-                }
+                lost |= !listed(allowed.unwrap_or_default(), key);
             }
             if grid.is_some() {
-                self.formatting |= lost;
+                // The color of a run, or a change of that color.
+                if lost
+                    && stack.windows(2).rev().take(2).any(|tags| {
+                        tags[0].local_name().as_ref() == b"rPr"
+                            && tags[1].local_name().as_ref() == b"solidFill"
+                    })
+                {
+                    self.text.colors = true;
+                } else {
+                    self.text.formatting |= lost;
+                }
+                plain &= !lost;
             } else {
                 self.frame |= lost;
+            }
+            if self.frame && self.text.formatting {
+                break;
             }
             if open {
                 stack.push(tag);
             }
         }
+        (plain && cells > 0 && (marks == 0 || cells == marks)).then_some(marks != 0)
     }
 }
 
-// Only the structure emitted by table add, its description and style edits,
-// and inert producer metadata can pass without an omission warning. Check the
-// parent too, e.g. a text run in a field is not an ordinary paragraph run.
+// Each rule gives an element, the parents it may have and the attributes
+// we can replay or safely ignore. The parent distinguishes a paragraph
+// run from the contents of a field. Keep frequent cell elements first.
+static DRAWING: &[&[u8]] = &[
+    b"tc tr gridSpan rowSpan hMerge vMerge",
+    b"txBody tc",
+    b"bodyPr txBody wrap",
+    b"lstStyle txBody",
+    b"p txBody",
+    b"r p",
+    b"t r xml:space",
+    b"endParaRPr p lang altLang noProof dirty err smtClean",
+    b"tcPr tc marL marR marT marB anchor vert",
+    b"rPr r lang altLang noProof dirty err smtClean b i sz u strike baseline",
+    b"pPr p algn lvl indent marL marR rtl",
+    b"tr tbl h",
+    b"rPr br lang altLang noProof dirty err smtClean",
+    b"br p",
+    b"defRPr pPr lang altLang noProof dirty err smtClean",
+    b"latin rPr typeface",
+    b"solidFill tcPr,rPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
+    b"noFill tcPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
+    b"srgbClr solidFill val",
+    b"schemeClr solidFill val",
+    b"alpha srgbClr,schemeClr val",
+    b"prstDash lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr val",
+    b"lnL tcPr w",
+    b"lnR tcPr w",
+    b"lnT tcPr w",
+    b"lnB tcPr w",
+    b"lnTlToBr tcPr w",
+    b"lnBlToTr tcPr w",
+    b"lnSpc pPr",
+    b"spcBef pPr",
+    b"spcAft pPr",
+    b"spcPct lnSpc val",
+    b"spcPts lnSpc,spcBef,spcAft val",
+    b"buNone pPr",
+    b"buChar pPr char",
+    b"tabLst pPr",
+    b"gridCol tblGrid w",
+    b"tblGrid tbl",
+    b"tblPr tbl firstRow lastRow firstCol lastCol bandRow bandCol",
+    b"tableStyleId tblPr",
+    b"tbl graphicData",
+    b"graphic graphicFrame",
+    b"graphicData graphic uri",
+    b"graphicFrameLocks cNvGraphicFramePr noGrp",
+    b"off xfrm x y",
+    b"ext xfrm cx cy",
+    b"extLst cNvPr,gridCol,tr",
+    b"ext extLst uri",
+];
+
+static PRESENTATION: &[&[u8]] = &[
+    b"nvGraphicFramePr graphicFrame",
+    b"cNvGraphicFramePr nvGraphicFramePr",
+    b"nvPr nvGraphicFramePr",
+    b"cNvPr nvGraphicFramePr id name descr",
+    b"xfrm graphicFrame rot flipH flipV",
+    b"ph nvPr idx",
+    b"extLst nvPr",
+    b"ext extLst uri",
+];
+
+fn listed(list: &[u8], key: &[u8]) -> bool {
+    list.split(|&b| b == b' ').any(|item| item == key)
+}
+
 fn attributes(
     namespace: quick_xml::name::ResolveResult<'_>,
     parent: &[u8],
     name: &[u8],
-) -> Option<&'static [&'static [u8]]> {
+) -> Option<&'static [u8]> {
     use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
     let quick_xml::name::ResolveResult::Bound(ns) = namespace else {
         return None;
     };
-    Some(match ns.as_ref() {
-        DRAWINGML_NAMESPACE | STRICT_DRAWINGML_NAMESPACE => match (parent, name) {
-            (b"graphicFrame", b"graphic")
-            | (b"graphicData", b"tbl")
-            | (b"tbl", b"tblGrid")
-            | (b"tblPr", b"tableStyleId")
-            | (b"tr", b"tc")
-            | (b"tc", b"txBody" | b"tcPr")
-            | (b"txBody", b"bodyPr" | b"lstStyle" | b"p")
-            | (b"p", b"pPr" | b"r")
-            | (b"pPr", b"tabLst")
-            | (b"cNvPr" | b"gridCol" | b"tr", b"extLst") => &[],
-            (b"graphic", b"graphicData") | (b"extLst", b"ext") => &[b"uri"],
-            (b"xfrm", b"off") => &[b"x", b"y"],
-            (b"xfrm", b"ext") => &[b"cx", b"cy"],
-            (b"cNvGraphicFramePr", b"graphicFrameLocks") => &[b"noGrp"],
-            (b"tbl", b"tblPr") => &[
-                b"firstRow",
-                b"lastRow",
-                b"firstCol",
-                b"lastCol",
-                b"bandRow",
-                b"bandCol",
-            ],
-            (b"tblGrid", b"gridCol") => &[b"w"],
-            (b"tbl", b"tr") => &[b"h"],
-            (b"r", b"t") => &[b"xml:space"],
-            (b"r", b"rPr") | (b"p", b"endParaRPr") | (b"pPr", b"defRPr") => &[
-                b"lang",
-                b"altLang",
-                b"noProof",
-                b"dirty",
-                b"err",
-                b"smtClean",
-            ],
-            _ => return None,
-        },
+    let rules = match ns.as_ref() {
+        DRAWINGML_NAMESPACE | STRICT_DRAWINGML_NAMESPACE => DRAWING,
         b"http://schemas.openxmlformats.org/presentationml/2006/main"
-        | b"http://purl.oclc.org/ooxml/presentationml/main" => match (parent, name) {
-            (b"", b"graphicFrame")
-            | (b"graphicFrame", b"nvGraphicFramePr")
-            | (b"nvGraphicFramePr", b"cNvGraphicFramePr" | b"nvPr")
-            | (b"nvPr", b"extLst") => &[],
-            (b"nvGraphicFramePr", b"cNvPr") => &[b"id", b"name", b"descr"],
-            (b"graphicFrame", b"xfrm") => &[b"rot", b"flipH", b"flipV"],
-            (b"nvPr", b"ph") => &[b"idx"],
-            (b"extLst", b"ext") => &[b"uri"],
-            _ => return None,
+        | b"http://purl.oclc.org/ooxml/presentationml/main" => {
+            if parent.is_empty() && name == b"graphicFrame" {
+                return Some(b"");
+            }
+            PRESENTATION
         },
         // PowerPoint assigns these identities to plain tables when saving.
         b"http://schemas.microsoft.com/office/drawing/2014/main" if parent == b"ext" => {
-            match name {
-                b"creationId" => &[b"id"],
-                b"rowId" | b"colId" => &[b"val"],
-                _ => return None,
-            }
+            return match name {
+                b"creationId" => Some(b"id"),
+                b"rowId" | b"colId" => Some(b"val"),
+                _ => None,
+            };
         },
         b"http://schemas.microsoft.com/office/powerpoint/2010/main"
             if parent == b"ext" && name == b"modId" =>
         {
-            &[b"val"]
+            return Some(b"val");
         },
         _ => return None,
-    })
+    };
+    for &rule in rules {
+        if rule.get(name.len()) != Some(&b' ') || !rule.starts_with(name) {
+            continue;
+        }
+        let mut fields = rule[name.len() + 1..].splitn(2, |&b| b == b' ');
+        let parents = fields.next()?;
+        if parents.split(|&b| b == b',').any(|p| p == parent) {
+            return Some(fields.next().unwrap_or_default());
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -511,6 +791,7 @@ mod tests {
                     add: Some(out.items.len()),
                     kept: false,
                     preceding: None,
+                    formatted: false,
                     loss: Loss::default(),
                 });
                 let props = Props::new().with(Key::wire("data"), data);

@@ -642,7 +642,7 @@ impl Pptx {
                 "mutation selector matched no element",
             ));
         }
-        targets.sort_unstable_by_key(|target| (target.slide, target.position));
+        litchi_core::private::sort_by_key(&mut targets, |t| (t.slide, t.position));
         let body_edits = body_edits(&targets, text, &values.format)?;
         let source = if self.signature() == crate::format::signature::Signature::Signed {
             self.editable_owner_for_write()?
@@ -662,7 +662,7 @@ impl Pptx {
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(native_error)?;
                 if has_geometry {
-                    stage_properties(&targets, text, |slide, replacements| {
+                    stage_properties(&targets, text, &mut |slide, replacements| {
                         operations += if replacements.len() == 1 {
                             edit.set_shape_properties(slide, replacements[0])?
                         } else {
@@ -671,7 +671,7 @@ impl Pptx {
                         Ok(())
                     })?;
                 } else if let Some(text) = text {
-                    stage(&targets, text, |slide, replacements| {
+                    stage(&targets, text, &mut |slide, replacements| {
                         operations += if replacements.len() == 1 {
                             edit.set_shape_texts(slide, replacements[0])?
                         } else {
@@ -698,7 +698,7 @@ impl Pptx {
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(native_error)?;
                 if has_geometry {
-                    stage_properties(&targets, text, |slide, replacements| {
+                    stage_properties(&targets, text, &mut |slide, replacements| {
                         operations += if replacements.len() == 1 {
                             edit.set_shape_properties(slide, replacements[0])?
                         } else {
@@ -707,7 +707,7 @@ impl Pptx {
                         Ok(())
                     })?;
                 } else if let Some(text) = text {
-                    stage(&targets, text, |slide, replacements| {
+                    stage(&targets, text, &mut |slide, replacements| {
                         operations += if replacements.len() == 1 {
                             edit.set_shape_texts(slide, replacements[0])?
                         } else {
@@ -854,10 +854,14 @@ fn body_edits<'t>(
     Ok(groups)
 }
 
-fn stage(
+// The shape replay builds the same chunks for either presentation owner.
+type Apply<'a, T> = &'a mut dyn FnMut(usize, &[&[T]]) -> Result<()>;
+
+#[inline(never)]
+fn stage<'a>(
     targets: &[Target],
-    text: &str,
-    mut apply: impl FnMut(usize, &[&[litchi_pptx::opened::ShapeTextReplacement<'_>]]) -> Result<()>,
+    text: &'a str,
+    apply: Apply<'_, litchi_pptx::opened::ShapeTextReplacement<'a>>,
 ) -> Result<()> {
     // All same-slide targets share publication. Each input chunk still
     // observes native target and text-byte limits.
@@ -875,18 +879,16 @@ fn stage(
         if replacements.is_empty() {
             continue;
         }
-        apply_chunks(group[0].slide, &replacements, text.len(), &mut apply)?;
+        apply_chunks(group[0].slide, &replacements, text.len(), apply)?;
     }
     Ok(())
 }
 
-fn stage_properties(
+#[inline(never)]
+fn stage_properties<'a>(
     targets: &[Target],
-    text: Option<&str>,
-    mut apply: impl FnMut(
-        usize,
-        &[&[litchi_pptx::opened::ShapePropertiesReplacement<'_>]],
-    ) -> Result<()>,
+    text: Option<&'a str>,
+    apply: Apply<'_, litchi_pptx::opened::ShapePropertiesReplacement<'a>>,
 ) -> Result<()> {
     for group in targets.chunk_by(|left, right| left.slide == right.slide) {
         let mut replacements = Vec::new();
@@ -908,7 +910,7 @@ fn stage_properties(
             group[0].slide,
             &replacements,
             text.map_or(0, str::len),
-            &mut apply,
+            apply,
         )?;
     }
     Ok(())
@@ -918,7 +920,7 @@ fn apply_chunks<T>(
     slide: usize,
     replacements: &[T],
     text_bytes: usize,
-    apply: &mut impl FnMut(usize, &[&[T]]) -> Result<()>,
+    apply: Apply<'_, T>,
 ) -> Result<()> {
     let capacity = litchi_pptx::opened::MAX_SHAPE_PROPERTIES_REPLACEMENTS;
     // An individually oversized value reaches the ordinary native typed

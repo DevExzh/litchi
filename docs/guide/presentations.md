@@ -213,6 +213,28 @@ it `/slide[1]/shape[1]`. Each batch item uses the order left by the previous
 item. The drawing's read-only `id` stays the same. A dump emits the shapes
 it can recreate in drawing order.
 
+PPTX dumps match layouts by name and then by type. A table can keep separate
+row heights, merges, cell margins, fills, borders and formatted text. Cell
+text may include commas, semicolons, outer spaces and line breaks. Nested
+groups of shapes and connectors can be rebuilt. A connector uses the paths
+of the restored drawings to reconnect its ends. Text boxes can keep different
+formatting, links and tooltips on individual runs, including inside a group,
+and each paragraph its own alignment, level, list, indents and line spacing.
+
+The dump leaves out hidden drawings and reports them. It also warns when
+replay loses a picture mask or outline, the exact bends or the click action
+of a connector, a theme color of text or an accessibility title.
+
+A very large dump can exceed what a batch may hold. The text boxes,
+placeholders and tables of all slides then come first. Slides with no room
+for their other content lose it, and the warnings name what is missing.
+
+A PPTX dump embeds a shared picture once. Later pictures can use a source
+such as `src=cid:/slide[1]/picture[1]` to refer to an earlier picture while
+keeping their own placement, crop, effects, description and link. The dump
+warns when images exceed the shared replay budget. Charts are skipped. The
+warning names the first chart and counts the others.
+
 On a connector, set `from` and `to` to drawing paths on the same slide.
 Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or
 `center`. For a specific zero-based connection site, use `fromIdx` or
@@ -699,6 +721,12 @@ Litchi refuses timing changes when a transition contains a sound or
 extension data it cannot preserve. With `--unsupported warn`, a skipped
 timing or background setting still allows other edits such as a rename.
 
+Read `transitionSpeed` on the slide for the stored speed token (`fast`,
+`med` or `slow`) and `transitionDuration` for a duration in whole
+milliseconds. A Morph transition also reports `morphMode` as `byObject`,
+`byWord` or `byChar`. These keys are read-only. Set them through
+`transition`, for example `transition=morph-byword-slow-1250`.
+
 Set `background` on a slide, `/slidelayout[1]` or `/slidemaster[1]`.
 Use a color such as `#4466AA`, `#4466AA80` or `accent1`, a linear gradient
 such as `FF0000-0000FF-45`, or `image:` followed by a local file path
@@ -796,6 +824,11 @@ delete one main-sequence effect. On a shape, `set` with
 one fly-in. Use `--prop animation=none` to clear them. Chart animations
 apply to the whole chart. A dump warns when a target or timing sequence
 cannot be reproduced.
+
+For a custom motion path, use `--prop class=motion --prop path=custom
+--prop 'd=M 0 0 L 0.3 0.1 E'`. A custom path reports the same coordinates
+under `d` and `motionPath`. Preset paths report only `motionPath`.
+Use one spelling per edit. Dumps use `motionPath` for both.
 
 `/section[N]` exposes
 the section name, identifier and slide count. A slide master or layout with

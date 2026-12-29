@@ -521,7 +521,8 @@ fn parse_attributes(
     resolver: &NamespaceResolver,
     repairs: &mut ToleranceReport,
 ) -> Result<Transition> {
-    let mut speed = Speed::Medium;
+    let mut speed = None;
+    let mut repaired_legacy_duration = false;
     let mut legacy_duration = None;
     let mut extended_duration = None;
     let mut click = true;
@@ -544,13 +545,15 @@ fn parse_attributes(
             match key.local_name().as_ref() {
                 b"spd" => {
                     reject_duplicate(&mut seen_speed, "spd")?;
-                    speed = tolerate(parse_speed(value), repairs)?.unwrap_or(Speed::Medium);
+                    speed = tolerate(parse_speed(value), repairs)?;
                 },
                 b"dur" => {
                     reject_duplicate(&mut seen_legacy_duration, "dur")?;
                     let digits = xsd_token_atom(value).unwrap_or("");
                     let digits = digits.strip_suffix("ms").unwrap_or(digits);
+                    let before = repairs.total();
                     legacy_duration = tolerate_ms(digits, "transition duration", repairs)?;
+                    repaired_legacy_duration = repairs.total() != before;
                 },
                 b"advClick" => {
                     reject_duplicate(&mut seen_click, "advClick")?;
@@ -573,10 +576,18 @@ fn parse_attributes(
 
     let mut value = Transition::new(Kind::None);
     value.speed = speed;
+    let valid_extended_duration = extended_duration.is_some();
     value.set_duration_offset(
         extended_duration
             .or_else(|| legacy_duration.map(|value| Offset::ms(u64::from(value.get())))),
     );
+    // A malformed extension can fall back to a legacy value for playback.
+    // Keep that distinct from a duration the active attribute actually declared.
+    value.repaired_duration = if seen_extended_duration {
+        !valid_extended_duration
+    } else {
+        repaired_legacy_duration
+    };
     value.click = click;
     value.after = after;
     Ok(value)

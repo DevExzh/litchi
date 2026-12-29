@@ -13,6 +13,7 @@ struct Slide {
     drawings: usize,
     placeholders: usize,
     pictures: usize,
+    restored: usize,
 }
 
 struct Frame {
@@ -46,9 +47,10 @@ impl Zooms {
         self.tables += 1;
     }
 
-    pub(super) fn drawings(&mut self, placeholders: usize, added: usize) {
+    pub(super) fn drawings(&mut self, drawings: usize, pictures: usize, placeholders: usize) {
         if let Some(slide) = self.slides.last_mut() {
-            slide.drawings = placeholders + added;
+            slide.drawings = drawings;
+            slide.pictures = pictures;
             slide.placeholders = placeholders;
             slide.end_table = self.tables;
         }
@@ -70,17 +72,21 @@ impl Zooms {
                 placeholders,
                 tables: self.tables,
             });
-        } else if let Some(slide) = self.slides.last_mut() {
-            slide.omitted = true;
+            true
+        } else {
+            // Section and summary zooms can still have a replayable fallback.
+            if let Some(slide) = self.slides.last_mut() {
+                slide.omitted = true;
+            }
+            false
         }
-        true
     }
 
-    pub(super) fn finish(mut self, out: &mut Out, tables: &super::tables::Tables) {
+    pub(super) fn finish(mut self, out: &mut Out, written: &super::Written) {
         let dropped = if self.frames.is_empty() {
             Vec::new()
         } else {
-            tables.dropped()
+            written.tables.removed()
         };
         let missing = |n| dropped.partition_point(|&t| t < n);
         let mut moves = Vec::new();
@@ -94,16 +100,20 @@ impl Zooms {
             tables,
         } in self.frames
         {
-            let Ok(destination) = self.slides.binary_search_by_key(&target, |s| s.original) else {
+            let Some(&destination) = written
+                .numbers
+                .get(target.wrapping_sub(1))
+                .filter(|&&n| n != 0)
+            else {
                 self.slides[source - 1].omitted = true;
                 continue;
             };
-            props.push(Key::wire("target"), (destination + 1) as i64);
+            props.push(Key::wire("target"), destination as i64);
             out.add(&format!("/slide[{source}]"), ElementKind::Zoom, props);
             // Replay lists the fallback pictures in zoom order. Moving each
             // to the left in that same order preserves every picture ordinal.
             let slide = &mut self.slides[source - 1];
-            slide.pictures += 1;
+            slide.restored += 1;
             let behind = before - (missing(tables) - missing(slide.first_table));
             let retained = slide.drawings - (missing(slide.end_table) - missing(slide.first_table));
             if placeholders < slide.placeholders
@@ -113,7 +123,11 @@ impl Zooms {
                 slide.order_lost = true;
             }
             if behind < retained {
-                moves.push((source, slide.pictures, behind + slide.pictures));
+                moves.push((
+                    source,
+                    slide.pictures + slide.restored,
+                    behind + slide.restored,
+                ));
             }
         }
         // All frames outrank every move. A shortened replay cannot retain
@@ -127,7 +141,7 @@ impl Zooms {
         if out.items.len() > first {
             let mut ranks = vec![0; first];
             ranks.extend(1..=(out.items.len() - first) as u32);
-            let uncertain = history::zoom_trials(&out.items);
+            let uncertain = super::additions::zoom_trials(out, written);
             trial::settle(
                 FileFormat::Pptx,
                 &mut out.items,

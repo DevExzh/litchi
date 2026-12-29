@@ -4,7 +4,17 @@ use super::{
 };
 
 #[cfg(feature = "pptx")]
+mod additions;
+#[cfg(feature = "pptx")]
+mod drawings;
+#[cfg(feature = "pptx")]
 mod history;
+#[cfg(feature = "pptx")]
+mod links;
+#[cfg(feature = "pptx")]
+mod paragraphs;
+#[cfg(feature = "pptx")]
+mod runs;
 #[cfg(feature = "pptx")]
 mod tables;
 #[cfg(feature = "pptx")]
@@ -13,16 +23,75 @@ mod zoom;
 #[derive(Default)]
 struct Omissions {
     paint: bool,
-    paragraphs: bool,
+    paragraphs: Option<(String, usize)>,
+    #[cfg(feature = "pptx")]
+    losses: Vec<drawings::Loss>,
+    #[cfg(feature = "pptx")]
+    links: Vec<links::Link>,
+    #[cfg(feature = "pptx")]
+    extras: bool,
+    #[cfg(feature = "pptx")]
+    rich: bool,
     oversized_text: bool,
 }
 
+/// What a dump writes of the parts that not every replay has room for.
+#[derive(Default)]
+struct Choice {
+    /// Whether each slide has all that can be replayed. The others have only
+    /// their text boxes and placeholders, and tables without formatting.
+    full: Vec<bool>,
+    /// The tables to leave out, by their source paths.
+    #[cfg(feature = "pptx")]
+    dropped: std::collections::HashSet<String>,
+    /// Whether to keep the animations. By default the measure decides.
+    #[cfg(feature = "pptx")]
+    animated: Option<bool>,
+}
+
+/// What `slides` leaves to settle.
+#[cfg(feature = "pptx")]
+struct Written {
+    tables: tables::Tables,
+    zooms: zoom::Zooms,
+    /// The place of each source slide in the replay, from one, or zero.
+    numbers: Vec<usize>,
+    /// Anything that a dump without full slides lacks.
+    more: bool,
+    /// Bytes that the replay retains on each source slide for the deferred
+    /// links that the runs of their boxes repeat.
+    repeated: Vec<usize>,
+    /// The limit that leaves the animations out.
+    limit: Option<&'static str>,
+}
+
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
+    #[cfg(feature = "pptx")]
+    return additions::settle(out, root, format);
+    #[cfg(not(feature = "pptx"))]
+    slides(out, root, format, &Choice::default())
+}
+
+#[cfg(feature = "pptx")]
+type Outcome = Written;
+#[cfg(not(feature = "pptx"))]
+type Outcome = ();
+
+fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -> Result<Outcome> {
+    #[cfg(feature = "pptx")]
+    let mut matched_type = false;
     // The replay target's layouts and the placeholders each instantiates.
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
     let mut skipped = Vec::new();
+    let mut omitted = Omissions::default();
+    #[cfg(feature = "pptx")]
+    let mut slide_numbers = Vec::new();
+    #[cfg(feature = "pptx")]
+    let mut pictures = crate::format::pptx::Pictures::default();
+    #[cfg(feature = "pptx")]
+    let mut have_drawings = false;
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
     #[cfg(feature = "pptx")]
@@ -31,31 +100,67 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
     let mut sizes = Vec::new();
+    let mut full = choice.full.iter();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Slide {
             // Masters, layouts and the theme come with the created deck.
             continue;
         }
+        let full = full.next().copied().unwrap_or_default();
+        #[cfg(feature = "pptx")]
+        {
+            omitted.extras = full;
+        }
         slides += 1;
-        let layout = child
-            .view()
-            .format()?
-            .find(|prop| prop.key() == "layout")
-            .map(|prop| prop.to_string())
-            .unwrap_or_default();
-        let index = match layouts.iter().position(|(name, _)| *name == layout) {
+        #[cfg(feature = "pptx")]
+        slide_numbers.push(slides);
+        // The layout name may be localized or come from a different
+        // template. The slide writer also recognizes PowerPoint layout types.
+        let mut layout = String::new();
+        let mut kind = String::new();
+        for prop in child.view().format()? {
+            match prop.key() {
+                "layout" => layout = prop.to_string(),
+                "layoutType" => {
+                    kind = prop.to_string();
+                    break;
+                },
+                _ => {},
+            }
+        }
+        let index = match layouts.iter().position(|(name, ty, selected, _)| {
+            *name == layout && *ty == kind && (full || *selected == layout)
+        }) {
             Some(index) => index,
             None => {
-                let Ok(added) = blank.add(
-                    "/",
-                    crate::NewNode::wire("slide").with_props(
-                        Props::new().with(crate::Key::wire("layout"), layout.as_str()),
-                    )?,
-                ) else {
-                    skip(&mut skipped, &child);
-                    slides -= 1;
-                    continue;
+                let add = |key: &str| {
+                    blank.add(
+                        "/",
+                        crate::NewNode::wire("slide").prop(crate::Key::wire("layout"), key),
+                    )
+                };
+                let (added, selected) = match add(&layout) {
+                    Ok(added) => (added, layout.clone()),
+                    Err(_) => {
+                        let Some(added) = (full && !kind.is_empty())
+                            .then(|| add(&kind).ok())
+                            .flatten()
+                        else {
+                            skip(&mut skipped, &child);
+                            slides -= 1;
+                            #[cfg(feature = "pptx")]
+                            if let Some(index) = slide_numbers.last_mut() {
+                                *index = 0;
+                            }
+                            continue;
+                        };
+                        #[cfg(feature = "pptx")]
+                        {
+                            matched_type = true;
+                        }
+                        (added, kind.clone())
+                    },
                 };
                 let slide = added.file.get(&added.path)?;
                 let mut types = Vec::new();
@@ -65,30 +170,28 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         types.push((placeholder_type(&shape)?.unwrap_or_default(), false));
                     }
                 }
-                layouts.push((layout.clone(), types));
+                layouts.push((layout, kind, selected, types));
                 layouts.len() - 1
             },
         };
         // Only the occupancy of each placeholder changes between slides.
-        let placeholders = &mut layouts[index].1;
+        let (_, _, layout, placeholders) = &mut layouts[index];
         for (_, used) in placeholders.iter_mut() {
             *used = false;
         }
         #[cfg(feature = "pptx")]
         if child.as_pptx().is_some_and(|slide| slide.has_notes_page()) {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump omitted the speaker notes page on {}",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx)
-                .with_property_wire("notes"),
+            warn(
+                out,
+                FileFormat::Pptx,
+                Some("notes"),
+                format!(
+                    "dump omitted the speaker notes page on {}",
+                    child.positional_path()
+                ),
             );
         }
-        let mut omitted = Omissions::default();
+        omitted.paint = false;
         let mut props = shape_props(
             out,
             &mut omitted,
@@ -108,20 +211,18 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 .chain(text.map(|text| (name.clone(), text.into())))
                 .collect();
             if !exact {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!(
-                            "dump cannot preserve the transition on {}",
-                            child.positional_path()
-                        ),
-                    )
-                    .with_format(FileFormat::Pptx)
-                    .with_property_wire("transition"),
+                warn(
+                    out,
+                    FileFormat::Pptx,
+                    Some("transition"),
+                    format!(
+                        "dump cannot preserve the transition on {}",
+                        child.positional_path()
+                    ),
                 );
             }
         }
-        props.push(crate::Key::wire("layout"), layout);
+        props.push(crate::Key::wire("layout"), layout.clone());
         #[cfg(feature = "pptx")]
         if let Some(slide) = child.as_pptx() {
             if slide.has_equation_markup() {
@@ -141,8 +242,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 effects: 0,
             });
         }
-        #[cfg(feature = "pptx")]
-        zooms.slide(&child);
         out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
         let mut slide_props = out.props(
@@ -161,6 +260,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 "background.scale",
             ],
         )?;
+        #[cfg(feature = "pptx")]
+        omitted.frame(&child, &mut slide_props, "", format_args!("{path}"));
         if slide_props.get(crate::Key::wire("name")).is_none() {
             // `add` names a new slide; an unnamed source slide gets the
             // empty name, which reads back the same way on every replay.
@@ -170,14 +271,23 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut added = Vec::new();
         let mut preceding = 0;
         #[cfg(feature = "pptx")]
-        let mut targets = child
-            .as_pptx()
-            .filter(|s| s.has_timing())
-            .map(|_| Vec::new());
+        let mut layer = drawings::Siblings::default();
+        #[cfg(feature = "pptx")]
+        zooms.slide(&child);
+        #[cfg(feature = "pptx")]
+        let first_link = omitted.links.len();
+        #[cfg(feature = "pptx")]
+        let timed = child.as_pptx().is_some_and(|s| s.has_timing());
+        #[cfg(feature = "pptx")]
+        let mut targets = Vec::new();
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
                 ElementKind::Title | ElementKind::Placeholder => {
+                    #[cfg(feature = "pptx")]
+                    let Some(shape) = omitted.visible(shape)? else {
+                        continue;
+                    };
                     let kind = placeholder_type(&shape)?.unwrap_or_default();
                     let slot = placeholders
                         .iter()
@@ -251,11 +361,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         .iter()
                         .any(|(key, _)| GEOMETRY.contains(&key.as_str()))
                     {
-                        props = props
-                            .iter()
-                            .filter(|(key, _)| !GEOMETRY.contains(&key.as_str()))
-                            .map(|(key, value)| (key.clone(), value.clone()))
-                            .collect();
+                        props.retain(&mut |key, _| !GEOMETRY.contains(&key));
                         out.warnings.push(Error::new(
                             Code::UnsupportedProperty,
                             format!(
@@ -267,95 +373,243 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     }
                     let text = shape_text(&shape, &mut omitted)?;
                     #[cfg(feature = "pptx")]
-                    if let Some(targets) = &mut targets
-                        && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
-                    {
+                    let (start, mut text) = (out.items.len(), text);
+                    #[cfg(feature = "pptx")]
+                    runs::shape(
+                        out,
+                        &mut omitted,
+                        &shape,
+                        &mut props,
+                        &mut text,
+                        (&path, slot + 1),
+                        format_args!("{path}"),
+                    );
+                    #[cfg(feature = "pptx")]
+                    if let Some(id) = shape_id(&shape) {
                         targets.push((id, slot, text.split_terminator('\n').count()));
                     }
                     if !text.is_empty() {
                         props.push(crate::Key::wire("text"), text);
                     }
+                    #[cfg(feature = "pptx")]
+                    let edits = out.items.len() - start;
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
+                    #[cfg(feature = "pptx")]
+                    out.items[start..].rotate_left(edits);
                 },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
-                ElementKind::Table if shape.as_pptx().is_some() => {
-                    zooms.table();
-                    added.push((shape, preceding));
+                ElementKind::Connector
+                | ElementKind::Group
+                | ElementKind::Picture
+                | ElementKind::Table
+                    if shape.as_pptx().is_some() =>
+                {
+                    layer.connected |= shape.kind() == ElementKind::Connector;
+                    added.push((shape, preceding))
                 },
-                #[cfg(feature = "pptx")]
-                ElementKind::Picture | ElementKind::Group
-                    if zooms.capture(&shape, preceding, added.len()) => {},
                 _ => skip(&mut skipped, &shape),
             }
         }
-        #[cfg(feature = "pptx")]
-        zooms.drawings(preceding, added.len());
         // The created slide's placeholders the source slide lacks.
         for (slot, (_, used)) in placeholders.iter().enumerate().rev() {
             if !used {
                 out.remove(&format!("{path}/shape[{}]", slot + 1));
             }
         }
-        let mut count = placeholders.iter().filter(|(_, used)| *used).count();
+        let placeholders_kept = placeholders.iter().filter(|(_, used)| *used).count();
         #[cfg(feature = "pptx")]
-        if let Some(targets) = &mut targets {
-            for (_, slot, _) in targets.iter_mut() {
-                *slot = placeholders[..=*slot]
-                    .iter()
-                    .filter(|(_, used)| *used)
-                    .count();
-            }
+        let mut count = placeholders_kept;
+        #[cfg(feature = "pptx")]
+        for (_, slot, _) in &mut targets {
+            *slot = placeholders[..=*slot]
+                .iter()
+                .filter(|(_, used)| *used)
+                .count();
         }
         #[cfg(feature = "pptx")]
-        let kept_placeholders = count;
+        let slots = targets.len();
+        #[cfg(feature = "pptx")]
+        let mut picture_count = 0;
+        #[cfg(feature = "pptx")]
+        let mut table_count = 0;
+        #[cfg(not(feature = "pptx"))]
+        let added = added
+            .into_iter()
+            .enumerate()
+            .map(|(i, (shape, _))| (shape, placeholders_kept + i + 1));
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
-            if shape.kind() == ElementKind::Table {
-                // Tables have their own ordinal axis, so inserting one
-                // below a placeholder leaves text and effect paths intact.
-                // Ordinary boxes are appended above the placeholders.
-                let order = (_before < kept_placeholders).then_some(_before);
-                tables.push(out, &shape, &path, order);
+            // Resolve the native frame before either fallback writer sees it.
+            if matches!(shape.kind(), ElementKind::Picture | ElementKind::Group)
+                && zooms.capture(
+                    &shape,
+                    _before,
+                    count - placeholders_kept + picture_count + table_count + layer.drawings(),
+                )
+            {
                 continue;
             }
-            let mut props = shape_props(
+            #[cfg(feature = "pptx")]
+            let Some(shape) = omitted.visible(shape)? else {
+                continue;
+            };
+            #[cfg(feature = "pptx")]
+            if shape.kind() != ElementKind::Table
+                && shape.as_pptx().is_some()
+                && !drawings::has_frame(&shape)
+            {
+                skip(&mut skipped, &shape);
+                continue;
+            }
+            #[cfg(feature = "pptx")]
+            if !full
+                && matches!(
+                    shape.kind(),
+                    ElementKind::Picture | ElementKind::Group | ElementKind::Connector
+                )
+            {
+                omitted.note(&shape, "replay limits");
+                continue;
+            }
+            // Every retained drawing occupies one slot. The shape path counts
+            // text boxes and placeholders only, independently of other frames.
+            #[cfg(feature = "pptx")]
+            let source = (_before < placeholders_kept).then_some(_before);
+            #[cfg(feature = "pptx")]
+            let _before = if !full && source.is_some() && shape.kind() != ElementKind::Table {
+                // Reordering breaks up adjacent box additions. Keep the
+                // boxes in one splice.
+                omitted.note(&shape, "drawing order");
+                placeholders_kept
+            } else {
+                _before
+            };
+            #[cfg(feature = "pptx")]
+            let ordinal = count - placeholders_kept + _before + 1;
+            #[cfg(not(feature = "pptx"))]
+            let ordinal = _before;
+            #[cfg(feature = "pptx")]
+            let order = (_before < placeholders_kept)
+                .then_some((ordinal + picture_count + table_count + layer.drawings()) as i64);
+            #[cfg(feature = "pptx")]
+            if matches!(shape.kind(), ElementKind::Group | ElementKind::Connector) {
+                let start = out.items.len();
+                let links = omitted.links.len();
+                let done = if shape.kind() == ElementKind::Group {
+                    layer
+                        .group(
+                            out,
+                            &shape,
+                            &path,
+                            count,
+                            count - placeholders_kept + picture_count + table_count,
+                            &mut omitted,
+                        )
+                        .unwrap_or(false)
+                } else {
+                    layer.connector(out, &shape, &path, &mut omitted).is_ok()
+                };
+                if done {
+                    drawings::place(out, order);
+                    have_drawings = true;
+                } else {
+                    out.items.truncate(start);
+                    omitted.links.truncate(links);
+                    skip(&mut skipped, &shape);
+                }
+                continue;
+            }
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Picture {
+                let address = format!("{path}/picture[{}]", picture_count + 1);
+                let picture = shape.as_pptx();
+                let format = shape.view().format()?;
+                let format = format.for_pptx_dump(ElementKind::Picture, &mut omitted.paint);
+                let props = out.props_from(
+                    &shape,
+                    ElementKind::Picture,
+                    Command::Add,
+                    &["zorder", "cropLeft", "cropTop", "cropRight", "cropBottom"],
+                    Some(format),
+                );
+                if let Ok(mut props) = props
+                    && drawings::picture(&shape, &mut props, &mut omitted).is_some()
+                    && let Some(source) =
+                        picture.and_then(|node| node.picture_source(&mut pictures, &address))
+                {
+                    omitted.frame(&shape, &mut props, "", format_args!("{address}"));
+                    props.push(crate::Key::wire("src"), source);
+                    out.add(&path, ElementKind::Picture, props);
+                    drawings::place(out, order);
+                    picture_count += 1;
+                    layer.record(&shape, picture_count);
+                    have_drawings = true;
+                } else {
+                    skip(&mut skipped, &shape);
+                }
+                continue;
+            }
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Table {
+                // On the other slides, all boxes are above the placeholders.
+                let order = if full {
+                    order
+                } else {
+                    source.map(|before| (before + table_count + 1) as i64)
+                };
+                let place = (table_count + 1, source, order);
+                if tables.push(out, &shape, &path, place, full, &choice.dropped) {
+                    table_count += 1;
+                    zooms.table();
+                    layer.record(&shape, table_count);
+                }
+                continue;
+            }
+            #[cfg(not(feature = "pptx"))]
+            let order = None;
+            let _paragraphs = add_shape(
                 out,
                 &mut omitted,
                 &shape,
-                ElementKind::Shape,
-                Command::Add,
-                // The outline names its color and width.
-                &["text", "textOutline.color", "textOutline.width"],
+                &path,
+                ordinal,
+                order,
+                (&path, ordinal),
             )?;
-            count += 1;
-            let text = shape_text(&shape, &mut omitted)?;
             #[cfg(feature = "pptx")]
-            if let Some(targets) = &mut targets
-                && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
+            layer.record(&shape, ordinal);
+            #[cfg(feature = "pptx")]
             {
-                targets.push((id, count, text.split_terminator('\n').count()));
-            }
-            // Keep adjacent additions in a single splice. Only multiline
-            // bodies need the paragraph replacement writer.
-            let multiline = text.contains(['\n', '\u{b}']);
-            if multiline {
-                out.add(&path, ElementKind::Shape, props);
-                out.set(
-                    &format!("{path}/shape[{count}]"),
-                    Props::new().with(crate::Key::wire("text"), text),
-                );
-            } else {
-                if !text.is_empty() {
-                    props.push(crate::Key::wire("text"), text);
+                count += 1;
+                if order.is_some() {
+                    have_drawings = true;
+                    for (_, slot, _) in &mut targets[..slots] {
+                        if *slot >= ordinal {
+                            *slot += 1;
+                        }
+                    }
                 }
-                out.add(&path, ElementKind::Shape, props);
+                if timed && let Some(id) = shape_id(&shape) {
+                    targets.push((id, ordinal, _paragraphs));
+                }
             }
         }
         #[cfg(feature = "pptx")]
-        if let Some(targets) = targets
-            && let Some(slide) = child.as_pptx()
         {
+            for link in &mut omitted.links[first_link..] {
+                link.placeholders(&targets[..slots]);
+            }
+            layer.placeholders(&targets[..slots]);
+            layer.attach(out, &path, &mut omitted);
+            zooms.drawings(
+                count + picture_count + table_count + layer.drawings(),
+                picture_count,
+                if full { 0 } else { placeholders_kept },
+            );
+        }
+        #[cfg(feature = "pptx")]
+        if timed && let Some(slide) = child.as_pptx() {
             let first = out.items.len();
             let complete = slide.dump_animations(&mut |id, paragraph, props| {
                 let Some((_, i, paragraphs)) = targets.iter().find(|t| t.0 == id) else {
@@ -376,50 +630,50 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
             animations.extend(out.items.drain(first..));
             if !complete {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("dump omitted unsupported animation timing on {path}"),
-                    )
-                    .with_format(FileFormat::Pptx)
-                    .with_property_wire("animation"),
+                warn(
+                    out,
+                    FileFormat::Pptx,
+                    Some("animation"),
+                    format!("dump omitted unsupported animation timing on {path}"),
                 );
             }
         }
         if omitted.paint {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump omitted background, shape paint or effects on {} that cannot be replayed",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx),
+            warn(
+                out,
+                FileFormat::Pptx,
+                None,
+                format!(
+                    "dump omitted background, shape paint or effects on {} that cannot be replayed",
+                    child.positional_path()
+                ),
             );
         }
-        if omitted.oversized_text {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!("dump omitted text on {path} exceeding the slide string limit"),
-                )
-                .with_format(format)
-                .with_property_wire("text"),
+        if std::mem::take(&mut omitted.oversized_text) {
+            warn(
+                out,
+                format,
+                Some("text"),
+                format!("dump omitted text on {path} exceeding the slide string limit"),
             );
         }
-        if omitted.paragraphs {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump cannot preserve individual paragraph formatting on {}",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx),
+        if let Some((first, count)) = omitted.paragraphs.take() {
+            warn(
+                out,
+                FileFormat::Pptx,
+                None,
+                format!(
+                    "dump cannot preserve individual paragraph formatting on {} ({count} affected), first at {first}",
+                    child.positional_path()
+                ),
             );
         }
+    }
+    #[cfg(feature = "pptx")]
+    let (links, repeated) = omitted.resolve_links(&slide_numbers);
+    #[cfg(feature = "pptx")]
+    for loss in &omitted.losses {
+        loss.warn(out);
     }
     for (kind, path, count) in skipped {
         let mut message = format!("dump skipped the {kind} at {path}");
@@ -429,37 +683,143 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         out.warnings
             .push(Error::new(Code::UnsupportedElement, message));
     }
-    // Prioritize the shapes, including those on later slides. Dropping
-    // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
-    let limit = if animations.is_empty() {
-        None
-    } else if tables::others(&out.items).count() + animations.len()
-        > crate::transaction::SemanticLimits::default().max_operations()
     {
-        Some("operation")
-    } else if !history::fits(out, &sizes) {
-        Some("history")
-    } else {
-        out.items.extend(animations);
-        None
-    };
-    #[cfg(feature = "pptx")]
-    tables.finish(out);
-    #[cfg(feature = "pptx")]
-    zooms.finish(out, &tables);
-    #[cfg(feature = "pptx")]
-    if let Some(limit) = limit {
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("dump omitted animations to fit the batch {limit} limit"),
-            )
-            .with_format(FileFormat::Pptx)
-            .with_property_wire("animation"),
-        );
+        let more = have_drawings
+            || !links.is_empty()
+            || omitted.rich
+            || matched_type
+            || tables.formatted();
+        // Prioritize the shapes, including those on later slides. Dropping
+        // only the last effects could also break a chain of relative triggers.
+        let limit = if animations.is_empty() {
+            None
+        } else if tables::others(&out.items).count() + links.len() + animations.len()
+            > crate::transaction::SemanticLimits::default().max_operations()
+        {
+            Some("operation")
+        } else if !choice
+            .animated
+            .unwrap_or_else(|| history::fits(out, &sizes))
+        {
+            Some("history")
+        } else {
+            None
+        };
+        // A click can lead to a later slide, and grouping moves its owner.
+        out.items.extend(links);
+        if limit.is_none() {
+            out.items.extend(animations);
+        }
+        Ok(Written {
+            tables,
+            zooms,
+            numbers: slide_numbers,
+            more,
+            repeated,
+            limit,
+        })
     }
+    #[cfg(not(feature = "pptx"))]
     Ok(())
+}
+
+/// Name a loss that has the property `key`, or none of its own.
+#[inline(never)] // Its callers would each hold a copy.
+fn warn(out: &mut Out, format: FileFormat, key: Option<&'static str>, message: String) {
+    let mut warning = Error::new(Code::UnsupportedProperty, message).with_format(format);
+    if let Some(key) = key {
+        warning = warning.with_property_wire(key);
+    }
+    out.warnings.push(warning);
+}
+
+#[cfg(feature = "pptx")]
+#[inline(never)] // Its callers would each hold a copy.
+fn frame<'a>(node: &'a Node<'_>) -> Option<litchi_pptx::shape::Shape<'a>> {
+    Some(node.as_pptx()?.shape()?.view())
+}
+
+#[cfg(feature = "pptx")]
+fn shape_id(node: &Node<'_>) -> Option<u32> {
+    frame(node)?.id()
+}
+
+fn add_shape(
+    out: &mut Out,
+    omitted: &mut Omissions,
+    shape: &Node<'_>,
+    path: &str,
+    count: usize,
+    order: Option<i64>,
+    _final_path: (&str, usize),
+) -> Result<usize> {
+    let mut props = shape_props(
+        out,
+        omitted,
+        shape,
+        ElementKind::Shape,
+        Command::Add,
+        // The outline names its color and width.
+        &["text", "textOutline.color", "textOutline.width"],
+    )?;
+    let text = shape_text(shape, omitted)?;
+    #[cfg(feature = "pptx")]
+    let (start, mut text) = (out.items.len(), text);
+    #[cfg(feature = "pptx")]
+    runs::shape(
+        out,
+        omitted,
+        shape,
+        &mut props,
+        &mut text,
+        (path, count),
+        format_args!("{}/shape[{}]", _final_path.0, _final_path.1),
+    );
+    #[cfg(feature = "pptx")]
+    let edits = out.items.len() - start;
+    if let Some(order) = order {
+        props.push(crate::Key::wire("zorder"), order);
+    }
+    let mut paragraphs = usize::from(!text.is_empty());
+    #[cfg(feature = "pptx")]
+    if props
+        .get(crate::Key::wire("geometry"))
+        .and_then(|v| v.as_text())
+        .is_some_and(|name| name.parse::<litchi_drawingml::geom::Preset>().is_err())
+    {
+        // The shape writer accepts only a preset and its adjustments.
+        props.retain(&mut |k, _| !matches!(k, "geometry" | "adjustments"));
+        omitted.note(shape, "unsupported shape geometry");
+    }
+    // The blanket font assignment also targets the other scripts. A
+    // template may give each one a different font.
+    #[cfg(feature = "pptx")]
+    if props.get(crate::Key::wire("font.latin")).is_some()
+        && (props.get(crate::Key::wire("font.ea")).is_some()
+            || props.get(crate::Key::wire("font.cs")).is_some())
+    {
+        props.retain(&mut |key, _| key != "font");
+    }
+    // Keep adjacent additions in a single splice. Only multiline
+    // bodies need the paragraph replacement writer.
+    let multiline = text.contains(['\n', '\u{b}']);
+    if multiline {
+        paragraphs = text.split_terminator('\n').count();
+        out.add(path, ElementKind::Shape, props);
+        out.set(
+            &format!("{path}/shape[{count}]"),
+            Props::new().with(crate::Key::wire("text"), text),
+        );
+    } else {
+        if !text.is_empty() {
+            props.push(crate::Key::wire("text"), text);
+        }
+        out.add(path, ElementKind::Shape, props);
+    }
+    #[cfg(feature = "pptx")]
+    out.items[start..].rotate_left(edits);
+    Ok(paragraphs)
 }
 
 fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
@@ -524,60 +884,7 @@ fn shape_props(
             .filter_map(|run| run.properties.paint.as_ref())
             .any(|paint| paint.partial);
     }
-    #[cfg(feature = "pptx")]
-    if !_omitted.paragraphs
-        && let Some(paragraphs) = node
-            .as_pptx()
-            .and_then(|shape| shape.cached_shape_paragraphs())
-    {
-        _omitted.paragraphs = loses_paragraph_formatting(paragraphs, &props);
-    }
     Ok(props)
-}
-
-// Replay broadcasts the first paragraph's shape properties to the whole
-// body. A placeholder text replacement carries fewer of those properties.
-#[cfg(feature = "pptx")]
-fn loses_paragraph_formatting(
-    paragraphs: &[litchi_drawingml::text::body::Paragraph],
-    emitted: &Props<'_>,
-) -> bool {
-    use litchi_drawingml::text::body::{Bullet, ParagraphProperties};
-    let Some((first, rest)) = paragraphs.split_first() else {
-        return false;
-    };
-    let first = &first.properties;
-    let local = |p: &ParagraphProperties| {
-        p.level.is_some()
-            || p.tab_stops.is_some()
-            || p.default_run.as_ref().is_some_and(|r| r.language.is_some())
-    };
-    let missing = |name| emitted.get(crate::Key::wire(name)).is_none();
-    local(first)
-        || (first.bullet.is_some() && missing("list"))
-        // A shape can carry the numbering scheme, but not a custom start.
-        || matches!(first.bullet, Some(Bullet::AutoNumber { start_at: Some(2..), .. }))
-        || (first.margin_left.is_some() && missing("marginLeft"))
-        || (first.margin_right.is_some() && missing("marginRight"))
-        || (first.indent.is_some() && missing("indent"))
-        || (first.line_spacing.is_some() && missing("lineSpacing"))
-        || (first.alignment.is_some() && missing("align"))
-        || (first.space_before.is_some() && missing("spaceBefore"))
-        || (first.space_after.is_some() && missing("spaceAfter"))
-        || (first.right_to_left.is_some() && missing("direction"))
-        || rest.iter().any(|paragraph| {
-            let p = &paragraph.properties;
-            local(p)
-                || p.bullet != first.bullet
-                || p.margin_left != first.margin_left
-                || p.margin_right != first.margin_right
-                || p.indent != first.indent
-                || p.line_spacing != first.line_spacing
-                || p.alignment != first.alignment
-                || p.space_before != first.space_before
-                || p.space_after != first.space_after
-                || p.right_to_left != first.right_to_left
-        })
 }
 
 #[cfg(all(test, feature = "pptx"))]

@@ -46,8 +46,10 @@ pub(crate) struct Run {
     added_styles: std::collections::HashSet<String>,
     definitions: usize,
     /// Number of children after sequential appends, by parent and kind.
-    appended: [BTreeMap<NodeId, usize>; 6],
+    appended: [BTreeMap<NodeId, usize>; 7],
     frames: BTreeMap<NodeId, usize>,
+    /// Consecutive comment adds use the published run positions.
+    comments: BTreeMap<NodeId, usize>,
     formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
@@ -67,6 +69,7 @@ const fn slot(kind: Kind) -> usize {
         Kind::Hyperlink => 2,
         Kind::Footnote => 3,
         Kind::Endnote => 4,
+        Kind::Comment => 6,
         _ => 5,
     }
 }
@@ -84,6 +87,7 @@ impl Run {
             definitions: 0,
             appended: Default::default(),
             frames: BTreeMap::new(),
+            comments: BTreeMap::new(),
             formatting: None,
             operations: 0,
             staged_bytes: 0,
@@ -181,6 +185,7 @@ impl Run {
             | Kind::Picture
             | Kind::TextBox
             | Kind::Hyperlink
+            | Kind::Comment
             | Kind::Bookmark
             | Kind::Footnote
             | Kind::Endnote),
@@ -188,6 +193,15 @@ impl Run {
         else {
             return Ok(None);
         };
+        if kind == Kind::Comment {
+            if self.operations != 0 && self.comments.is_empty()
+                || self.base.body()?.has_rebound_prefixes()
+            {
+                return Ok(None);
+            }
+        } else if !self.comments.is_empty() {
+            return Ok(None);
+        }
         // A pending numbered paragraph can close at the insertion point.
         if kind == Kind::Paragraph && !self.replaced.is_empty() {
             return Ok(None);
@@ -253,6 +267,50 @@ impl Run {
         if authored > MAX_APPEND_AUTHORED || total > MAX_RUN_AUTHORED {
             return Ok(None);
         }
+        if let LeafNew::Comment(comment) = &new {
+            if self.base.is_flat() || !target.admits(new.kind()) {
+                return Ok(None);
+            }
+            // The isolated add names an unsupported key and can retry
+            // without it. Never bypass that path on a placement refusal.
+            if super::comment::validate(target, comment, node.props(), true).is_err() {
+                return Ok(None);
+            }
+            let start = comment.after_runs.unwrap_or(if comment.range {
+                0
+            } else {
+                target.comment_runs()
+            });
+            let count = self.appended[slot(kind)].entry(id).or_default();
+            let last = self.comments.entry(id).or_insert_with(|| {
+                let mut last = 0;
+                for child in target
+                    .children()
+                    .filter(|n| n.kind() == LeafKind::Annotation)
+                {
+                    *count += 1;
+                    last = child.comment_start_run().unwrap_or(0);
+                }
+                last
+            });
+            if start < *last || comment.range && comment.after_runs.is_none() && *count > 0 {
+                return Ok(None);
+            }
+            if self
+                .edit
+                .insert(Location::new(id, LeafPlacement::End), &new)
+                .is_err()
+            {
+                return Ok(None);
+            }
+            let path = super::child_path(&parent, kind, *count);
+            *last = start;
+            *count += 1;
+            self.authored = total;
+            self.operations += 1;
+            self.first_index.get_or_insert(index);
+            return Ok(Some(path));
+        }
         match &new {
             LeafNew::Span { .. }
             | LeafNew::Link(_)
@@ -304,7 +362,11 @@ impl Run {
         node: &NewNode<'_>,
         index: usize,
     ) -> Result<Option<Path<'static>>> {
-        if !self.frames.is_empty() || self.has_children() || !self.styles.is_empty() {
+        if !self.comments.is_empty()
+            || !self.frames.is_empty()
+            || self.has_children()
+            || !self.styles.is_empty()
+        {
             return Ok(None);
         }
         let body = self.base.body()?;
@@ -406,7 +468,8 @@ impl Run {
             return true;
         }
         if self.has_appends() {
-            return !self.frames.is_empty()
+            return !self.comments.is_empty()
+                || !self.frames.is_empty()
                 || self.appends_to(NodeId::BODY)
                 || self.appends_to(*id)
                 || staged.frame.is_some()
