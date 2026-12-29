@@ -46,6 +46,7 @@ pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text
 #[derive(Default)]
 pub(super) struct Drawings {
     items: Vec<(usize, ElementKind, Props<'static>)>,
+    attachments: Vec<(usize, Props<'static>)>,
     media: std::collections::HashSet<String>,
     bytes: usize,
 }
@@ -61,8 +62,8 @@ impl Drawings {
         let mut full = false;
         let skipped =
             node.dump_attachments(&mut self.media, &mut self.bytes, &mut ids, &mut |props| {
-                if self.items.len() < SemanticLimits::default().max_operations() {
-                    self.items.push((index, ElementKind::Ole, props));
+                if self.attachments.len() < SemanticLimits::default().max_operations() {
+                    self.attachments.push((index, props));
                 } else {
                     full = true;
                 }
@@ -611,7 +612,6 @@ impl Sheets {
                 index,
                 match kind {
                     ElementKind::Picture => "pictures",
-                    ElementKind::Ole => "embedded objects",
                     _ => "shapes",
                 },
                 kind,
@@ -927,7 +927,6 @@ fn number(tags: Vec<u32>, labels: &[Label], used: &[bool]) -> (Vec<u32>, Vec<usi
         HIDDEN => 16,
         LINKED | RULES | PREFIX | EXTENSION => 17,
         "pictures" | "shapes" => 18,
-        "embedded objects" => 19,
         _ => 5,
     };
     let mut by_rank: Vec<_> = (0..labels.len()).collect();

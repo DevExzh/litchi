@@ -2457,6 +2457,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if !out.xlsx_core {
             std::mem::take(&mut out.charts).emit(out, 0);
             pivots.emit(out, file, room);
+            xlsx::Drawings::emit_attachments(out);
         }
     }
     Ok(())

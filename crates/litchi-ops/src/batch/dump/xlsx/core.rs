@@ -309,7 +309,7 @@ pub(super) fn extend(
                 Some(_) => continue,
                 None => &mut cells,
             }
-        } else if matches!(what, Some("pictures" | "shapes" | "embedded objects")) {
+        } else if matches!(what, Some("pictures" | "shapes")) {
             // These indexed objects are never present in a scalar plan.
             &mut settings
         } else {

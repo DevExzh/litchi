@@ -398,3 +398,33 @@ fn attachment_beside_formatted_cells_needs_no_trial() {
     );
     check_charge(dump.items(), false);
 }
+
+#[test]
+fn attachment_cannot_displace_large_import_formats() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    let mut fields = Props::new();
+    for row in 1..=160 {
+        fields.push(Key::wire(format!("A{row}.value")), "t".repeat(32_000));
+        fields.push(Key::wire(format!("A{row}.numberformat")), "0.00");
+    }
+    let mut block = BatchItem::new("import");
+    block.kind = Some("cells".into());
+    block.path = Some("/sheet[1]".into());
+    block.props = Some(fields);
+    out.items.push(super::super::meta());
+    out.items.push(block);
+    let before = out.items.clone();
+    out.xlsx_drawings.attachments.push((
+        1,
+        Props::new().with(Key::wire("src"), "data:text/plain;base64,SGVsbG8="),
+    ));
+    super::Drawings::emit_attachments(&mut out);
+    assert!(out.items.starts_with(&before));
+    assert!(
+        out.items.len() > before.len()
+            || out
+                .warnings
+                .iter()
+                .any(|w| w.message().contains("embedded objects"))
+    );
+}
