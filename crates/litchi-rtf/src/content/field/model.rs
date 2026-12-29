@@ -5582,8 +5582,11 @@ impl<'a> Field<'a> {
     /// Parse the instruction keyword with an exact, case-insensitive boundary.
     #[must_use]
     pub fn parse_instruction(instruction: &'a str) -> Self {
-        let parsed = parse_field_code(instruction);
-        let field_type = match parsed {
+        Self::from_instruction(instruction, &parse_field_code(instruction))
+    }
+
+    pub(crate) fn from_instruction(instruction: &'a str, parsed: &ParsedFieldCode<'_>) -> Self {
+        let field_type = match *parsed {
             ParsedFieldCode::Other { .. } if is_formula_field_instruction(instruction) => {
                 FieldType::Formula
             },

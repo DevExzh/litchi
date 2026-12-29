@@ -2244,7 +2244,10 @@ impl Parser<'_> {
             },
             ControlWord::SmallCaps(b) => state.formatting.smallcaps = *b,
             ControlWord::AllCaps(b) => state.formatting.all_caps = *b,
-            ControlWord::Hidden(b) => state.formatting.hidden = *b,
+            ControlWord::Hidden(b) => {
+                state.explicit_visibility = true;
+                state.formatting.hidden = *b;
+            },
             ControlWord::Outline(b) => state.formatting.outline = *b,
             ControlWord::Shadow(b) => state.formatting.shadow = *b,
             ControlWord::Emboss(b) => state.formatting.emboss = *b,
@@ -2280,6 +2283,7 @@ impl Parser<'_> {
             ControlWord::Plain => {
                 // Reset to default formatting
                 state.formatting = Formatting::default();
+                state.explicit_visibility = false;
                 state.explicit_zero = false;
                 state.formatting.language = language_defaults.primary;
                 state.formatting.east_asian_language = language_defaults.east_asian;
