@@ -85,6 +85,35 @@ fn first_and_even_keep_their_own_text_and_flags() {
 }
 
 #[test]
+fn default_language_precedes_the_story_import_and_replays_in_both_modes() {
+    use litchi_ops::Key;
+    let source = sample("ooxml/docx/Headers.docx")
+        .set("/", litchi_ops::props! {Key::wire("locale") => "fr-CA"})
+        .unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(
+        dump.items().last().unwrap().kind.as_deref(),
+        Some("wordStories")
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = litchi_ops::create(FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap()
+            .into_file();
+        assert_eq!(parts(&file, "word/header"), parts(&source, "word/header"));
+        assert!(
+            file.get("/")
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "locale" && p.to_string() == "fr-CA")
+        );
+    }
+}
+
+#[test]
 fn story_import_is_atomic_and_names_its_item() {
     let source = sample("ooxml/docx/Headers.docx");
     let mut items = source.dump().unwrap().items().to_vec();

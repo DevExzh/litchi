@@ -777,8 +777,12 @@ fn long_quoted_runs_need_no_character_walk_until_the_xml_token_is_full() {
     }
 }
 
-/// Add the language last, so an optional default never displaces body content.
-pub(super) fn locale(out: &mut Out, doc: &crate::format::docx::Docx) -> Result<()> {
+/// Budget the default after content selection. The story import must stay last.
+pub(super) fn locale(
+    out: &mut Out,
+    doc: &crate::format::docx::Docx,
+    stories: Option<usize>,
+) -> Result<()> {
     let locale = match doc.dump_locale() {
         Ok(None) => return Ok(()),
         Ok(Some(locale)) => locale,
@@ -796,10 +800,18 @@ pub(super) fn locale(out: &mut Out, doc: &crate::format::docx::Docx) -> Result<(
         && count < crate::transaction::SemanticLimits::default().max_operations()
     {
         out.set("/", crate::Props::new().with(Key::wire("locale"), locale));
-        if history::fits(&mut out.items, count, 64 * 1024, Selection::Independent) {
+        let index = count - usize::from(stories.is_some());
+        out.items.swap(index, count);
+        let bytes = stories.unwrap_or(0).saturating_add(64 * 1024);
+        if history::fits_with_optional(&mut out.items, index, bytes, Selection::Independent, index)
+        {
             return Ok(());
         }
-        out.items.truncate(count);
+        // A trial removes the optional command itself. A size estimate
+        // can also rule it out before any trial runs.
+        if out.items.len() > count {
+            out.items.remove(index);
+        }
     }
     warn(out, "dump skipped the DOCX default language".to_owned());
     Ok(())

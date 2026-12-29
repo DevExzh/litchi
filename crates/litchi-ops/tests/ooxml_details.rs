@@ -258,13 +258,24 @@ fn only_explicit_valid_field_begin_flags_are_reported() {
     <w:r><w:fldChar w:fldCharType="end"/></w:r>
     <w:r><w:fldChar w:fldCharType="begin" w:dirty="bad"/></w:r>
     <w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>"#.to_vec());
-    let file = open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    let file = open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap())
+        .unwrap()
+        .set("/", props! {Key::wire("docDefaults.bold") => true})
+        .unwrap();
     let path = |n| prop(&file, &format!("/body/p[1]/r[{n}]"), "dirty");
     assert_eq!(path(1).as_deref(), Some("true"));
     assert_eq!(path(4).as_deref(), Some("false"));
     assert_eq!(path(2), None);
     assert_eq!(path(6), None);
     assert_eq!(file.query("run[dirty=true]").unwrap().count(), 1);
+    assert_eq!(
+        file.query("r[dirty=true][effective.bold=true]")
+            .unwrap()
+            .collect::<litchi_ops::Result<Vec<_>>>()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

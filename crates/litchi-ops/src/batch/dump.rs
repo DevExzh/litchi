@@ -331,12 +331,14 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        if let Some(keep_anchors) = docx::publish(&mut out) {
-            return self.dump_with(doc_styles, keep_anchors.then_some(0));
-        }
-        #[cfg(feature = "docx")]
-        if let File::Docx(doc) = self {
-            docx::locale(&mut out, doc)?;
+        {
+            let stories = out.docx_stories.as_ref().map(|s| s.bytes());
+            if let Some(keep_anchors) = docx::publish(&mut out) {
+                return self.dump_with(doc_styles, keep_anchors.then_some(0));
+            }
+            if let File::Docx(doc) = self {
+                docx::locale(&mut out, doc, stories)?;
+            }
         }
         Ok(Dump {
             items: out.items,
