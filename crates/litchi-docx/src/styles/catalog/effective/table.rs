@@ -107,6 +107,29 @@ pub(crate) fn axis(
     )
 }
 
+/// Word rebuilds the look from separate switches when any are supplied.
+/// In that form omitted switches are on, even if the old mask disagrees.
+pub(crate) fn flags(look: Option<&properties::TableLook>) -> u16 {
+    let Some(look) = look else { return 0x4a0 };
+    let switches = [
+        look.first_row,
+        look.last_row,
+        look.first_column,
+        look.last_column,
+        look.no_horizontal_band,
+        look.no_vertical_band,
+    ];
+    if switches.iter().all(Option::is_none) {
+        return look.value.unwrap_or(0x4a0);
+    }
+    switches
+        .into_iter()
+        .enumerate()
+        .fold(0, |bits, (index, on)| {
+            bits | (u16::from(on.unwrap_or(true)) << (5 + index))
+        })
+}
+
 impl Resolver {
     pub(super) fn table<'a>(&'a self, out: &mut Resolved<'a>, cell: Cell<'_>) -> Option<()> {
         let Some(c) = self.catalog.as_ref() else {
@@ -131,7 +154,7 @@ impl Resolver {
                 .table
                 .get_or_init(|| Box::new(Regions::read(c, i)))
         };
-        let flags = t.look.as_ref().map_or(0x4a0, properties::TableLook::mask);
+        let flags = flags(t.look.as_ref());
         let row = t
             .row_band_size
             .or_else(|| chain.iter().rev().find_map(|&i| regions(i).row));

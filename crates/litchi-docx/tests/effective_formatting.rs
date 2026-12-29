@@ -355,3 +355,27 @@ fn transformed_colors_match_words_saved_rgb() {
         );
     }
 }
+
+#[test]
+fn named_table_look_switches_override_the_legacy_mask() {
+    let r = resolver(
+        "",
+        r#"<w:style w:type="table" w:styleId="T"><w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>"#,
+        "",
+    );
+    for (mask, first, expected) in [("0600", 1, Some(true)), ("0620", 0, None)] {
+        let t = table(&format!(r#"{mask}" w:firstRow="{first}"#));
+        let cell = Cell {
+            table: &t,
+            row: (0, 2),
+            column: (1, 3),
+            headers: (false, 0),
+        };
+        assert_eq!(
+            r.resolve(&Paragraph::default(), None, Some(cell), None)
+                .bold
+                .map(|x| x.0),
+            expected
+        );
+    }
+}

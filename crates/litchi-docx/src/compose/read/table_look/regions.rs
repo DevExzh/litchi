@@ -5,41 +5,24 @@ use super::super::dom::Node;
 use crate::compose::Row;
 
 pub(super) use crate::styles::catalog::effective::table::ORDER;
-use crate::styles::catalog::effective::table::axis;
+use crate::styles::catalog::effective::table::{axis, flags};
 
 fn look(properties: Option<Node<'_>>) -> u16 {
-    let Some(node) = properties.and_then(|n| n.child("tblLook")) else {
-        return 0x4a0;
-    };
-    // With separate switches Word rebuilds the mask on import. Omitted
-    // switches in that form are on, even when the legacy value disagrees.
-    let mut flags = 0x7e0;
-    let mut named = false;
-    for (i, name) in [
-        "firstRow",
-        "lastRow",
-        "firstColumn",
-        "lastColumn",
-        "noHBand",
-        "noVBand",
-    ]
-    .iter()
-    .enumerate()
-    {
-        if let Some(value) = node.attr(name) {
-            named = true;
-            if matches!(value, "0" | "false" | "off") {
-                flags &= !(0x20 << i);
-            }
+    let look = properties.and_then(|n| n.child("tblLook")).map(|node| {
+        let switch = |name| node.attr(name).map(|v| !matches!(v, "0" | "false" | "off"));
+        crate::properties::TableLook {
+            value: node
+                .attr("val")
+                .and_then(|v| u16::from_str_radix(v, 16).ok()),
+            first_row: switch("firstRow"),
+            last_row: switch("lastRow"),
+            first_column: switch("firstColumn"),
+            last_column: switch("lastColumn"),
+            no_horizontal_band: switch("noHBand"),
+            no_vertical_band: switch("noVBand"),
         }
-    }
-    if named {
-        flags
-    } else {
-        node.attr("val")
-            .and_then(|v| u16::from_str_radix(v, 16).ok())
-            .unwrap_or(0x4a0)
-    }
+    });
+    flags(look.as_ref())
 }
 
 #[derive(Default, Clone, Copy)]
