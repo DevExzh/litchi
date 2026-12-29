@@ -104,7 +104,7 @@ pub(crate) struct Site {
 
 pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
     let mut frames = Vec::new();
-    let _ = scan(xml, &mut |s| {
+    let _ = scan_frames(xml, true, &mut |s| {
         frames.push(s.frame);
         Ok(())
     });
@@ -113,6 +113,12 @@ pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
 }
 
 pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
+    scan_frames(xml, false, visit)
+}
+
+// A dump can meet a zoom among the children of a group. The writer only
+// edits top-level frames, whose coordinates belong to the slide.
+fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
     use Tag::*;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -178,6 +184,7 @@ pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Res
             (Root, super::codec::PML | super::codec::PML_STRICT, b"sld") => Slide,
             (Slide, super::codec::PML | super::codec::PML_STRICT, b"cSld") => Common,
             (Common, super::codec::PML | super::codec::PML_STRICT, b"spTree") => Tree,
+            (Tree, super::codec::PML | super::codec::PML_STRICT, b"grpSp") if grouped => Tree,
             (Tree, MC, b"AlternateContent") => {
                 site = Site::default();
                 site.block.start = start;

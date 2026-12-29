@@ -608,9 +608,6 @@ impl Handle {
     #[must_use]
     pub fn zoom(&self) -> Option<&super::zoom::Frame> {
         let source = self.scene.data.zooms.as_ref()?;
-        if self.parent().is_some() {
-            return None;
-        }
         let id = self.view().id()?;
         let frames = source
             .frames

@@ -76,3 +76,30 @@ fn zooms_and_shared_pictures_keep_their_places_on_copied_slides() {
         }
     });
 }
+
+#[test]
+fn a_zoom_inside_a_group_names_the_loss_and_keeps_its_siblings() {
+    let f = add(group(pair()), "zoom", &[("target", "1")]);
+    let f = edit_xml(&f, |xml| {
+        let first = xml.find("<mc:AlternateContent").unwrap();
+        let last = xml.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
+        let zoom = &xml[first..last];
+        xml.replace(zoom, "")
+            .replacen("</p:sp>", &format!("</p:sp>{zoom}"), 1)
+    });
+    assert!(
+        f.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("zoom") && w.message().contains(SLIDE))
+    );
+    check_replay(&f, |copy| {
+        assert_eq!(prop(copy, GROUP, "zorder").as_deref(), Some("1"));
+        for (n, name) in [(1, "First"), (2, "Second")] {
+            let path = format!("{GROUP}/shape[{n}]");
+            assert_eq!(prop(copy, &path, "name").as_deref(), Some(name));
+        }
+        assert_eq!(copy.query("zoom").unwrap().count(), 0);
+    });
+}
