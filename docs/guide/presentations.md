@@ -348,6 +348,25 @@ Moving or resizing a target updates the attached end. Set `from=none` or
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection
 rule and leaves the line in place.
 
+## Replaying ODP and FODP slides
+
+`File::dump` keeps the slide layout name, supported transition preset,
+speaker notes and slide comments. It restores text placeholder roles on
+the original drawings. For example, set `placeholderType` to `title`,
+`subtitle` or `outline` on `/slide[1]/shape[1]`. The alias `body` selects
+`outline`. Setting `layout` on a slide changes its layout reference without
+moving the frames. Use `blank` to clear the reference. Replay creates an
+empty named layout when the destination lacks it. A dump does not copy
+master pages or the original layout definitions. Replay keeps the
+destination’s slide size. A frame from a larger slide can fall outside
+the visible page.
+
+Speaker notes are at `/slide[1]/notes`. Replay keeps paragraph breaks and
+writable paragraph and run formatting. A comment needs an author. Replay
+keeps its text, author, initials, valid date and position. PowerPoint 2024
+ignores ODP comments and drops them on save. Check the dump warnings for
+omitted formatting, unsupported roles and content beyond replay limits.
+
 ## Shape fills in ODP and FODP
 
 Choose one paint for a shape such as `/slide[1]/shape[2]`. Use `fill=none`

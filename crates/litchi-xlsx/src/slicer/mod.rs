@@ -5,6 +5,9 @@
 //! [`Edit`] family (`Package::edit_slicers`, `Package::apply_slicers`). Slicers are inert controls: this owner never evaluates formulas,
 //! refreshes a `PivotCache`, renders a UI, or applies a filter to cell data.
 
+mod binding;
+pub use binding::{Binding, Change, Control};
+pub(crate) use binding::{binding, controls};
 pub mod codec;
 mod edit;
 pub mod model;
