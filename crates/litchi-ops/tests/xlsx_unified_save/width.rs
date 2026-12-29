@@ -95,3 +95,38 @@ fn theme_mismatch_keeps_the_width_undetermined() {
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("WiDtH"));
 }
+
+#[test]
+fn identical_normal_references_and_a_single_implicit_style_are_unambiguous() {
+    for bytes in [
+        include_bytes!("../../../../test-data/biff8/workbook-builtins.xlsx").as_slice(),
+        include_bytes!("../../../../test-data/ooxml/xlsx/DataValidationListTooLong.xlsx")
+            .as_slice(),
+    ] {
+        let file = open_bytes_owner(bytes.to_vec(), false);
+        let apply = |width: &str| {
+            file.set("/sheet[1]/col[B]", props! { Key::wire("width") => width })
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+        };
+        assert!(apply("1in") == apply("13.7109375"));
+    }
+}
+
+#[test]
+fn conflicting_normal_references_do_not_select_the_first_font() {
+    let source = workbook(r#"<sz val="12"/><name val="Calibri"/>"#, 0, 0);
+    let bytes = settings::modify(&source, |parts| {
+        let xml = parts.get_mut("xl/styles.xml").unwrap();
+        *xml = xml.replace(
+            r#"<cellStyles count="1">"#,
+            r#"<cellStyles count="2"><cellStyle name="Normal" xfId="1" builtinId="0"/>"#,
+        );
+    });
+    let error = open_bytes_owner(bytes, false)
+        .set("/Sheet1/col[B]", props! { Key::wire("width")=>"1in" })
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("width"));
+}
