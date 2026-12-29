@@ -124,7 +124,9 @@ impl Charts {
         }
         let modes = self.modes.unwrap_or(super::trial::Modes::Both);
         Self::try_prefix(out, base, &mut |plan| {
-            (plan.items.len() < base + keep && super::xlsx::history_fits(&plan.items))
+            (self.modes.is_none()
+                && plan.items.len() < base + keep
+                && super::xlsx::history_fits(&plan.items))
                 || modes.accepts(plan.format, &plan.items)
         });
     }

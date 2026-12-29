@@ -431,3 +431,19 @@ fn typed_dates_in_a_pivot_source_fit_beside_the_amounts() {
     check_charge(&out.items[..100], false);
     assert!(history::estimate(&out.items).fits());
 }
+
+#[test]
+fn multiple_series_and_their_drawing_fit_the_chart_estimate() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    for n in 0..12 {
+        let mut props = Props::from_wire([("chartType", "boxWhisker")]);
+        for i in 1..=20 {
+            props.push(Key::wire(format!("series{i}.name")), format!("Series {i}"));
+            props.push(Key::wire(format!("series{i}.values")), "1,2,3");
+        }
+        props.push(Key::wire("name"), format!("Box {n}"));
+        out.add("/sheet[1]", crate::ElementKind::Chart, props);
+    }
+    check_charge(&out.items, false);
+    check_charge(&out.items[..6], false);
+}

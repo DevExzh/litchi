@@ -505,13 +505,16 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                             .filter(|(k, _)| k.as_str().ends_with(".values"))
                             .count();
                         more += 12 * 1024 + 1024 * series + 32 * len;
-                        additional += 4 * more;
+                        // The worksheet is already included in edit. Even
+                        // replacing every existing drawing and relationship
+                        // would retain at most the rest of the book twice.
+                        additional += 2 * book + 4 * (more + n);
                     },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,
                     _ => {},
                 }
-                if !rule {
+                if !rule && kind != Some("chart") {
                     additional += 2 * edit + 4 * n;
                 }
                 n
