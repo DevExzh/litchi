@@ -2280,11 +2280,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             layout.after_cells(out, node, sheets);
             let path = format!("/sheet[{sheets}]");
             let mut props = Props::new();
-            for (key, value) in out.props(
+            let (projection, damaged) = node.dump_sheet_props()?;
+            if damaged {
+                out.skip_sheet_format(sheets, "unreadable XLS header or footer");
+            }
+            for (key, value) in out.props_from(
                 &child,
                 ElementKind::Sheet,
                 Command::Set,
                 &["name", "hidden"],
+                Some(projection),
             )? {
                 if key.as_str() == "autoFilter" {
                     filters.push((sheets, value));

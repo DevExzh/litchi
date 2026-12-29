@@ -55,7 +55,7 @@ struct Cost {
 fn cost(item: &BatchItem<'_>) -> Cost {
     let mut kind = Kind::Single;
     let mut text = "";
-    let mut formula_bytes = 0;
+    let mut extra_bytes = 0;
     let props = item
         .props
         .as_ref()
@@ -80,10 +80,15 @@ fn cost(item: &BatchItem<'_>) -> Cost {
             },
             "quotePrefix" if props.len() == 1 => Kind::Feature,
             "height" if kind != Kind::Feature => Kind::Height,
+            "evenHeader" | "evenFooter" | "firstHeader" | "firstFooter" => {
+                // The string and its length fields, including room for a new HeaderFooter.
+                extra_bytes += 42 + 2 * value.as_text().map_or(0, str::len);
+                kind
+            },
             "formula" => {
                 // A formula can expand into several BIFF token bytes per
                 // source character and each formula is a separate edit.
-                formula_bytes = 8 * value.as_text().map_or(0, str::len);
+                extra_bytes = 8 * value.as_text().map_or(0, str::len);
                 kind
             },
             "value" | "runs" => {
@@ -108,7 +113,7 @@ fn cost(item: &BatchItem<'_>) -> Cost {
         stored: if item.command.as_str() == "add" {
             SHEET
         } else {
-            stored + formula_bytes + RECORD
+            stored + extra_bytes + RECORD
         },
     }
 }

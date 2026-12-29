@@ -396,3 +396,27 @@ fn retrying_pictures_without_cell_runs_warns_once_per_chart_sheet() {
         1
     );
 }
+
+#[test]
+fn optional_page_settings_yield_to_existing_commands() {
+    let limit = SemanticLimits::default().max_operations();
+    let mut out = with_values(limit - 1);
+    let mut sheets = for_print(false);
+    sheets.push((
+        "/sheet[2]".to_owned(),
+        Props::new().with(Key::wire("evenHeader"), "&LReport"),
+    ));
+    plan(&mut out, 0, Props::new(), Props::new(), sheets);
+    assert_eq!(out.items.len(), limit);
+    assert!(
+        out.items
+            .last()
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("printArea"))
+            .is_some()
+    );
+    assert_eq!(out.warnings.len(), 1);
+}

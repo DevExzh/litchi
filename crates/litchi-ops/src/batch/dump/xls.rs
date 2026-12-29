@@ -99,7 +99,7 @@ fn plan(
     source: usize,
     mut settings: Props<'static>,
     mut metadata: Props<'static>,
-    sheets: Vec<Sheet>,
+    mut sheets: Vec<Sheet>,
     layout: &mut XlsLayout,
     pictures: Option<(&Xls, usize)>,
 ) -> Option<(usize, usize)> {
@@ -109,12 +109,26 @@ fn plan(
         || metadata
             .iter()
             .any(|(k, _)| k.as_str().starts_with("extended."));
-    if added || out.xls_runs.present {
+    let optional = |key: &str| {
+        matches!(
+            key,
+            "defaultRowHeight"
+                | "defaultColWidth"
+                | "evenHeader"
+                | "evenFooter"
+                | "firstHeader"
+                | "firstFooter"
+        )
+    };
+    let page = sheets
+        .iter()
+        .any(|(_, props)| props.iter().any(|(key, _)| optional(key.as_str())));
+    if added || out.xls_runs.present || page {
         // Include every trailing edit, including print names split from
         // protection. Run formatting yields before any existing settings.
         let start = out.items.len();
         append(out, settings.clone(), metadata.clone(), sheets.clone());
-        let trailing = out.items.len() - start;
+        let mut trailing = out.items.len() - start;
         let limit = |out: &mut Out| {
             super::replay_cost::exceeded(
                 &out.items,
@@ -124,6 +138,22 @@ fn plan(
             )
         };
         let mut exceeded = limit(out);
+        if page && let Some(reason) = exceeded {
+            // Preserve the cell and layout budget of a dump without these
+            // settings. Rebuild only the trailing commands, once.
+            out.items.truncate(start);
+            out.xls_runs.estimate = None;
+            for (path, props) in &mut sheets {
+                let before = props.len();
+                props.retain(&mut |key, _| !optional(key));
+                if before != props.len() {
+                    out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped XLS sheet defaults or first and even page text at {path} at the {reason}")).with_format(FileFormat::Xls));
+                }
+            }
+            append(out, settings.clone(), metadata.clone(), sheets.clone());
+            trailing = out.items.len() - start;
+            exceeded = limit(out);
+        }
         if out.xls_runs.present {
             // Pictures reserve more headroom than settings. Try them before
             // discarding any layout or settings that the plain dump keeps.
