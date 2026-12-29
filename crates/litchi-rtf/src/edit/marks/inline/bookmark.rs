@@ -55,21 +55,18 @@ impl InlineObject {
 }
 
 /// Refuse a new bookmark whose name the package or an earlier item has.
-pub(super) fn admit(package: &Package, items: &[(InlinePlace, InlineObject)]) -> Result<(), Error> {
+pub(super) fn admit(
+    places: &super::InlinePlaces,
+    items: &[(InlinePlace, InlineObject)],
+) -> Result<(), Error> {
     let mut names = None;
     for (i, (_, object)) in items.iter().enumerate() {
         let Expected::Bookmark(name, _) = &object.expected else {
             continue;
         };
-        let names = names.get_or_insert_with(|| {
-            let held = package.model().bookmarks().bookmarks().iter();
-            held.map(|mark| mark.name.as_ref()).collect::<HashSet<_>>()
-        });
+        let names = names.get_or_insert_with(|| places.bookmark_names().collect::<HashSet<_>>());
         if !names.insert(name.as_str()) {
-            return Err(
-                Error::unsupported_source("another RTF bookmark already has this name")
-                    .at_update(i),
-            );
+            return Err(Error::DuplicateBookmark.at_update(i));
         }
     }
     Ok(())

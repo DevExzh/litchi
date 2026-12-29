@@ -28,6 +28,7 @@ pub struct InlinePlaces {
     /// The package that the offsets belong to.
     package: Package,
     paragraphs: Vec<Paragraph>,
+    other_bookmarks: Vec<String>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
     ends: [Option<Vec<usize>>; 7],
@@ -60,6 +61,17 @@ fn before(ends: &[usize], at: usize) -> usize {
 }
 
 impl InlinePlaces {
+    /// All names unavailable for insertion, including those in other stories.
+    pub fn bookmark_names(&self) -> impl Iterator<Item = &str> {
+        self.package
+            .model()
+            .bookmarks()
+            .bookmarks()
+            .iter()
+            .map(|m| m.name.as_ref())
+            .chain(self.other_bookmarks.iter().map(String::as_str))
+    }
+
     /// Locate the paragraphs and the objects of a package.
     ///
     /// # Errors
@@ -142,6 +154,7 @@ impl InlinePlaces {
         Ok(Self {
             peers,
             package: package.clone(),
+            other_bookmarks: source.other_bookmarks(package, &arena)?,
             paragraphs,
             ends: [
                 picture::ends(&source, package),

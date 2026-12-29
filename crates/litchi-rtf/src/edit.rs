@@ -577,6 +577,8 @@ impl HeaderFooterParagraph {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Error {
+    /// A bookmark already owns the requested name in this document.
+    DuplicateBookmark,
     /// Failure associated with a zero-based input in a native update batch.
     Update { index: usize, source: Box<Self> },
     /// A well-formed request cannot be carried through this edit route.
@@ -755,6 +757,7 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(refusal) => refusal.fmt(formatter),
+            Self::DuplicateBookmark => formatter.write_str("a bookmark with this name exists"),
             Self::PictureCrop { reason, .. } => formatter.write_str(reason),
             Self::Internal(reason) => write!(formatter, "internal RTF edit error: {reason}"),
             Self::Limit {

@@ -165,3 +165,24 @@ pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> R
     }
     Ok(())
 }
+
+impl Source<'_> {
+    pub(super) fn other_bookmarks(
+        &self,
+        package: &Package,
+        arena: &super::Bump,
+    ) -> Result<Vec<String>, Error> {
+        let known = &package.model().bookmarks().markers;
+        if self.groups_named(b"bkmkstart").count() == known.len() {
+            return Ok(Vec::new());
+        }
+        Ok(crate::parser::Parser::new_with_source(
+            &self.tokens,
+            &self.spans,
+            self.input,
+            arena,
+            package.limits(),
+        )
+        .reserved_names(known)?)
+    }
+}

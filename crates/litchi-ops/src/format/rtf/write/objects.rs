@@ -239,8 +239,7 @@ pub(super) struct Objects {
 impl Objects {
     pub(super) fn new(file: &Rtf) -> Result<Self> {
         let places = InlinePlaces::new(&file.0.package)?;
-        let marks = file.0.package.raw().bookmarks().bookmarks();
-        let names = marks.iter().map(|mark| mark.name.to_string()).collect();
+        let names = places.bookmark_names().map(str::to_owned).collect();
         let mut count = 0;
         let footnotes = file
             .0

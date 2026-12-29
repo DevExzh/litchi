@@ -434,14 +434,6 @@ pub(super) fn set(
             }
             litchi_rtf::edit::InlineObject::bookmark(name.to_owned())
                 .map_err(|_| super::objects::Objects::invalid_name(key))?;
-            if targets.iter().any(|target| {
-                bookmarks
-                    .iter()
-                    .enumerate()
-                    .any(|(index, held)| *target != Target::Bookmark(index) && held.name == name)
-            }) {
-                return Err(invalid(key, "another RTF bookmark already has this name"));
-            }
             publish(file, 1, limits, &|edit| {
                 for target in targets {
                     if let Target::Bookmark(index) = target {
@@ -449,6 +441,13 @@ pub(super) fn set(
                     }
                 }
                 Ok(())
+            })
+            .map_err(|error| {
+                if error.code() == Code::DuplicateName {
+                    super::objects::Objects::duplicate(key)
+                } else {
+                    error
+                }
             })
         },
         Some(Target::Hyperlink(_)) => super::links::set(file, targets, props, limits),

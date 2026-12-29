@@ -224,3 +224,55 @@ fn label_replay_requires_matching_inherited_values() {
         assert!(!dump.warnings().is_empty());
     }
 }
+
+#[test]
+fn all_stories_reserve_their_bookmark_names() {
+    for story in [
+        r"{\header aMARKb\par}",
+        r"{\footer aMARKb\par}",
+        r#"{\field{\*\fldinst HYPERLINK "http://u/"}{\fldrslt aMARKb}}"#,
+        r"{\super\chftn}{\footnote\pard\plain {\super\chftn}MARK\par}",
+        r"{\shp{\*\shpinst\shpleft0\shptop0\shpright900\shpbottom900{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard box MARK\par}}}",
+        r"\trowd\cellx900\pard\intbl MARK\cell\row\pard ",
+    ] {
+        let story = story.replace("MARK", r"{\*\bkmkstart \u77?}Held{\*\bkmkend M}");
+        let input = format!(r"{{\rtf1\ansi{story}\pard X{{\*\bkmkstart B}}Q{{\*\bkmkend B}}\par}}");
+        let file = open_bytes(input.into_bytes()).unwrap();
+        let mut rename = BatchItem::new("set");
+        rename.path = Some("/bookmark[@name=B]".into());
+        rename.props = Some(wire_props! {"NaMe"=>"M"}.into_iter().collect());
+        let good = item("bookmark", &[("name", "New")]);
+        for bad in [item("bookmark", &[("NaMe", "M"), ("text", "T")]), rename] {
+            let error = file.apply(&bad).unwrap_err();
+            assert_eq!(error.code(), Code::DuplicateName, "{story}: {error}");
+            assert_eq!(error.property_wire(), Some("NaMe"));
+            assert_eq!(error.message(), "a bookmark with this name exists");
+            let batch = [&good, &bad];
+            let e = file.batch(batch, BatchMode::Atomic).unwrap_err();
+            assert_eq!(e.item(), Some(1));
+            assert_eq!(e.message(), error.message());
+            let result = file.batch(batch, BatchMode::BestEffort).unwrap();
+            let ItemResult::Failed(e) = &result.value()[1] else {
+                panic!("{story}")
+            };
+            assert_eq!(e.message(), error.message());
+            assert_eq!(
+                result.file().to_bytes().unwrap(),
+                file.apply(&good).unwrap().file().to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn hidden_names_follow_their_scoped_unicode_fallback() {
+    let file=open_bytes(br"{\rtf1\ansi\uc0{\header{\*\bkmkstart \u77 ark}a{\*\bkmkend Mark}\par}{\footer\uc1{\*\bkmkstart H\'e9}B{\*\bkmkend H\'e9}\par}\pard X\par}").unwrap();
+    for name in ["Mark", "Hé"] {
+        assert_eq!(
+            file.apply(item("bookmark", &[("name", name)]))
+                .unwrap_err()
+                .code(),
+            Code::DuplicateName
+        );
+    }
+}

@@ -261,9 +261,7 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
                 .enumerate()
                 .any(|(index, held)| index != *bookmark && held.name == name.as_str())
             {
-                return Err(Error::unsupported_source(
-                    "another RTF bookmark already has this name",
-                ));
+                return Err(Error::DuplicateBookmark);
             }
         },
         Mark::RemoveBookmark { bookmark } => {
@@ -280,9 +278,7 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
             }
             check_name(name)?;
             if model.bookmarks().contains(name) {
-                return Err(Error::unsupported_source(
-                    "another RTF bookmark already has this name",
-                ));
+                return Err(Error::DuplicateBookmark);
             }
         },
         Mark::ParagraphTabs { paragraph, stops } => {
@@ -450,14 +446,6 @@ impl<'s> Source<'s> {
             }
         }
         out
-    }
-
-    /// The raw content of a group after its first control word.
-    fn payload(&self, group: &Group) -> &[u8] {
-        self.bytes()
-            .get(group.word_span.end..group.range.end.saturating_sub(1))
-            .unwrap_or_default()
-            .trim_ascii()
     }
 
     /// The first child group of `group` named `word`.
@@ -750,6 +738,13 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let mut splices = Vec::new();
     let mut regions: Option<Vec<section::Region>> = None;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
+    let mut reserved = std::collections::HashSet::new();
+    if marks
+        .iter()
+        .any(|m| matches!(m, Mark::BookmarkName { .. } | Mark::InsertBookmark { .. }))
+    {
+        reserved.extend(source.other_bookmarks(package, &arena)?);
+    }
     for (ordinal, mark) in marks.iter().enumerate() {
         match mark {
             Mark::FieldInstruction { field, instruction } => {
@@ -770,13 +765,8 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 {
                     continue;
                 }
-                if source
-                    .groups_named(b"bkmkstart")
-                    .any(|g| g.range != start.range && source.payload(g) == name.as_bytes())
-                {
-                    return Err(Error::unsupported_source(
-                        "another RTF bookmark already has this name",
-                    ));
+                if !reserved.insert(name.clone()) {
+                    return Err(Error::DuplicateBookmark);
                 }
                 rename(&source, start, name, &mut splices)?;
                 if let Some(end) = end {
@@ -797,6 +787,9 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 }
             },
             Mark::InsertBookmark { paragraph, name } => {
+                if !reserved.insert(name.clone()) {
+                    return Err(Error::DuplicateBookmark);
+                }
                 let ranges = match &paragraphs {
                     Some(ranges) => ranges,
                     None => paragraphs.insert(paragraph_ranges(package, input)?),

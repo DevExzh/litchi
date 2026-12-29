@@ -3077,6 +3077,7 @@ impl Classify for litchi_rtf::Error {
 impl Classify for litchi_rtf::edit::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::DuplicateBookmark => Class::of(Code::DuplicateName),
             Self::Update { source, .. } => source.classify(),
             Self::PictureCrop { .. } => Class::of(Code::UnsupportedProperty),
             Self::Refused(refusal) => refusal.kind().classify(),

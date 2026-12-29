@@ -239,7 +239,7 @@ impl Edit {
                 let switch = super::story::delimiter(input.as_bytes(), at, r"\ftnbj");
                 edits.push((at..at, switch));
             }
-            bookmark::admit(&package, items)?;
+            bookmark::admit(places, items)?;
             picture::unwrap_neighbors(&package, items);
             for (ordinal, (place, object)) in items.iter_mut().enumerate() {
                 self.charge_replacement(object.encoded_len())
