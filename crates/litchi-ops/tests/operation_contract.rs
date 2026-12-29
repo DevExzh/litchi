@@ -151,3 +151,50 @@ fn pptx_merged_dividers_accept_borders() {
     );
     assert!(styled.to_bytes().unwrap() != merged.to_bytes().unwrap());
 }
+
+#[test]
+fn rtf_body_edits_work_beside_fields_and_in_compressed_files() {
+    fn text(file: &File, path: &str) -> String {
+        file.get(path)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned()
+    }
+
+    let body = br"{\rtf1\ansi\pard One{\field{\*\fldinst PAGE}{\fldrslt 42}}{\b two}{\i three}\par\pard Other\par\trowd\cellx2000\pard\intbl {\b A}{\i B}\cell\row}";
+    let compressed = litchi_rtf::transport::compress(body, true, Default::default()).unwrap();
+    let first = "/body/p[1]/r[1]";
+    let third = "/body/p[1]/r[3]";
+    let p = "/body/p[1]";
+    let q = "/body/p[2]";
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    for bytes in [body.as_slice(), &compressed] {
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let moved = file
+            .move_to(first, Placement::after(third).unwrap())
+            .unwrap();
+        assert_eq!(text(&moved, p), "twothreeOne");
+        assert_eq!(text(&file.swap(first, third).unwrap(), p), "threetwoOne");
+        assert_eq!(text(&set(&file, first, &["text=New"]), p), "Newtwothree");
+        assert_eq!(text(&file.remove(first).unwrap(), p), "twothree");
+        assert_eq!(text(&set(&file, cell, &["text=New"]), cell), "New");
+        assert_eq!(text(&set(&file, q, &["text=New"]), q), "New");
+        assert_eq!(text(&file.swap(p, q).unwrap(), p), "Other");
+        assert!(file.remove(q).unwrap().find(q).unwrap().is_none());
+        let added = add(&file, "/body", "paragraph", &["text=New"]);
+        assert_eq!(text(&added, "/body/p[3]"), "New");
+    }
+}
+
+#[test]
+fn rtf_compressed_body_picture_can_be_removed() {
+    let body = br"{\rtf1\ansi\pard First{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}} End\par}";
+    let compressed = litchi_rtf::transport::compress(body, true, Default::default()).unwrap();
+    let file = litchi_ops::open_bytes(compressed).unwrap();
+    let changed = file.remove("/body/p[1]/picture[1]").unwrap();
+    assert_eq!(changed.query("picture").unwrap().count(), 0);
+    assert_eq!(file.text().unwrap(), changed.text().unwrap());
+}

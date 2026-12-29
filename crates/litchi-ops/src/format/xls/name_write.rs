@@ -98,6 +98,25 @@ fn name_error(
 }
 
 impl Xls {
+    fn check_table_name(&self, props: &Props<'_>, name: &str) -> Result<()> {
+        use litchi_core::sheet::WorkbookTrait as _;
+        let book = self.owner().reader_ref()?;
+        for i in 0..book.worksheet_count() {
+            if book
+                .xls_worksheet(i)?
+                .list_objects()
+                .iter()
+                .any(|t| litchi_xls::sheet_name::equivalent(name, t.name()))
+            {
+                return Err(
+                    error(Code::UnsupportedProperty, "a table already has this name")
+                        .with_property_wire(wire_key(props, "name")),
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn name_scope(&self, props: &Props<'_>, scope: Option<&str>) -> Result<Option<usize>> {
         let Some(text) = scope else { return Ok(None) };
         // The lowercase token always selects the workbook. A quoted name
@@ -146,6 +165,7 @@ impl Xls {
             .reference
             .ok_or_else(|| error(Code::MissingArgument, "a defined name needs a ref"))?;
         let scope = self.name_scope(node.props(), assignments.scope.as_deref())?;
+        self.check_table_name(node.props(), &name)?;
         let index = super::super::node::defined_names(self)?.len();
         let (commit, ()) = publish!(self, limits, |edit| edit
             .add_commented_name(&name, &formula, scope, assignments.comment.as_deref())
@@ -199,6 +219,9 @@ impl Xls {
             .name
             .as_deref()
             .filter(|text| *text != name.name);
+        if let Some(label) = rename {
+            self.check_table_name(props, label)?;
+        }
         let (commit, ()) = publish!(self, limits, |edit| {
             if scope.is_some() || comment.is_some() || rename.is_some() || reference.is_some() {
                 edit.update_defined_name(name.record_index, rename, reference, scope, comment)

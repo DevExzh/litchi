@@ -241,11 +241,7 @@ impl Band {
                     }
                 },
                 pivots::TABLE_11 | pivots::TABLE_12 if local => {
-                    if self.touches(features::read(
-                        p.get(4..).ok_or_else(|| refused("invalid XLS table"))?,
-                    )?) {
-                        return Err(refused("shift cannot preserve an XLS table"));
-                    }
+                    changed |= self.move_list(p, &records[i..], &name, None)?;
                 },
                 TABLE if local => changed |= self.shift_table(p)?,
                 0x009e | 0x009d if local => {

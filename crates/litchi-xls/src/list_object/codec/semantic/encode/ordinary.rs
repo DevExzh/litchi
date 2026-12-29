@@ -61,14 +61,9 @@ impl ListObject {
                     &crate::utils::truncate_u32_to_u16(column.id.value()).to_le_bytes(),
                 );
             }
-            if let Some(tokens) = &column.total_formula {
-                feature.extend_from_slice(
-                    &crate::utils::truncate_usize_to_u16(tokens.len()).to_le_bytes(),
-                );
-                feature.extend_from_slice(tokens);
-            }
-            if let Some(value) = &column.total_string {
-                append_string(&mut feature, value);
+            column.append_total(&mut feature);
+            if !self.has_header && rt == FEATURE12_RECORD_TYPE {
+                feature.extend_from_slice(&0u32.to_le_bytes());
             }
         }
         let mut payload = Vec::new();
@@ -81,6 +76,13 @@ impl ListObject {
         payload.extend_from_slice(&0u16.to_le_bytes());
         append_range(&mut payload, self.range);
         payload.extend_from_slice(&feature);
+        Self::feature_records(rt, payload)
+    }
+
+    pub(in crate::list_object) fn feature_records(
+        rt: u16,
+        payload: Vec<u8>,
+    ) -> Result<Vec<Vec<u8>>> {
         if payload.len() > MAX_FEATURE_BYTES {
             return Err(invalid(
                 rt,
@@ -96,5 +98,17 @@ impl ListObject {
             records.push(record(CONTINUE_FRT11_RECORD_TYPE, continuation)?);
         }
         Ok(records)
+    }
+}
+
+impl crate::ListObjectColumn {
+    pub(in crate::list_object) fn append_total(&self, out: &mut Vec<u8>) {
+        if let Some(tokens) = &self.total_formula {
+            out.extend_from_slice(&crate::utils::truncate_usize_to_u16(tokens.len()).to_le_bytes());
+            out.extend_from_slice(tokens);
+        }
+        if let Some(value) = &self.total_string {
+            append_string(out, value);
+        }
     }
 }

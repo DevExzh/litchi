@@ -28,6 +28,7 @@ pub mod protection;
 pub mod rule_order;
 /// Format-neutral sparkline vocabulary.
 pub mod sparkline;
+pub mod table_heading;
 /// Format-neutral worksheet view state.
 pub mod view;
 
