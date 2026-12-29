@@ -96,7 +96,11 @@ impl<'a> Insertion<'a> {
                             result.author = escape_xml(text);
                         },
                         (1, Some(Scalar::Text(text))) if DateTime::new(text.to_owned()).is_ok() => {
-                            result.date = Some(text.into());
+                            let date=text.trim();
+                            if date.starts_with("0001-") {
+                                return Err(unsupported(name, "Word displays revision year 0001 as 1900. Supply a different date or omit it"));
+                            }
+                            result.date = Some(date.into());
                         },
                         (2, Some(Scalar::Int(id))) => result.id = Some((id, name.to_owned())),
                         (3, Some(Scalar::Token("ins"))) => {},

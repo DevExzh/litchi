@@ -150,3 +150,16 @@ fn warn_never_turns_a_deletion_into_an_insertion() {
         }
     }
 }
+
+#[test]
+fn an_unrepresentable_word_date_is_named() {
+    let file = open("<w:p/>");
+    let err = file
+        .add(
+            "/body",
+            tracked().prop(Key::wire("Revision.Date"), "0001-01-01T00:00:00Z"),
+        )
+        .expect_err("Word changes this date");
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("Revision.Date"));
+}
