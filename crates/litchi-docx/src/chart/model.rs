@@ -14,8 +14,8 @@ pub(crate) const C: &str = "http://schemas.openxmlformats.org/drawingml/2006/cha
 pub(crate) const CS: &str = "http://purl.oclc.org/ooxml/drawingml/chart";
 pub(crate) const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 pub(crate) const RS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
-pub(crate) const DOCUMENT_CT: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+#[cfg(test)]
+pub(crate) const DOCUMENT_CT: &str = litchi_opc::constants::content_type::WML_DOCUMENT_MAIN;
 pub(crate) const CHART_CT: &str =
     "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
 pub(crate) const STYLE_CT: &str = "application/vnd.ms-office.chartstyle+xml";
