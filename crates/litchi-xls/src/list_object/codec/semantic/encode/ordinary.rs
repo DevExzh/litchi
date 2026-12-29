@@ -70,6 +70,9 @@ impl ListObject {
             if let Some(value) = &column.total_string {
                 append_string(&mut feature, value);
             }
+            if !self.has_header && rt == FEATURE12_RECORD_TYPE {
+                feature.extend_from_slice(&0u32.to_le_bytes());
+            }
         }
         let mut payload = Vec::new();
         append_frt(&mut payload, rt, Some(self.range));

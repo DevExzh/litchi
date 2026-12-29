@@ -12,6 +12,16 @@ use crate::list_object::{
 
 impl ListObject {
     pub(in crate::list_object) fn parse_feature(data: &[u8], rt: u16) -> Result<Self> {
+        // Older writers omitted CachedDiskHeader altogether. Accept that
+        // layout only if every column and the end of the record agree.
+        let cached = rt == FEATURE12_RECORD_TYPE && data.get(43) == Some(&0);
+        match Self::ordinary(data, rt, cached) {
+            Err(_) if cached => Self::ordinary(data, rt, false),
+            result => result,
+        }
+    }
+
+    fn ordinary(data: &[u8], rt: u16, cached: bool) -> Result<Self> {
         if !(99..=MAX_FEATURE_BYTES).contains(&data.len()) {
             return Err(invalid(rt, "invalid table feature length"));
         }
@@ -143,6 +153,16 @@ impl ListObject {
             } else {
                 None
             };
+            if cached {
+                let size = u32_at(data, offset, rt, "cbdxfHdrDisk")? as usize;
+                offset = offset
+                    .checked_add(4)
+                    .and_then(|at| at.checked_add(size))
+                    .ok_or_else(|| invalid(rt, "cached header size overflow"))?;
+                if offset > data.len() {
+                    return Err(invalid(rt, "truncated cached header"));
+                }
+            }
             if cflags & 0x200 != 0 {
                 offset = parse_string(data, offset, FEATURE11_RECORD_TYPE, "cached style")?.1;
             }

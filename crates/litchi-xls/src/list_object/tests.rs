@@ -717,3 +717,21 @@ fn feat11_family_contiguity_accepts_and_rejects_the_same_sequences() {
         .collect();
     assert!(mismatches.is_empty(), "\n{}\n", mismatches.join("\n"));
 }
+
+#[test]
+fn ordinary_headerless_columns_have_a_disk_header_after_each_caption() {
+    let value = table(2, 3).with_header_row(false).unwrap();
+    let mut records = value.to_feature_record_bytes().unwrap();
+    let record = &mut records[0];
+    // Excel writes a length even for an empty cached format.
+    let end = record.len();
+    let first = end - (36 + 2 * (3 + "C1_xxx".len()) + 4);
+    assert_eq!(&record[first - 4..first], &[0; 4]);
+    assert_eq!(&record[end - 4..], &[0; 4]);
+    record[first - 4] = 3;
+    record.splice(first..first, [1, 2, 3]);
+    assert_eq!(parse_feature_records(&value, &records).unwrap(), value);
+    records[0].truncate(end - 1);
+    records[0].drain(first - 4..first + 3);
+    assert_eq!(parse_feature_records(&value, &records).unwrap(), value);
+}
