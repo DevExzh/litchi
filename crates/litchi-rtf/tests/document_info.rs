@@ -333,3 +333,40 @@ fn extra_groups_around_destinations_do_not_hide_the_member_or_its_source_span() 
         }
     }
 }
+
+#[test]
+fn oversize_information_skips_one_complete_property_and_reports_its_offset() {
+    use litchi_rtf::{Package, leniency::DestinationDefect};
+
+    let chunk = "x".repeat(65_536);
+    for (prefix, skipped) in [
+        (
+            String::new(),
+            format!(r"{{\upr{{\title ANSI}}{{\*\ud{{\title {chunk}x}}}}}}"),
+        ),
+        // Split the text into groups so each token fits the decoder.
+        (
+            format!(r"{{\author {}}}", format!("{{{chunk}}}").repeat(15)),
+            format!(r"{{\title {{{chunk}}}x}}"),
+        ),
+        (
+            String::new(),
+            format!(r"{{\title {}x}}", format!("{{{chunk}}}").repeat(16)),
+        ),
+    ] {
+        let head = format!(r"{{\rtf1\ansi{{\info{prefix}");
+        let source = format!(r"{head}{skipped}{{\subject kept}}}}Body}}");
+        let file = Package::from_bytes(source.as_bytes()).unwrap();
+        let info = file.info();
+        assert!(info.title.is_none());
+        assert_eq!(info.author.is_some(), !prefix.is_empty());
+        assert_eq!(info.subject.as_deref(), Some("kept"));
+        assert_eq!(file.text(), "Body");
+        let [warning] = file.tolerance_report().defects() else {
+            panic!("expected one skipped property");
+        };
+        assert_eq!(warning.defect, DestinationDefect::OversizedInfoText.into());
+        assert_eq!(warning.offset, head.len() as u64);
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+    }
+}

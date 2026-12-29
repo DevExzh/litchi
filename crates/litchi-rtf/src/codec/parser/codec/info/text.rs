@@ -42,7 +42,11 @@ impl Parser<'_> {
     /// A plain property can follow a Unicode alternative in documents that
     /// have been edited. Keep the last value but still reject duplicate plain
     /// destinations. A repeated starred destination is optional.
-    pub(in super::super) fn info_member(&mut self, plain: &mut u16) -> crate::Result<bool> {
+    pub(in super::super) fn info_member(
+        &mut self,
+        plain: &mut u16,
+        remaining: &mut usize,
+    ) -> crate::Result<bool> {
         let at = unstar(self.tokens, self.pos);
         let wrapped = matches!(
             self.tokens.get(at),
@@ -68,27 +72,47 @@ impl Parser<'_> {
             return Ok(false);
         };
         let bit = 1 << field as u8;
-        if !wrapped {
-            if *plain & bit != 0 {
-                if at != self.pos {
-                    self.skip_open_info_group()?;
-                    return Ok(true);
-                }
-                return Err(crate::Error::MalformedDocument(
-                    "RTF info text destination occurs more than once".to_string(),
-                ));
+        if !wrapped && *plain & bit != 0 {
+            if at != self.pos {
+                self.skip_open_info_group()?;
+                return Ok(true);
             }
-            *plain |= bit;
+            return Err(crate::Error::MalformedDocument(
+                "RTF info text destination occurs more than once".to_string(),
+            ));
         }
         let skip = self.current_state()?.unicode_skip.max(0) as usize;
         let mut value = String::new();
+        let member = self.pos;
         self.pos = start;
-        if wrapped {
-            self.info_alternate(&mut value, skip, 1, Some((field, key + 1)))?;
+        let result = if wrapped {
+            self.info_alternate(&mut value, skip, 1, Some((field, key + 1)))
         } else {
-            self.info_contents(&mut value, skip, 1)?;
+            self.info_contents(&mut value, skip, 1)
+        };
+        let text = value.trim_end_matches(['\r', '\n']);
+        match result {
+            Ok(()) if text.len() <= *remaining => *remaining -= text.len(),
+            // Only local text limits are recoverable. Re-scan the entire
+            // member from its opening brace, including both alternatives,
+            // so a nested failure cannot leak tokens into the next member.
+            Err(crate::Error::LimitExceeded { resource, .. })
+                if [
+                    ceiling::INFO_TEXT.resource,
+                    ceiling::TRANSPORT_TEXT.resource,
+                    ceiling::DECODED_TRANSPORT_TEXT.resource,
+                ]
+                .contains(&resource) =>
+            {
+                return self.skip_oversized_info(member);
+            },
+            Ok(()) => return self.skip_oversized_info(member),
+            Err(error) => return Err(error),
         }
-        let allocated = self.arena.alloc_str(value.trim_end_matches(['\r', '\n']));
+        if !wrapped {
+            *plain |= bit;
+        }
+        let allocated = self.arena.alloc_str(text);
         let text_value = Some(Cow::Borrowed(&*allocated));
         match field {
             InfoTextField::Title => self.info.title = text_value,
@@ -103,6 +127,17 @@ impl Parser<'_> {
             InfoTextField::DocumentComment => self.info.document_comment = text_value,
             InfoTextField::HyperlinkBase => self.info.hyperlink_base = text_value,
         }
+        Ok(true)
+    }
+
+    fn skip_oversized_info(&mut self, member: usize) -> crate::Result<bool> {
+        self.pos = member;
+        self.skip_open_info_group()?;
+        let offset = self.token_offset(member.saturating_sub(1));
+        self.tolerance.record(
+            crate::leniency::DestinationDefect::OversizedInfoText,
+            offset,
+        );
         Ok(true)
     }
 
