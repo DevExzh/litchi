@@ -543,3 +543,29 @@ fn missing_pages_are_counted_per_entry_and_required_before_commit() {
         0
     );
 }
+
+#[test]
+fn start_alone_keeps_default_endnote_labels() {
+    for source in [
+        document("", "<text:p>Body</text:p>"),
+        create(FileFormat::Odt).unwrap(),
+    ] {
+        let file = apply(&source, &[set("/", &[("endnotePr.numStart", "4")])]);
+        check(
+            &reopen(&file),
+            "/",
+            &[
+                ("endnotePr.numFmt", "lowerRoman"),
+                ("endnotePr.numStart", "4"),
+            ],
+        );
+        let file = apply(
+            &file,
+            &[
+                set("/", &[("endnotePr.numFmt", "upperLetter")]),
+                set("/", &[("endnotePr.numStart", "6")]),
+            ],
+        );
+        check(&file, "/", &[("endnotePr.numFmt", "upperLetter")]);
+    }
+}

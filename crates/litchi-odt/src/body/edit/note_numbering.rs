@@ -41,7 +41,10 @@ impl BodyEdits {
                     Some("document"),
                 );
             }
-            if let Some(code) = change.format {
+            if let Some(code) = change
+                .format
+                .or_else(|| (old.is_empty() && i == 1).then_some('i'))
+            {
                 if !matches!(code, '1' | 'I' | 'i' | 'A' | 'a') {
                     return Err(invalid("unknown note number format"));
                 }
