@@ -255,7 +255,12 @@ impl Pptx {
                     edit.set_slide_backgrounds(&positions, bg)
                         .map_err(|e| super::super::background::edit_error(bg, e))?;
                 }
-                let (target, patch) = edit.commit()?.into_parts();
+                let (target, patch) = if layout.is_some() || background.is_some() {
+                    edit.commit()
+                } else {
+                    self.commit_splice(edit)
+                }?
+                .into_parts();
                 let changed = !patch.is_noop();
                 (
                     Editable::Eager(Arc::new(target)),
