@@ -5,12 +5,8 @@ use crate::scene::Change;
 use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 use std::collections::HashSet;
 
-pub(crate) fn define(
-    bytes: Vec<u8>,
-    scene: &crate::scene::Scene,
-    changes: &[Change],
-) -> Result<Vec<u8>> {
-    let mut names = changes
+pub(crate) fn additions<'a>(scene: &crate::scene::Scene, changes: &'a [Change]) -> Vec<&'a str> {
+    changes
         .iter()
         .filter_map(|change| match change {
             Change::SetPageLayout {
@@ -19,8 +15,11 @@ pub(crate) fn define(
             } if scene.page(*page)?.layout() != Some(name) => Some(name.as_str()),
             _ => None,
         })
-        .peekable();
-    if names.peek().is_none() {
+        .collect()
+}
+
+pub(crate) fn define(bytes: Vec<u8>, names: Vec<&str>) -> Result<Vec<u8>> {
+    if names.is_empty() {
         return Ok(bytes);
     }
     let source = OwnedPackage::from_bytes(bytes)?;

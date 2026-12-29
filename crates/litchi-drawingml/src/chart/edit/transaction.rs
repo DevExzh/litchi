@@ -120,7 +120,19 @@ impl Edit {
     /// # Errors
     /// Returns an error if the target is absent or the markup is invalid.
     pub fn set_layouts(&mut self, layouts: &crate::chart::authoring::Layouts) -> Result<&mut Self> {
-        self.apply(codec::layout::set(&self.working_xml, layouts)?)
+        self.update_layouts(layouts, &super::LayoutReset::default())
+    }
+
+    /// Set and reset individual coordinates in one edit.
+    ///
+    /// # Errors
+    /// Returns an error for conflicting coordinates, absent targets or invalid markup.
+    pub fn update_layouts(
+        &mut self,
+        layouts: &crate::chart::authoring::Layouts,
+        reset: &super::LayoutReset,
+    ) -> Result<&mut Self> {
+        self.apply(codec::layout::set(&self.working_xml, layouts, reset)?)
     }
 
     /// Apply chart formatting while preserving untouched source markup.
