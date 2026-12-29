@@ -49,11 +49,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     // Import and evaluation are worksheet verbs.
     assert!(caps.verb(Verb::Import).is_supported());
     assert!(caps.verb(Verb::Evaluate).is_supported());
-    for context in [
-        "order-opaque-dependencies",
-        "removed-scoped-names",
-        "textual-references",
-    ] {
+    for context in ["order-opaque-dependencies", "textual-references"] {
         assert!(
             caps.gaps().any(|gap| {
                 matches!(

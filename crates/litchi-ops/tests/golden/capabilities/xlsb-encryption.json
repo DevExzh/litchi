@@ -5587,7 +5587,7 @@
       "verb": "set",
       "element": "sheet",
       "context": "print-area-opaque-name-reference",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "XLSB name indices in additional formula carriers",
       "reason": "Clearing the print area can change name indexes used by unreadable formulas, so clear it in Excel."
     },
@@ -5706,15 +5706,6 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "sheet",
-      "context": "noncontiguous-3d-dependency",
-      "code": "unsupported_capability",
-      "followUp": "XLSB 3-D dependency-aware sheet insertion",
-      "reason": "Inserting inside a 3-D reference would expand it, so choose a position outside the referenced sheets."
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "workbook",
       "context": "non-sheet-elements",
@@ -5729,16 +5720,7 @@
       "context": "order-opaque-dependencies",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet removal",
-      "reason": "Use Excel to remove a sheet if Litchi cannot update shared parts or workbook dependencies such as tables, connections or VBA."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "sheet",
-      "context": "removed-scoped-names",
-      "code": "unsupported_capability",
-      "followUp": "XLSB dependency-aware scoped-name removal",
-      "reason": "A defined name still refers to this sheet, so remove or redirect the name first."
+      "reason": "Use Excel to remove a sheet if shared parts, tables, connections, VBA or a conflicting local name block removal."
     },
     {
       "subject": "operation",
@@ -5747,7 +5729,7 @@
       "context": "textual-references",
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware textual-reference removal",
-      "reason": "A surviving formula or link still refers to this sheet, so update the reference first."
+      "reason": "A chart formula, XML reference or hyperlink still points to this sheet, so update it first."
     },
     {
       "subject": "operation",
@@ -5820,24 +5802,6 @@
       "code": "unsupported_capability",
       "followUp": "XLSB dependency-aware complete-catalog sheet ordering",
       "reason": "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "sheet",
-      "context": "noncontiguous-3d-dependency",
-      "code": "unsupported_capability",
-      "followUp": "XLSB 3-D dependency-aware sheet ordering",
-      "reason": "Reordering would split a 3-D reference, so keep the referenced sheets together."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "sheet",
-      "context": "noncontiguous-3d-dependency",
-      "code": "unsupported_capability",
-      "followUp": "XLSB 3-D dependency-aware sheet ordering",
-      "reason": "Reordering would split a 3-D reference, so keep the referenced sheets together."
     },
     {
       "subject": "operation",
