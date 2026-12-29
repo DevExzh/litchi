@@ -365,3 +365,37 @@ fn native_bulk_assignment_checks_followers_before_pruning() {
         ));
     }
 }
+
+#[test]
+fn refreshing_a_scalar_cache_keeps_unrelated_array_results() {
+    let mut opc = litchi_xlsx::Package::new().unwrap().into_plain_opc();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let row = r#"<sheetData><row r="1"><c r="A1"><f>2+3</f></c><c r="B1"><f t="array" ref="B1">_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1)(12)</f><v>13</v></c></row></sheetData>"#;
+    let xml = std::str::from_utf8(part.blob())
+        .unwrap()
+        .replace("<sheetData/>", row);
+    part.set_blob(xml.into_bytes());
+    let original = open_bytes(
+        litchi_xlsx::Package::from_opc(opc)
+            .unwrap()
+            .to_plain_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    let result = original
+        .refresh(&litchi_ops::refresh::Options::new().write_cache(true))
+        .unwrap();
+    assert_eq!(
+        result
+            .file()
+            .get("/Sheet1/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("5")
+    );
+    assert_eq!(prop(result.file(), "cachedValue").as_deref(), Some("13"));
+}

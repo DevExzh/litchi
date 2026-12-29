@@ -3396,11 +3396,8 @@ impl Edit {
             for address in addresses {
                 let mut row = None;
                 let store = source.store_for_edit(address, &mut row)?;
-                if let Some(action) = actions.cells.get(&address)
-                    && (matches!(action, Action::Remove)
-                        || action
-                            .payload()
-                            .is_some_and(|p| !matches!(p, Payload::Cache(_))))
+                let original_action = actions.cells.get(&address);
+                if original_action.is_some_and(super::super::arrays::writes)
                     && let Some(area) = store.array_at(address)?
                     && actions.array_edit != Some(area)
                 {
@@ -3416,7 +3413,6 @@ impl Edit {
                 let source_format = source_style
                     .map(|style| self.base.inner.format(style))
                     .transpose()?;
-                let original_action = actions.cells.get(&address);
                 let format = match original_action {
                     Some(Action::Update {
                         style: Some(StyleEffect::Set(style)),

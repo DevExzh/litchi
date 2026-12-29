@@ -11,8 +11,12 @@ use std::collections::BTreeMap;
 
 type Edits = BTreeMap<usize, SheetActions>;
 
-fn writes(action: &Action) -> bool {
-    matches!(action, Action::Remove) || action.payload().is_some()
+// Refresh writes derived caches without changing the formula or its inputs.
+pub(super) fn writes(action: &Action) -> bool {
+    matches!(action, Action::Remove)
+        || action
+            .payload()
+            .is_some_and(|p| !matches!(p, Payload::Cache(_)))
 }
 
 pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, names: bool) -> Result<bool> {
