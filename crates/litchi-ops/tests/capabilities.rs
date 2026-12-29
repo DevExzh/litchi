@@ -328,7 +328,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                             | "w14reflection"
                             | "rStyle"
                     );
-                if paragraph_initial_run {
+                if matches!(
+                    property.name(),
+                    "revision.author" | "revision.date" | "revision.id" | "revision.type"
+                ) {
+                    assert!(property.add() && !property.set() && !property.get());
+                } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
                         property.name(),
@@ -1012,6 +1017,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 | "mergeCell"
                 | "pivottable"
                 | "sparkline"
+                | "ole"
                 | "slicer"
         ) {
             continue;
@@ -1925,18 +1931,19 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .is_none()
     );
-    let placement_gap = caps
-        .gaps()
-        .find(|gap| {
+    for (verb, element, context) in [
+        ("add", "shape", "non-append-placement"),
+        ("set", "table", "merged-table-dividers"),
+    ] {
+        assert!(!caps.gaps().any(|gap| {
             gap.subject()
                 == litchi_ops::capabilities::Subject::OperationWire {
-                    verb: "add",
-                    element: "shape",
-                    context: "non-append-placement",
+                    verb,
+                    element,
+                    context,
                 }
-        })
-        .expect("non-append shape placement remains an explicit capability gap");
-    assert_eq!(placement_gap.code(), Code::UnsupportedCapability);
+        }));
+    }
     for (verb, context) in [("move", "positional-owner"), ("swap", "positional-owner")] {
         let gap = caps
             .gaps()

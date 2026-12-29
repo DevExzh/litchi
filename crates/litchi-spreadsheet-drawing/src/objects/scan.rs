@@ -113,6 +113,23 @@ pub(super) fn inventory<C: Color>(
             {
                 let own = true;
                 match local {
+                    // An embedded worksheet object has a hidden shape inside the
+                    // compatibility choice. Its VML shape id identifies its owner.
+                    b"compatExt"
+                        if depth == 9
+                            && object.kind == ElementKind::Other
+                            && stack[1].local_name().as_ref() == b"AlternateContent"
+                            && stack[2].local_name().as_ref() == b"Choice"
+                            && stack[6].local_name().as_ref() == b"cNvPr"
+                            && flag(attribute(&stack[6], b"hidden"))
+                            && let Some(id) = attribute(&stack[6], b"id")
+                            && attribute(&element, b"spid")
+                                .as_deref()
+                                .and_then(|v| v.strip_prefix("_x0000_s"))
+                                == Some(id.as_str()) =>
+                    {
+                        object.id = id.parse().ok();
+                    },
                     b"slicer"
                         if depth == 7
                             && object.kind == ElementKind::Other

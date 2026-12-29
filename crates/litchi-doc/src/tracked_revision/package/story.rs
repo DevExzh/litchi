@@ -8,6 +8,7 @@
 
 mod comments;
 mod review;
+mod rows;
 
 use super::reclaim::Reclaimed;
 use super::{

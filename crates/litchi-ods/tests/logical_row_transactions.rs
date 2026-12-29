@@ -503,3 +503,26 @@ fn physical_edits_count_rows_inside_titles_and_groups() -> Result<()> {
     assert!(!book.content_xml().contains("table-header-columns"));
     Ok(())
 }
+
+#[test]
+fn inserted_rows_with_data_and_multiple_blank_rows_expire_affected_results() -> Result<()> {
+    for (formula, old, added) in [
+        ("COUNTA([.A1:.A3])", 3, vec![text_row("inserted")]),
+        ("ROW()", 4, vec![Row::new(), Row::new()]),
+    ] {
+        let xml = format!(
+            r#"<office:document-content xmlns:office="{OFFICE}" xmlns:table="{TABLE}" xmlns:text="{TEXT}" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="Data"><table:table-row table:number-rows-repeated="3"><table:table-cell office:value-type="float" office:value="2"><text:p>2</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell table:formula="of:={formula}" office:value-type="float" office:value="{old}"><text:p>{old}</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+        );
+        let source = package_with_content(&xml);
+        let file = Package::from_bytes(&source)?;
+        let mut edit = file.edit()?;
+        edit.edit_logical_rows(
+            "Data",
+            &[LogicalRowOperation::Insert { at: 1, rows: added }],
+        )?;
+        let changed = edit.commit()?.into_package();
+        let rows = logical_texts(changed.as_bytes())?;
+        assert_eq!(rows.last().map(String::as_str), Some(""), "{formula}");
+    }
+    Ok(())
+}

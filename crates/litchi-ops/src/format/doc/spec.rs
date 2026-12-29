@@ -1198,6 +1198,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const ADDABLE: &[&str] = &[
     "comment",
     "tbl",
+    "tr",
     "section",
     "footnote",
     "endnote",
@@ -1222,6 +1223,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 pub(crate) const REMOVABLE: &[&str] = &[
     "comment",
     "comments",
+    "tbl",
+    "tr",
     "section",
     "footnote",
     "endnote",

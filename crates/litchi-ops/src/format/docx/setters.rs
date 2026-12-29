@@ -290,6 +290,7 @@ pub(crate) fn replayable_property(
 pub(crate) enum Setter {
     /// A writable root theme property, staged by the theme group.
     Theme,
+    Insertion(u8),
     ParagraphText,
     ParagraphBorder(ParagraphEdge),
     ParagraphShadingFill,
