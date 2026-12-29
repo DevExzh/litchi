@@ -236,3 +236,100 @@ fn a_styled_blank_keeps_general_when_a_value_is_written() {
         }
     }
 }
+
+fn compare_cells(source: &super::File, replay: &super::File) {
+    for node in source.query("cell").unwrap() {
+        let path = node.unwrap().positional_path().to_string();
+        for key in ["display", "numberformat"] {
+            assert_eq!(
+                prop(replay, &path, key),
+                prop(source, &path, key),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+fn wide_sheet(formatted: bool) -> super::File {
+    use std::fmt::Write as _;
+    let source = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            props! {Key::wire("value")=>1, Key::wire("numberformat")=>"0.00%"},
+        )
+        .unwrap()
+        .set(
+            "/Sheet1/B1",
+            props! {Key::wire("value")=>2, Key::wire("numberformat")=>"0.00"},
+        )
+        .unwrap()
+        .set("/Sheet1/row[1]", props! {Key::wire("height")=>23})
+        .unwrap();
+    let mut columns = String::from("<cols>");
+    for i in 1..=1800 {
+        let style = if formatted { 1 + i % 2 } else { 0 };
+        write!(
+            columns,
+            r#"<col min="{i}" max="{i}" width="14" customWidth="1" style="{style}"/>"#
+        )
+        .unwrap();
+    }
+    columns.push_str("</cols><sheetData>");
+    let mut pkg =
+        litchi_opc::OpcPackage::from_bytes(&source.to_bytes().unwrap(), Default::default())
+            .unwrap();
+    let sheet = pkg
+        .get_part_mut(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let body = std::str::from_utf8(sheet.blob())
+        .unwrap()
+        .replace("<sheetData>", &columns);
+    sheet.set_blob(body.into_bytes());
+    litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap()
+}
+
+#[test]
+fn column_formats_do_not_displace_widths_heights_or_cell_formats() {
+    let plain = wide_sheet(false).dump().unwrap();
+    let source = wide_sheet(true);
+    let dump = source.dump().unwrap();
+    let widths = |items: &[super::BatchItem<'_>]| {
+        items
+            .iter()
+            .filter(|i| {
+                i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("width")).is_some())
+            })
+            .map(|i| i.path.as_deref().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let expected = widths(plain.items());
+    assert_eq!(expected.len(), 1);
+    assert_eq!(widths(dump.items()).len(), expected.len());
+    assert_eq!(widths(dump.items()), expected);
+    assert!(dump.warnings().iter().any(|w| {
+        w.message()
+            .contains("column number formats at the replay limit")
+    }));
+    for mode in MODES {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        compare_cells(&source, replay.file());
+        assert_eq!(
+            prop(replay.file(), "/Sheet1/row[1]", "height"),
+            prop(&source, "/Sheet1/row[1]", "height")
+        );
+        for column in source.query("column").unwrap() {
+            let path = column.unwrap().positional_path().to_string();
+            assert_eq!(
+                prop(replay.file(), &path, "width"),
+                prop(&source, &path, "width"),
+                "{path}"
+            );
+        }
+    }
+}

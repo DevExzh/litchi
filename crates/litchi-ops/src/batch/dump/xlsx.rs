@@ -5,6 +5,7 @@ use crate::{Key, transaction::SemanticLimits};
 mod blocks;
 mod core;
 mod filter;
+mod formats;
 mod history;
 #[cfg(test)]
 mod history_tests;
@@ -104,7 +105,18 @@ struct Band {
 
 impl Band {
     #[cold]
+    fn path(&self) -> String {
+        let (index, first, last) = (self.sheet, self.first.a1(), self.last.a1());
+        if first == last {
+            format!("/sheet[{index}]/col[{first}]")
+        } else {
+            format!("/sheet[{index}]/{first}:{last}")
+        }
+    }
+
+    #[cold]
     fn command(self) -> BatchItem<'static> {
+        let path = self.path();
         let mut props = Props::with_capacity(1);
         if let Some(w) = self.width {
             props.push(Key::wire("width"), w.get());
@@ -121,16 +133,8 @@ impl Band {
         if self.collapsed {
             props.push(Key::wire("collapsed"), true);
         }
-        let (index, first, last) = (self.sheet, self.first.a1(), self.last.a1());
         let mut item = BatchItem::new("set");
-        item.path = Some(
-            if first == last {
-                format!("/sheet[{index}]/col[{first}]")
-            } else {
-                format!("/sheet[{index}]/{first}:{last}")
-            }
-            .into(),
-        );
+        item.path = Some(path.into());
         item.props = Some(props);
         item
     }
@@ -160,6 +164,7 @@ pub(super) struct Sheets {
     protect: Vec<usize>,
     items: Vec<Pending>,
     columns: Vec<Band>,
+    formats: formats::Formats,
     skipped: Omissions,
     /// Defined names that a new workbook cannot take.
     unnamed: Vec<usize>,
@@ -285,7 +290,6 @@ impl Sheets {
                         format!("/sheet[{index}]/col[{}]", col.index().a1())
                     });
             }
-            let format = node.dump_column_code(col);
             let first = col.index();
             let mut last = first;
             let same = |next: &litchi_xlsx::Column<'_>| {
@@ -296,10 +300,17 @@ impl Sheets {
                     && next.hidden() == col.hidden()
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
-                    && (!col.has_style() || node.dump_column_code(*next) == format)
             };
+            let mut formats = Vec::new();
+            let styled = col.has_style() && col.width().is_some() && !out.xlsx_core;
+            if styled {
+                formats::push(&mut formats, index, col, node.dump_column_code(col));
+            }
             while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
                 last = next.index();
+                if styled {
+                    formats::push(&mut formats, index, next, node.dump_column_code(next));
+                }
             }
             if col.width().is_none()
                 && !col.hidden()
@@ -308,16 +319,9 @@ impl Sheets {
             {
                 continue;
             }
-            self.columns.push(Band {
-                sheet: index,
-                first,
-                last,
-                width: col.width(),
-                format,
-                level: col.outline().get(),
-                hidden: col.hidden(),
-                collapsed: col.collapsed(),
-            });
+            let layout = Band::new(index, col, last, None);
+            self.formats.record(&layout, formats);
+            self.columns.push(layout);
         }
         let mut refs = String::new();
         for (number, area) in merges.enumerate() {
@@ -570,7 +574,7 @@ impl Sheets {
         tables: super::xlsx_tables::Tables,
         bars: super::data_bars::Bars,
         project: &dyn Fn() -> Option<Out>,
-    ) -> Option<Room> {
+    ) -> (Option<Room>, formats::Formats) {
         // An extra edit per sheet would retain the growing workbook twice
         // more. Only split the page keys off when even the sheet creations
         // and grid alone approach the limit and need an optional fallback.
@@ -675,7 +679,7 @@ impl Sheets {
         let rows = labels.len() - (out.items.len() - required);
         if out.xlsx_core {
             core::project(&mut self, out, book, required, rows, &labels);
-            return None;
+            return (None, formats::Formats::default());
         }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
         let mut tags = order::arrange(&mut out.items, required, rows, &labels, false);
@@ -717,7 +721,10 @@ impl Sheets {
             }
             modes
         };
+        // A reduced grid can omit a cell's own number format. Leave
+        // its column defaults out of every fallback, including core.
         if modes != Some(trial::Modes::Both) {
+            self.formats.discard();
             let mut referenced_tables = std::collections::HashSet::new();
             let collect = labels.iter().any(|l| l.what == TABLES);
             let used =
@@ -738,7 +745,7 @@ impl Sheets {
                     if trial::accepts(out.format, &out.items) {
                         self.skipped.emit(out);
                         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
-                        return None;
+                        return (None, self.formats);
                     }
                 }
                 blocks::separate_styles(out, &mut tags, &mut labels);
@@ -754,7 +761,7 @@ impl Sheets {
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
-        room
+        (room, self.formats)
     }
 
     /// Observe the item limit for the commands that the grid needs. Row

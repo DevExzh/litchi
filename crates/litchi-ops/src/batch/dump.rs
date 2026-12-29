@@ -2453,16 +2453,18 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // A workbook without slicers uses the original grid replay.
         // Controls follow the complete worksheet plan and its charts.
         extras.omit_pivot_merges(&pivots.ordinary(out, file));
-        let room = extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
-            let mut core = Out::new(format);
-            core.xlsx_core = true;
-            core.items.push(meta());
-            self::workbook(&mut core, root, file, format).ok()?;
-            Some(core)
-        });
+        let (room, formats) =
+            extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
+                let mut core = Out::new(format);
+                core.xlsx_core = true;
+                core.items.push(meta());
+                self::workbook(&mut core, root, file, format).ok()?;
+                Some(core)
+            });
         if !out.xlsx_core {
             std::mem::take(&mut out.charts).emit(out, 0);
-            pivots.emit(out, file, room);
+            let growth = pivots.emit(out, file, room);
+            formats.apply(out, growth);
         }
     }
     Ok(())
