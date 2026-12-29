@@ -1049,7 +1049,7 @@ fn schema_json_is_the_registry_export() {
     let xlsx = expect(0, ["schema", "xlsx"]);
     assert!(
         xlsx.stdout
-            .contains("  outline int -s- aliases=group,outlinelevel\n"),
+            .contains("  outline int -s- clearable aliases=group,outlinelevel\n"),
         "{}",
         xlsx.stdout
     );
