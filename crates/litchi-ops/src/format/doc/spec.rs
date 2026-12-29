@@ -355,12 +355,18 @@ mod note;
 pub(crate) use note::{NOTE_PROPS, NOTE_TEXT};
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
-pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("author", ValueType::Text, Access::READ),
-    prop("initials", ValueType::Text, Access::READ),
-    read("date", ValueType::Text),
+pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("author", ValueType::Text, READ_SET_ADD),
+    prop("initials", ValueType::Text, READ_SET_ADD),
+    prop("date", ValueType::Text, READ_SET_ADD),
     read("anchoredTo", ValueType::Text),
+    prop("range", ValueType::Bool, ADD_ONLY),
+    prop("runStart", ValueType::Int, ADD_ONLY),
+    prop("runEnd", ValueType::Int, ADD_ONLY),
+    prop("endParagraph", ValueType::Int, ADD_ONLY),
+    prop("start", ValueType::Int, ADD_ONLY),
+    prop("end", ValueType::Int, ADD_ONLY),
 ];
 
 /// Cell `vmerge` and `hmerge`, under the `ST_Merge` spelling.
@@ -1161,6 +1167,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "comment",
     "footnote",
     "endnote",
     "toc",
@@ -1189,6 +1196,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "comment",
     "tbl",
     "section",
     "footnote",
@@ -1212,6 +1220,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "comment",
+    "comments",
     "section",
     "footnote",
     "endnote",

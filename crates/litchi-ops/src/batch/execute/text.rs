@@ -67,11 +67,11 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if format == Some(FileFormat::Doc)
-        && ["field", "hyperlink", "link"]
+        && ["field", "hyperlink", "link", "comment"]
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))
     {
-        // The result of a field holds soft breaks, as a run does.
+        // Normalize breaks in field results and between comment paragraphs.
         return Ok(inline_text_props(props));
     }
     if format == Some(FileFormat::Odp)

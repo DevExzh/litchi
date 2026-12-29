@@ -3189,7 +3189,7 @@
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -3216,11 +3216,11 @@
       "element": "comment",
       "parent": "comments",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3236,26 +3236,26 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "author": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "initials": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "anchoredTo": {
@@ -3263,6 +3263,42 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "range": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "runStart": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "runEnd": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "endParagraph": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "end": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
