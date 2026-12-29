@@ -469,6 +469,8 @@ struct Out {
     list_counts: (Vec<u32>, Option<u32>),
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
+    #[cfg(feature = "xlsb")]
+    xlsb_formulas: xlsb::Formulas,
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -569,6 +571,8 @@ impl Out {
             list_counts: Default::default(),
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
+            #[cfg(feature = "xlsb")]
+            xlsb_formulas: xlsb::Formulas::default(),
             #[cfg(any(feature = "xlsx", feature = "xlsb"))]
             charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
@@ -2189,6 +2193,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut pivots = pivots::Pivots::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
+    #[cfg(feature = "xlsb")]
+    if let File::Xlsb(book) = file {
+        out.xlsb_formulas.has_names = book.defined_names().is_ok_and(|names| !names.is_empty());
+    }
     let mut sheets = 0_usize;
     #[cfg(feature = "xls")]
     let mut blank_sheet = None;
@@ -2833,6 +2841,9 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         }
         false
     });
+    #[cfg(feature = "xlsb")]
+    let formula =
+        formula.filter(|f| out.format != FileFormat::Xlsb || xlsb::replayable(out, sheet, f));
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
