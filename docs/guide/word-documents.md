@@ -505,9 +505,10 @@ litchi remove report.doc '/body/tbl[1]/tr[1]'
 ```
 
 Removing the last row removes its table. To remove a whole table directly,
-use `remove` on its path. Edits that would split a vertical merge, copy a
-nested table or detach a bookmark, note, comment, drawing or tracked change
-fail before the file is saved.
+use `remove` on its path. A template row or copy source must have no nested
+table or merged cells. Edits that would split a vertical merge or detach a
+bookmark, note, comment, drawing or tracked change fail before the file is saved.
+A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
 
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to

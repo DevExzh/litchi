@@ -216,6 +216,37 @@ fn copies_keep_cell_format_and_edits_are_independent() {
 
 #[test]
 fn unsafe_rows_identify_their_dependency() {
+    use litchi_doc::writer::tap::{TableCell, TableRow};
+    let mut builder = litchi_doc::Builder::new();
+    let t = builder.add_table_in_flow(1, 2).unwrap();
+    let mut cells = vec![TableCell::default(); 2];
+    cells[1].merged = true;
+    builder
+        .set_table_row_formatting(
+            t,
+            0,
+            TableRow {
+                cells,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    builder.add_paragraph("after").unwrap();
+    let file = open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    assert!(
+        file.add(TABLE, NewNode::copy_from(FIRST))
+            .unwrap_err()
+            .to_string()
+            .contains("horizontal merge")
+    );
+    let commented = include_bytes!("../../../test-data/ole/doc/commented-table.doc");
+    let file = open_bytes(commented.to_vec()).unwrap();
+    assert!(
+        file.remove(TABLE)
+            .unwrap_err()
+            .to_string()
+            .contains("comment")
+    );
     let merged = include_bytes!("../../../test-data/ole/doc/table-merged-cells.doc");
     let file = open_bytes(merged.to_vec()).unwrap();
     assert!(

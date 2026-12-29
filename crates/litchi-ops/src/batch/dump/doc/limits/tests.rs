@@ -355,6 +355,11 @@ fn row_overrides_do_not_add_trial_replays() {
             "{paras} {tables} {formatted}"
         );
         if baseline > 0 {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.message().contains("row formatting"))
+            );
             continue;
         }
         let blank = create(FileFormat::Doc).unwrap();
