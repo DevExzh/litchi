@@ -277,29 +277,28 @@ pub(in crate::format::doc) fn add(
 
 fn named(e: litchi_doc::package::edit::Error, props: &Props<'_>) -> Error {
     use litchi_doc::body_text::{Error as Body, Refusal};
-    if let litchi_doc::package::edit::Error::Body(Body::Refused(Refusal::PositionDependency {
-        fib_index: 36,
-    })) = &e
-    {
-        return unsupported_property(
-            story_text::key_of(props, |k| k.eq_ignore_ascii_case("author")),
+    use litchi_doc::package::edit::Error::Body as Native;
+    let (key, message) = match &e {
+        Native(Body::Refused(Refusal::PositionDependency { fib_index: 36 })) => (
+            "author",
             "the DOC comment owner table has no free entry; use an existing author",
-        );
-    }
-    if matches!(
-        e,
-        litchi_doc::package::edit::Error::Body(Body::Refused(Refusal::PositionDependency {
-            fib_index: 112
-        }))
-    ) {
-        return unsupported_property(
-            story_text::key_of(props, |k| k.eq_ignore_ascii_case("date")),
+        ),
+        Native(Body::Refused(Refusal::PositionDependency { fib_index: 112 })) => (
+            "date",
             "this DOC version cannot store comment dates; save in a newer Word format first",
-        );
-    }
-    story_text::placed(
-        e,
-        story_text::key_of(props, |k| k.eq_ignore_ascii_case("text")),
+        ),
+        _ => {
+            let names = || props.iter().map(|(key, _)| key.as_str());
+            let key = names()
+                .find(|k| k.eq_ignore_ascii_case("text"))
+                .or_else(|| names().next())
+                .unwrap_or("text");
+            return story_text::placed(e, key);
+        },
+    };
+    unsupported_property(
+        story_text::key_of(props, |k| k.eq_ignore_ascii_case(key)),
+        message,
     )
 }
 
@@ -360,6 +359,19 @@ pub(in crate::format::doc) fn remove(
     )?;
     limit(LimitKind::Operations, count, limits.max_operations())?;
     let mut edit = node.doc.native_edit(limits)?;
-    edit.remove_comment(which)?;
+    edit.remove_comment(which).map_err(|e| {
+        use litchi_doc::body_text::{Error as Body, Refusal};
+        if matches!(
+            &e,
+            litchi_doc::package::edit::Error::Body(Body::Refused(Refusal::TrackedText))
+        ) {
+            Error::new(
+                Code::UnsupportedCapability,
+                "review tracked changes in the DOC comment or its reference before removing it",
+            )
+        } else {
+            e.into()
+        }
+    })?;
     node.doc.publish(edit, count, limits)
 }

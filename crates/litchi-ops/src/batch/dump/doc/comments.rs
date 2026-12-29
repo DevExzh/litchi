@@ -10,16 +10,31 @@ pub(super) struct Anchors {
     paragraphs: Vec<(CpRange, usize)>,
     marks: Vec<u32>,
     restored: Vec<u32>,
+    // End of each deletion and total omitted units through it.
+    deletions: Vec<(u32, u32)>,
 }
 
 impl Anchors {
     pub(super) fn record(&mut self, doc: &Doc, content: &str, span: Option<CpRange>, index: usize) {
         let Some(span) = span else { return };
-        if doc.has_deletion(span) {
-            return;
-        }
+        let hidden = doc.parsed().deleted_ranges();
+        let mut hidden = &hidden[hidden.partition_point(|r| r.end() <= span.start())..];
         let mut cp = span.start();
         for c in content.chars() {
+            if let Some(r) = hidden.first()
+                && r.contains(cp)
+            {
+                let end = r.end().min(span.end());
+                if cp == span.start().max(r.start()) {
+                    let prior = self.deletions.last().map_or(0, |&(_, n)| n);
+                    self.deletions.push((end, prior + end - cp));
+                }
+                cp += c.len_utf16() as u32;
+                if cp >= end {
+                    hidden = &hidden[1..];
+                }
+                continue;
+            }
             match c {
                 '\u{5}' => self.marks.push(cp),
                 '\t' | '\u{2}' | '\u{b}' => {},
@@ -33,6 +48,11 @@ impl Anchors {
         }
     }
 
+    fn deleted(&self, cp: u32) -> u32 {
+        let i = self.deletions.partition_point(|&(end, _)| end <= cp);
+        self.deletions[..i].last().map_or(0, |&(_, n)| n)
+    }
+
     fn boundary(&self, cp: u32) -> Option<(usize, u32)> {
         let i = self.paragraphs.partition_point(|(span, _)| span.end() < cp);
         let (span, index) = *self.paragraphs.get(i)?;
@@ -44,7 +64,8 @@ impl Anchors {
         };
         let offset = cp
             .checked_sub(span.start())?
-            .checked_sub(count(&self.marks))?;
+            .checked_sub(count(&self.marks))?
+            .checked_sub(self.deleted(cp) - self.deleted(span.start()))?;
         Some((index, offset + count(&self.restored)))
     }
 
@@ -60,6 +81,16 @@ impl Anchors {
             };
             let at = c.reference_position;
             let to = c.range_end.unwrap_or(at);
+            let deleted = reader.deleted_ranges();
+            let inside = |cp| {
+                deleted
+                    .get(deleted.partition_point(|r| r.end() <= cp))
+                    .is_some_and(|r| r.start() < cp)
+            };
+            if inside(to) || c.range_start.is_some_and(inside) {
+                skipped = true;
+                continue;
+            }
             let (Some((first, start)), Some((last, end))) = (
                 self.boundary(c.range_start.unwrap_or(at)),
                 self.boundary(to),

@@ -221,3 +221,78 @@ fn offsets_count_utf16_and_replay_counts_prior_references() {
         }
     }
 }
+
+#[test]
+fn a_detached_reference_replays_on_the_selected_text() {
+    let mut writer = litchi_doc::Builder::new();
+    writer.add_paragraph("abcdefgh").unwrap();
+    writer.add_comment(
+        litchi_doc::writer::CommentEntry::new(1, "remark", "Sue", "S").with_range(3, 6),
+    );
+    let file = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    assert_eq!(ranges(&file), [(8, Some(3), Some(6))]);
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("detached"))
+    );
+    let replay = create(FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(ranges(replay.file()), [(6, Some(3), Some(6))]);
+}
+
+#[test]
+fn run_boundaries_and_contradictory_keys() {
+    let file = apply(
+        &create(FileFormat::Doc).unwrap(),
+        r#"[
+        {"command":"set","path":"/body/p[1]","props":{"text":"First"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"Bold","bold":true}},
+        {"command":"add","parent":"/body/p[1]","type":"comment","props":{"author":"Sue","runStart":1,"runEnd":2}}
+    ]"#,
+    );
+    assert_eq!(ranges(&file), [(9, Some(5), Some(9))]);
+    for pair in [
+        [("range", "false"), ("start", "0")],
+        [("start", "0"), ("range", "false")],
+        [("text", "a"), ("Text", "b")],
+    ] {
+        let mut node =
+            litchi_ops::NewNode::wire("comment").prop(litchi_ops::Key::wire("author"), "Sue");
+        for (k, v) in pair {
+            node = node.prop(litchi_ops::Key::wire(k), v);
+        }
+        assert_eq!(
+            file.add("/body/p[1]", node).unwrap_err().code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn replay_omits_deleted_reference_marks_without_losing_adjacent_comments() {
+    let file = open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    let count = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("comment"))
+        .count();
+    assert_eq!(count, 62);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(comments(replay.file()).len(), count);
+    }
+}
