@@ -1311,22 +1311,18 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             .count(),
         21
     );
-    // Merged ranges and slicers are read-only nodes.
-    for kind in [
-        litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::Slicer,
-    ] {
-        let element = caps.element(kind).unwrap();
-        let operations = element.operations();
-        assert!(operations.get && operations.query, "{kind:?}");
-        assert!(
-            !operations.set && !operations.add && !operations.remove,
-            "{kind:?}"
-        );
-        assert!(
-            element
-                .properties()
-                .all(|property| property.get() && !property.set())
+    let merged = caps.element(litchi_ops::ElementKind::MergeCell).unwrap();
+    let ops = merged.operations();
+    assert!(ops.get && ops.query && !ops.set && !ops.add && !ops.remove);
+    assert!(merged.properties().all(|p| p.get() && !p.set()));
+    let slicer = caps.element(litchi_ops::ElementKind::Slicer).unwrap();
+    let ops = slicer.operations();
+    assert!(ops.get && ops.query && ops.set && ops.add && ops.remove);
+    for p in slicer.properties() {
+        let add = !matches!(p.name(), "cache" | "pivotCacheId" | "itemCount");
+        assert_eq!(
+            (p.get(), p.add(), p.set()),
+            (true, add, add && p.name() != "field")
         );
     }
 }
