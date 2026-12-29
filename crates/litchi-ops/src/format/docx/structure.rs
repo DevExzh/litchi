@@ -28,7 +28,7 @@ use crate::registry::{Access, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 
-mod tracked;
+pub(super) mod tracked;
 
 /// A checked structural target.  The selection is computed from the source
 /// snapshot before the editor is staged, so later removals cannot shift an

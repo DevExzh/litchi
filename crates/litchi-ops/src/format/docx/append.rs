@@ -9,6 +9,7 @@ use super::structure::{paragraph_path, run_path, simple_paragraph, simple_run};
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxOwner};
 pub(crate) mod cell;
+mod tracked;
 use crate::{NewNode, PathArg, Placement, Result};
 
 pub(crate) struct Run {

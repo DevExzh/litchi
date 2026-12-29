@@ -98,7 +98,8 @@ fn same_author_runs_stay_visible_and_undo_together() {
         let commit = file.batch(&items, mode).unwrap();
         let after = commit.file();
         assert_eq!(after.text().unwrap().trim(), "originalAB");
-        assert_eq!(value(after, "/revision[@id=2]", "text"), "B");
+        assert_eq!(after.query("revision").unwrap().count(), 1);
+        assert_eq!(value(after, "/revision[@id=1]", "text"), "AB");
         assert_eq!(
             review(after, "accept").text().unwrap(),
             after.text().unwrap()
@@ -130,13 +131,129 @@ fn invalid_and_conflicting_metadata_do_not_stage_partial_insertions() {
         ("revision.type", "del", Code::UnsupportedProperty),
     ] {
         let bad = node("p", "not added").prop(Key::wire(key), v);
-        let e = file.add("/body", bad).err().expect("bad revision");
+        let e = file.add("/body", bad).expect_err("bad revision");
         assert_eq!(e.code(), code);
         assert_eq!(e.property().unwrap().as_str(), key);
     }
     let tracked = node("run", "a").prop(Key::wire("revision.id"), 1);
     let once = file.add("/body/p[1]", tracked.clone()).unwrap().file;
-    let e = once.add("/body/p[1]", tracked).err().expect("duplicate");
+    let e = once.add("/body/p[1]", tracked).expect_err("duplicate");
     assert_eq!(e.property().unwrap().as_str(), "revision.id");
     assert_eq!(once.text().unwrap().trim(), "originala");
+}
+
+#[test]
+fn grouped_appends_match_individual_edits_and_report_the_conflicting_item() {
+    use litchi_ops::{
+        BatchItem, ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("paragraph".into());
+    item.props = Some(Props::from_wire([
+        ("text", "same"),
+        ("revision.author", "Ada"),
+    ]));
+    let mut duplicate = item.clone();
+    duplicate
+        .props
+        .as_mut()
+        .unwrap()
+        .push(Key::wire("Revision.ID"), 1);
+    for blank in [true, false] {
+        let mut source = litchi_ops::create(FileFormat::Docx).unwrap();
+        if !blank {
+            source = source.add("/body", node("p", "seed")).unwrap().file;
+        }
+        let mut expected = source.clone();
+        for _ in 0..3 {
+            expected = expected.apply(&item).unwrap().file().clone();
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let actual = source.batch([&item, &item, &item], mode).unwrap();
+            let file = actual.file();
+            assert_eq!(file.to_bytes().unwrap(), expected.to_bytes().unwrap());
+            assert_eq!(file.query("revision").unwrap().count(), 6);
+            assert_eq!(
+                review(file, "reject").text().unwrap().trim(),
+                source.text().unwrap().trim()
+            );
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let partial = source
+                .batch_with([&item, &duplicate, &item], &options)
+                .unwrap();
+            let ItemResult::Applied(applied) = &partial.value()[1] else {
+                panic!("valid properties were lost");
+            };
+            assert_eq!(applied.warnings.len(), 1);
+            assert_eq!(applied.warnings[0].property_wire(), Some("Revision.ID"));
+            assert_eq!(applied.warnings[0].item(), Some(1));
+            assert_eq!(partial.file().text().unwrap(), expected.text().unwrap());
+        }
+    }
+}
+
+#[test]
+fn empty_author_and_duplicate_keys() {
+    let source = seed(SourceMode::Auto);
+    let plain = node("p", "body");
+    let ordinary = source.add("/body", plain.clone()).unwrap().file;
+    let empty = source
+        .add(
+            "/body",
+            plain.clone().prop(Key::wire("revision.author"), ""),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(ordinary.to_bytes().unwrap(), empty.to_bytes().unwrap());
+    for (a, b) in [
+        ("revision.author", "Revision.Author"),
+        ("Revision.Author", "revision.author"),
+    ] {
+        let duplicate = plain
+            .clone()
+            .prop(Key::wire(a), "Ada")
+            .prop(Key::wire(b), "Bob");
+        let error = source.add("/body", duplicate).expect_err("repeated author");
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(b));
+    }
+}
+
+#[test]
+fn tracking_mode_and_explicit_ids_keep_changes_distinct() {
+    use std::io::{Cursor, Read};
+    let source = seed(SourceMode::Auto)
+        .set("/", Props::from_wire([("trackRevisions", "true")]))
+        .unwrap();
+    let run = |author| node("run", "after").prop(Key::wire("revision.author"), author);
+    let mut edited = source.add("/body/p[1]", run("Ada")).unwrap().file;
+    edited = edited
+        .add("/body/p[1]", run("Ada").prop(Key::wire("revision.id"), 12))
+        .unwrap()
+        .file;
+    edited = edited.add("/body/p[1]", run("Ben")).unwrap().file;
+    let saved = edited.to_bytes().unwrap();
+    let reopened = litchi_ops::open_bytes(saved.clone()).unwrap();
+    assert_eq!(reopened.query("revision").unwrap().count(), 3);
+    assert_eq!(value(&reopened, "/revision[@id=12]", "author"), "Ada");
+    assert_eq!(value(&reopened, "/revision[3]", "author"), "Ben");
+    assert_eq!(
+        review(&reopened, "reject").text().unwrap(),
+        source.text().unwrap()
+    );
+    let mut before = zip::ZipArchive::new(Cursor::new(source.to_bytes().unwrap())).unwrap();
+    let mut after = zip::ZipArchive::new(Cursor::new(saved)).unwrap();
+    assert_eq!(before.len(), after.len());
+    for i in 0..before.len() {
+        let mut member = before.by_index(i).unwrap();
+        let name = member.name().unwrap().into_owned();
+        if name != "word/document.xml" {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            member.read_to_end(&mut a).unwrap();
+            after.by_name(&name).unwrap().read_to_end(&mut b).unwrap();
+            assert_eq!(a, b, "{name}");
+        }
+    }
 }

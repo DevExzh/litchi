@@ -25,12 +25,12 @@ use std::collections::HashSet;
 
 mod mark;
 
-pub(super) struct Insertion<'a> {
-    pub(super) props: Props<'a>,
-    pub(super) metadata: Option<Metadata>,
+pub(in crate::format::docx) struct Insertion<'a> {
+    pub(in crate::format::docx) props: Props<'a>,
+    pub(in crate::format::docx) metadata: Option<Metadata>,
 }
 
-pub(super) struct Metadata {
+pub(in crate::format::docx) struct Metadata {
     key: String,
     author: String,
     date: Option<String>,
@@ -42,7 +42,7 @@ fn unsupported(name: &str, reason: &'static str) -> Error {
 }
 
 impl<'a> Insertion<'a> {
-    pub(super) fn parse(props: &'a Props<'_>) -> Result<Option<Self>> {
+    pub(in crate::format::docx) fn parse(props: &'a Props<'_>) -> Result<Option<Self>> {
         let revision = |key: &str| {
             key.get(..9)
                 .is_some_and(|s| s.eq_ignore_ascii_case("revision."))
@@ -99,14 +99,7 @@ impl<'a> Insertion<'a> {
                             result.date = Some(text.into());
                         },
                         (2, Some(Scalar::Int(id))) => result.id = Some((id, name.to_owned())),
-                        (3, Some(Scalar::Text(text))) if text.eq_ignore_ascii_case("ins") => {},
-                        (3, Some(Scalar::Text(text)))
-                            if ["del", "format", "moveFrom", "moveTo"]
-                                .iter()
-                                .any(|s| s.eq_ignore_ascii_case(text)) =>
-                        {
-                            return Err(unsupported(name, "add supports only revision.type=ins"));
-                        },
+                        (3, Some(Scalar::Token("ins"))) => {},
                         _ => {
                             return Err(Error::new(
                                 Code::InvalidValue,
@@ -116,7 +109,19 @@ impl<'a> Insertion<'a> {
                     }
                     Ok(())
                 })
-                .map_err(|e| e.with_property_wire(name))?;
+                .map_err(|e| {
+                    if matches!(entry.access, Access::Add(Setter::Insertion(3)))
+                        && value.as_text().is_some_and(|text| {
+                            ["del", "format", "moveFrom", "moveTo"]
+                                .iter()
+                                .any(|s| s.eq_ignore_ascii_case(text))
+                        })
+                    {
+                        unsupported(name, "add supports only revision.type=ins")
+                    } else {
+                        e.with_property_wire(name)
+                    }
+                })?;
         }
         // OfficeCLI treats a lone empty author on add as an ordinary insertion.
         let ordinary = seen == 1 && result.author.is_empty();
@@ -130,7 +135,7 @@ impl<'a> Insertion<'a> {
     }
 }
 
-pub(super) enum Target {
+pub(in crate::format::docx) enum Target {
     Paragraph(Position, bool),
     Run(Position, Position),
 }
@@ -193,7 +198,7 @@ impl Metadata {
     }
 }
 
-fn publish(
+pub(in crate::format::docx) fn publish(
     docx: &Docx,
     work: WorkEdit,
     budget: usize,
@@ -221,6 +226,8 @@ fn publish(
                 .collect::<HashSet<_>>();
             let mut next = 1;
             let mut changes = Vec::new();
+            let mut wrappers = Vec::new();
+            let mut marks = mark::Cursor::new(&snapshot, inserts.len() > 1);
             for (meta, target) in inserts {
                 let mut allocate = |requested: Option<&(i64, String)>| -> Result<i64> {
                     if let Some((id, name)) = requested {
@@ -243,39 +250,56 @@ fn publish(
                 if let Some(date) = &meta.date {
                     attributes.push_str(&format!(r#" w:date="{date}""#));
                 }
-                let (paragraph, run) = match *target {
-                    Target::Run(p, run) => (p, run),
-                    Target::Paragraph(p, has_run) => {
-                        let mark_id = if has_run { allocate(None)? } else { id };
-                        mark::insert(
-                            &snapshot,
-                            p,
-                            &attributes,
-                            mark_id,
-                            &mut allocate,
-                            &mut changes,
-                        )
+                let (range, extend) = match *target {
+                    Target::Run(p, run) => marks
+                        .run(p, run, meta.id.is_none().then_some(&attributes))
                         .map_err(|e| {
                             if e.code() == Code::UnsupportedCapability {
                                 meta.refusal()
                             } else {
                                 e
                             }
-                        })?;
+                        })?,
+                    Target::Paragraph(p, has_run) => {
+                        let mark_id = if has_run { allocate(None)? } else { id };
+                        marks
+                            .insert(
+                                p,
+                                &attributes,
+                                mark_id,
+                                &mut || allocate(None),
+                                &mut changes,
+                            )
+                            .map_err(|e| {
+                                if e.code() == Code::UnsupportedCapability {
+                                    meta.refusal()
+                                } else {
+                                    e
+                                }
+                            })?;
                         if !has_run {
                             continue;
                         }
-                        (p, Position::new(0))
+                        (
+                            snapshot.element_range(
+                                &paragraph_at(p).child(ElementStep::Run(Position::new(0))),
+                            )?,
+                            None,
+                        )
                     },
                 };
-                let range = snapshot
-                    .element_range(&paragraph_at(paragraph).child(ElementStep::Run(run)))?;
-                changes.push((
-                    range.start..range.start,
-                    format!(r#"<w:ins {attributes} w:id="{id}">"#).into_bytes(),
-                ));
-                changes.push((range.end..range.end, b"</w:ins>".to_vec()));
+                if let Some(closing) = extend {
+                    wrappers.push((closing, Vec::new()));
+                } else {
+                    wrappers.push((
+                        range.start..range.start,
+                        format!(r#"<w:ins {attributes} w:id="{id}">"#).into_bytes(),
+                    ));
+                }
+                wrappers.push((range.end..range.end, b"</w:ins>".to_vec()));
             }
+            // A paragraph with no properties starts at the same offset as its first run.
+            changes.extend(wrappers);
             let after = main_part::splice(snapshot.xml_bytes(), changes, budget)?;
             reader.main_xml(&after)?;
             Ok(after)
