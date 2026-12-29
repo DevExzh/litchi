@@ -82,3 +82,11 @@ const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
 }
+
+pub(super) fn inferred_date(field: &str) -> Option<(i64, f64, bool)> {
+    #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx", feature = "ods"))]
+    if field.as_bytes().get(4) == Some(&b'-') {
+        return date(&litchi_sheet::number_format::iso::padded(field));
+    }
+    date(field)
+}

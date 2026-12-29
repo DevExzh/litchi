@@ -43,6 +43,20 @@ impl DateFormat {
     }
 }
 
+/// Excel accepts UTC but cannot open an ISO cell with a numeric offset.
+pub(crate) fn input<'a>(text: &'a str, key: &str) -> crate::Result<std::borrow::Cow<'a, str>> {
+    let text = litchi_sheet::number_format::iso::padded(text.trim());
+    if text.len() > 19
+        && !text.ends_with(['Z', 'z'])
+        && litchi_core::metadata::OffsetDateTime::parse(&text).is_some_and(|v| v.local.second < 60)
+    {
+        return Err(crate::Error::new(crate::Code::UnsupportedProperty,
+            "a cell date cannot store a numeric time zone offset. Give the local time without the zone")
+            .with_property_wire(key));
+    }
+    Ok(text)
+}
+
 /// Short ISO clocks omit whole seconds.
 pub(crate) fn clock(text: &str) -> Option<f64> {
     if text.len() == 5 {

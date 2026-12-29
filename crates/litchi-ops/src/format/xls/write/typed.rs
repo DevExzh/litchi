@@ -95,7 +95,8 @@ pub(super) fn convert(
                 V::Text(text) => {
                     let epoch = super::super::node::styles(file)?.formatting.date_system()
                         == litchi_xls::DateSystem::Excel1904;
-                    let (kind, serial) = date::serial(text.trim(), epoch).ok_or_else(bad_date)?;
+                    let (kind, serial) =
+                        date::serial(&date::input(&text, key)?, epoch).ok_or_else(bad_date)?;
                     let serial = serial.ok_or_else(|| {
                         Error::new(
                             Code::UnsupportedProperty,

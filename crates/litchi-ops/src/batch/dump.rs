@@ -471,7 +471,7 @@ struct Out {
     charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
-    #[cfg(feature = "ods")]
+    #[cfg(any(feature = "ods", feature = "xlsx"))]
     omitted_date_types: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
@@ -569,7 +569,7 @@ impl Out {
             charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
-            #[cfg(feature = "ods")]
+            #[cfg(any(feature = "ods", feature = "xlsx"))]
             omitted_date_types: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
@@ -2597,11 +2597,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     {
         out.skip_sheet_format(index, "ODS rich text formatting");
     }
-    #[cfg(feature = "ods")]
+    #[cfg(any(feature = "ods", feature = "xlsx"))]
     if std::mem::take(&mut out.omitted_date_types) {
         out.skip_sheet_format(
             index,
-            "ODS date or time types that cannot be restored from the displayed text",
+            if out.format == FileFormat::Xlsx {
+                "XLSX date types that Excel cannot read, keeping their text"
+            } else {
+                "ODS date or time types that cannot be restored from the displayed text"
+            },
         );
     }
     #[cfg(feature = "xlsb")]
@@ -2824,6 +2828,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
                 if kind.as_deref() == Some("Error") {
                     content.push(crate::Key::wire("type"), "error");
                 }
+            } else if kind.as_deref() == Some("Date")
+                && litchi_xlsx::Value::date(text.as_str()).is_err()
+            {
+                out.omitted_date_types = true;
             } else {
                 xlsx::cached_type(&mut content, kind.as_deref(), &text);
             }

@@ -456,7 +456,9 @@ impl Xlsx {
         };
         let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        cells.apply(self, &mut edit)?;
+        cells
+            .apply(self, &mut edit)
+            .map_err(|e| cell_type::spelled(&props, e))?;
         let native = edit
             .commit()
             .map_err(|error| payload_error(native_error(error), &props))?;
@@ -543,7 +545,11 @@ impl PreparedCells {
         limits: &SemanticLimits,
         editor: Option<&xlsx::Package>,
     ) -> Result<Self> {
-        let mut operation = for_workbook(file, props, limits)?;
+        let mut operation = if date::repeats(file, target, props)? {
+            CellAssignments::default()
+        } else {
+            for_workbook(file, props, limits)?
+        };
         let per_target = per_target_charge(&operation, limits)?;
         let targets = admit_targets(file, target, per_target, limits, editor)?;
         let charge = targets.len().saturating_mul(per_target);
@@ -3309,6 +3315,9 @@ pub(crate) mod coalesce {
                     return Ok(None);
                 }
                 if props.cell_decimal().is_some() {
+                    return Ok(None);
+                }
+                if super::date::repeats(self, target, props)? {
                     return Ok(None);
                 }
                 let assignments = for_workbook(self, props, limits)?;

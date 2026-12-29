@@ -69,13 +69,13 @@ pub(super) fn convert(value: &CellValue, kind: CellType) -> Result<(CellValue, S
         ),
         (CellType::Number, _) => return Err(invalid(cell_type::NUMBER)),
         (CellType::Date, Text(s) | Date(s)) => {
-            let iso = s.trim();
-            let (kind, _, _) = date::parse(iso).ok_or_else(|| invalid(cell_type::DATE))?;
+            let iso = date::input(s, "type")?;
+            let (kind, _, _) = date::parse(&iso).ok_or_else(|| invalid(cell_type::DATE))?;
             if kind == DateFormat::Time {
-                let duration = date::duration(iso);
-                return Ok((CellValue::Time(duration), iso.to_owned()));
+                let duration = date::duration(&iso);
+                return Ok((CellValue::Time(duration), iso.into_owned()));
             }
-            let iso = iso.replace(' ', "T");
+            let iso = iso.into_owned();
             return Ok((Date(iso.clone()), iso));
         },
         (CellType::Date, _) => return Err(invalid(cell_type::DATE)),

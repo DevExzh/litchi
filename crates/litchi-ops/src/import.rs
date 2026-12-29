@@ -800,7 +800,7 @@ fn infer(
         }
     }
     if options.dates
-        && let Some((days, seconds, time)) = date(field)
+        && let Some((days, seconds, time)) = calendar::inferred_date(field)
     {
         return Ok(Value::Date {
             days,
@@ -922,4 +922,7 @@ pub(crate) fn canonical_number(field: &str) -> bool {
 }
 
 mod calendar;
-pub(crate) use calendar::{clock_seconds, date};
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+pub(crate) use calendar::clock_seconds;
+#[cfg(any(feature = "xlsb", feature = "xls", feature = "ods"))]
+pub(crate) use calendar::date;

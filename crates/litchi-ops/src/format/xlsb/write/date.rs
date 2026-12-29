@@ -16,8 +16,8 @@ pub(super) fn convert(
     let serial = match value {
         Number(n) => n,
         Text(text) => {
-            let text = text.trim();
-            if let Some((kind, serial)) = date::serial(text, file.is_1904_date_system()) {
+            let text = date::input(&text, "type")?;
+            if let Some((kind, serial)) = date::serial(&text, file.is_1904_date_system()) {
                 let serial = serial.ok_or_else(|| {
                     crate::Error::new(
                         crate::Code::UnsupportedProperty,
@@ -29,7 +29,7 @@ pub(super) fn convert(
                 *format = Some(kind);
                 return Ok(Number(serial));
             }
-            super::content::number(text).ok_or_else(invalid)?
+            super::content::number(&text).ok_or_else(invalid)?
         },
         _ => return Err(invalid()),
     };

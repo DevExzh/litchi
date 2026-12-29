@@ -320,3 +320,73 @@ fn pre_epoch_xls_dates_leave_the_other_properties_in_warning_mode() {
     assert_eq!(read(edit.file(), A, "text"), "1899-12-31");
     assert_eq!(read(edit.file(), A, "numberformat"), "0.00");
 }
+
+#[test]
+fn padded_iso_dates_and_clocks_are_written_to_all_spreadsheets() {
+    for fmt in [Xlsx, Xlsb, Xls, Ods] {
+        let file = create(fmt).unwrap();
+        for (at, raw, iso) in [
+            (A, "2024-3-5", "2024-03-05"),
+            (B, "2024-3-5T4:05:06.125", "2024-03-05T04:05:06.125"),
+            (C, "4:30:15", "04:30:15"),
+        ] {
+            let expected = file.set(at, typed(iso)).unwrap();
+            let actual = file
+                .set(at, typed(raw))
+                .unwrap_or_else(|e| panic!("{fmt:?} {raw} {e}"));
+            assert_eq!(
+                read(&actual, at, "text"),
+                read(&expected, at, "text"),
+                "{fmt:?} {raw}"
+            );
+            assert_eq!(
+                read(&actual, at, "numberformat"),
+                read(&expected, at, "numberformat")
+            );
+            assert_eq!(
+                actual.set(at, typed(raw)).unwrap().to_bytes().unwrap(),
+                actual.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn xlsx_never_writes_invalid_clock_components() {
+    let file = create(Xlsx).unwrap();
+    for bad in [
+        "2024-03-05T14:30:60",
+        "2024-03-05T14:30:60.125",
+        "2024-02-30T01:23:00",
+    ] {
+        let e = file
+            .set(A, Props::from_wire([("TyPe", "date"), ("value", bad)]))
+            .unwrap_err();
+        assert_eq!(e.code(), Code::InvalidValue);
+        assert_eq!(e.property_wire(), Some("TyPe"));
+    }
+}
+
+#[test]
+fn xlsx_keeps_utc_but_does_not_author_numeric_zone_offsets() {
+    let utc = "2024-03-05T14:30:15Z";
+    let offset = "2024-03-05T14:30:15+02:00";
+    let file = create(Xlsx).unwrap().set(A, typed(utc)).unwrap();
+    assert_eq!(read(&file, A, "text"), utc);
+    let error = file
+        .set(B, Props::from_wire([("value", offset), ("TyPe", "date")]))
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("TyPe"));
+    assert!(error.message().contains("local time"), "{error}");
+    let file = file
+        .import(
+            B,
+            format!("{offset},2024-03-05T14:30:60,2024-3-5").as_bytes(),
+            &Options::csv(),
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(read(&file, B, "text"), offset);
+    assert_eq!(read(&file, C, "text"), "2024-03-05T14:30:60");
+    assert_eq!(read(&file, "/Sheet1/D1", "text"), "45356");
+}
