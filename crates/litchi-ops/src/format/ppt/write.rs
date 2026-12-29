@@ -669,6 +669,12 @@ pub(crate) fn remove_with_limits(
     }) {
         return connector::remove(file, &nodes, limits);
     }
+    if nodes
+        .iter()
+        .all(|n| matches!(n.element(), Kind::Run | Kind::LineBreak))
+    {
+        return elements::remove_text(file, &nodes, limits);
+    }
     if nodes.iter().any(|node| node.element() == Kind::Notes) {
         let [node] = nodes.as_slice() else {
             return Err(unsupported_target("remove one notes page at a time"));
@@ -752,7 +758,9 @@ pub(crate) fn add_with_limits(
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
         Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
-        Some(Kind::Run) => return elements::add_run(file, &parent, &node, limits),
+        Some(Kind::Run | Kind::LineBreak) => {
+            return elements::add_run(file, &parent, &node, limits);
+        },
         Some(Kind::Paragraph) => return paragraph::add(file, &parent, &node, limits),
         _ => {},
     }

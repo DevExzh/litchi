@@ -128,6 +128,13 @@ all its members. Other frames that share an image keep their copy.
 If an animation still targets a member, remove the animation in
 PowerPoint before removing the drawing.
 
+Within a paragraph of a top-level PPT shape, add a `linebreak` (also
+`br`) for a soft line break. Place it at the start or end, or before or
+after a run or another break in the same paragraph. Runs and breaks
+have separate positions. For example, removing
+`/slide[1]/shape[1]/paragraph[1]/run[2]` keeps the first break, which
+you can remove separately at `/slide[1]/shape[1]/paragraph[1]/linebreak[1]`.
+
 To add a table to a binary PPT slide, use `table` under `/slide[1]`.
 For example, `data=Item,Total;Tea,12` creates two rows and two columns.
 Separate cells with commas and rows with semicolons. Use `rows` and

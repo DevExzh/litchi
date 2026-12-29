@@ -469,6 +469,7 @@ impl Checks {
             self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
             self.check("ole", &other, "/slide[27]/ole[1]", &[], "name=Object");
             self.check("picture", &deck, S, &[PNG], "alt=Logo");
+            self.check("linebreak", &shape, "/slide[1]/shape[1]/p[1]", &[], "");
             let title = add(f, "/", "slide", &["title=Title"]);
             self.check(
                 "placeholder",

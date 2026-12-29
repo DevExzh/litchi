@@ -3,10 +3,11 @@
 
 use base64::Engine as _;
 use litchi_core::FileFormat;
-use litchi_ops::{BatchItem, BatchMode, File, ItemResult, Key, NewNode, Props};
+use litchi_ops::{BatchItem, BatchMode, File, ItemResult, Key, NewNode, Placement, Props};
 
 const SLIDE: &str = "/slide[1]";
 const FRAME: &str = "/slide[1]/picture[1]";
+const PARA: &str = "/slide[1]/shape[1]/paragraph[1]";
 const PNG: &[u8] = include_bytes!("../../../test-data/equations/x-squared.png");
 const REAL: &[u8] =
     include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
@@ -221,4 +222,77 @@ fn whole_tables_and_groups_in_office_files() {
         .unwrap()
         .file;
     remove(&table, "/slide[1]/table[1]");
+}
+#[test]
+fn remove_a_run_and_insert_a_break_at_an_exact_utf16_boundary() {
+    let file = blank()
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .with_props(Props::from_wire([
+                    ("text", "A🍵"),
+                    ("width", "2in"),
+                    ("height", "1in"),
+                ]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let file = file
+        .add(
+            PARA,
+            NewNode::wire("run")
+                .with_props(Props::from_wire([("text", "B"), ("bold", "true")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let run = format!("{PARA}/run[2]");
+    let before = Placement::before(run.as_str()).unwrap();
+    let added = file.add(PARA, NewNode::wire("br").at(before)).unwrap();
+    let line = format!("{PARA}/linebreak[1]");
+    assert_eq!(added.path.to_string(), line);
+    let file = added.file;
+    assert_eq!(property(&file, &run, "bold"), "true");
+    remove(&file, &line);
+    remove(&file, &run);
+    let file = file.remove(run.as_str()).unwrap();
+    assert_eq!(
+        file.get(PARA).unwrap().view().text().unwrap().as_deref(),
+        Some("A🍵\u{b}")
+    );
+}
+
+#[test]
+fn line_breaks_preserve_the_surrounding_link_on_an_office_paragraph() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/slideshow/WithLinks.ppt").to_vec(),
+    )
+    .unwrap();
+    let paragraph = "/slide[1]/shape[2]/paragraph[2]";
+    let first = format!("{paragraph}/run[1]");
+    let link = property(&file, &first, "link");
+    let mut add = BatchItem::new("add");
+    add.kind = Some("linebreak".into());
+    add.parent = Some(paragraph.into());
+    add.before = Some(first.clone().into());
+    batch(&file, &[add], |after| {
+        assert_eq!(property(after, &first, "link"), link);
+        remove(after, &format!("{paragraph}/linebreak[1]"));
+    });
+    let real = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let mut delete = BatchItem::new("remove");
+    delete.path = Some(format!("{paragraph}/run[2]").into());
+    batch(&real, &[delete], |after| {
+        assert_eq!(
+            after
+                .get(paragraph)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Unicode: café العربية 😀")
+        );
+    });
 }

@@ -726,7 +726,8 @@ impl Transaction {
         style: &crate::text_edit::TextStyle,
     ) -> Result<()> {
         self.require_position(target.slide())?;
-        if text.contains(['\r', '\n', '\u{b}'])
+        let line_break = text == "\u{b}" && range.is_empty() && *style == Default::default();
+        if !line_break && text.contains(['\r', '\n', '\u{b}'])
             || (text.is_empty() && *style != Default::default())
             || style.paragraph != Default::default()
         {
@@ -737,7 +738,7 @@ impl Transaction {
         }
         let (persist_id, id, _, _) = self.shape_runs(target)?;
         self.splice_text(target, persist_id, id, range.clone(), text)?;
-        if range.is_empty() || *style != Default::default() {
+        if !line_break && (range.is_empty() || *style != Default::default()) {
             let end = range
                 .start
                 .checked_add(text.encode_utf16().count())
