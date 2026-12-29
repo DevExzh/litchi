@@ -1,0 +1,111 @@
+use super::{REV, bulk::action};
+use crate::{BatchMode, OpenOptions, SourceMode};
+use std::io::{Cursor, Read as _, Write as _};
+
+fn story_package(main: &str, contents: &str) -> Vec<u8> {
+    const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let document =
+        format!(r#"<w:document xmlns:w="{WORD}"><w:body><w:p>{main}</w:p></w:body></w:document>"#);
+    let mut rels = String::from(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    let parts = [
+        ("header", "hdr", ""),
+        ("footer", "ftr", ""),
+        ("footnotes", "footnotes", "footnote"),
+        ("endnotes", "endnotes", "endnote"),
+        ("comments", "comments", "comment"),
+        ("settings", "settings", ""),
+    ];
+    for (i, (kind, _, _)) in parts.iter().enumerate() {
+        rels.push_str(&format!(r#"<Relationship Id="r{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="item{i}.xml"/>"#));
+    }
+    rels.push_str("</Relationships>");
+    let mut base =
+        zip::ZipArchive::new(Cursor::new(super::super::package(&document, Some(&rels)))).unwrap();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let mut types = String::new();
+    for i in 0..base.len() {
+        let mut source = base.by_index(i).unwrap();
+        if source.name() == "[Content_Types].xml" {
+            source.read_to_string(&mut types).unwrap();
+        } else {
+            zip.raw_copy_file(source).unwrap();
+        }
+    }
+    types.truncate(types.find("</Types>").unwrap());
+    for (i, (kind, root, element)) in parts.iter().enumerate() {
+        let body = match *kind {
+            "settings" => "<w:trackRevisions/>".to_owned(),
+            "header" | "footer" => format!("<w:p>{contents}</w:p>"),
+            _ => format!(r#"<w:{element} w:id="1"><w:p>{contents}</w:p></w:{element}>"#),
+        };
+        types.push_str(&format!(r#"<Override PartName="/word/item{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>"#));
+        let xml = format!(r#"<w:{root} xmlns:w="{WORD}">{body}</w:{root}>"#);
+        zip.start_file(format!("word/item{i}.xml"), options)
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    zip.start_file("[Content_Types].xml", options).unwrap();
+    write!(zip, "{types}</Types>").unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+fn part(file: &crate::File, i: usize) -> String {
+    let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut text = String::new();
+    zip.by_name(&format!("word/item{i}.xml"))
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+#[test]
+fn related_stories_are_reviewed_once_even_without_a_main_revision() {
+    for source in [SourceMode::Auto, SourceMode::Eager] {
+        for body in ["", REV] {
+            let file = crate::open_bytes_with(
+                story_package(body, REV),
+                &OpenOptions::new().source_mode(source),
+            )
+            .unwrap();
+            let original = file.to_bytes().unwrap();
+            for (verb, word) in [("accept", "new"), ("reject", "old")] {
+                if !body.is_empty() {
+                    let indexed = file
+                        .set("/revision[1]", crate::Props::from_wire([("action", verb)]))
+                        .unwrap();
+                    assert_eq!(part(&indexed, 0), part(&file, 0));
+                }
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let commit = file.batch(&[action(verb)], mode).unwrap();
+                    assert!(commit.diagnostics().changed(), "{:?}", commit.value());
+                    for i in 0..5 {
+                        let expected =
+                            part(&file, i).replace(REV, &format!("<w:r><w:t>{word}</w:t></w:r>"));
+                        assert_eq!(part(commit.file(), i), expected);
+                    }
+                    assert_eq!(part(commit.file(), 5), part(&file, 5));
+                    assert_eq!(
+                        commit
+                            .patch()
+                            .inverse()
+                            .apply(commit.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        original
+                    );
+                    let twice = commit.file().apply(action(verb)).unwrap();
+                    assert!(!twice.value().changed);
+                    assert_eq!(
+                        twice.file().to_bytes().unwrap(),
+                        commit.file().to_bytes().unwrap()
+                    );
+                }
+            }
+        }
+    }
+}

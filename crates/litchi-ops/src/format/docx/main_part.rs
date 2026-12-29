@@ -2,6 +2,7 @@
 
 use super::{
     Docx, DocxEditor, DocxOwner,
+    review::stories::StoryEdit,
     write::{Commit, WorkEdit},
 };
 use crate::{
@@ -41,7 +42,7 @@ impl Docx {
             &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
-        self.publish_main(editor, budget, operations, false, change)
+        self.publish_main(editor, budget, operations, None, change)
     }
 
     pub(super) fn publish_main(
@@ -49,7 +50,7 @@ impl Docx {
         editor: DocxEditor,
         budget: usize,
         operations: usize,
-        review: bool,
+        stories: Option<Vec<StoryEdit>>,
         change: impl FnOnce(
             &Arc<Vec<u8>>,
             &litchi_docx::SemanticLimits,
@@ -67,6 +68,8 @@ impl Docx {
             DocxOwner::Source(p) => p.semantic_limits(),
             DocxOwner::Eager(p) => p.semantic_limits(),
         };
+        let review = stories.is_some();
+        let stories = stories.unwrap_or_default();
         if review {
             match self.owner() {
                 DocxOwner::Source(p) => p.check_revision_review_policy()?,
@@ -74,7 +77,7 @@ impl Docx {
             }
         }
         let after = change(&before, limits, &source, &edit)?;
-        if before == after {
+        if before == after && stories.is_empty() {
             return edit.commit(self);
         }
         self.edit_policy()?;
@@ -99,7 +102,15 @@ impl Docx {
                 }
                 let graph = package.document_topology()?;
                 let main = graph.main_document_part()?.partname().clone();
-                let changed = graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?;
+                let mut changed = if before == after {
+                    graph
+                } else {
+                    graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?
+                };
+                for part in &stories {
+                    changed =
+                        changed.apply_xml_bytes(&part.name, &part.before, part.after.clone())?;
+                }
                 self.adopt_source_package(package.with_prepared_topology(changed)?)?
             },
             owner => {
@@ -118,12 +129,19 @@ impl Docx {
                 }
                 let mut edit = package.edit_opc();
                 let main = edit.package().main_document_part()?.partname().clone();
-                edit.package_mut()
-                    .get_part_mut(&main)?
-                    .set_blob_shared(Arc::clone(&after));
+                if before != after {
+                    edit.package_mut()
+                        .get_part_mut(&main)?
+                        .set_blob_shared(Arc::clone(&after));
+                }
+                for part in &stories {
+                    edit.package_mut()
+                        .get_part_mut(&part.name)?
+                        .set_blob_shared(part.after.clone());
+                }
                 self.adopt_eager_package(edit.commit()?.into_package())
             },
         };
-        Ok(Commit::from_main(next, before, after, operations))
+        Ok(Commit::from_main(next, before, after, operations).with_stories(stories))
     }
 }

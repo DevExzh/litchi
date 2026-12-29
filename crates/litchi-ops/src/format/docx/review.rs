@@ -1,4 +1,4 @@
-//! Review changes in the main story. The native authoring editor groups
+//! Review changes in Word stories. The native authoring editor groups
 //! paired moves and owns the namespace and deleted-text rewrites.
 
 use super::{Docx, DocxEditor, Node, marks::MarkValue, node::Value, write::Commit};
@@ -16,6 +16,7 @@ use std::{
 
 mod bulk;
 pub(super) mod selection;
+pub(super) mod stories;
 mod structural;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
@@ -59,11 +60,16 @@ impl Docx {
         }
         let review = accept.is_some() && !nodes.is_empty();
         let mut bulk = bulk::Review::new(self, props, all, warnings);
+        let mut budget = budget;
+        let stories = match accept {
+            Some(action) if all => self.review_stories(&mut bulk, action, &mut budget)?,
+            _ => Vec::new(),
+        };
         let commit = self.publish_main(
             editor,
             budget,
             nodes.len(),
-            review,
+            (review || !stories.is_empty()).then_some(stories),
             |before, limits, _, _| {
                 let Some(accept) = accept else {
                     return Ok(Arc::clone(before));

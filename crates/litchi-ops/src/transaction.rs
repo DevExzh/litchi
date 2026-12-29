@@ -4195,6 +4195,10 @@ fn docx_step(
     let leaf_operations = commit.operations();
     let (after, main) = commit.into_step();
     let (old, new) = (main.before().len(), main.after().len());
+    let stories = match &main {
+        crate::format::docx::write::StepPatch::Main { story_bytes, .. } => *story_bytes,
+        _ => 0,
+    };
     let snapshot_bytes = if inserts && new > old {
         new - old
     } else {
@@ -4205,7 +4209,7 @@ fn docx_step(
         after: File::Docx(after),
         leaf: Leaf::Docx(Box::new(main.into_changes())),
         leaf_operations,
-        snapshot_bytes,
+        snapshot_bytes: snapshot_bytes.saturating_add(stories),
     }
 }
 

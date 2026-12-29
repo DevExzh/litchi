@@ -73,6 +73,7 @@ pub(crate) enum StepPatch {
         before: std::sync::Arc<Vec<u8>>,
         after: std::sync::Arc<Vec<u8>>,
         parts: Option<Box<litchi_docx::document::Changes>>,
+        story_bytes: usize,
     },
 }
 
@@ -99,6 +100,7 @@ impl StepPatch {
                 before,
                 after,
                 parts,
+                ..
             } => {
                 let mut main = Changes::main(before, after);
                 if let Some(parts) = parts {
@@ -116,6 +118,7 @@ impl StepPatch {
                 before,
                 after,
                 parts,
+                ..
             } => before == after && !parts.as_ref().is_some_and(|p| p.changed()),
         }
     }
@@ -161,9 +164,30 @@ impl Commit {
                 before,
                 after,
                 parts: None,
+                story_bytes: 0,
             },
             operations,
         }
+    }
+
+    pub(super) fn with_stories(mut self, stories: Vec<super::review::stories::StoryEdit>) -> Self {
+        if !stories.is_empty()
+            && let StepPatch::Main {
+                after,
+                parts,
+                story_bytes,
+                ..
+            } = &mut self.patch
+        {
+            let mut changes = litchi_docx::document::Changes::main(after.clone(), after.clone());
+            self.operations += stories.len();
+            for part in stories {
+                *story_bytes += part.before.len() + part.after.len();
+                changes.record_part(part.name.as_str().to_owned(), part.before, part.after);
+            }
+            *parts = Some(Box::new(changes));
+        }
+        self
     }
 
     /// A mixed root set publishes both graph and layout changes. An
