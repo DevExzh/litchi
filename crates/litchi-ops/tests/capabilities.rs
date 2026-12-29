@@ -2119,7 +2119,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         );
         assert_eq!(
             operations.remove,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} removal"
         );
     }

@@ -662,11 +662,10 @@ pub(crate) fn remove_with_limits(
                 | Kind::Video
                 | Kind::Media
                 | Kind::Chart
-        ) || (n.element() == Kind::Picture
-            && n.shape()
-                .and_then(|s| s.as_picture())
-                .and_then(|p| p.external_object_id())
-                .is_some())
+                | Kind::Picture
+                | Kind::Table
+                | Kind::Group
+        )
     }) {
         return connector::remove(file, &nodes, limits);
     }

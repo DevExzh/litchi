@@ -3,7 +3,7 @@
 
 use base64::Engine as _;
 use litchi_core::FileFormat;
-use litchi_ops::{BatchItem, BatchMode, File, ItemResult, NewNode, Props};
+use litchi_ops::{BatchItem, BatchMode, File, ItemResult, Key, NewNode, Props};
 
 const SLIDE: &str = "/slide[1]";
 const FRAME: &str = "/slide[1]/picture[1]";
@@ -149,4 +149,76 @@ fn warning_preserves_picture_and_names_the_requested_property() {
         assert_eq!(applied.warnings[0].property_wire(), Some("OpAcItY"));
         assert_eq!(property(result.file(), FRAME, "alt"), "Badge");
     }
+}
+
+fn remove(file: &File, path: &str) {
+    let mut item = BatchItem::new("remove");
+    item.path = Some(path.into());
+    batch(file, &[item], |after| assert!(after.get(path).is_err()));
+}
+
+#[test]
+fn removal_releases_only_the_last_reference_and_relocates_following_images() {
+    let path = format!(
+        "{}/../../test-data/equations/x-squared.png",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let other = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+    let mut file = blank();
+    for src in [&*path, other, &*path] {
+        file = file
+            .add(SLIDE, NewNode::wire("picture").prop(Key::wire("src"), src))
+            .unwrap()
+            .file;
+    }
+    let file = file.remove(FRAME).unwrap();
+    assert!(
+        file.to_bytes()
+            .unwrap()
+            .windows(PNG.len())
+            .any(|b| b == PNG)
+    );
+    let last = "/slide[1]/picture[2]";
+    remove(&file, last);
+    let file = file.remove(last).unwrap();
+    let bytes = file.to_bytes().unwrap();
+    assert!(!bytes.windows(PNG.len()).any(|b| b == PNG));
+    let deck = litchi_ppt::Package::from_bytes(&bytes)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    assert_eq!(deck.images().unwrap().len(), 1);
+    let mut first = BatchItem::new("remove");
+    first.path = Some(FRAME.into());
+    let mut next = BatchItem::new("add");
+    next.parent = Some(SLIDE.into());
+    next.kind = Some("picture".into());
+    next.props = Some(Props::from_wire([("path", path.as_str()), ("name", "New")]));
+    batch(&file, &[first, next], |after| {
+        assert_eq!(property(after, FRAME, "name"), "New");
+    });
+    remove(&file, FRAME);
+}
+
+#[test]
+fn whole_tables_and_groups_in_office_files() {
+    let real = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    remove(&real, "/slide[3]/table[1]");
+    let file = litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../test-data/microsoft-office/powerpoint/powerpoint-visual-objects.ppt"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    remove(&file, "/slide[5]/group[1]");
+    remove(&file, "/slide[2]/picture[1]");
+    let table = blank()
+        .add(
+            SLIDE,
+            NewNode::wire("table").prop(Key::wire("data"), "a,b;c,d"),
+        )
+        .unwrap()
+        .file;
+    remove(&table, "/slide[1]/table[1]");
 }

@@ -122,6 +122,12 @@ Identical pictures share the image data. A dump emits the data once
 and can reuse it with `src=ppt:/slide[1]/picture[1]`. Replayed pictures
 come after the other drawings and may lose effects.
 
+Remove a whole picture, table or group by its slide path, such as
+`/slide[2]/picture[1]` or `/slide[5]/group[1]`. Removing a group removes
+all its members. Other frames that share an image keep their copy.
+If an animation still targets a member, remove the animation in
+PowerPoint before removing the drawing.
+
 To add a table to a binary PPT slide, use `table` under `/slide[1]`.
 For example, `data=Item,Total;Tea,12` creates two rows and two columns.
 Separate cells with commas and rows with semicolons. Use `rows` and

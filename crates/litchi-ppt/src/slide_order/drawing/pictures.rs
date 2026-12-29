@@ -447,6 +447,16 @@ pub(in crate::slide_order) fn release_slots(
     before: &[u8],
     after: &[u8],
 ) -> Result<Option<Vec<u8>>> {
+    release(reader, document, before, after, &mut Vec::new())
+}
+
+pub(in crate::slide_order) fn release(
+    reader: &Presentation,
+    document: Option<&[u8]>,
+    before: &[u8],
+    after: &[u8],
+    freed: &mut Vec<usize>,
+) -> Result<Option<Vec<u8>>> {
     let Some(document) = document else {
         return Ok(None);
     };
@@ -489,6 +499,9 @@ pub(in crate::slide_order) fn release_slots(
                 header[8..].copy_from_slice(&crate::odraw::EMPTY_FBSE);
                 entry = &[];
             } else {
+                if refs == 0 && read_payload_u32(fixed, 28)? != 0 {
+                    freed.push(id);
+                }
                 header = *fixed;
                 header[32..36].copy_from_slice(&refs.to_le_bytes());
                 entry = rest;
@@ -634,4 +647,69 @@ impl FillStore {
         tx.live_document_changed |= changed;
         Ok(())
     }
+}
+
+/// Remove delayed BLIPs whose last live reference disappeared. Slot numbers
+/// stay stable. Some producers give several slots the same offset.
+pub(in crate::slide_order) fn discard(
+    reader: &Presentation,
+    document: &mut [u8],
+    freed: &[usize],
+) -> Result<Option<Rewrite>> {
+    use std::collections::BTreeMap;
+    let original = reader.pictures_bytes()?.ok_or_else(missing)?;
+    let store = find_nested(document, STORE)?.ok_or_else(missing)?;
+    let mut offsets = BTreeMap::<usize, Vec<usize>>::new();
+    let mut empty = Vec::new();
+    for (id, entry) in (1..).zip(wire::children(store)?) {
+        let entry = entry?;
+        if wire::record_type(entry)? != 0xf007 || read_payload_u32(entry, 28)? == 0 {
+            continue;
+        }
+        let offset = read_payload_u32(entry, 36)?;
+        if offset == u32::MAX || entry.len() != 44 + usize::from(entry[41]) {
+            continue;
+        }
+        let at = entry.as_ptr() as usize - document.as_ptr() as usize;
+        let remaining = offsets.entry(offset as usize).or_default();
+        if freed.binary_search(&id).is_ok() {
+            empty.push(at);
+        } else {
+            remaining.push(at);
+        }
+    }
+    for at in empty {
+        // Leave the optional name intact and retire the delayed reference.
+        document[at + 28..at + 36].fill(0);
+        document[at + 36..at + 40].fill(0xff);
+    }
+    let mut pictures = Vec::new();
+    let mut start = 0;
+    let mut end = 0;
+    for (offset, remaining) in offsets {
+        if offset < end || offset > original.len() {
+            return Err(missing());
+        }
+        end = offset + 8 + wire::payload(&original[offset..])?.len();
+        if remaining.is_empty() {
+            image::Blip::parse(&original[offset..end], Default::default())
+                .map_err(PackageError::from)?;
+            pictures.extend_from_slice(&original[start..offset]);
+            start = end;
+        } else if start > 0 {
+            let next = u32::try_from(pictures.len() + offset - start).map_err(|_| missing())?;
+            for at in remaining {
+                document[at + 36..at + 40].copy_from_slice(&next.to_le_bytes());
+            }
+        }
+    }
+    if start == 0 {
+        return Ok(None);
+    }
+    pictures.extend_from_slice(&original[start..]);
+    Ok(Some(Rewrite {
+        owner: Owner::Pictures,
+        before: original.into(),
+        after: pictures.into(),
+    }))
 }

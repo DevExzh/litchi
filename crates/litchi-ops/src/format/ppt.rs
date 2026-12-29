@@ -115,6 +115,9 @@ pub(crate) const ADDABLE: &[&str] = &[
 
 /// PPT elements the unified `remove` verb deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "picture",
+    "table",
+    "group",
     "connector",
     "ole",
     "chart",
