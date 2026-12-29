@@ -60,12 +60,23 @@ impl Tables {
             self.omit("table width or grid (table skipped)");
             return;
         }
+        let fallback = widths
+            .is_none()
+            .then_some((self.omitted.len(), self.check_layout));
         let before = self.formatting.len();
         let rows_before = self.row_edits.len();
         let Some((props, bytes)) = self.properties(table, widths, node) else {
             self.formatting.truncate(before);
             self.row_edits.truncate(rows_before);
-            self.omit("table content or layout (table skipped)");
+            if let Some((warnings, layout)) = fallback {
+                // No row was emitted. Discard any cell-specific diagnostics
+                // and trial requirement collected for this grid.
+                self.omitted.truncate(warnings);
+                self.check_layout = layout;
+                self.omit("table width or grid (table skipped)");
+            } else {
+                self.omit("table content or layout (table skipped)");
+            }
             return;
         };
         let mut item = BatchItem::new("add");
