@@ -2072,6 +2072,7 @@ fn rewrite_worksheet(
 struct ExternSheets {
     self_book: Option<u16>,
     entries: Vec<(u16, i16, i16)>,
+    average_if_names: Vec<u32>,
 }
 
 const SUP_BOOK: u16 = 0x01ae;
@@ -2085,11 +2086,25 @@ fn extern_sheets(workbook: &[u8], records: &[RawRecord]) -> Result<ExternSheets>
     let mut sheets = ExternSheets {
         self_book: None,
         entries: Vec::new(),
+        average_if_names: Vec::new(),
     };
     let mut books = 0_u16;
+    let mut name = 0;
     for (position, record) in records.iter().enumerate() {
         match record.kind {
             EOF => break,
+            LBL => {
+                // A defined formula can call AVERAGEIF before its hidden name appears.
+                const AVERAGE_IF: &str = "_xlfn.AVERAGEIF";
+                name += 1;
+                if let Some(p) = workbook.get(record.start + 4..record.end)
+                    && p.get(3) == Some(&(AVERAGE_IF.len() as u8))
+                    && crate::sheet_features::edit::defined_name(p)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(AVERAGE_IF))
+                {
+                    sheets.average_if_names.push(name);
+                }
+            },
             SUP_BOOK => {
                 let payload = record_payload(workbook, record, "SupBook")?;
                 if payload.len() == 4 && payload[2..4] == [0x01, 0x04] {
