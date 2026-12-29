@@ -1,0 +1,148 @@
+//! A read belongs to one revision, even after the batch edits its target again.
+#![cfg(all(feature = "docx", feature = "xlsx", feature = "pptx"))]
+
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchMode, Code, EditOptions, File, ItemResult, batch, create};
+use serde_json::{Value, json};
+
+fn output(result: &ItemResult) -> Value {
+    let ItemResult::Read(read) = result else {
+        panic!("{result:?}")
+    };
+    serde_json::from_str(read.json()).unwrap()
+}
+
+fn execute(
+    file: &File,
+    commands: &Value,
+    mode: BatchMode,
+) -> litchi_ops::Result<batch::BatchCommit> {
+    let text = commands.to_string();
+    let items = batch::from_bytes(text.as_bytes(), &batch::SourceLimits::default())?;
+    file.batch_with(
+        items,
+        &Options::new().mode(mode).unsupported(Unsupported::Warn),
+    )
+}
+
+#[test]
+fn reads_observe_pending_writes_and_preserve_undo() {
+    for (format, seed, path, key) in [
+        (
+            FileFormat::Docx,
+            json!([{"op":"add","parent":"/body","type":"paragraph","props":{"text":"before"}}]),
+            "/body/p[1]",
+            "text",
+        ),
+        (
+            FileFormat::Pptx,
+            json!([
+                {"op":"add","parent":"/","type":"slide","props":{"layout":"Blank"}},
+                {"op":"add","parent":"/slide[1]","type":"shape","props":{"text":"before","width":"2in","height":"1in"}}
+            ]),
+            "/slide[1]/shape[1]",
+            "text",
+        ),
+        (
+            FileFormat::Xlsx,
+            json!([{"op":"set","path":"/Sheet1/A1","props":{"value":"before"}}]),
+            "/Sheet1/A1",
+            "value",
+        ),
+    ] {
+        let file = execute(&create(format).unwrap(), &seed, BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let original = file.to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commands = json!([
+                {"op":"set","path":path,"props":{(key):"edited"}},
+                {"op":"GET","path":path,"depth":0},
+                {"op":"view","mode":"text"},
+                {"op":"set","path":path,"props":{(key):"final"}},
+                {"op":"get","path":path},
+            ]);
+            let commit = execute(&file, &commands, mode).unwrap();
+            let results = commit.value();
+            assert_eq!(output(&results[1])["text"], "edited", "{format:?}");
+            assert!(output(&results[2]).to_string().contains("edited"));
+            assert_eq!(output(&results[4])["text"], "final");
+            assert_eq!(commit.diagnostics().operations(), 2);
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), original);
+        }
+    }
+}
+
+#[test]
+fn read_failure_rolls_back_or_keeps_both_neighbors() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let commands = json!([
+        {"op":"set","path":"/Sheet1/A1","props":{"value":"first","BadKey":true}},
+        {"op":"get","path":"/missing/A1"},
+        {"op":"query","path":"cell","depth":0},
+        {"op":"set","path":"/Sheet1/A1","props":{"value":"last"}},
+        {"op":"get","path":"/Sheet1/A1"}
+    ]);
+    let error = execute(&file, &commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!((error.code(), error.item()), (Code::PathNotFound, Some(1)));
+    let commit = execute(&file, &commands, BatchMode::BestEffort).unwrap();
+    let [
+        ItemResult::Applied(first),
+        ItemResult::Failed(error),
+        query,
+        _,
+        last,
+    ] = commit.value()
+    else {
+        panic!()
+    };
+    assert_eq!(first.warnings[0].property_wire(), Some("BadKey"));
+    assert_eq!(first.warnings[0].item(), Some(0));
+    assert_eq!((error.code(), error.item()), (Code::PathNotFound, Some(1)));
+    assert_eq!(output(query)["results"][0]["text"], "first");
+    assert_eq!(output(last)["text"], "last");
+}
+
+#[test]
+fn bounded_outputs_and_strict_fields() {
+    let file = create(FileFormat::Docx).unwrap();
+    let commands = json!([
+        {"op":"get","props":{"bold":true}},
+        {"op":"query","selector":"p","path":"p"},
+        {"op":"query"},
+        {"op":"view","mode":"unknown"},
+        {"op":"raw","xpath":"*"},
+        {"op":"validate","depth":0},
+        {"op":"get","depth":-1},
+        {"op":"get","depth":9999},
+        {"op":"get"}
+    ]);
+    let commit = execute(&file, &commands, BatchMode::BestEffort).unwrap();
+    for (index, item) in commit.value()[..8].iter().enumerate() {
+        let ItemResult::Failed(e) = item else {
+            panic!("{index}: {item:?}")
+        };
+        assert_eq!(e.item(), Some(index));
+    }
+    assert_eq!(output(&commit.value()[8])["path"], "/");
+    assert!(!commit.diagnostics().changed());
+    let ItemResult::Read(read) = &commit.value()[8] else {
+        panic!()
+    };
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(read.json().len())
+        .unwrap()
+        .build()
+        .unwrap();
+    let items = [batch::BatchItem::new("get"), batch::BatchItem::new("get")];
+    let error = file
+        .batch_with_options(
+            items,
+            BatchMode::BestEffort,
+            EditOptions::new().semantic_limits(limits),
+        )
+        .unwrap_err();
+    assert_eq!((error.code(), error.item()), (Code::LimitExceeded, Some(1)));
+}

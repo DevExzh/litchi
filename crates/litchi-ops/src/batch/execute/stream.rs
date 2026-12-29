@@ -42,6 +42,7 @@ impl File {
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
         let mut results = Vec::new();
+        let mut read_bytes = limits.max_snapshot_bytes();
         #[cfg(not(feature = "xlsx"))]
         let mut items = source.peekable();
         let mut execute = |edit: &mut Edit| {
@@ -87,6 +88,21 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                if let Verb::Read(command) = verb {
+                    // Publish before checking the read envelope. Deferred
+                    // write failures already carry the earlier wire index.
+                    let file = edit.read_candidate()?;
+                    results.push(
+                        match super::read::run(file, command, &item, index, &mut read_bytes) {
+                            Ok(output) => ItemResult::Read(output),
+                            Err(error) if mode == BatchMode::Atomic || fatal(&error) => {
+                                return Err(error.with_item(index));
+                            },
+                            Err(error) => ItemResult::Failed(error.with_item(index)),
+                        },
+                    );
+                    continue;
+                }
                 #[cfg(feature = "odp")]
                 if matches!(self, File::Odp(_))
                     && edit.supports_coalesced_add()
@@ -458,7 +474,8 @@ impl File {
                     | Verb::Move
                     | Verb::Swap
                     | Verb::Import
-                    | Verb::ReadOnly
+                    | Verb::Read(_)
+                    | Verb::Pending
                     | Verb::Unknown => None,
                 };
                 if let Some(changed) = joined {

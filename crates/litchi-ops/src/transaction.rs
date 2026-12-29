@@ -879,18 +879,20 @@ impl Edit {
     /// # Errors
     /// As [`File::get`], or the first previously failed mutation.
     pub fn get<'p>(&mut self, path: impl IntoPath<'p>) -> Result<crate::node::Node<'_>> {
-        self.check()?;
-        self.flush_pending()?;
-        self.current.get(path)
+        self.read_candidate()?.get(path)
     }
     /// Read an optional node from the current candidate.
     ///
     /// # Errors
     /// As [`File::find`], or the first previously failed mutation.
     pub fn find<'p>(&mut self, path: impl IntoPath<'p>) -> Result<Option<crate::node::Node<'_>>> {
+        self.read_candidate()?.find(path)
+    }
+
+    pub(crate) fn read_candidate(&mut self) -> Result<&File> {
         self.check()?;
         self.flush_pending()?;
-        self.current.find(path)
+        Ok(&self.current)
     }
     /// Set properties atomically within this transaction.
     /// Consecutive direct paragraph/run formatting sets share a native edit.
