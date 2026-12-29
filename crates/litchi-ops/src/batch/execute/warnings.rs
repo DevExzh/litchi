@@ -52,6 +52,14 @@ pub(super) fn apply_item(
         let (path, changed) = edit
             .isolated(|edit| dispatch(format, edit, verb, item, (&mut warnings, index)))
             .map_err(|error| wire_error(item, error))?;
+        // A mixed review can report its pending markers alongside the
+        // published changes. If nothing could be reviewed, keep the
+        // command a refusal unless the caller requested warning mode.
+        if !changed && !warnings.is_empty() {
+            return Err(warnings
+                .remove(0)
+                .with_warnings(warnings.into_boxed_slice()));
+        }
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         if warnings.is_empty() {
             warnings = notices.collect(item.props.as_ref(), index).into_vec();

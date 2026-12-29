@@ -28,7 +28,7 @@ fn story_package(main: &str, contents: &str) -> Vec<u8> {
     let mut types = String::new();
     for i in 0..base.len() {
         let mut source = base.by_index(i).unwrap();
-        if source.name() == "[Content_Types].xml" {
+        if source.name().unwrap() == "[Content_Types].xml" {
             source.read_to_string(&mut types).unwrap();
         } else {
             zip.raw_copy_file(source).unwrap();

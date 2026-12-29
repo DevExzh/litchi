@@ -30,7 +30,7 @@ impl Docx {
         props: &Props<'_>,
         budget: usize,
         all: bool,
-        warnings: Option<(&mut Vec<crate::Error>, usize)>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         let mut accept = None;
         for (key, value) in props.iter() {
@@ -65,7 +65,7 @@ impl Docx {
             Some(action) if all => self.review_stories(&mut bulk, action, &mut budget)?,
             _ => Vec::new(),
         };
-        let commit = self.publish_main(
+        self.publish_main(
             editor,
             budget,
             nodes.len(),
@@ -135,8 +135,7 @@ impl Docx {
                 }
                 bulk.apply(before, limits, selected, accept, budget, "document")
             },
-        )?;
-        bulk.finish(commit)
+        )
     }
 
     fn review_xml(

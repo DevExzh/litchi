@@ -8,7 +8,6 @@ use std::sync::Arc;
 pub(super) struct Review<'a> {
     doc: &'a Docx,
     key: &'a str,
-    previous: usize,
     warnings: Option<(&'a mut Vec<Error>, usize)>,
 }
 
@@ -22,20 +21,8 @@ impl<'a> Review<'a> {
         Self {
             doc,
             key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
-            previous: warnings.as_ref().map_or(0, |(w, _)| w.len()),
             warnings: warnings.filter(|_| all),
         }
-    }
-
-    pub(super) fn finish(self, commit: super::Commit) -> Result<super::Commit> {
-        if commit.operations() == 0
-            && let Some((warnings, _)) = self.warnings
-            && warnings.len() > self.previous
-            && let Some(last) = warnings.pop()
-        {
-            return Err(last);
-        }
-        Ok(commit)
     }
 
     pub(super) fn apply(
@@ -68,6 +55,11 @@ impl<'a> Review<'a> {
         // enclosing control. Identify all of them in one walk.
         blocked_wrappers(before, &records, &mut failed)?;
         let mut subset = HashMap::new();
+        // Each failed partition can otherwise cost a full XML scan per
+        // marker. One bad marker takes at most 40 probes at the reader's
+        // hard limit of a million revisions. Never publish an arbitrary
+        // prefix when too many interdependent changes defeat isolation.
+        let mut remaining = 128usize;
         let mut pending = vec![(0..records.len(), original)];
         while let Some((range, error)) = pending.pop() {
             if range.len() == 1 {
@@ -86,6 +78,11 @@ impl<'a> Review<'a> {
                 if subset.is_empty() {
                     continue;
                 }
+                remaining = remaining.checked_sub(1).ok_or_else(|| {
+                    Error::new(Code::LimitExceeded, format!(
+                        "Too many conflicting revisions in {part} to isolate safely. Review smaller groups by author or type."
+                    )).with_property_wire(self.key)
+                })?;
                 match plan(&subset) {
                     Ok(_) => {},
                     Err(e) if e.code() == Code::UnsupportedCapability => pending.push((half, e)),

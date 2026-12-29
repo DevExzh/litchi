@@ -109,3 +109,20 @@ fn a_bookmark_at_the_start_of_the_cell_does_not_expand_to_cover_joined_text() {
         )));
     }
 }
+
+#[test]
+fn an_entirely_blocked_review_keeps_every_warning_and_changes_no_bytes() {
+    let file = open(
+        &format!("<w:sdt><w:sdtContent><w:p>{REV}</w:p></w:sdtContent></w:sdt>"),
+        false,
+    );
+    let command = action("reject");
+    let err = file.apply(&command).unwrap_err();
+    assert!(err.message().contains("/revision[1]"));
+    assert_eq!(err.warnings().len(), 1);
+    let options = batch::Options::new().unsupported(batch::Unsupported::Warn);
+    let skipped = file.apply_with(&command, &options).unwrap();
+    assert!(!skipped.value().changed);
+    assert_eq!(skipped.value().warnings.len(), 2);
+    assert_eq!(skipped.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}

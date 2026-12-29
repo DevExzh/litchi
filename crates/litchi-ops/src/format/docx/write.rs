@@ -408,7 +408,7 @@ impl Docx {
         target: &TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
-        warnings: Option<(&mut Vec<crate::Error>, usize)>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         self.owner()
             .finish(self.set_inner(target, props, true, limits, warnings))
@@ -420,7 +420,7 @@ impl Docx {
         props: impl IntoProps<'v>,
         command_text: bool,
         limits: &SemanticLimits,
-        warnings: Option<(&mut Vec<crate::Error>, usize)>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<O> {
         let snapshot_budget = limits.max_snapshot_bytes();
         // Build the editor first. Besides preserving the signed exact-no-op
