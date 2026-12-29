@@ -222,6 +222,19 @@ impl Edit {
         Ok(())
     }
 
+    /// Check only the characters an edit removes. An insertion beside a
+    /// deletion leaves the original marked piece intact.
+    pub(super) fn refuse_erasure(&self, start: u32, end: u32) -> Result<()> {
+        if self
+            .editor
+            .deletes_tracked_text(start, end)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        self.refuse_tracked(start, end.max(start.saturating_add(1)))
+    }
+
     /// Publish a changed editor as one operation, undone by the source.
     pub(super) fn adopt_stories(
         &mut self,
@@ -249,7 +262,7 @@ impl Edit {
         let added = text.len().map_err(Error::Invalid)? as usize;
         self.ensure_replacement_capacity(added)?;
         self.ensure_operation_capacity()?;
-        self.refuse_tracked(range.0, range.1)?;
+        self.refuse_erasure(range.0, range.1)?;
         let mut candidate = self.editor.clone();
         let mut work = Splices::default();
         let stories = story.cps.len();
@@ -428,7 +441,7 @@ impl Edit {
         let added = text.len().map_err(Error::Invalid)? as usize;
         self.ensure_replacement_capacity(added)?;
         self.ensure_operation_capacity()?;
-        self.refuse_tracked(range.0, range.1.max(range.0 + 1))?;
+        self.refuse_erasure(range.0, range.1)?;
         let mut candidate = self.editor.clone();
         let mut work = Splices::default();
         candidate

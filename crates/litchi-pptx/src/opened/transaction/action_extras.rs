@@ -477,12 +477,8 @@ impl Edit {
         let xml = owner.blob().to_vec();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(&xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(refused(
-                "action edits do not select markup-compatibility branches",
-            ));
-        }
-        let shape = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, &xml)?;
+        let shape = targets.direct(scene.shape(key)?, OPERATION)?;
         if !matches!(
             shape,
             crate::shape::Shape::Auto(_)

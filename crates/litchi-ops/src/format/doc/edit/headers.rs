@@ -161,7 +161,7 @@ pub(in crate::format::doc) fn set(
                     "the DOC header or footer has text in several paragraphs; set the text of one of them",
                 ));
             }
-            story_text::replace(&mut edit, first, text)?;
+            story_text::replace(node, &mut edit, first, text, &rest)?;
         }
     }
     if let Some(name) = kind {

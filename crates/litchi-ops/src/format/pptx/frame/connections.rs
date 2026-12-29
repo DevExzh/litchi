@@ -19,6 +19,7 @@ pub(super) struct Endpoints {
     clear: [bool; 2],
     previous: [Option<(u32, u32)>; 2],
     connector: Option<Handle>,
+    keys: [&'static str; 2],
 }
 
 impl Connections {
@@ -56,6 +57,15 @@ impl Connections {
             endpoints.connector = Some(handle);
         }
         endpoints.previous = current;
+        endpoints.keys = std::array::from_fn(|i| {
+            if self.sides[i].is_some() {
+                ["fromSide", "toSide"][i]
+            } else if self.indices[i].is_some() {
+                ["fromIdx", "toIdx"][i]
+            } else {
+                ["from", "to"][i]
+            }
+        });
         let parent = endpoints
             .connector
             .as_ref()
@@ -203,25 +213,6 @@ impl Connections {
                     endpoints.sites[i] = ids[i].map(|id| (id, 0));
                 }
             }
-        }
-        // The connection writer cannot target just one compatibility
-        // branch. Leave unchanged ends alone and identify the requested
-        // change so a move of the whole drawing can still proceed.
-        if scene.is_rewritten()
-            && let Some(i) = (0..2).find(|&i| endpoints.clear[i] || endpoints.sites[i].is_some())
-        {
-            let key = if self.sides[i].is_some() {
-                ["fromSide", "toSide"][i]
-            } else if self.indices[i].is_some() {
-                ["fromIdx", "toIdx"][i]
-            } else {
-                ["from", "to"][i]
-            };
-            return Err(error(
-                Code::UnsupportedProperty,
-                "connector ends cannot be edited across markup compatibility branches",
-            )
-            .with_property_wire(key));
         }
         for (i, old) in current.into_iter().enumerate() {
             if self.indices[i].is_none()
@@ -383,7 +374,16 @@ impl Endpoints {
                     self.sites[i].map(Some)
                 }
             });
-            edit.edit_connector_connections(slide, shape, changes)?;
+            edit.edit_connector_connections(slide, shape, changes)
+                .map_err(|e| {
+                    let end = e.refusal().map(|r| r.operation());
+                    let err = crate::Error::from(e);
+                    match end {
+                        Some("from") => err.with_property_wire(self.keys[0]),
+                        Some("to") => err.with_property_wire(self.keys[1]),
+                        _ => err,
+                    }
+                })?;
         }
         Ok(())
     }

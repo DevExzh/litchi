@@ -65,17 +65,43 @@ impl Edit {
         let next = if scene.is_rewritten() {
             // A choice and its fallback share one position. Check the
             // processed result as well as the source-to-scene mapping.
-            let spans =
-                crate::opened::enclosed_removal::source_spans(&scene, xml, parent.is_some())?;
-            let raw = |span: &Range<usize>| {
-                spans
-                    .iter()
-                    .find(|(s, _)| s == span)
-                    .map(|(_, r)| r.clone())
-                    .ok_or_else(|| invalid("missing drawing source span"))
+            let (from_span, to_span) = if parent.is_some() {
+                let spans = super::grouping::ranges(&scene, xml, &[from.get(), to.get()])?;
+                (spans[0].clone(), spans[1].clone())
+            } else {
+                let spans = crate::opened::enclosed_removal::source_spans(&scene, xml, false)?;
+                let raw = |span: &Range<usize>| {
+                    spans
+                        .iter()
+                        .find(|(s, _)| s == span)
+                        .map(|(_, r)| r.clone())
+                        .ok_or_else(|| invalid("missing drawing source span"))
+                };
+                (raw(&first)?, raw(&last)?)
             };
-            let next = reorder(xml, raw(&first)?, raw(&last)?);
-            if Scene::read(&next, limits)?.xml() != reorder(scene.xml(), first, last) {
+            let next = reorder(xml, from_span, to_span);
+            // A wrapper can carry comments and whitespace beside its
+            // drawing. Those move with the block, so compare the selected
+            // siblings themselves in the requested order.
+            let published = Scene::read(&next, limits)?;
+            let sibling = |shape: &crate::shape::Shape<'_>| shape.common().parent_index() == parent;
+            let mut expected = scene.iter().filter(sibling).collect::<Vec<_>>();
+            let ordinal = |pos: Position| {
+                expected
+                    .iter()
+                    .position(|s| s.common().index() == pos.get())
+                    .ok_or_else(|| invalid("missing drawing position"))
+            };
+            let (a, b) = (ordinal(from)?, ordinal(to)?);
+            let moving = expected.remove(a);
+            expected.insert(b, moving);
+            let mut actual = published.iter().filter(sibling);
+            for shape in expected {
+                if actual.next().map(|s| s.xml()).transpose()? != Some(shape.xml()?) {
+                    return Err(invalid("markup compatibility changes drawing order"));
+                }
+            }
+            if actual.next().is_some() {
                 return Err(invalid("markup compatibility changes drawing order"));
             }
             next
