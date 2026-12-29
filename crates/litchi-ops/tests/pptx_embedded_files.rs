@@ -573,6 +573,44 @@ fn copying_a_slide_gives_its_native_workbook_an_independent_part() {
 }
 
 #[test]
+fn exhausted_ids_refuse_only_the_change_that_needs_a_new_preview() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        let start = xml.find("<p:pic>").unwrap();
+        let end = xml.find("</p:pic>").unwrap() + "</p:pic>".len();
+        xml.replace_range(start..end, "");
+        *xml = xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="4294967295""#, 1);
+    });
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, data) in [
+        ("PrEview", PREVIEW),
+        ("PaTh", "data:text/plain;base64,YQ=="),
+    ] {
+        let mut props = [("progId", "Example.File"), (key, data)];
+        for _ in 0..2 {
+            let command = item(&props);
+            let error = file.apply(&command).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
+            assert!(error.message().contains("drawing ID"));
+            assert_eq!(error.property_wire(), Some(key));
+            let one = file.apply_with(&command, &warn).unwrap();
+            assert_eq!(one.value().warnings.len(), 1);
+            assert_eq!(one.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(value(one.file(), "progId"), "Example.File");
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with([&command], &warn.mode(mode)).unwrap();
+                let ItemResult::Applied(item) = &batch.value()[0] else {
+                    panic!("the program change must apply")
+                };
+                assert_eq!(item.warnings.len(), 1);
+                assert_eq!(item.warnings[0].property_wire(), Some(key));
+                assert!(batch.file().to_bytes().unwrap() == one.file().to_bytes().unwrap());
+            }
+            props.reverse();
+        }
+    }
+}
+
+#[test]
 fn restored_previews_do_not_reuse_an_existing_drawing_id() {
     let file = edit_slide(&add(&add(&slide(), TEXT), TEXT), |xml| {
         let start = xml.find("<p:pic>").unwrap();
