@@ -132,6 +132,26 @@ For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
 
+## XLS worksheet tables
+
+In an editable BIFF8 workbook, add a `table` under a worksheet with
+`ref=A1:B5`, `name=Sales` and `columns=Item,Price`. Without `columns`, the
+first row supplies the headings. Blank headings receive names such as
+`Column1`. Use `headerRow=false` to treat the first row as data. The filter
+arrows require a header row and can be hidden with `autoFilter=false`.
+
+Address the table by name at `/table[@name=Sales]` or by position at
+`/Sheet1/table[1]`. Set `name` or `displayName` to rename it. Set `columns`
+to update the headings together. A new `ref` can move the table or change
+its height while keeping the same number of columns. The cells stay in
+place. Removing the table also keeps its cells.
+
+On creation, `totalRow=true` adds an empty totals row below the range.
+When setting `ref` on an existing table, include the totals row in the
+range. Use `style` for an Excel table style, such as `TableStyleMedium2`,
+and `bandedRows`, `bandedCols`, `firstCol` and `lastCol` for its options.
+Edit linked or mapped tables in Excel.
+
 ## XLSX tables
 
 Add a `table` under a worksheet. Give `ref` (also accepted as `range`) the
