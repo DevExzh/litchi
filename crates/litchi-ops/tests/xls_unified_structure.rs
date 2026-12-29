@@ -7,6 +7,8 @@
 
 #[path = "xls_unified_structure/cell_moves.rs"]
 mod cell_moves;
+#[path = "xls_unified_structure/data_tables.rs"]
+mod data_tables;
 #[path = "xls_unified_structure/insert_results.rs"]
 mod insert_results;
 
