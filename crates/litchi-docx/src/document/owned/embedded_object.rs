@@ -261,27 +261,26 @@ impl Edit<Package> {
         let before = self.owner_referenced(&owner)?;
         let mut relationship = None;
         let mut prog_id = change.prog_id.as_deref();
-        if let Some(content) = &change.content {
-            let linked = span
-                .object_type
-                .as_deref()
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("Link"));
-            let id = span
-                .object_relationship_id
-                .as_deref()
-                .filter(|_| !linked)
-                .ok_or_else(|| refused(Refusal::ComplexContent))?;
-            let wrapped =
-                crate::object::package::prepare(content, prog_id.unwrap_or(&span.prog_id))?;
-            let content = if let Some(wrapped) = &wrapped {
-                prog_id = Some("Package");
-                wrapped
-            } else {
-                content
-            };
-            if !self.holds(&owner, id, content)? {
-                relationship = Some(self.add_object_part(&owner, content)?);
-            }
+        let linked = span
+            .object_type
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("Link"));
+        let id = span.object_relationship_id.as_deref().filter(|_| !linked);
+        let wrapped = match (&change.content, prog_id, id) {
+            (Some(_), _, None) => return Err(refused(Refusal::ComplexContent)),
+            (Some(content), _, _) => {
+                crate::object::package::prepare(content, prog_id.unwrap_or(&span.prog_id))?
+            },
+            (None, Some(program), Some(id)) => self.package_for_program(&owner, id, program)?,
+            _ => None,
+        };
+        if wrapped.is_some() {
+            prog_id = Some("Package");
+        }
+        if let (Some(content), Some(id)) = (wrapped.as_ref().or(change.content.as_ref()), id)
+            && !self.holds(&owner, id, content)?
+        {
+            relationship = Some(self.add_object_part(&owner, content)?);
         }
         let rewrite = EmbeddedRewrite {
             size_pt,
@@ -293,6 +292,35 @@ impl Edit<Package> {
         })?;
         self.drop_released(&owner, &before)?;
         Ok(changed)
+    }
+
+    // Switching a native object to an Office Open XML program can also
+    // require wrapping. Resolve the part after earlier edits in this batch.
+    fn package_for_program(
+        &self,
+        owner: &Owner<'_>,
+        id: &str,
+        program: &str,
+    ) -> Result<Option<ObjectContent>> {
+        if !litchi_ooxml_common::embedded::OFFICE
+            .iter()
+            .any(|o| o.0.len() == 4 && o.1.eq_ignore_ascii_case(program))
+        {
+            return Ok(None);
+        }
+        let Some((_, _, Some(name))) = self
+            .owner_relationships(owner)?
+            .into_iter()
+            .find(|(existing, ..)| existing == id)
+        else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.part_payload(&name)? else {
+            return Ok(None);
+        };
+        Ok(crate::object::package_compound_file(
+            &bytes, None, "", "", program,
+        )?)
     }
 
     /// Whether the part of relationship `id` already is `content`.

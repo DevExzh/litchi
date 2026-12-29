@@ -92,3 +92,22 @@ fn public_edits_use_the_effective_type_and_the_staged_payload() {
     );
     assert_package(&edit.commit().unwrap().into_package(), XLS);
 }
+
+#[test]
+fn changing_only_the_program_cannot_leave_bare_compound_data() {
+    let mut b = Builder::new().unwrap();
+    b.document()
+        .unwrap()
+        .add_ole_object(OleObject::new("Excel.Sheet.8", XLS.to_vec()).unwrap())
+        .unwrap();
+    let doc = b.build().unwrap();
+    let first = Position::new(0);
+    let path = ElementPath::new([ElementStep::Paragraph(first)]);
+    let mut edit = doc.edit().unwrap();
+    let change = EmbeddedObjectChange::new().with_prog_id(EXCEL);
+    assert!(
+        edit.set_embedded_object_at(None, &path, first, &change)
+            .unwrap()
+    );
+    assert_package(&edit.commit().unwrap().into_package(), XLS);
+}
