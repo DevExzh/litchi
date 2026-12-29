@@ -94,7 +94,11 @@ Use `litchi create invoice.xlsx --from invoice.xltx` to keep the content
 of an unsigned, unencrypted XML template in a new document. A macro-enabled
 template requires `.docm`, `.xlsm` or `.pptm` so any VBA project stays
 in the file. To replay a dump into a template, create a blank template of
-the same kind before running `batch`.
+the same kind before running `batch`. Dump does not copy a VBA project.
+
+`convert` accepts a template as input and selects the output document
+kind from its extension. It refuses template destinations by name.
+To make a document in the same XML format, use `create --from`.
 
 New Office XML files use Transitional conformance for compatibility with
 older Office releases and other readers. `--strict` reports an error.

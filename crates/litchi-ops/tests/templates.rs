@@ -80,7 +80,42 @@ fn template_edits_preserve_kind_and_undo_exactly() {
             .join(fixture)
             .with_extension(ext);
         let source = open(&real).unwrap();
+        #[cfg(feature = "conversion")]
+        {
+            let original = source.to_bytes().unwrap();
+            let (target, template) = match ext {
+                "dot" => ("docx", "dotx"),
+                "xlt" => ("xlsx", "xltx"),
+                "pot" => ("pptx", "potx"),
+                "dotx" | "dotm" => ("doc", "dot"),
+                "xltx" | "xltm" => ("xls", "xlt"),
+                _ => ("ppt", "pot"),
+            };
+            let output = dir.path().join(format!("converted-{ext}.{target}"));
+            source.export(&output).unwrap();
+            open(&output).unwrap();
+            let refused = output.with_extension(template);
+            assert!(
+                source
+                    .export(&refused)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(template)
+            );
+            assert!(!refused.exists());
+            assert!(source.to_bytes().unwrap() == original);
+        }
         let dump = source.dump().unwrap();
+        let warnings = dump
+            .warnings()
+            .iter()
+            .filter(|e| e.to_string().contains("VBA project"))
+            .count();
+        assert_eq!(
+            warnings,
+            usize::from(ext.ends_with('m') || ext == "xlt"),
+            "{ext}"
+        );
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let replay = open(&path)
                 .unwrap()
