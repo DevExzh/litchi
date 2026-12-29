@@ -3,6 +3,7 @@
 pub(super) mod compatibility;
 pub(super) mod external;
 mod insert;
+mod rows;
 mod width;
 use width::{twips, width_is};
 
