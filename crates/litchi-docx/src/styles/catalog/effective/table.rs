@@ -17,7 +17,7 @@ pub struct Cell<'a> {
     pub column: (usize, usize),
 }
 
-static ORDER: [&str; 13] = [
+pub(crate) static ORDER: [&str; 13] = [
     "wholeTable",
     "band1Horz",
     "band2Horz",
@@ -58,7 +58,8 @@ impl Regions {
             let Some(at) = ORDER.iter().position(|s| Some(*s) == el.attribute(b"type")) else {
                 continue;
             };
-            if regions.conditions[at].is_some() {
+            // Word ignores the wholeTable block, including its text.
+            if at == 0 || regions.conditions[at].is_some() {
                 continue;
             }
             let props = &c.xml[el.tag_end..el.close];
@@ -66,7 +67,7 @@ impl Regions {
             regions.conditions[at] = Some(Box::new(Defaults {
                 paragraph: properties::parse_paragraph(&wrap(&el.prefix, "p", props), &bindings)
                     .unwrap_or_default(),
-                run: properties::parse_run(&wrap(&el.prefix, "r", props), &bindings)
+                run: properties::parse_style_run(&wrap(&el.prefix, "r", props), &bindings)
                     .unwrap_or_default(),
             }));
         }
@@ -74,7 +75,7 @@ impl Regions {
     }
 }
 
-fn axis(
+pub(crate) fn axis(
     (n, count): (usize, usize),
     (header, following): (bool, usize),
     flags: u16,
@@ -107,6 +108,29 @@ fn axis(
     )
 }
 
+/// Word rebuilds the look from separate switches when any are supplied.
+/// In that form omitted switches are on, even if the old mask disagrees.
+pub(crate) fn flags(look: Option<&properties::TableLook>) -> u16 {
+    let Some(look) = look else { return 0x4a0 };
+    let switches = [
+        look.first_row,
+        look.last_row,
+        look.first_column,
+        look.last_column,
+        look.no_horizontal_band,
+        look.no_vertical_band,
+    ];
+    if switches.iter().all(Option::is_none) {
+        return look.value.unwrap_or(0x4a0);
+    }
+    switches
+        .into_iter()
+        .enumerate()
+        .fold(0, |bits, (index, on)| {
+            bits | (u16::from(on.unwrap_or(true)) << (5 + index))
+        })
+}
+
 impl Resolver {
     pub(super) fn table<'a>(&'a self, out: &mut Resolved<'a>, cell: Cell<'_>) -> Option<()> {
         let Some(c) = self.catalog.as_ref() else {
@@ -114,24 +138,12 @@ impl Resolver {
         };
         let t = cell.table;
         let chain = self.chain(t.style.as_deref(), Type::Table)?;
-        let base = out.toggles(&self.defaults.run);
-        let prior_size = out.size;
-        self.apply(out, chain, None);
-        // Word drops the default table style's run size on import. A
-        // derived table style or a conditional region can still set it.
-        if let Some(i) = self.default[Type::Table as usize - 1]
-            && out
-                .size
-                .is_some_and(|(_, src)| src == Source::Style(c.entries[i].id()))
-        {
-            out.size = prior_size;
-        }
         let regions = |i: usize| {
             self.styles[i]
                 .table
                 .get_or_init(|| Box::new(Regions::read(c, i)))
         };
-        let flags = t.look.as_ref().map_or(0x4a0, properties::TableLook::mask);
+        let flags = flags(t.look.as_ref());
         let row = t
             .row_band_size
             .or_else(|| chain.iter().rev().find_map(|&i| regions(i).row));
@@ -155,12 +167,51 @@ impl Resolver {
             bottom && left,
             bottom && right,
         ];
-        for (at, on) in active.into_iter().enumerate() {
-            if !on {
+        let mask = active
+            .into_iter()
+            .enumerate()
+            .fold(0, |bits, (i, on)| bits | (u16::from(on) << i));
+        self.apply_table(out, chain, mask)
+    }
+
+    /// Resolve a run from a composition cell whose active regions have
+    /// already been determined while resolving its borders and fill.
+    pub(crate) fn table_text(
+        &self,
+        style: Option<&str>,
+        mask: u16,
+        paragraph: Option<&str>,
+        character: Option<&str>,
+    ) -> Option<Resolved<'_>> {
+        let mut out = self.base();
+        self.apply_table(&mut out, self.chain(style, Type::Table)?, mask)?;
+        self.text_layers(&mut out, paragraph, character, None)?;
+        Some(out)
+    }
+
+    fn apply_table<'a>(&'a self, out: &mut Resolved<'a>, chain: &[usize], mask: u16) -> Option<()> {
+        let c = self.catalog.as_ref()?;
+        let base = out.toggles(&self.defaults.run);
+        let prior_size = out.size;
+        self.apply(out, chain, None);
+        // Word drops the default table style's run size on import. A
+        // derived table style or a conditional region can still set it.
+        if let Some(i) = self.default[Type::Table as usize - 1]
+            && out
+                .size
+                .is_some_and(|(_, src)| src == Source::Style(c.entries[i].id()))
+        {
+            out.size = prior_size;
+        }
+        for at in 0..ORDER.len() {
+            if mask & (1 << at) == 0 {
                 continue;
             }
             for &i in chain {
-                if let Some(layer) = &regions(i).conditions[at] {
+                let regions = self.styles[i]
+                    .table
+                    .get_or_init(|| Box::new(Regions::read(c, i)));
+                if let Some(layer) = &regions.conditions[at] {
                     let src = Source::Style(c.entries[i].id());
                     out.paragraph(&layer.paragraph, src);
                     out.run(&layer.run, src, &self.theme, base);

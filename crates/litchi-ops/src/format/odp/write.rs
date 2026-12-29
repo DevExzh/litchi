@@ -8,7 +8,10 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod roles;
+pub(crate) use roles::placeholder;
 mod comments;
+pub(crate) use comments::comment_too_long;
 mod connector;
 mod fill;
 mod group;
@@ -82,6 +85,7 @@ pub(crate) struct Plan {
     // Grid extents are constrained by one call. Comparisons that elide a
     // property must also see the results of all earlier calls.
     separate: bool,
+    placeholder_path: bool,
     pub(crate) changes: Vec<Change>,
     /// The object whose place this plan was worked out from.
     placement_read: Option<litchi_odp::scene::ObjectRef>,
@@ -100,6 +104,7 @@ struct Values {
     comment: [Option<String>; 3],
     text: Option<String>,
     name: Option<String>,
+    role: Option<String>,
     alt: Option<String>,
     src: Option<String>,
     crop_key: Option<String>,
@@ -116,6 +121,13 @@ struct Values {
     placement: Option<Box<super::placement::Request>>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
     span: [Option<(u16, String)>; 2],
+}
+
+pub(crate) fn replay_text(file: &Odp, kind: Kind, props: &Props<'_>) -> Result<()> {
+    if !props.is_empty() {
+        admit(file, None, kind, props, &SemanticLimits::default())?;
+    }
+    Ok(())
 }
 
 /// An opaque colour as `#rrggbb`.
@@ -137,6 +149,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     target: TargetArg<'p>,
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<WriteCommit> {
     let props = Props::from_props(props)?;
     if crate::format::odf_metadata::is_target(&target) {
@@ -149,13 +162,13 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if let [node] = nodes.as_slice()
         && node.element() == Kind::Comment
     {
-        return comments::write(node, &props, limits);
+        return comments::write(node, &props, limits, false);
     }
     if nodes.iter().any(|node| node.element() == Kind::Hyperlink) {
         let changes = plan_links(file, &nodes, &props)?;
         return commit_changes(file, &changes, limits);
     }
-    let plan = plan_set(&nodes, &props, limits)?;
+    let plan = plan_set(&nodes, &props, limits, replay)?;
     commit_scene(file, &plan.cell_text, &plan.changes, limits)
 }
 
@@ -459,6 +472,23 @@ fn commit_scene(
     changes: &[Change],
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    commit_reporting(file, cell_text, changes, limits, &mut Vec::new())
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SCENE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn commit_reporting(
+    file: &Odp,
+    cell_text: &[Change],
+    changes: &[Change],
+    limits: &SemanticLimits,
+    unchanged: &mut Vec<usize>,
+) -> Result<WriteCommit> {
+    #[cfg(test)]
+    SCENE_WRITES.set(SCENE_WRITES.get() + 1);
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package
@@ -482,7 +512,8 @@ fn commit_scene(
                         | Change::SetParagraphText { .. }
                 )
     }) {
-        edit.splice_scene(group).map_err(leaf_error)?;
+        edit.splice_scene_reporting(group, unchanged, &file.odf_options().xml_limits_value())
+            .map_err(leaf_error)?;
     }
     let styles_changed = file.is_flat()
         && (formatting
@@ -493,6 +524,11 @@ fn commit_scene(
                         | Change::InsertSlide { .. }
                         | Change::InsertNotes { .. }
                         | Change::InsertStyledTextBox { .. }
+                        | Change::SetAttribute {
+                            attribute: Attribute::Placeholder,
+                            ..
+                        }
+                        | Change::SetPageLayout { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
                         | Change::SetTableProperties { .. }

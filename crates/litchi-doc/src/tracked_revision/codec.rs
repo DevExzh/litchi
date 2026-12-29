@@ -336,7 +336,9 @@ pub(super) fn restore_before_wall(
         .iter()
         .rfind(|sprm| sprm.opcode == wall && sprm.operand_byte() == Some(1))
     {
-        Ok(grp[..marker.offset].to_vec())
+        // Word stores the revision mark before the wall, so the earlier part
+        // still holds it.
+        retain_sprms(&grp[..marker.offset], revision_marks)
     } else {
         // Some Word 97-era producers emitted PropRMark without a wall. There
         // is no recoverable previous state, so rejection safely clears only

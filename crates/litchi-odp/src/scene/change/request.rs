@@ -21,6 +21,13 @@ pub enum Change {
         old: Vec<(GraphicAttribute, String)>,
         picture: Option<PictureSource>,
     },
+    /// Set the presentation page layout reference without moving the slide's objects.
+    SetPageLayout {
+        /// Zero-based slide index.
+        page: usize,
+        /// Layout identifier, or `None` for a blank slide.
+        name: Option<String>,
+    },
     /// Append a line or attached connector with a local drawing style.
     InsertConnector {
         /// Zero-based page.
@@ -84,6 +91,12 @@ pub enum Change {
         index: Option<usize>,
         /// Only the comment fields to assign.
         annotation: Box<crate::annotation::Annotation>,
+    },
+    /// Append consecutive unnamed comments at one slide anchor.
+    #[doc(hidden)]
+    AppendComments {
+        page: usize,
+        comments: Vec<crate::annotation::Annotation>,
     },
     /// Add the missing speaker notes frame of a slide.
     InsertNotes {
@@ -436,9 +449,16 @@ impl<'a> Planner<'a> {
                 index,
                 annotation,
             } => {
-                self.edits.extend(crate::annotation::comment_splice(
-                    self.xml, *page, *index, annotation,
+                self.edits.extend(self.comments.splice(
+                    *page,
+                    *index,
+                    std::slice::from_ref(annotation),
                 )?);
+                Ok(())
+            },
+            Change::AppendComments { page, comments } => {
+                self.edits
+                    .extend(self.comments.splice(*page, None, comments)?);
                 Ok(())
             },
             Change::InsertNotes { page, text } => self.insert_notes(*page, text),
@@ -532,6 +552,19 @@ impl<'a> Planner<'a> {
                     ));
                 }
                 self.frame_title(frame, alt, true)
+            },
+            Change::SetPageLayout { page, name } => {
+                let page = self.page(*page)?;
+                if page.layout() != name.as_deref() {
+                    let p =
+                        self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+                    self.tag(
+                        &page.start_tag,
+                        format!("{p}:presentation-page-layout-name"),
+                        name.clone(),
+                    );
+                }
+                Ok(())
             },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
             Change::InsertPicture {
