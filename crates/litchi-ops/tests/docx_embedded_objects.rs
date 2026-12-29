@@ -18,6 +18,13 @@ fn workbook() -> Vec<u8> {
 fn package(part: &str) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
+    let main = if part.starts_with("xl/") {
+        litchi_opc::constants::content_type::SML_SHEET_MAIN
+    } else {
+        litchi_opc::constants::content_type::WML_DOCUMENT_MAIN
+    };
+    writer.start_file("[Content_Types].xml", options).unwrap();
+    write!(writer, r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/{part}" ContentType="{main}"/></Types>"#).unwrap();
     writer.start_file(part, options).unwrap();
     writer.write_all(b"<x/>").unwrap();
     writer.finish().unwrap().into_inner()
@@ -444,9 +451,13 @@ fn values_that_make_no_object_are_refused_by_name() {
 
 /// `file` with its main part changed by `change`.
 fn with_markup(file: &Document, change: impl Fn(&str) -> String) -> Document {
+    with_xml(file, "word/document.xml", change)
+}
+
+fn with_xml(file: &Document, part: &str, change: impl Fn(&str) -> String) -> Document {
     let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, mut bytes) in parts(file) {
-        if name == "word/document.xml" {
+        if name == part {
             bytes = change(std::str::from_utf8(&bytes).unwrap()).into_bytes();
         }
         target
@@ -558,4 +569,148 @@ fn a_damaged_file_is_refused() {
     let mut file = blank();
     let source = data("application/zip", b"PK\x03\x04junk");
     file.add("/body", object(&[("src", &source)])).unwrap();
+}
+
+#[test]
+fn office_containers_determine_the_relationship_on_add_and_replacement() {
+    let mut file = blank();
+    let zip = data(SHEET, &workbook());
+    let binary = data(SHEET, &compound());
+    let path = file
+        .add(
+            "/body/p[1]",
+            object(&[("src", &zip), ("oleKind", "object")]),
+        )
+        .unwrap();
+    let check = |file: &Document, kind: &str, bytes: &[u8]| {
+        assert!(
+            part(file, "word/_rels/document.xml.rels").contains(&format!("relationships/{kind}\""))
+        );
+        assert_eq!(
+            property(file, &path, "progId").as_deref(),
+            Some("Excel.Sheet.12")
+        );
+        assert_eq!(property(file, &path, "contentType").as_deref(), Some(SHEET));
+        let payloads: Vec<_> = parts(file)
+            .into_iter()
+            .filter(|(n, _)| n.starts_with("word/embeddings/"))
+            .collect();
+        assert_eq!(payloads.len(), 1);
+        assert!(payloads[0].0.ends_with(".xlsx"));
+        assert_eq!(payloads[0].1, bytes);
+    };
+    check(&file, "package", &workbook());
+    file.set(&path, &[("src", &binary)]).unwrap();
+    check(&file.reopen(), "oleObject", &compound());
+
+    // A previous writer attached these same compound bytes as a package.
+    let old = with_xml(&file, "word/_rels/document.xml.rels", |s| {
+        s.replace("/oleObject\"", "/package\"")
+    });
+    check(&old, "package", &compound());
+    let before = old.0.to_bytes().unwrap();
+    let command = |src: &str| {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.clone().into());
+        item.props = Some(props(&[("src", src)]));
+        item
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for sources in [vec![&binary], vec![&binary, &zip, &binary, &binary]] {
+            let steps: Vec<_> = sources.into_iter().map(|s| command(s)).collect();
+            let edit = old.0.batch(&steps, mode).unwrap();
+            let mut changed = Document(edit.file().clone());
+            check(&changed, "oleObject", &compound());
+            assert!(
+                edit.patch()
+                    .inverse()
+                    .apply(&changed.0)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+            let saved = changed.0.to_bytes().unwrap();
+            changed.set(&path, &[("src", &binary)]).unwrap();
+            assert!(changed.0.to_bytes().unwrap() == saved);
+        }
+    }
+}
+
+#[test]
+fn ordinary_archives_keep_their_names_unless_explicitly_stored_as_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes =
+        include_bytes!("../../../test-data/zip/python-zip64/zip32-signed-store-deflate.zip");
+    for name in ["notes.zip", "notes.xlsx", "notes"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let src = path.to_str().unwrap();
+        let mut file = blank();
+        let path = file.add("/body", object(&[("src", src)])).unwrap();
+        assert_eq!(property(&file, &path, "progId").as_deref(), Some("Package"));
+        let payload = parts(&file)
+            .into_iter()
+            .find(|(name, _)| name.ends_with("oleObject1.bin"))
+            .unwrap()
+            .1;
+        let mut ole = litchi_cfb::OleFile::open_slice(&payload, Default::default()).unwrap();
+        let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+        assert!(stream[6..].starts_with(format!("{name}\0").as_bytes()));
+        assert!(stream.windows(bytes.len()).any(|w| w == bytes));
+        let before = file.0.to_bytes().unwrap();
+        file.set(&path, &[("src", src)]).unwrap();
+        assert!(file.0.to_bytes().unwrap() == before);
+    }
+    let mut file = blank();
+    file.add(
+        "/body",
+        object(&[
+            ("src", &data("application/zip", bytes)),
+            ("oleKind", "package"),
+        ]),
+    )
+    .unwrap();
+    assert!(part(&file, "word/_rels/document.xml.rels").contains("relationships/package\""));
+    assert!(parts(&file).iter().any(|(_, data)| data == bytes));
+}
+
+#[test]
+fn the_relationship_belongs_to_the_story_even_when_the_bytes_do_not_change() {
+    let mut file = blank();
+    let protected = data(SHEET, &compound());
+    let zip = data(SHEET, &workbook());
+    for (kind, parent, owner, path) in [
+        ("header", "/", "header1", "/header[1]/p[1]"),
+        ("footer", "/", "footer1", "/footer[1]/p[1]"),
+        ("footnote", "/body/p[1]", "footnotes", "/footnote[1]/p[1]"),
+        ("endnote", "/body/p[1]", "endnotes", "/endnote[1]/p[1]"),
+        (
+            "table",
+            "/body",
+            "document",
+            "/body/tbl[1]/tr[1]/tc[1]/p[1]",
+        ),
+    ] {
+        let new = if kind == "table" {
+            element(kind, &[("rows", "1"), ("cols", "1")])
+        } else {
+            element(kind, &[("text", kind)])
+        };
+        file.add(parent, new).unwrap();
+        let target = file.add(path, object(&[("src", &protected)])).unwrap();
+        let name = format!("word/_rels/{owner}.xml.rels");
+        assert!(
+            part(&file, &name).contains("relationships/oleObject\""),
+            "{kind}"
+        );
+        file = file.reopen();
+        let before = file.0.to_bytes().unwrap();
+        file.set(&target, &[("src", &protected)]).unwrap();
+        assert!(file.0.to_bytes().unwrap() == before, "{kind}");
+        file.set(&target, &[("src", &zip)]).unwrap();
+        let xml = part(&file, &name);
+        assert!(xml.contains("relationships/package\""), "{kind}");
+        assert!(!xml.contains("relationships/oleObject\""), "{kind}");
+    }
 }
