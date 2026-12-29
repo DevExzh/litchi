@@ -320,7 +320,8 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
-    if literal(raw) {
+    let plain = literal(raw);
+    if plain {
         props.push(crate::Key::wire("text"), raw.to_owned());
     } else {
         let text = super::text(paragraph)?;
@@ -328,7 +329,23 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
             props.push(crate::Key::wire("text"), super::break_lines(&text));
         }
     }
-    out.add(path, ElementKind::Run, props);
+    // An index groups its links after the body paragraphs. Keep a lone
+    // literal with its blank paragraph instead of moving a second command
+    // for every unrelated paragraph through that group.
+    if out.marks.contents.is_some()
+        && raw.len() <= marks::MAX_TEXT
+        && plain
+        && path.starts_with("/body/p[")
+        && let Some(item) = out.items.last_mut()
+        && item.parent.as_deref() == Some("/body")
+        && item.kind.as_deref() == Some("paragraph")
+        && item.props.is_none()
+        && props.len() == 1
+    {
+        item.props = Some(props);
+    } else {
+        out.add(path, ElementKind::Run, props);
+    }
     Ok(true)
 }
 

@@ -298,5 +298,15 @@ fn a_table_of_contents_beside_plain_paragraphs_needs_no_trial() {
     let dump = file.dump().unwrap();
     assert_eq!(REPLAYS.get(), 0);
     assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("toc"));
+    let plain = dump.items().iter().filter(|item| {
+        item.kind.as_deref() == Some("paragraph")
+            && item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(crate::Key::wire("text")))
+                .and_then(crate::PropValue::as_text)
+                == Some("Words")
+    });
+    assert_eq!(plain.count(), 700);
     check_charge(&blank, dump.items(), "toc");
 }
