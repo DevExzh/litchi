@@ -19,7 +19,7 @@ pub struct RunTables {
     names: Vec<u8>,
     palette: Vec<u8>,
     note_styles: [Option<(u16, u16)>; 2],
-    styles: Vec<u8>,
+    pub(super) styles: Vec<u8>,
 }
 
 fn index(n: usize) -> Result<NonZeroU16, Error> {
@@ -57,7 +57,7 @@ impl RunTables {
         }
     }
 
-    fn layout(&mut self) -> Result<&mut header::InfoLayout, Error> {
+    pub(super) fn layout(&mut self) -> Result<&mut header::InfoLayout, Error> {
         if self.layout.is_none() {
             let bytes = self
                 .source

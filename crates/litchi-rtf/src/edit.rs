@@ -3437,7 +3437,9 @@ impl Edit {
                     .unwrap_or_default()
             };
             let mut after = inherited;
-            let format = insertion.format.map(|patch| patch.resolved(&inherited));
+            let format = insertion
+                .format
+                .map(|patch| patch.style_defaults(&self.source).resolved(&inherited));
             if let Some(patch) = format {
                 if patch.font.is_some() && patch.selected_font().is_some() {
                     return Err(Error::unsupported_source(
@@ -5867,6 +5869,7 @@ fn commit_body_run_formats(
         source_run.protection.check(false)?;
         let changed = RunFormatPatch::changed_from(*before, *after);
         if source_run.protection == run_fields::Protection::WholeEntry
+            || changed.style.is_some()
             || changed.font.is_some()
             || changed.color.is_some()
             || changed.highlight.is_some()
@@ -6554,6 +6557,7 @@ fn encoded_run_format_controls(
 ) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
     for (word, value) in [
+        ("cs", patch.style),
         ("f", patch.font.filter(|_| patch.selected_font().is_none())),
         ("cf", patch.color),
         ("highlight", patch.highlight),

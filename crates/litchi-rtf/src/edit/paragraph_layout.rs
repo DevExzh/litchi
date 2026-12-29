@@ -348,6 +348,29 @@ impl ParagraphLayoutPatch {
         self
     }
 
+    // A zero in a style overrides an inherited value, even if the local
+    // paragraph model already holds zero.
+    pub(super) fn style_resets(self, out: &mut Vec<u8>) {
+        for (reset, word) in [
+            (self.space_before == Some(0), r"\sb0"),
+            (self.space_after == Some(0), r"\sa0"),
+            (self.left_indent == Some(0), r"\li0"),
+            (self.right_indent == Some(0), r"\ri0"),
+            (self.first_line_indent == Some(FirstLine::Exact(0)), r"\fi0"),
+            (self.keep_together == Some(false), r"\keep0"),
+            (self.keep_with_next == Some(false), r"\keepn0"),
+            (self.page_break_before == Some(false), r"\pagebb0"),
+            (self.widow_control == Some(false), r"\nowidctlpar"),
+            (self.automatic_before == Some(false), r"\sbauto0"),
+            (self.automatic_after == Some(false), r"\saauto0"),
+            (self.contextual_spacing == Some(false), r"\contextualspace0"),
+        ] {
+            if reset {
+                out.extend_from_slice(word.as_bytes());
+            }
+        }
+    }
+
     pub(super) const fn fields(self) -> LayoutFields {
         let mut fields = 0u16;
         if self.space_before.is_some() {

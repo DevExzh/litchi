@@ -1,7 +1,8 @@
 //! Source-preserving edits to the stylesheet.
 
 use super::{Bump, Commit, Error, Group, Package, Source, Token, verify};
-use crate::edit;
+use crate::edit::{self, ParagraphAppearance, RunFormatPatch, RunTables};
+use litchi_core::Position;
 use std::ops::Range;
 
 impl Package {
@@ -17,6 +18,20 @@ impl Package {
         position: litchi_core::Position,
         patch: edit::RunFormatPatch,
     ) -> Result<Commit, Error> {
+        self.update_style(position, None, &ParagraphAppearance::default(), patch)
+    }
+
+    /// Update local declarations and optionally rename an existing style.
+    ///
+    /// # Errors
+    /// Refuses locked or ambiguous entries and changes that fail readback.
+    fn update_style(
+        &self,
+        position: Position,
+        name: Option<&str>,
+        appearance: &ParagraphAppearance,
+        patch: RunFormatPatch,
+    ) -> Result<Commit, Error> {
         use crate::style::{Kind, Property as P};
         let index = position.get();
         let invalid =
@@ -29,20 +44,6 @@ impl Package {
         if !matches!(style.style_type, Kind::Paragraph | Kind::Character) {
             return Err(invalid());
         }
-        if patch.outline().is_some()
-            || patch.highlight.is_some()
-            || patch.underline_color.is_some()
-            || patch.fill.is_some()
-            || patch.rtl().is_some()
-            || patch.no_proof().is_some()
-            || patch.emboss().is_some()
-            || patch.imprint().is_some()
-            || patch.shadow().is_some()
-        {
-            return Err(Error::unsupported_operation(
-                "unsupported RTF style formatting",
-            ));
-        }
         let mut context = style.formatting;
         // A stylesheet can end with an associated slot rather than
         // the primary one. Keep the repertoire that selected the name font.
@@ -52,6 +53,14 @@ impl Package {
         let patch = patch.style_changes(self, position).resolved(&context);
         let mut expected = style.clone();
         patch.apply_to(&mut expected.formatting);
+        let mut controls = if let Some(p) = &mut expected.paragraph {
+            appearance.style_controls(self, p)?
+        } else {
+            Vec::new()
+        };
+        if let Some(name) = name {
+            expected.name = name.to_owned().into();
+        }
         let mut mask = self
             .model()
             .style_declarations
@@ -107,9 +116,29 @@ impl Package {
                     ))
             })
             .transpose()?;
-        let offset = style_name_offset(self, input, style, font)?;
-        let controls = edit::encoded_run_format_controls(patch, self.limits())?;
-        let after = edit::splice_body(bytes, offset..offset, &controls, self.limits())?;
+        let arena = Bump::new();
+        let source = Source::new(self, input, &arena)?;
+        let (entry, offset) = style_entry(&source, style, font)?;
+        controls.extend(edit::encoded_run_format_controls(patch, self.limits())?);
+        let mut end = offset;
+        if let Some(name) = name.filter(|n| *n != style.name) {
+            end = input
+                .get(offset..entry.range.end)
+                .and_then(|tail| tail.find(';'))
+                .map(|n| n + offset)
+                .filter(|&end| {
+                    !source
+                        .groups
+                        .iter()
+                        .any(|g| (offset..end).contains(&g.range.start))
+                })
+                .ok_or(Error::unsupported_source(
+                    "the RTF style name contains nested data, rename it in Word",
+                ))?;
+            controls.extend_from_slice(br"\uc1 ");
+            controls.extend(super::escape(name).as_bytes());
+        }
+        let after = edit::splice_body(bytes, offset..end, &controls, self.limits())?;
         let candidate = Package::from_bytes_with_options(&after, self.options())?;
         if self.styles().len() != candidate.styles().len()
             || self.styles().iter().enumerate().any(|(i, old)| {
@@ -119,7 +148,7 @@ impl Package {
                 .model()
                 .style_declarations
                 .get(index)
-                .is_none_or(|d| d.mask != mask)
+                .is_none_or(|d| d.mask & mask != mask)
         {
             return Err(Error::unsupported_source(
                 "RTF stylesheet formatting did not survive readback",
@@ -131,18 +160,15 @@ impl Package {
     }
 }
 
-fn style_name_offset(
-    package: &Package,
-    input: &str,
+fn style_entry<'a>(
+    source: &'a Source<'_>,
     style: &crate::style::Style<'_>,
     font: Option<(u16, &crate::types::Font<'_>)>,
-) -> Result<usize, Error> {
+) -> Result<(&'a Group, usize), Error> {
     use crate::lexer::ControlWord as C;
     use crate::style::Kind;
-    let bytes = input.as_bytes();
+    let bytes = source.bytes();
     let invalid = || Error::unsupported_source("could not locate a unique RTF style name");
-    let arena = Bump::new();
-    let source = Source::new(package, input, &arena)?;
     let sheet = source
         .groups_named(b"stylesheet")
         .find(|g| g.depth == 1)
@@ -176,7 +202,7 @@ fn style_name_offset(
         return Err(invalid());
     }
     if let Some((id, font)) = font {
-        check_style_name_encoding(&source, sheet, entry, id, font)?;
+        check_style_name_encoding(source, sheet, entry, id, font)?;
     }
     // Insert after the last declaration but before the name. A nested
     // extension group may contain text of its own.
@@ -188,11 +214,12 @@ fn style_name_offset(
             _ => None,
         })
         .filter(|&offset| offset >= entry.word_span.end)
+        .map(|offset| (entry, offset))
         .ok_or_else(invalid)
 }
 
 impl<'s> Source<'s> {
-    fn direct_tokens(
+    pub(super) fn direct_tokens(
         &self,
         range: Range<usize>,
     ) -> impl Iterator<Item = (&Token<'s>, &Range<usize>)> {
@@ -332,4 +359,149 @@ fn check_style_name_encoding(
         }
     }
     Ok(())
+}
+
+impl RunTables {
+    /// Append a named paragraph or additive character style to the stylesheet.
+    ///
+    /// # Errors
+    /// Refuses duplicate names, exhausted IDs and entries that fail readback.
+    pub fn add_style(
+        mut self,
+        name: &str,
+        character: bool,
+        appearance: &ParagraphAppearance,
+        patch: RunFormatPatch,
+    ) -> Result<Commit, Error> {
+        use std::io::Write as _;
+        let source = self.source.clone();
+        edit::ensure_changed_publication_allowed(&source)?;
+        if source
+            .styles()
+            .iter()
+            .any(|s| s.name.eq_ignore_ascii_case(name))
+        {
+            return Err(Error::unsupported_source("choose a unique RTF style name"));
+        }
+        let id = u16::try_from(self.layout()?.next_style)
+            .map_err(|_| Error::unsupported_source("no free RTF style number"))?;
+        let mut paragraph = crate::types::Paragraph::default();
+        if character {
+            let _ = write!(self.styles, r"{{\*\cs{id}\additive");
+        } else {
+            let _ = write!(self.styles, r"{{\s{id}");
+            self.styles
+                .extend(appearance.style_controls(&source, &mut paragraph)?);
+        }
+        let mut format = crate::Formatting::default();
+        let patch = patch.resolved(&format);
+        patch.apply_to(&mut format);
+        self.styles
+            .extend(edit::encoded_run_format_controls(patch, source.limits())?);
+        let _ = write!(self.styles, r"\uc1 {};}}", super::escape(name));
+        let next = self.extend()?;
+        if next.styles().len() != source.styles().len() + 1
+            || next.styles().last().is_none_or(|s| {
+                s.id != id
+                    || s.name != name
+                    || s.formatting != format
+                    || s.paragraph != (!character).then_some(paragraph)
+            })
+        {
+            return Err(Error::unsupported_source(
+                "the new RTF style did not survive readback",
+            ));
+        }
+        Ok(Commit::new(source, next, 1, Vec::new()))
+    }
+}
+
+impl Package {
+    /// Remove a named style and detach its references. Word stores the
+    /// displayed formatting in the paragraph or run alongside each reference.
+    ///
+    /// # Errors
+    /// Refuses the default style, locked styles and dependencies in other styles.
+    pub fn remove_style(&self, position: Position) -> Result<Commit, Error> {
+        use crate::lexer::ControlWord as C;
+        let style = self
+            .styles()
+            .get(position.get())
+            .filter(|s| {
+                !s.locked && s.id != 0 && (s.is_character_style() || s.is_paragraph_style())
+            })
+            .ok_or(Error::unsupported_source(
+                "choose a non-default, unlocked paragraph or character style",
+            ))?;
+        if self.styles().iter().any(|s| {
+            !std::ptr::eq(s, style)
+                && (s.style_type == style.style_type
+                    && [s.based_on, s.next_style].contains(&Some(style.id))
+                    || s.linked_style == Some(style.id))
+        }) {
+            return Err(Error::unsupported_source(
+                "detach dependent RTF styles in Word before removing this style",
+            ));
+        }
+        edit::ensure_changed_publication_allowed(self)?;
+        let bytes = self
+            .source_bytes()
+            .ok_or(Error::unsupported_source("missing RTF source"))?;
+        let transport = edit::run_transport(bytes)?;
+        let input = transport
+            .as_deref()
+            .or_else(|| std::str::from_utf8(bytes).ok())
+            .ok_or(Error::unsupported_source("save as uncompressed RTF first"))?;
+        let arena = Bump::new();
+        let source = Source::new(self, input, &arena)?;
+        let (entry, _) = style_entry(&source, style, None)?;
+        let mut splices = vec![super::Splice {
+            range: entry.range.clone(),
+            bytes: String::new(),
+        }];
+        for (token, span) in source.tokens.iter().zip(&source.spans) {
+            let id = match token {
+                Token::Control(C::ParagraphStyle(Some(id))) if style.is_paragraph_style() => *id,
+                Token::Control(C::CharacterStyle(Some(id))) if style.is_character_style() => *id,
+                _ => continue,
+            };
+            if id == i32::from(style.id) && !entry.range.contains(&span.start) {
+                splices.push(super::Splice {
+                    range: span.clone(),
+                    bytes: if style.is_paragraph_style() {
+                        r"\s0 ".into()
+                    } else {
+                        r"\cs0 ".into()
+                    },
+                });
+            }
+        }
+        let after = super::assemble(input, bytes, splices)?;
+        let candidate = Package::from_bytes_with_options(&after, self.options())?;
+        if self.text() != candidate.text() || candidate.styles().len() + 1 != self.styles().len() {
+            return Err(Error::unsupported_source(
+                "the RTF style could not be detached without changing text",
+            ));
+        }
+        Ok(Commit::new(self.clone(), candidate, 1, Vec::new()))
+    }
+}
+
+impl edit::Edit {
+    /// Set the properties and name of a style on a fresh edit.
+    ///
+    /// # Errors
+    /// Refuses other pending edits or a failed stylesheet update.
+    pub fn update_style(
+        self,
+        position: Position,
+        name: Option<&str>,
+        appearance: &ParagraphAppearance,
+        patch: RunFormatPatch,
+    ) -> Result<Commit, Error> {
+        if !self.operations.is_empty() || !self.marks.is_empty() {
+            return Err(Error::unsupported_operation("edit an RTF style separately"));
+        }
+        self.source.update_style(position, name, appearance, patch)
+    }
 }

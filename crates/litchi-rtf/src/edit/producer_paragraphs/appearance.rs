@@ -48,6 +48,40 @@ pub struct ParagraphAppearance {
 }
 
 impl ParagraphAppearance {
+    pub(in crate::edit) fn style_controls(
+        &self,
+        source: &Package,
+        p: &mut Paragraph,
+    ) -> Result<Vec<u8>, Error> {
+        let (after, _) = self.apply(source, p, None)?;
+        let mut resets = Vec::new();
+        self.layout.style_resets(&mut resets);
+        if self.alignment == Some(crate::Alignment::Left) {
+            resets.extend_from_slice(br"\ql");
+        }
+        if !resets.is_empty() {
+            resets.push(b' ');
+        }
+        if after == *p {
+            return Ok(resets);
+        }
+        let scope = super::scope::Scope {
+            active: Default::default(),
+            at: 0,
+            close: None,
+            list_text: Vec::new(),
+        };
+        resets.extend(controls::controls(
+            source,
+            &scope,
+            p,
+            &after,
+            source.limits().max_input_bytes(),
+        )?);
+        *p = after;
+        Ok(resets)
+    }
+
     pub(in crate::edit) fn has_appearance(&self) -> bool {
         self.style.is_some()
             || self.numbering.is_some()
