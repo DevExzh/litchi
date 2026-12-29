@@ -11,6 +11,7 @@ mod admission;
 mod roles;
 pub(crate) use roles::placeholder;
 mod comments;
+pub(crate) use comments::comment_too_long;
 mod connector;
 mod fill;
 mod group;

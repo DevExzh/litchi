@@ -3,6 +3,19 @@ use super::{Item, Kind, Node, SemanticLimits, WriteCommit, admit};
 use crate::{Code, Error, Props, Result};
 use litchi_odp::annotation::Annotation;
 
+// The XML reader counts escaped references as separate tokens. Each line
+// of the body starts a new paragraph, unlike the author and initials.
+pub(crate) fn comment_too_long(text: &str, author: &str, initials: &str, limit: usize) -> bool {
+    let exceeds = |value: &str, body: bool| {
+        value.len() > limit
+            && value
+                .as_bytes()
+                .split(|b| matches!(*b, b'&' | b'<' | b'>' | b'"' | b'\'') || body && *b == b'\n')
+                .any(|part| part.len() > limit)
+    };
+    exceeds(text, true) || exceeds(author, false) || exceeds(initials, false)
+}
+
 pub(super) fn write(
     node: &Node<'_>,
     props: &Props<'_>,
@@ -48,6 +61,18 @@ pub(super) fn plan(
                     .collect(),
             );
         }
+    }
+    // Reject an unreadable field before joining a group of appended comments.
+    if comment_too_long(
+        values.text.as_deref().unwrap_or_default(),
+        values.comment[0].as_deref().unwrap_or_default(),
+        values.comment[1].as_deref().unwrap_or_default(),
+        file.odf_options().xml_limits_value().max_token_bytes(),
+    ) {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "ODP comment exceeds the XML token limit",
+        ));
     }
     if let Some(text) = values.text
         && current.is_none_or(|info| super::super::node::annotation_text(info) != text)

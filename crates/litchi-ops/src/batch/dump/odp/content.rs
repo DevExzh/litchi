@@ -3,7 +3,7 @@ use super::super::{BatchItem, Command, trial};
 use super::{ElementKind, Node, Out, Props, put, warn};
 use crate::format::odp::{
     Item, Kind,
-    write::{placeholder, replay_text},
+    write::{comment_too_long, placeholder, replay_text},
 };
 use crate::transaction::SemanticLimits;
 use litchi_odp::{annotation::Position, scene::Page};
@@ -120,10 +120,12 @@ impl Content {
             let initials = info.initials();
             // An unpublishable comment must not cost later slides or notes
             // their place in the replay. Each body line is a separate paragraph.
-            if oversized(&author, false)
-                || initials.as_deref().is_some_and(|s| oversized(s, false))
-                || oversized(&text, true)
-            {
+            if comment_too_long(
+                &text,
+                &author,
+                initials.as_deref().unwrap_or_default(),
+                litchi_odf_common::GeneratedXmlLimits::default().max_token_bytes(),
+            ) {
                 skipped = true;
                 continue;
             }
@@ -337,16 +339,6 @@ impl Content {
         }
         out.items.len() >= required
     }
-}
-
-// The XML audit counts escaped references as separate tokens.
-fn oversized(value: &str, body: bool) -> bool {
-    let limit = litchi_odf_common::GeneratedXmlLimits::default().max_token_bytes();
-    value.len() > limit
-        && value
-            .as_bytes()
-            .split(|b| matches!(*b, b'&' | b'<' | b'>' | b'"' | b'\'') || body && *b == b'\n')
-            .any(|part| part.len() > limit)
 }
 
 fn link(run: &litchi_odp::scene::Run) -> Option<&str> {

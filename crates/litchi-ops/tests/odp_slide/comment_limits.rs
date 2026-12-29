@@ -124,6 +124,21 @@ fn native_annotation_removal_accepts_the_same_slide_text() {
     let presentation = package.presentation().unwrap();
     assert!(presentation.annotations().unwrap().is_empty());
     assert!(presentation.content_xml().contains(&text));
+    let mut edit = package.edit().unwrap();
+    let at = edit
+        .add_annotation(
+            &litchi_odp::annotation::Anchor::page(1),
+            &litchi_odp::annotation::Annotation::new("Add"),
+        )
+        .unwrap();
+    edit.replace_annotation(at, &litchi_odp::annotation::Annotation::new("Replace"))
+        .unwrap();
+    assert_eq!(edit.annotations().unwrap()[at].annotation.text(), "Replace");
+    edit.remove_annotation(at).unwrap();
+    assert_eq!(
+        edit.commit().unwrap().into_package().as_bytes(),
+        package.as_bytes()
+    );
 }
 
 #[test]
@@ -151,5 +166,42 @@ fn an_oversized_comment_is_named_and_other_content_replays() {
         check(replay.file(), super::FIRST, "notes", "Speak");
         check(replay.file(), COMMENT, "text", "After");
         assert!(replay.file().get("/slide[2]/comment[2]").is_err());
+    }
+}
+
+#[test]
+fn comment_edits_stay_readable_under_the_callers_xml_limits() {
+    use litchi_odf_common::{OpenOptions, XmlStreamLimits};
+    let [source, _] = presentations(&deck("Slide text", "Check"));
+    let options = litchi_ops::OpenOptions::new().odf_options(
+        OpenOptions::new()
+            .xml_limits(XmlStreamLimits::new(1 << 20, 256, 4096, 4096, 8192).unwrap()),
+    );
+    let file = litchi_ops::open_bytes_with(source.to_bytes().unwrap(), &options).unwrap();
+    let large = "a".repeat(16384);
+    let mut set = BatchItem::new("set");
+    set.path = Some(COMMENT.into());
+    set.props = Some(Props::from_wire([("text", large.as_str())]));
+    assert!(file.apply(&set).is_err());
+    let mut add = BatchItem::new("add");
+    add.parent = Some(SECOND.into());
+    add.kind = Some("comment".into());
+    add.props = Some(Props::from_wire([
+        ("author", "Pat"),
+        ("text", large.as_str()),
+    ]));
+    assert!(file.apply(&add).is_err());
+    let mut good = add.clone();
+    good.props = Some(Props::from_wire([("author", "Pat"), ("text", "New")]));
+    for mode in MODES {
+        let result = file.batch([&good, &add], mode);
+        match mode {
+            BatchMode::Atomic => assert_eq!(result.unwrap_err().item(), Some(1)),
+            _ => {
+                let applied = result.unwrap();
+                assert!(matches!(applied.value()[1], ItemResult::Failed(_)));
+                check(applied.file(), "/slide[2]/comment[2]", "text", "New");
+            },
+        }
     }
 }
