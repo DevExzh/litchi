@@ -28,7 +28,12 @@ pub(super) fn name(pkg: &OpcPackage, requested: Option<&str>) -> Result<String> 
     )?)
 }
 
-fn part(stage: &mut Staged, prefix: &str, ty: &str, xml: String) -> Result<PackURI> {
+pub(in crate::pivot) fn part(
+    stage: &mut Staged,
+    prefix: &str,
+    ty: &str,
+    xml: String,
+) -> Result<PackURI> {
     validate_xml_limits(xml.as_bytes(), stage.opc().read_limits())?;
     let uri = stage.free_name(prefix, ".xml")?;
     stage.opc_mut()?.add_part(Box::new(BlobPart::new(

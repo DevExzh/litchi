@@ -90,6 +90,7 @@ pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Object(Object),
     Pivot(Arc<xlsx::pivot::Report>),
+    Slicer(Arc<xlsx::slicer::Control>),
     Sparkline(Arc<xlsx::sheet::sparklines::Group>, usize),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
@@ -140,6 +141,7 @@ impl Feature {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Sparkline(group, member) => Cow::Borrowed(&group.sparklines[*member].location),
+            Data::Slicer(v) => Cow::Borrowed(&v.view.name),
             Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
@@ -168,6 +170,7 @@ impl Feature {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Sparkline(group, member) => Cow::Borrowed(&group.sparklines[*member].location),
+            Data::Slicer(v) => Cow::Borrowed(&v.view.name),
             Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Owned(format!("{}: {}", note.reference, note.text)),
             Data::Hyperlink(link) => Cow::Borrowed(link.reference().as_str()),
@@ -197,6 +200,7 @@ impl Feature {
         match &self.data {
             Data::Detected(block) => block.value(index),
             Data::Object(object) => object.value(index),
+            Data::Slicer(v) => super::feature_write::slicer::value(v, index),
             Data::Pivot(report) => super::feature_write::pivot::value(report, index),
             Data::Sparkline(group, member) => {
                 super::feature_write::sparkline::value(group, *member, index)
@@ -252,7 +256,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
         Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
         Kind::MergeCell => objects::MERGE,
         Kind::Sparkline => objects::sparkline::PROPS,
-        Kind::Slicer => objects::SLICER,
+        Kind::Slicer => super::feature_write::slicer::PROPS,
         Kind::PivotTable => super::feature_write::pivot::PROPS,
         Kind::Comment => COMMENT_PROPS,
         Kind::Hyperlink => HYPERLINK_PROPS,
@@ -667,20 +671,13 @@ pub(super) fn list_with(
         },
         Kind::PivotTable => return pivots(handle, labels)?.collect(),
         Kind::Slicer => {
-            let views = match handle {
-                SheetHandle::Source { sheet } => sheet.slicer_views()?,
-                SheetHandle::Eager { sheet, .. } => sheet.slicer_views()?,
+            let controls = match handle {
+                SheetHandle::Source { sheet } => sheet.slicer_controls()?,
+                SheetHandle::Eager { sheet, .. } => sheet.slicer_controls()?,
             };
-            views
+            controls
                 .into_iter()
-                .map(|v| {
-                    Data::Object(Object::Slicer {
-                        name: v.name,
-                        cache: v.cache,
-                        caption: v.caption,
-                        columns: v.column_count,
-                    })
-                })
+                .map(|v| Data::Slicer(Arc::new(v)))
                 .collect()
         },
         Kind::Sparkline => handle
@@ -1751,6 +1748,7 @@ pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "table",
     "namedrange",
     "pivottable",
+    "slicer",
     "sparkline",
     "comment",
     "hyperlink",

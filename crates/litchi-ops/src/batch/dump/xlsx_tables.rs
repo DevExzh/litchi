@@ -122,7 +122,7 @@ impl Tables {
     }
 }
 
-fn overlaps(a: Rect, b: Rect) -> bool {
+pub(super) fn overlaps(a: Rect, b: Rect) -> bool {
     a.start().row().get() < b.end().0
         && b.start().row().get() < a.end().0
         && a.start().column().get() < b.end().1

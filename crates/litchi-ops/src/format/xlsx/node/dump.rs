@@ -1,5 +1,7 @@
 //! Report omitted workbook and worksheet content during batch export.
 
+mod pivot;
+
 use litchi_sheet::formula::{Expr, text};
 use litchi_sheet::names::{NameScope, NameTable};
 
@@ -111,6 +113,63 @@ impl super::Node<'_> {
         })
     }
 
+    pub(crate) fn has_slicers(&self) -> bool {
+        use super::{Item, SheetHandle};
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.has_slicers(),
+            SheetHandle::Eager { sheet, .. } => sheet.has_slicers(),
+        }
+        .unwrap_or(false)
+    }
+
+    #[cold]
+    pub(crate) fn dump_slicers(
+        &self,
+        limit: usize,
+    ) -> Option<Vec<(String, crate::Props<'static>)>> {
+        use super::super::feature_write::slicer;
+        use super::{Item, SheetHandle};
+        use crate::node::Value;
+        use crate::{Key, Props};
+        let Item::Sheet(sheet) = self.item() else {
+            return None;
+        };
+        let views = match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.slicer_controls(),
+            SheetHandle::Eager { sheet, .. } => sheet.slicer_controls(),
+        }
+        .ok()?;
+        if views.is_empty() || views.len() > limit {
+            return None;
+        }
+        views
+            .into_iter()
+            .map(|control| {
+                if !control.recreatable {
+                    return None;
+                }
+                let mut props = Props::new();
+                for (i, spec) in slicer::PROPS
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.access.add)
+                {
+                    let key = Key::wire(spec.name);
+                    match slicer::value(&control, i) {
+                        Some(Value::Text(s)) if s.len() <= 4096 => props.push(key, s.into_owned()),
+                        Some(Value::Int(n)) => props.push(key, n),
+                        None => continue,
+                        _ => return None,
+                    }
+                }
+                Some((control.view.cache, props))
+            })
+            .collect()
+    }
+
     pub(crate) fn dump_omits_pivots(&self) -> bool {
         use super::{Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {
@@ -126,6 +185,7 @@ impl super::Node<'_> {
     #[cold]
     pub(crate) fn dump_pivot(
         &self,
+        with_controls: bool,
     ) -> Option<(
         litchi_xlsx::Rect,
         Option<litchi_xlsx::Rect>,
@@ -154,7 +214,8 @@ impl super::Node<'_> {
             || !r.displays_known
             || t.source_ref.is_none()
             || t.field_names.iter().any(|s| s.contains(','))
-            || (!r.repeat_labels
+            || (!with_controls
+                && !r.repeat_labels
                 && !r.settings.merge_labels.unwrap_or(false)
                 && !r.settings.blank_rows.unwrap_or(false)
                 && r.selection == Default::default()

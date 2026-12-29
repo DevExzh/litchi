@@ -999,6 +999,9 @@ pub const IS_TITLE: PropKey<bool> = PropKey::new("isTitle");
 /// `italic` (bool): cell, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, shape, style, tc in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
+/// `itemCount` (int, read only): slicer in xlsx.
+pub const ITEM_COUNT: PropKey<i64> = PropKey::new("itemCount");
+
 /// `items` (list | string): formfield, sdt in docx.
 pub const ITEMS: PropKey<List> = PropKey::new("items");
 
@@ -1497,6 +1500,12 @@ pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
 /// `phIndex` (int, read only): placeholder in pptx.
 pub const PH_INDEX: PropKey<i64> = PropKey::new("phIndex");
 
+/// `pivotCacheId` (int, read only): slicer in xlsx.
+pub const PIVOT_CACHE_ID: PropKey<i64> = PropKey::new("pivotCacheId");
+
+/// `pivotTable` (string): slicer in xlsx.
+pub const PIVOT_TABLE: PropKey<Text> = PropKey::new("pivotTable");
+
 /// `placeholder` (bool): sdt in docx.
 pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 
@@ -1524,7 +1533,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsb, xlsx.
+/// `position` (length | string): legend, paragraph, pivottable, run, slicer in doc, docx, odc, xlsb, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1698,7 +1707,7 @@ pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 /// `rowGroups` (string): sheet in ods.
 pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 
-/// `rowHeight` (length): table in odp, ppt, pptx.
+/// `rowHeight` (int | length): slicer, table in odp, ppt, pptx, xlsx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
 /// `rowSpan` (int): tc in odp.
@@ -2016,7 +2025,7 @@ pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
 /// `stopIfTrue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
 
-/// `style` (string): axis, cell, chart, column, frame, heading, list, page, paragraph, pivottable, placeholder, range, row, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
+/// `style` (string): axis, cell, chart, column, frame, heading, list, page, paragraph, pivottable, placeholder, range, row, ruby, run, shape, slicer, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const STYLE: PropKey<Text> = PropKey::new("style");
 
 /// `styleId` (string): paragraph in doc, docx.
@@ -12346,17 +12355,45 @@ pub mod slicer {
     /// Declared by xlsb, xlsx.
     pub const CACHE: PropKey<Text> = PropKey::new("cache");
 
-    /// `caption` (string, read only), scoped to the `slicer` element.
+    /// `caption` (string), scoped to the `slicer` element.
     /// Declared by xlsb, xlsx.
     pub const CAPTION: PropKey<Text> = PropKey::new("caption");
 
-    /// `columnCount` (int, read only), scoped to the `slicer` element.
+    /// `columnCount` (int), scoped to the `slicer` element.
     /// Declared by xlsb, xlsx.
     pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
 
-    /// `name` (string, read only), scoped to the `slicer` element.
+    /// `field` (string), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const FIELD: PropKey<Text> = PropKey::new("field");
+
+    /// `itemCount` (int, read only), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const ITEM_COUNT: PropKey<i64> = PropKey::new("itemCount");
+
+    /// `name` (string), scoped to the `slicer` element.
     /// Declared by xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `pivotCacheId` (int, read only), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const PIVOT_CACHE_ID: PropKey<i64> = PropKey::new("pivotCacheId");
+
+    /// `pivotTable` (string), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const PIVOT_TABLE: PropKey<Text> = PropKey::new("pivotTable");
+
+    /// `position` (string), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const POSITION: PropKey<Text> = PropKey::new("position");
+
+    /// `rowHeight` (int), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const ROW_HEIGHT: PropKey<i64> = PropKey::new("rowHeight");
+
+    /// `style` (string), scoped to the `slicer` element.
+    /// Declared by xlsx.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
 }
 
 /// The `slide.*` properties.

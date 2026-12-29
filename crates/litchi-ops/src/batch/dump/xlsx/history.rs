@@ -21,6 +21,7 @@ pub(super) struct Bound {
     pub(super) atomic: usize,
     pub(super) best: usize,
     pub(super) publication: bool,
+    pub(super) endpoint: usize,
 }
 
 impl Bound {
@@ -268,6 +269,10 @@ fn link_size(fields: Fields<'_>, page: &mut Page) -> usize {
 /// Estimate in the final order. The book carries the growth of every sheet,
 /// while only the changed sheet is retained again in the patch.
 pub(super) fn estimate(items: &[BatchItem<'static>]) -> Bound {
+    with_reports(items, 0)
+}
+
+pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound {
     let mut total = Bound::default();
     let mut pages = vec![Page::default(), Page::default()];
     let mut book = BOOK;
@@ -438,6 +443,10 @@ pub(super) fn estimate(items: &[BatchItem<'static>]) -> Bound {
                             .and_then(|t| litchi_sheet::Rect::from_a1(t).ok())
                             .map_or(0, |r| 512 * r.columns() as usize);
                     },
+                    Some("pivottable") => n += growth,
+                    // The cache has at most one button per source row.
+                    // The frame, view and links have fixed overhead too.
+                    Some("slicer") => n += 8192 + growth / 4 + 4 * len,
                     Some("comment") => n += 2048 + 8 * len,
                     Some("chart") => {
                         // The chart, its style and colour parts and the frame.
@@ -472,6 +481,7 @@ pub(super) fn estimate(items: &[BatchItem<'static>]) -> Bound {
     // limits. The native replay is authoritative for those as well.
     // Each escaped reference can introduce another XML event, even
     // when the sheet is well below its byte limit.
+    total.endpoint = book;
     total.publication = fields > 30_000
         || rows > 30_000
         || text > 4 * 1024 * 1024
