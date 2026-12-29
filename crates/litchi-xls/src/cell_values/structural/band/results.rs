@@ -2,6 +2,8 @@
 //! translations use the same row rebuild as whole-row moves, keeping the
 //! FormulaValue, options and any String companions intact.
 
+mod table;
+
 use super::*;
 use crate::cell_values::{FormulaCache, encode_formula_cache};
 use crate::formula::{ShiftFormula, resolve_shared_reference};
@@ -88,7 +90,13 @@ impl Results {
         }
     }
 
-    pub(super) fn begin(&mut self, index: usize, record: &RawRecord, p: &[u8]) -> Result<()> {
+    pub(super) fn begin(
+        &mut self,
+        index: usize,
+        record: &RawRecord,
+        p: &[u8],
+        band: Band,
+    ) -> Result<()> {
         self.array = record.kind == ARRAY;
         match record.kind {
             0x0809 => {
@@ -100,8 +108,15 @@ impl Results {
                     binary::read_u16_le_at(p, 0)?,
                     binary::read_u16_le_at(p, 2)?,
                 );
+                if p.get(22) == Some(&2) {
+                    self.table_member(cell, formula_tokens(p)?);
+                }
                 self.cells.push((index, cell));
                 self.owner = Some(cell);
+            },
+            TABLE => {
+                self.table(p, band)?;
+                self.owner = None;
             },
             LBL => {
                 self.name += 1;

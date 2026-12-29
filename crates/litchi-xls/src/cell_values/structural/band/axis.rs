@@ -139,7 +139,7 @@ impl Scan {
             _ => {},
         }
         if self.depth == 1 {
-            self.results.begin(i, rec, p)?;
+            self.results.begin(i, rec, p, self.band)?;
             if matches!(rec.kind, ARRAY | SHARED_FORMULA) {
                 let at = if rec.kind == ARRAY { 14 } else { 10 };
                 let len = usize::from(binary::read_u16_le_at(p, at - 2)?);
