@@ -1295,13 +1295,23 @@ fn native_slide_number_and_date_derivatives_refresh_with_an_explicit_clock() {
         assert!(base.refresh(&Options::new()).unwrap().patch().is_noop());
         let mce = base.swap("/slide[1]", "/slide[2]").unwrap();
         let mce_source = mce.to_bytes().unwrap();
-        let error = mce.refresh(&Options::new()).unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert!(
-            matches!(error.leaf(), litchi_ops::error::Source::Pptx(litchi_pptx::Error::Refused(r))
-            if r.kind() == litchi_core::edit::RefusalKind::UnsupportedContent && r.reason().contains("markup-compatibility branch selection"))
-        );
-        assert!(mce.to_bytes().unwrap() == mce_source);
+        let refreshed = mce.refresh(&Options::new()).unwrap();
+        assert_eq!(refreshed.value().refreshed(), 2);
+        let before = members(&mce_source);
+        let after = members(&refreshed.file().to_bytes().unwrap());
+        for (slide, number) in [(1, 2), (2, 1)] {
+            let part = format!("ppt/slides/slide{slide}.xml");
+            let xml = std::str::from_utf8(&before[&part]).unwrap();
+            assert!(xml.contains("mc:AlternateContent"));
+            let expected = xml.replace(
+                &format!("<a:t>{slide}</a:t></a:fld>"),
+                &format!("<a:t>{number}</a:t></a:fld>"),
+            );
+            assert!(expected.as_bytes() == after[&part], "{part}");
+        }
+        check_commit(&mce, &refreshed, mode, "pptx", |r| {
+            assert!(r.refresh(&Options::new()).unwrap().patch().is_noop())
+        });
         let swapped = base.swap("/slide[4]", "/slide[5]").unwrap();
         let before = swapped.to_bytes().unwrap();
         let c = swapped.refresh(&Options::new()).unwrap();

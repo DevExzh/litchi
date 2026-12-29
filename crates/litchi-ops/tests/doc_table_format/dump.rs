@@ -349,3 +349,51 @@ fn cleared_shading_and_diagonals_are_named_when_the_table_cannot_supply_them() {
         assert!(report.contains(group), "{group}: {report}");
     }
 }
+
+#[test]
+fn wide_rows_keep_every_fully_cleared_cell() {
+    use litchi_ops::Props;
+
+    let source = open_bytes(super::document(9)).unwrap();
+    let mut file = source
+        .set(
+            "/body/tbl[1]",
+            Props::from_wire([("border.all", "single;8;FF0000")]),
+        )
+        .unwrap();
+    for r in 1..=2 {
+        for c in 1..=9 {
+            file = file
+                .set(
+                    format!("/body/tbl[1]/tr[{r}]/tc[{c}]").as_str(),
+                    Props::from_wire([("border.all", "nil")]),
+                )
+                .unwrap();
+        }
+    }
+    let dump = file.dump().unwrap();
+    let items = serde_json::to_string(dump.items()).unwrap();
+    assert_eq!(
+        items.matches("\"border.all\":\"none\"").count(),
+        18,
+        "{items}"
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        let package = litchi_doc::Package::from_bytes(&result.file().to_bytes().unwrap()).unwrap();
+        for row in package.document().tables().unwrap()[0].iter_rows() {
+            for cell in row.cells().unwrap() {
+                let sides = cell.properties().unwrap().direct_style;
+                assert!(
+                    sides.border_left
+                        && sides.border_right
+                        && sides.border_top
+                        && sides.border_bottom
+                );
+            }
+        }
+    }
+}

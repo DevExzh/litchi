@@ -82,7 +82,7 @@ impl Edit {
         let conformance =
             crate::media_parts::edit_conformance(slide_part.blob(), policy, source_limits)?;
         let scene = crate::shape::Scene::read(slide_part.blob(), shape_limits)?;
-        let shape_id = next_shape_id(&scene, "media picture")?;
+        let shape_id = next_shape_id(&scene, slide_part.blob(), "media picture")?;
         drop(scene);
         let rels = slide_part.rels();
         let mut taken = Vec::new();

@@ -1,14 +1,9 @@
 //! Removing a whole `p:graphicFrame` whose `a:graphicData` encloses an
 //! `mc:AlternateContent` (an embedded OLE object), on the source bytes.
-//!
-//! The slide guard admits markup compatibility strictly inside top-level
-//! shape-tree children for whole-shape removal only; every other edit on
-//! such a slide stays refused.
 
 use std::sync::Arc;
 
 use litchi_core::{OwnedSource, Position};
-use litchi_pptx::Error;
 use litchi_pptx::source::{Package, Patch};
 use soapberry_zip::office::ArchiveReader;
 
@@ -80,19 +75,28 @@ fn an_ole_frame_under_markup_compatibility_is_removed_on_the_source_bytes() {
 }
 
 #[test]
-fn other_edits_on_a_slide_with_enclosed_markup_compatibility_stay_refused() {
+fn slide_properties_preserve_the_ole_block() {
     let source = open(OLE);
     let mut edit = source.edit().unwrap();
-    let error = edit.set_shape_text(0, 1_usize, "changed").unwrap_err();
     assert!(
-        matches!(error, Error::Refused(refusal) if refusal.reason().contains("markup-compatibility")),
-        "{error:?}"
+        edit.set_slide_properties(Position::new(0), Some("renamed"), None)
+            .unwrap()
     );
-    let error = edit
-        .set_slide_properties(Position::new(0), Some("renamed"), None)
-        .unwrap_err();
-    assert!(matches!(error, Error::Refused(_)), "{error:?}");
-    assert!(edit.commit().unwrap().into_parts().1.is_noop());
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let before = slide(OLE);
+    let start = before.find("<p:spTree>").unwrap();
+    let xml = slide(&after.to_bytes().unwrap());
+    assert!(xml.contains("renamed"));
+    assert!(xml.ends_with(&before[start..]));
+    assert!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == OLE
+    );
 }
 
 #[test]
