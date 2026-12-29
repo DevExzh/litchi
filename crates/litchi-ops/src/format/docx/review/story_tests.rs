@@ -251,3 +251,38 @@ fn an_unsafe_header_cannot_fail_an_empty_body_command() {
     );
     assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn secondary_stories_cannot_spend_the_main_story_snapshot_budget() {
+    use crate::{EditOptions, Props, batch, transaction::SemanticLimits};
+    let body = crate::open_bytes(story_package(REV, "")).unwrap();
+    let reviewed = body.apply(action("accept")).unwrap();
+    let charge = reviewed.diagnostics().snapshot_bytes();
+    let file = crate::open_bytes(story_package(REV, REV)).unwrap();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(charge)
+        .unwrap()
+        .build()
+        .unwrap();
+    let edit = EditOptions::new().semantic_limits(limits);
+    let options = batch::Options::new().edit_options(edit);
+    let result = file.apply_with(action("accept"), &options).unwrap();
+    assert_eq!(result.diagnostics().snapshot_bytes(), charge);
+    assert_eq!(result.value().warnings.len(), 5);
+    assert_eq!(
+        super::doc_xml(result.file()),
+        super::doc_xml(reviewed.file())
+    );
+    for i in 0..5 {
+        assert_eq!(part(result.file(), i), part(&file, i));
+    }
+    let direct = file
+        .edit_with_options(edit, |tx| {
+            tx.set("/revision", Props::from_wire([("action", "accept")]))
+        })
+        .unwrap();
+    assert_eq!(
+        direct.file().to_bytes().unwrap(),
+        result.file().to_bytes().unwrap()
+    );
+}

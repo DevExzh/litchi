@@ -60,19 +60,14 @@ impl Docx {
         }
         let review = accept.is_some() && !nodes.is_empty();
         let mut bulk = bulk::Review::new(self, props, all, warnings);
-        let mut budget = budget;
-        let stories = match accept {
-            Some(action) if all => self.review_stories(&mut bulk, action, &mut budget)?,
-            _ => Vec::new(),
-        };
         self.publish_stories(
             editor,
             budget,
             nodes.len(),
-            (review || !stories.is_empty()).then_some(stories),
+            review,
             |before, limits, _, _| {
                 let Some(accept) = accept else {
-                    return Ok(Arc::clone(before));
+                    return Ok((Arc::clone(before), Vec::new()));
                 };
                 // The visible revision already has a source offset when the projection
                 // preserved the bytes. Only rebind ordinals after an MCE transformation.
@@ -133,7 +128,15 @@ impl Docx {
                         })?;
                     selected.insert(at, raw.revision_type());
                 }
-                bulk.apply(before, limits, selected, accept, budget, "document")
+                let after = bulk.apply(before, limits, selected, accept, budget, "document")?;
+                // The main story has first claim on the transaction budget.
+                let stories = if all {
+                    let remaining = budget.saturating_sub(before.len() + after.len());
+                    self.review_stories(&mut bulk, accept, remaining)?
+                } else {
+                    Vec::new()
+                };
+                Ok((after, stories))
             },
         )
     }

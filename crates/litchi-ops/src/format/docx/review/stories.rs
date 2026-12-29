@@ -19,7 +19,7 @@ impl Docx {
         &self,
         bulk: &mut Review<'_>,
         accept: bool,
-        budget: &mut usize,
+        mut budget: usize,
     ) -> Result<Vec<StoryEdit>> {
         let mut edits = Vec::new();
         let parts = source_or(self, |p| p.story_parts(), |p| p.story_parts())?;
@@ -55,6 +55,10 @@ impl Docx {
                     bulk.skipped(name, "the story has invalid revision markup");
                     continue;
                 },
+                Err(litchi_docx::Error::RevisionLimit { .. }) => {
+                    bulk.skipped(name, "the story exceeds the revision reader limits");
+                    continue;
+                },
                 Err(error) => return Err(error.into()),
             };
             let mut selected = HashMap::new();
@@ -76,16 +80,23 @@ impl Docx {
             }
             // Direct setters have no warning channel. They only publish
             // a secondary part when its entire selection can be reviewed.
-            let after = match bulk.apply(&before, limits, selected, accept, *budget, name) {
+            let after = match bulk.apply(&before, limits, selected, accept, budget, name) {
                 Ok(after) => after,
-                Err(error) if error.code() == crate::Code::UnsupportedCapability => {
+                Err(error)
+                    if matches!(
+                        error.code(),
+                        crate::Code::UnsupportedCapability
+                            | crate::Code::LimitExceeded
+                            | crate::Code::CorruptFile
+                    ) =>
+                {
                     bulk.skipped(name, error.message());
                     continue;
                 },
                 Err(error) => return Err(error),
             };
             if after != before {
-                *budget = budget.saturating_sub(before.len() + after.len());
+                budget = budget.saturating_sub(before.len() + after.len());
                 edits.push(StoryEdit {
                     name: PackURI::new(name.to_owned()).map_err(litchi_docx::Error::Uri)?,
                     before,

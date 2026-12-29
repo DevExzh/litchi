@@ -58,7 +58,13 @@ impl Docx {
             &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
-        self.publish_stories(editor, budget, operations, review.then(Vec::new), change)
+        self.publish_stories(
+            editor,
+            budget,
+            operations,
+            review,
+            |before, limits, source, edit| Ok((change(before, limits, source, edit)?, Vec::new())),
+        )
     }
 
     pub(super) fn publish_stories(
@@ -66,13 +72,13 @@ impl Docx {
         editor: DocxEditor,
         budget: usize,
         operations: usize,
-        stories: Option<Vec<StoryEdit>>,
+        review: bool,
         change: impl FnOnce(
             &Arc<Vec<u8>>,
             &litchi_docx::SemanticLimits,
             &litchi_docx::document::Snapshot,
             &WorkEdit,
-        ) -> Result<Arc<Vec<u8>>>,
+        ) -> Result<(Arc<Vec<u8>>, Vec<StoryEdit>)>,
     ) -> Result<Commit> {
         let edit = WorkEdit::from(editor)?;
         let source = match &edit {
@@ -84,15 +90,10 @@ impl Docx {
             DocxOwner::Source(p) => p.semantic_limits(),
             DocxOwner::Eager(p) => p.semantic_limits(),
         };
-        let review = stories.is_some();
-        let stories = stories.unwrap_or_default();
         if review {
-            match self.owner() {
-                DocxOwner::Source(p) => p.check_revision_review_policy()?,
-                DocxOwner::Eager(p) => p.check_revision_review_policy()?,
-            }
+            self.check_review_policy()?;
         }
-        let after = change(&before, limits, &source, &edit)?;
+        let (after, stories) = change(&before, limits, &source, &edit)?;
         if before == after && stories.is_empty() {
             return edit.commit(self);
         }
@@ -108,7 +109,35 @@ impl Docx {
         }
         if review {
             source.validate_replacement(&after)?;
+        } else if !stories.is_empty() {
+            self.check_review_policy()?;
         }
+        self.publish_parts(
+            before,
+            after,
+            operations,
+            review || !stories.is_empty(),
+            stories,
+        )
+    }
+
+    fn check_review_policy(&self) -> Result<()> {
+        super::parts::source_or(
+            self,
+            |p| p.check_revision_review_policy(),
+            |p| p.check_revision_review_policy(),
+        )
+    }
+
+    // Keep the OPC graph publication shared across the different edit closures.
+    fn publish_parts(
+        &self,
+        before: Arc<Vec<u8>>,
+        after: Arc<Vec<u8>>,
+        operations: usize,
+        review: bool,
+        stories: Vec<StoryEdit>,
+    ) -> Result<Commit> {
         let next = match self.owner() {
             DocxOwner::Source(package)
                 if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
