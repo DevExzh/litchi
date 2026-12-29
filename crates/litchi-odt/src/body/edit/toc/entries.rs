@@ -207,6 +207,7 @@ impl BodyEdits {
             if changed.is_none() {
                 return Err(unsupported());
             }
+            self.kept_index_entries = true;
         }
         if update.title.is_none() || heading == title_node.unwrap_or_default() {
             return Ok(cache.to_owned());

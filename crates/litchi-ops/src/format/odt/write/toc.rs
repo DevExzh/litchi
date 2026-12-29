@@ -8,6 +8,12 @@ use super::{
 use crate::format::odt::node::Part;
 use litchi_odt::body::ContentsUpdate;
 
+impl Odt {
+    pub(crate) fn kept_index_entries(&self) -> bool {
+        self.0.kept_index_entries.get().is_some()
+    }
+}
+
 fn unsupported(name: &str) -> crate::Error {
     refusal(
         Code::UnsupportedProperty,
@@ -182,5 +188,10 @@ pub(super) fn modify(
                 }
             })?;
     }
-    finish(file, edit, nodes.len(), limits)
+    let kept = edit.kept_index_entries();
+    let commit = finish(file, edit, nodes.len(), limits)?;
+    if kept && !commit.patch.is_noop() {
+        let _ = commit.after.0.kept_index_entries.set(());
+    }
+    Ok(commit)
 }

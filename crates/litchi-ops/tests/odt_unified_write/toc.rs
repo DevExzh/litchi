@@ -569,3 +569,31 @@ fn start_alone_keeps_default_endnote_labels() {
         check(&file, "/", &[("endnotePr.numFmt", "upperLetter")]);
     }
 }
+
+#[test]
+fn changing_a_writer_index_reports_stale_entries_only_on_change() {
+    let file = open("corpus/writer-table-of-contents.odt");
+    let item = set(PATH, &[("levels", "1-1")]);
+    let result = file.apply(&item).unwrap();
+    assert!(
+        result
+            .value()
+            .warnings
+            .iter()
+            .any(|w| w.message().contains("Writer"))
+    );
+    assert!(
+        result
+            .file()
+            .apply(&item)
+            .unwrap()
+            .value()
+            .warnings
+            .is_empty()
+    );
+    let plain = apply(
+        &create(FileFormat::Odt).unwrap(),
+        &[add("/body", "toc", &[])],
+    );
+    assert!(plain.apply(&item).unwrap().value().warnings.is_empty());
+}

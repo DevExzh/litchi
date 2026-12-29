@@ -54,6 +54,14 @@ impl Edit {
             .map_or(0, |body| body.missing_index_pages)
     }
 
+    /// Whether an edited source needs its cached entries updated by Writer.
+    #[doc(hidden)]
+    pub fn kept_index_entries(&self) -> bool {
+        self.body
+            .as_ref()
+            .is_some_and(|body| body.kept_index_entries)
+    }
+
     /// Changes the author, date, initials or state of a comment.
     ///
     /// # Errors

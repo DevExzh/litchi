@@ -194,6 +194,17 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "odt")]
+impl super::Edit {
+    pub(crate) fn kept_index_entries(&self) -> bool {
+        self.steps
+            .last
+            .as_ref()
+            .and_then(|step| step.after.odt_family())
+            .is_some_and(|file| file.kept_index_entries())
+    }
+}
+
 #[cfg(feature = "ods")]
 impl super::Edit {
     pub(crate) fn calc_only_rule(&self) -> Option<&str> {

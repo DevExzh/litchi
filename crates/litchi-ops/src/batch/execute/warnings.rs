@@ -101,7 +101,13 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
+    #[cfg(any(
+        feature = "ppt",
+        feature = "xls",
+        feature = "xlsb",
+        feature = "ods",
+        feature = "odt"
+    ))]
     if result.changed
         && let Some(warning) = step_warning(edit)
     {
@@ -206,8 +212,21 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 }
 
 /// What the latest native edit could not do although it succeeded.
-#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
+#[cfg(any(
+    feature = "ppt",
+    feature = "xls",
+    feature = "xlsb",
+    feature = "ods",
+    feature = "odt"
+))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "odt")]
+    if edit.kept_index_entries() {
+        return Some(Error::new(
+            Code::UnsupportedProperty,
+            "The index settings changed. Update the table of contents in LibreOffice Writer to refresh the displayed entries.",
+        ));
+    }
     #[cfg(feature = "ods")]
     if let Some(displaced) = edit.calc_only_rule() {
         let message = if displaced.is_empty() {
