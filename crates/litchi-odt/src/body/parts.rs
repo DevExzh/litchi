@@ -1531,7 +1531,9 @@ impl<'a> TableOfContents<'a> {
     /// Whether there are no paragraphs or other cached elements.
     #[must_use]
     pub fn empty_cache(self) -> bool {
-        self.data().index_body.is_none_or(|span| self.view.content_xml()[span.content()].trim().is_empty())
+        self.data()
+            .index_body
+            .is_none_or(|span| self.view.content_xml()[span.content()].trim().is_empty())
     }
 
     /// The generated index body's visible text.

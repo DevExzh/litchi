@@ -101,7 +101,7 @@ fn preserve_writer_settings_and_unrelated_bytes() {
     let file = open("corpus/writer-table-of-contents.odt");
     for (key, _) in A {
         let value = prop(&file, PATH, key).unwrap();
-        let same = file.apply(&set(PATH, &[(key, &value)])).unwrap();
+        let same = file.apply(set(PATH, &[(key, &value)])).unwrap();
         assert!(same.patch().is_noop(), "{key}");
     }
     let extra = r#"<text:index-entry-span text:style-name="Kept">literal</text:index-entry-span>"#;
@@ -145,16 +145,13 @@ fn warning_names_the_original_key_and_keeps_its_siblings() {
         ("pageNumbers", "maybe"),
     ] {
         assert_eq!(
-            source
-                .apply(&set(PATH, &[(key, value)]))
-                .unwrap_err()
-                .code(),
+            source.apply(set(PATH, &[(key, value)])).unwrap_err().code(),
             Code::InvalidValue
         );
     }
     assert!(
         source
-            .apply(&set(PATH, &[("title", "A"), ("Title", "B")]))
+            .apply(set(PATH, &[("title", "A"), ("Title", "B")]))
             .is_err()
     );
 }
@@ -166,7 +163,7 @@ fn note_defaults_use_writer_offsets_and_leave_section_overrides_alone() {
     let flat = document(settings, inside);
     let restarting = document(&settings.replace("document", "page"), inside);
     let key = "FooTnotePr.numStart";
-    let refused = restarting.apply(&set("/", &[(key, "5")])).unwrap_err();
+    let refused = restarting.apply(set("/", &[(key, "5")])).unwrap_err();
     assert_eq!(refused.property_wire(), Some(key));
     assert_eq!(refused.code(), Code::UnsupportedProperty);
     let missing = document("", inside);
@@ -186,7 +183,7 @@ fn note_defaults_use_writer_offsets_and_leave_section_overrides_alone() {
     for source in [&flat, &blank] {
         let updated = apply(source, &[set("/", &values)]);
         check(&reopen(&updated), "/", &values);
-        let again = updated.apply(&set("/", &values)).unwrap();
+        let again = updated.apply(set("/", &values)).unwrap();
         assert!(again.patch().is_noop());
         let dump = updated.dump().unwrap();
         check(&apply(&blank, dump.items()), "/", &values);
@@ -265,7 +262,7 @@ fn multiple_indexes_and_unusual_bindings() {
     assert_eq!(text(&removed, "/body/p[1]"), "one");
     let rebound = document("", r#"<text:p xmlns:style="urn:other">old</text:p>"#);
     let bad = rebound
-        .apply(&add("/body", "toc", &[("TITle", "X")]))
+        .apply(add("/body", "toc", &[("TITle", "X")]))
         .unwrap_err();
     assert_eq!(bad.code(), Code::UnsupportedProperty);
     assert_eq!(bad.property_wire(), Some("TITle"));
