@@ -2451,8 +2451,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
             context: "row-column-table-targets",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "XLSX row/column payload and table write admission",
-        reason: "row and column layout properties support scoped selectors; whole-row/column cell payloads, styles, table-driven keys and table writes remain pending",
+        follow_up: "XLSX whole-row and whole-column cell values and styles",
+        reason: "row and column layout properties support scoped selectors. Create and edit tables separately. Whole-row and whole-column cell values and styles remain pending",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2472,7 +2472,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX OfficeCLI input policy",
-        reason: "cell values preserve typed scalar input; formulas use native formula text without a leading equals sign; OfficeCLI string inference and extended clear modes remain pending",
+        reason: "numeric cell input is stored as a number unless type=string is requested. Formulas require text without a leading equals sign. Extended clear modes remain pending",
     },
     GapSpec {
         subject: Subject::Operation {
