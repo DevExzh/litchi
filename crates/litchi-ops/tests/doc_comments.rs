@@ -428,3 +428,71 @@ fn field_paragraph_warning_names_only_the_first_three_skipped_comments() {
         .unwrap();
     assert_eq!(comments(replay.file()), comments(&file)[..1]);
 }
+
+#[test]
+fn a_comment_cannot_split_a_field_or_a_reply_chain() {
+    for (fixture, parent, props, obstacle, advice) in [
+        (
+            "word-text-structure",
+            "/body/p[11]",
+            r#""start":3,"end":8"#,
+            "field",
+            "whole paragraph",
+        ),
+        (
+            "word-text-structure",
+            "/body/p[11]/r[1]",
+            r#""text":"Run""#,
+            "field",
+            "whole paragraph",
+        ),
+        (
+            "word-text-structure",
+            "/body/p[11]",
+            r#""start":3"#,
+            "field",
+            "whole paragraph",
+        ),
+        (
+            "word-review-controls",
+            "/body/p[6]",
+            r#""end":19"#,
+            "reply",
+            "before the first comment",
+        ),
+        (
+            "word-review-controls",
+            "/body/p[6]",
+            r#""end":19,"text":"New""#,
+            "reply",
+            "before the first comment",
+        ),
+        (
+            "word-review-controls",
+            "/body/p[6]",
+            r#""start":19"#,
+            "reply",
+            "whole paragraph",
+        ),
+    ] {
+        let bytes = std::fs::read(format!(
+            "../../test-data/microsoft-office/word/{fixture}.doc"
+        ))
+        .unwrap();
+        let file = open_bytes(bytes.clone()).unwrap();
+        let json = format!(
+            r#"[{{"command":"add","parent":"{parent}","type":"comment","props":{{"author":"May",{props}}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.property_wire(), None);
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(
+            error.message().contains(obstacle) && error.message().contains(advice),
+            "{error}"
+        );
+        let best = file.batch(&items, BatchMode::BestEffort).unwrap();
+        assert!(matches!(&best.value()[0],ItemResult::Failed(e) if e.message()==error.message()));
+        assert!(best.file().to_bytes().unwrap() == bytes);
+    }
+}

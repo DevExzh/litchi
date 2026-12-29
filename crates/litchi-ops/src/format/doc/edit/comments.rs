@@ -265,9 +265,18 @@ pub(in crate::format::doc) fn add(
     let (fields, anchor) = parse(props, true, limits)?;
     let span = anchor.resolve(parent)?;
     let mut edit = parent.doc.native_edit(limits)?;
-    let index = edit
-        .insert_comment(span, fields)
-        .map_err(|e| named(e, props))?;
+    use litchi_doc::body_text::{Error::Refused, Refusal};
+    use litchi_doc::package::edit::Error::Body;
+    let index = edit.insert_comment(span, fields).map_err(|e| {
+        let message = match e {
+            Body(Refused(Refusal::ComplexField)) =>
+                "A DOC comment cannot start or end inside a field. Comment on the whole paragraph or select text outside the field.",
+            Body(Refused(Refusal::AnchoredContent)) =>
+                "A DOC comment cannot split a reply chain. End the range before the first comment mark or select the whole paragraph.",
+            _ => return named(e, props),
+        };
+        Error::new(Code::UnsupportedCapability, message)
+    })?;
     Ok((parent.doc.publish(edit, 1, limits)?, path(index)))
 }
 

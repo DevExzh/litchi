@@ -121,24 +121,26 @@ impl Edit {
         if at >= self.editor.main_story_cp_len() {
             return Err(Error::Refused(Refusal::TargetNotFound));
         }
-        if self
-            .editor
-            .is_inside_field(StorySlot::Main, at)
-            .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::ComplexField));
+        let table = self.editor.comments().map_err(Error::Invalid)?;
+        let refs = table.references();
+        for boundary in [range.start(), at] {
+            if self
+                .editor
+                .is_inside_field(StorySlot::Main, boundary)
+                .map_err(Error::Invalid)?
+            {
+                return Err(Error::Refused(Refusal::ComplexField));
+            }
+            let next = refs.partition_point(|r| r.reference_cp < boundary);
+            if refs
+                .get(next)
+                .and_then(|r| r.extended_metadata)
+                .is_some_and(|m| m.depth != 0)
+            {
+                return Err(Error::Refused(Refusal::AnchoredContent));
+            }
         }
         self.refuse_tracked(at, at)?;
-        let table = self.editor.comments().map_err(Error::Invalid)?;
-        let next = table.references().partition_point(|r| r.reference_cp < at);
-        if table
-            .references()
-            .get(next)
-            .and_then(|r| r.extended_metadata)
-            .is_some_and(|m| m.depth != 0)
-        {
-            return Err(Error::Refused(Refusal::AnchoredContent));
-        }
         let mut body = StoryText::default();
         body.annotation_mark();
         paragraphs(patch.text.unwrap_or_default(), &mut body)?;
