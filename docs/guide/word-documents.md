@@ -822,13 +822,12 @@ normally follows from the file. Word keeps DOC, XLS and PPT files as
 native objects. A compound file with an Office Open XML name, media type
 or `progId` uses a Windows `Package` so Word keeps it on save. This includes
 password-protected files, rights-managed files and an XLS renamed to XLSX.
-Leave `progId` unset to use the automatic choice. Even if you specify an
-Office Open XML program such as `Excel.Sheet.12`, the wrapper's ProgID
-remains `Package`. To repair an older object, set `src` to the original
-file again before saving in Word.
+Leave `progId` unset to use the automatic choice. A wrapped file keeps
+the `Package` ProgID even if you specify another program. To repair an
+older object, set `src` to the original file again before saving in Word.
 
-When adding or replacing an Office Open XML file, Word uses the type
-declared by the archive’s main part. For example, a workbook named
+When adding or replacing an Office Open XML archive, Litchi uses the
+type declared by its main part. For example, a workbook named
 `figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
 the original file name, use `oleKind=object` on insertion. This also lets
 you attach an incomplete ZIP as a file.

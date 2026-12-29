@@ -928,3 +928,36 @@ fn forced_objects_keep_the_archive_in_a_named_package() {
         check_package(&file, &target, "record.xlsx", bytes);
     }
 }
+
+#[test]
+fn a_wrapped_attachment_retains_the_package_program() {
+    let bytes = compound();
+    let src = data(SHEET, &bytes);
+    for prog in ["Excel.Sheet.8", "Other.Program"] {
+        let mut file = blank();
+        let mut pairs = [("src", src.as_str()), ("progId", prog)];
+        let path = file.add("/body", object(&pairs)).unwrap();
+        check_package(&file, &path, "embedded.xlsx", &bytes);
+        pairs.reverse();
+        let before = file.0.to_bytes().unwrap();
+        file.set(&path, &pairs).unwrap();
+        assert!(file.0.to_bytes().unwrap() == before);
+        file.set(&path, &[("progId", prog)]).unwrap();
+        assert!(file.0.to_bytes().unwrap() == before);
+    }
+}
+
+#[test]
+fn a_legacy_program_cannot_be_paired_with_a_bare_office_zip() {
+    let bytes = workbook();
+    for program in ["Excel.Sheet.8", "Package"] {
+        let mut file = blank();
+        let target = file
+            .add(
+                "/body",
+                object(&[("src", &data(SHEET, &bytes)), ("progId", program)]),
+            )
+            .unwrap();
+        check_package(&file, &target, "embedded.xlsx", &bytes);
+    }
+}

@@ -202,6 +202,17 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     // host workbook. A named Package preserves that storage intact.
     let protected =
         format == FileFormat::Xlsx && office.is_some_and(|o| protected_office(o.0, &bytes));
+    // A legacy program or the Windows Package handler cannot use a bare
+    // ZIP as object storage. Keep the file inside a named Package.
+    #[cfg(feature = "docx")]
+    let package = package
+        && !(zip
+            && hints.word_program.as_deref().is_some_and(|id| {
+                id.eq_ignore_ascii_case(PACKAGE)
+                    || OFFICE
+                        .iter()
+                        .any(|o| o.0.len() == 3 && o.1.eq_ignore_ascii_case(id))
+            }));
     if protected || (!package && !raw) {
         let suffix = extension
             .as_deref()

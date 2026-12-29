@@ -39,16 +39,14 @@ pub fn package_compound_file(
     // Even a damaged container can be kept as a file. Only a readable
     // directory can identify an existing Package or a protected .bin.
     let file = OleFile::open_slice(bytes, Default::default()).ok();
-    if office.is_none()
-        && !prog_id.eq_ignore_ascii_case("Package")
-        && !file
-            .as_ref()
-            .is_some_and(|f| f.exists(&["EncryptedPackage"]))
-    {
-        return Ok(None);
-    }
+    let encrypted = file
+        .as_ref()
+        .is_some_and(|f| f.exists(&["EncryptedPackage"]));
     let payload = if file.is_some_and(is_package) {
+        // Only the Package handler understands the named file stream.
         bytes.to_vec()
+    } else if office.is_none() && !prog_id.eq_ignore_ascii_case("Package") && !encrypted {
+        return Ok(None);
     } else {
         let fallback;
         let name = match name {

@@ -271,7 +271,9 @@ impl Edit<Package> {
             (Some(content), _, _) => {
                 crate::object::package::prepare(content, prog_id.unwrap_or(&span.prog_id))?
             },
-            (None, Some(program), Some(id)) => self.package_for_program(&owner, id, program)?,
+            (None, Some(program), Some(id)) => {
+                self.package_for_program(&owner, id, &span.prog_id, program)?
+            },
             _ => None,
         };
         if wrapped.is_some() {
@@ -300,11 +302,13 @@ impl Edit<Package> {
         &self,
         owner: &Owner<'_>,
         id: &str,
+        current: &str,
         program: &str,
     ) -> Result<Option<ObjectContent>> {
-        if !litchi_ooxml_common::embedded::OFFICE
-            .iter()
-            .any(|o| o.0.len() == 4 && o.1.eq_ignore_ascii_case(program))
+        if !current.eq_ignore_ascii_case("Package")
+            && !litchi_ooxml_common::embedded::OFFICE
+                .iter()
+                .any(|o| o.0.len() == 4 && o.1.eq_ignore_ascii_case(program))
         {
             return Ok(None);
         }
