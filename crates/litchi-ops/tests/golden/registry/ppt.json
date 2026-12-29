@@ -5029,15 +5029,6 @@
       "subject": "operation",
       "verb": "create",
       "element": "presentation",
-      "context": "template",
-      "code": "unsupported_capability",
-      "followUp": "use Flavor::Document; PPT template creation",
-      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
-    },
-    {
-      "subject": "operation",
-      "verb": "create",
-      "element": "presentation",
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",

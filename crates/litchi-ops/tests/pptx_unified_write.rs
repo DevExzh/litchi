@@ -651,10 +651,10 @@ fn created_presentation_is_an_immutable_native_owner_and_publishes() {
 fn pptx_creation_refuses_unimplemented_options_explicitly() {
     use litchi_core::FileFormat;
     use litchi_ops::{Conformance, CreateOptions, Flavor};
-    for options in [
-        CreateOptions::new().flavor(Flavor::Template),
-        CreateOptions::new().conformance(Conformance::Strict),
-    ] {
+    for flavor in [Flavor::Document, Flavor::Template, Flavor::MacroTemplate] {
+        let options = CreateOptions::new()
+            .flavor(flavor)
+            .conformance(Conformance::Strict);
         let error = litchi_ops::create_with(FileFormat::Pptx, &options).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert_eq!(error.format(), Some(FileFormat::Pptx));

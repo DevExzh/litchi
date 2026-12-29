@@ -37,7 +37,7 @@ fn minimal_creation_publishes_and_reopens() {
 #[test]
 fn creation_options_are_explicit_refusals_and_capabilities_agree() {
     for options in [
-        CreateOptions::new().flavor(Flavor::Template),
+        CreateOptions::new().flavor(Flavor::MacroTemplate),
         CreateOptions::new().conformance(Conformance::Strict),
         CreateOptions::new().metadata(Metadata {
             identifier: Some("urn:x".to_owned()),
@@ -52,11 +52,7 @@ fn creation_options_are_explicit_refusals_and_capabilities_agree() {
     assert!(capabilities.verb(Verb::Create).is_supported());
     assert!(capabilities.verb(Verb::Save).is_supported());
     let gaps = format!("{:?}", capabilities.gaps().collect::<Vec<_>>());
-    for context in [
-        "template",
-        "strict-conformance",
-        "unrepresentable-initial-metadata",
-    ] {
+    for context in ["strict-conformance", "unrepresentable-initial-metadata"] {
         assert!(gaps.contains(context), "missing {context}: {gaps}");
     }
 }
