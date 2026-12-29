@@ -231,3 +231,33 @@ fn existing_breaks_on_aliased_runs_stay_in_the_plan() {
     assert_eq!(changed.query("rowbreak").must().count(), 2);
     assert!(part(&changed, "content.xml").contains(r#"t:style-name="r""#));
 }
+
+#[test]
+fn break_styles_keep_property_prefixes_declared_on_the_source_style() {
+    let xml = format!(
+        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:style="{STYLENS}" xmlns:table="{TABLENS}" office:version="1.3"><office:automatic-styles>
+<q:style xmlns:q="{STYLENS}" q:name="r" q:family="table-row"><q:table-row-properties q:row-height="1cm"/></q:style>
+<q:style xmlns:q="{STYLENS}" xmlns:ext="urn:extra" q:name="c" q:family="table-column"><q:table-column-properties q:column-width="2cm" ext:flag="keep"/></q:style>
+</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S"><table:table-column table:style-name="c" table:number-columns-repeated="5"/><table:table-row table:style-name="r" table:number-rows-repeated="4"><table:table-cell/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let file = packed(&xml).must();
+    for (kind, key, size) in [
+        ("rowbreak", "row", r#"q:row-height="1cm""#),
+        ("colbreak", "col", r#"q:column-width="2cm""#),
+    ] {
+        let changed = file
+            .add("/S", super::NewNode::wire(kind).prop(Key::wire(key), 2))
+            .must()
+            .file;
+        let xml = part(&changed, "content.xml");
+        check(&xml);
+        assert_eq!(xml.matches(size).count(), 2);
+        if key == "col" {
+            assert_eq!(xml.matches(r#"ext:flag="keep""#).count(), 2);
+        }
+        let removed = changed.remove(&format!("/S/{kind}[1]")).must();
+        let xml = part(&removed, "content.xml");
+        check(&xml);
+        assert_eq!(xml.matches(size).count(), 2);
+    }
+}

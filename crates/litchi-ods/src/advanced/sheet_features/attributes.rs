@@ -77,3 +77,41 @@ pub(super) fn validation(
     }
     Ok(markup)
 }
+
+/// The page-break writer copies properties to a sibling style. Declarations
+/// on the properties themselves travel with the tag, those on the old style
+/// are only in scope there. Carry just the bindings used by copied attributes.
+pub(super) fn bind_break_properties(
+    xml: &str,
+    spans: &[Span],
+    container: usize,
+    family: &str,
+    styles: &mut std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    for i in super::drawing::direct(spans, container, STYLE, "style") {
+        let head = &xml[spans[i].start..spans[i].tag_end];
+        if !head.contains("xmlns:")
+            || field(xml, spans, i, "style:family")?.as_deref() != Some(family)
+        {
+            continue;
+        }
+        let Some(tag) = field(xml, spans, i, "style:name")?
+            .and_then(|name| styles.get_mut(&name))
+            .filter(|tag| !tag.is_empty())
+        else {
+            continue;
+        };
+        let attrs = super::tag_parts(tag)?.1;
+        for (key, uri) in super::tag_parts(head)?.1 {
+            if let Some(prefix) = key.strip_prefix("xmlns:")
+                && !attrs.iter().any(|(name, _)| name == &key)
+                && attrs
+                    .iter()
+                    .any(|(name, _)| name.split_once(':').is_some_and(|(p, _)| p == prefix))
+            {
+                *tag = super::bind_local(std::mem::take(tag), prefix, &super::escape_xml(&uri));
+            }
+        }
+    }
+    Ok(())
+}

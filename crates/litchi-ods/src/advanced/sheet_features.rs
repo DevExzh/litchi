@@ -2568,7 +2568,7 @@ pub(crate) fn set_breaks(
     if breaks.len() > MAX_BREAK_INDEXES {
         return invalid("ODS page break count exceeds the edit bound");
     }
-    let styles = style_properties(&xml, &spans, family, properties);
+    let mut styles = style_properties(&xml, &spans, family, properties);
     let style_of = |run: &RowRun| -> Result<Option<String>> {
         attributes::field(&xml, &spans, run.span, "table:style-name")
     };
@@ -2625,6 +2625,9 @@ pub(crate) fn set_breaks(
     }
     // A derived style per (base, break) pair, reusing an equal one.
     let (container, names) = automatic_styles(&xml, &spans);
+    if let Some(container) = container {
+        attributes::bind_break_properties(&xml, &spans, container, family, &mut styles)?;
+    }
     let unbound = !root_namespace_declared(&xml, "table");
     let mut created: BTreeMap<(Option<String>, bool), String> = BTreeMap::new();
     let mut new_styles = String::new();
