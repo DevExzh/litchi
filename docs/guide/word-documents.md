@@ -161,6 +161,24 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
+cell, a field result and a line break do not take run numbers. You can
+change text or formatting, insert or remove a run, and move or swap runs
+within a paragraph. A move must preserve the run's formatting and stay
+within the same bookmark and comment ranges.
+
+```sh
+litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
+litchi move report.rtf '/body/p[2]/r[2]' --index 0
+```
+
+Setting paragraph text keeps inline objects at the start or end of the
+paragraph. If a field, picture or note sits between the words you want
+to replace, set the runs on each side separately. Body edits preserve
+the transport of compressed RTF documents. Cell, header and note text
+can span several character formatting groups. Replacement text takes
+the first group's formatting.
+
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
@@ -1014,6 +1032,10 @@ them would exceed the limits of one replay, the dump omits them and says so.
 
 ## RTF document properties
 
+When a document property exceeds the RTF decoder's text limit or would
+bring the retained information text above 1 MiB, the reader skips that
+property and records its offset in the tolerance report.
+
 Read or edit the properties at `/`. To select a document by author, use
 `document[author=Ada]`. Use JSON `null` in a batch to clear a property.
 
@@ -1036,6 +1058,38 @@ between keywords, and 256 for `description`. RTF carries no time zone.
 Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
+
+## Bookmarks in RTF documents
+
+Add a bookmark under a body paragraph. With just a name it marks a
+position. Giving `text` inserts a plain run between the markers. RTF
+uses the name as the identifier at both ends, so the read-only `id`
+changes when you rename the bookmark.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type bookmark --prop name=Intro --prop text=Introduction
+litchi get report.rtf '/bookmark[@name=Intro]'
+litchi query report.rtf 'bookmark[id=Intro]'
+litchi set report.rtf '/bookmark[1]' --prop name=Opening
+litchi move report.rtf '/bookmark[@name=Opening]' --to '/body/p[2]'
+```
+
+RTF bookmark names can contain 1 to 255 UTF-8 bytes. Hidden names such
+as `_Toc1` are valid. Braces, backslashes and control characters are
+not allowed. A name in any story, including a header or a field result,
+is already taken. Renaming leaves field instructions unchanged. The CLI
+and batch results warn how many REF, PAGEREF, NOTEREF and local HYPERLINK
+fields still refer to the old name.
+
+Use a numbered path when a source repeats a name. A move transfers a
+point or an isolated plain label with both markers. Removing a bookmark
+leaves the text in place.
+
+Dumps can replay a bookmark around plain text at a paragraph edge. If
+the label uses a named font or the document has a stylesheet, theme or
+language default, the dump keeps the text and its formatting, omits the
+bookmark and issues a warning. This is common in files saved by Word.
+Point bookmarks have no label and are unaffected by these settings.
 
 ## Hyperlinks in RTF documents
 

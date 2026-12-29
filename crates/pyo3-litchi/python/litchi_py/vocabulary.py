@@ -4891,6 +4891,7 @@ TableProps = TypedDict(
     {
         "align": str,
         "autoExpand": bool,
+        "autoFilter": bool,
         "bandCol": bool,
         "bandCols": bool,
         "bandRow": bool,

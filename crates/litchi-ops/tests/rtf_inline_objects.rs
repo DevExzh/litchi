@@ -7,6 +7,8 @@ use litchi_ops::{
     BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, open_bytes, wire_props,
 };
 
+#[path = "rtf_inline_objects/bookmarks.rs"]
+mod bookmarks;
 #[path = "rtf_inline_objects/fields.rs"]
 mod fields;
 #[path = "rtf_inline_objects/links.rs"]
@@ -211,6 +213,8 @@ fn warn_names_only_unsupported_assignments() {
             ("tEXt", "a\nb"),
         ),
         ("bookmark", ("name", "Here"), ("Other", "x")),
+        ("bookmark", ("name", "Here"), ("iD", "2")),
+        ("bookmark", ("name", "Here"), ("TeXt", "one\ntwo")),
     ] {
         let cmd = item(kind, &[keep, skip]);
         assert_eq!(

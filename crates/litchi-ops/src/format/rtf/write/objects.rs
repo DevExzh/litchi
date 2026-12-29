@@ -137,7 +137,7 @@ pub(super) fn add(
         )
     })?;
     let mut batch = Objects::new(file)?;
-    let path = batch.push(place, node, limits)?;
+    let path = batch.push(place, node, limits, 0)?;
     Ok((batch.commit(file, limits, None)?, path))
 }
 
@@ -154,6 +154,7 @@ struct Staged {
     place: InlinePlace,
     object: Option<InlineObject>,
     anchor: Option<RunAnchor>,
+    wire: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -228,7 +229,7 @@ pub(super) struct Objects {
     file: Rtf,
     places: InlinePlaces,
     tables: RunTables,
-    names: HashSet<String>,
+    names: Option<HashSet<String>>,
     footnotes: Vec<usize>,
     ordinals: [Ordinals; 8],
     bytes: usize,
@@ -238,8 +239,6 @@ pub(super) struct Objects {
 impl Objects {
     pub(super) fn new(file: &Rtf) -> Result<Self> {
         let places = InlinePlaces::new(&file.0.package)?;
-        let marks = file.0.package.raw().bookmarks().bookmarks();
-        let names = marks.iter().map(|mark| mark.name.to_string()).collect();
         let mut count = 0;
         let footnotes = file
             .0
@@ -257,7 +256,7 @@ impl Objects {
             file: file.clone(),
             places,
             tables: RunTables::new(&file.0.package),
-            names,
+            names: None,
             bytes: 0,
             items: Vec::new(),
         })
@@ -267,12 +266,42 @@ impl Objects {
         props: &'p Props<'_>,
     ) -> Result<(&'p str, &'p str, InlineObject)> {
         let mut name = None;
+        let mut text = None;
         for (key, value) in props.iter() {
             let key = key.as_str();
-            if !key.eq_ignore_ascii_case("name") || name.is_some() {
-                return Err(unsupported(key, "an RTF bookmark accepts one name"));
+            let field = if key.eq_ignore_ascii_case("name") {
+                &mut name
+            } else if key.eq_ignore_ascii_case("text") {
+                &mut text
+            } else {
+                return Err(unsupported(key, "an RTF bookmark accepts name and text"));
+            };
+            if field.replace((key, value)).is_some() {
+                return Err(refuse(
+                    Code::InvalidValue,
+                    key,
+                    "repeated RTF bookmark property".into(),
+                ));
             }
-            name = Some((key, value.as_text().unwrap_or_default()));
+        }
+        let mut label = String::new();
+        if let Some((key, value)) = text {
+            label = value
+                .with_coerced(crate::value::ValueType::Text, |v| match v {
+                    Some(crate::value::Scalar::Text(s)) => Ok(s.to_owned()),
+                    _ => Err(refuse(
+                        Code::InvalidValue,
+                        key,
+                        "an RTF bookmark requires text".into(),
+                    )),
+                })
+                .map_err(|e| e.with_property_wire(key).with_format(FileFormat::Rtf))?;
+            if label.chars().any(|c| c.is_control() && c != '\t') {
+                return Err(unsupported(
+                    key,
+                    "an RTF bookmark label accepts plain text and tabs",
+                ));
+            }
         }
         let (key, name) = name.ok_or_else(|| {
             refuse(
@@ -281,25 +310,39 @@ impl Objects {
                 "a bookmark needs its name".into(),
             )
         })?;
-        let object = InlineObject::bookmark(name.to_owned()).map_err(|_| {
-            refuse(
-                Code::InvalidValue,
-                key,
-                "a bookmark name has 1 to 255 characters without braces, backslashes and controls"
-                    .into(),
-            )
-        })?;
+        let name = name.as_text().ok_or_else(|| Self::invalid_name(key))?;
+        let object = InlineObject::bookmark_with_text(name.to_owned(), label)
+            .map_err(|_| Self::invalid_name(key))?;
         Ok((key, name, object))
+    }
+
+    pub(super) fn invalid_name(key: &str) -> Error {
+        refuse(
+            Code::InvalidValue,
+            key,
+            "a bookmark name has 1 to 255 UTF-8 bytes without braces, backslashes or controls"
+                .into(),
+        )
+    }
+
+    pub(super) fn duplicate(key: &str) -> Error {
+        refuse(
+            Code::DuplicateName,
+            key,
+            "a bookmark with this name exists".into(),
+        )
     }
 
     fn bookmark(&mut self, props: &Props<'_>) -> Result<InlineObject> {
         let (key, name, object) = Self::bookmark_fields(props)?;
-        if !self.names.insert(name.to_owned()) {
-            return Err(refuse(
-                Code::DuplicateName,
-                key,
-                "a bookmark with this name exists".into(),
-            ));
+        let names = match &mut self.names {
+            Some(held) => held,
+            None => self
+                .names
+                .insert(self.places.bookmark_names()?.map(str::to_owned).collect()),
+        };
+        if !names.insert(name.to_owned()) {
+            return Err(Self::duplicate(key));
         }
         Ok(object)
     }
@@ -309,6 +352,7 @@ impl Objects {
         (p, at): Place,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
+        wire: usize,
     ) -> Result<Path<'static>> {
         let anchor = if matches!(node.placement(), Some(Placement::Position(_))) {
             RunAnchor::Index
@@ -437,6 +481,7 @@ impl Objects {
         let path = Path::parse(&path).map(Path::into_owned);
         let path = path.map_err(|_| refusal(Code::PathNotFound, "no path to the RTF object"))?;
         self.items.push(Staged {
+            wire,
             key,
             parent: if is_link { p } else { parent },
             axis: if is_link { Axis::Link } else { axis },
@@ -484,8 +529,10 @@ impl Objects {
                     {
                         error = error.with_property_wire(anchor.key());
                     }
-                    if let Some(start) = first {
-                        error = error.with_item(start + i);
+                    if first.is_some()
+                        && let Some(item) = staged.get(i)
+                    {
+                        error = error.with_item(item.wire);
                     }
                 }
                 error
