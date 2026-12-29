@@ -236,3 +236,18 @@ fn direct_setters_skip_an_unsafe_secondary_story_as_a_unit() {
         }
     }
 }
+
+#[test]
+fn an_unsafe_header_cannot_fail_an_empty_body_command() {
+    let header = format!("{}{CONTROL}", marked("del", "<w:r><w:t>A</w:t></w:r>"));
+    let file = crate::open_bytes(package_with_header("<w:p/>", "", Some(&header))).unwrap();
+    let result = file.apply(action("accept")).unwrap();
+    assert!(!result.value().changed);
+    assert_eq!(result.value().warnings.len(), 1);
+    assert!(
+        result.value().warnings[0]
+            .message()
+            .contains("/word/item0.xml")
+    );
+    assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+}

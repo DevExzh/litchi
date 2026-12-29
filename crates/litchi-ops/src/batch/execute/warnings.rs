@@ -52,9 +52,9 @@ pub(super) fn apply_item(
         let (path, changed) = edit
             .isolated(|edit| dispatch(format, edit, verb, item, (&mut warnings, index)))
             .map_err(|error| wire_error(item, error))?;
-        // A mixed review can report its pending markers alongside the
-        // published changes. If nothing could be reviewed, keep the
-        // command a refusal unless the caller requested warning mode.
+        // A blocked main story still refuses a strict command if nothing
+        // changed. When the main story was empty, keep its successful
+        // no-op and report any blocked secondary stories as warnings.
         #[cfg(feature = "docx")]
         if !warnings.is_empty() {
             // The action is supported. Pending markers are a limitation of
@@ -63,7 +63,7 @@ pub(super) fn apply_item(
                 .into_iter()
                 .map(|issue| issue.caused_by_argument(Code::UnsupportedCapability))
                 .collect();
-            if !changed {
+            if !changed && edit.find("/revision[1]")?.is_some() {
                 return Err(warnings
                     .remove(0)
                     .with_warnings(warnings.into_boxed_slice()));
