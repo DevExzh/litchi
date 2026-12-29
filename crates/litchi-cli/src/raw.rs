@@ -56,7 +56,7 @@ pub(crate) fn raw(args: &cli::Raw, json: bool, out: &mut impl Write) -> Result<u
     let Some(part) = &args.part else {
         let parts = file.parts()?;
         if json {
-            render::json(out, &parts)?;
+            render::read_json(out, &parts)?;
         } else {
             for part in &parts {
                 writeln!(out, "{}\t{}", part.name(), part.content_type())
@@ -195,7 +195,7 @@ pub(crate) fn validate(args: &cli::Validate, json: bool, out: &mut impl Write) -
         Err(error) => litchi_ops::raw::Validation::from_iwork_path_error(&args.file, error)?,
     };
     if json {
-        render::json(out, &validation)?;
+        render::read_json(out, &validation)?;
     } else if validation.is_valid() {
         writeln!(out, "Validation passed: no errors found.").map_err(|error| render::io(&error))?;
     } else {

@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::cell::RefCell;
 
 use litchi_core::FileFormat;
-use litchi_ops::batch::{Applied, BatchItem, ItemResult};
+use litchi_ops::batch::{Applied, BatchItem, ItemResult, ReadOutput};
 use litchi_ops::error::Remedy;
 use litchi_ops::node::{Node, SerializeError, View, ViewOptions};
 use litchi_ops::{Code, Error, Result};
@@ -61,6 +61,13 @@ fn json_error(error: &serde_json::Error) -> Error {
 pub(crate) fn json(out: &mut impl Write, value: &impl Serialize) -> Result<()> {
     serde_json::to_writer_pretty(&mut *out, value).map_err(|error| json_error(&error))?;
     writeln!(out).map_err(|error| io(&error))
+}
+
+/// Use the same serializer and sink type as batch reads for all view adapters.
+pub(crate) fn read_json(out: &mut dyn Write, value: &impl Serialize) -> Result<()> {
+    let mut buffer = std::io::BufWriter::new(out);
+    json(&mut buffer, value)?;
+    buffer.flush().map_err(|error| io(&error))
 }
 
 /// Writes the node view as JSON, streaming it into `out` and keeping a view
@@ -338,6 +345,9 @@ pub(crate) struct ItemJson<'a> {
     /// Whether the item changed the document (successes only).
     #[serde(skip_serializing_if = "Option::is_none")]
     changed: Option<bool>,
+    /// The standalone JSON value returned by a read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<&'a ReadOutput>,
     /// The canonical path `add` created.
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
@@ -372,6 +382,7 @@ impl<'a> ItemJson<'a> {
             index,
             success: true,
             changed: Some(applied.changed),
+            output: None,
             path: applied.path.as_ref().map(ToString::to_string),
             matched: applied.matched(),
             error: None,
@@ -389,6 +400,7 @@ impl<'a> ItemJson<'a> {
             index,
             success: false,
             changed: None,
+            output: None,
             path: None,
             matched: None,
             error: Some(error.message()),
@@ -408,12 +420,27 @@ impl<'a> ItemJson<'a> {
     ) -> Self {
         match result {
             ItemResult::Applied(applied) => Self::applied(index, applied),
+            ItemResult::Read(read) => Self {
+                index,
+                success: true,
+                changed: Some(false),
+                output: Some(read),
+                path: None,
+                matched: None,
+                error: None,
+                code: None,
+                suggestion: None,
+                property: None,
+                item: None,
+                warnings: read.warnings.iter().map(ErrorJson::of).collect(),
+            },
             ItemResult::Failed(error) => Self::failed(index, error, item),
             // `ItemResult` is non-exhaustive.
             _ => Self {
                 index,
                 success: false,
                 changed: None,
+                output: None,
                 path: None,
                 matched: None,
                 error: Some("unrecognized item outcome"),
@@ -483,7 +510,9 @@ impl Report<'_> {
         }
         let single = self.summary.total == 1;
         for item in &self.results {
-            let line = if item.success {
+            let line = if let Some(output) = item.output {
+                format!("#{}: {}", item.index, output.json())
+            } else if item.success {
                 let target = item
                     .path
                     .as_deref()

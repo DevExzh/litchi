@@ -461,7 +461,7 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
     })?;
     let file = crate::limits::open(&args.file)?;
     if json {
-        render::json(out, &file.view_json(mode)?)?;
+        render::read_json(out, &file.view_json(mode)?)?;
     } else {
         let text = file.view(mode)?;
         out.write_all(text.as_bytes())
@@ -693,11 +693,16 @@ fn batch(args: &cli::Batch, json: bool, out: &mut impl Write) -> Result<u8> {
     };
     let mut warned = false;
     for result in commit.value() {
-        if let ItemResult::Applied(applied) = result {
-            warned |= partial(args.policy.unsupported, &applied.warnings);
-            if !json {
-                render::warnings(&applied.warnings);
-            }
+        let warnings = match result {
+            ItemResult::Applied(applied) => {
+                warned |= partial(args.policy.unsupported, &applied.warnings);
+                &applied.warnings
+            },
+            ItemResult::Read(read) => &read.warnings,
+            _ => continue,
+        };
+        if !json {
+            render::warnings(warnings);
         }
     }
     let changed = commit.diagnostics().changed();
