@@ -397,3 +397,22 @@ fn arithmetic_references_are_followed_through_literals_and_other_operands() {
         assert_eq!(cached(&set(file, "/Sheet1/B2"), "/Sheet1/D1"), None);
     }
 }
+
+#[test]
+fn moving_a_sort_row_changes_relative_addresses_outside_the_sorted_columns() {
+    let f = book(
+        r#"<row r="1"><c r="A1"><v>5</v></c>
+        <c r="B1"><f>ROW(F14)+1</f><v>15</v></c>
+        <c r="C1" t="str"><f>ADDRESS(ROW(Sheet1!D9),2)</f><v>$B$9</v></c></row>
+        <row r="3"><c r="A3"><v>2</v></c><c r="B3"><f>COLUMNS(Other!F1:F2)</f><v>1</v></c>
+        <c r="C3"><f>ROW(Other!D1)</f><v>1</v></c></row>"#,
+        "",
+        "",
+    );
+    let sorted = f
+        .set("/Sheet1/A1:C3", props! {Key::wire("sort")=>"A asc"})
+        .unwrap();
+    for a in ["B1", "C1", "B2", "C2"] {
+        assert_eq!(cached(&sorted, &format!("/Sheet1/{a}")), None, "{a}");
+    }
+}

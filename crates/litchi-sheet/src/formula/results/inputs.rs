@@ -172,6 +172,16 @@ impl Scan<'_> {
                         let moved = tab == self.owner.0
                             && sorted.contains(self.owner.1)
                             && dest(self.owner.1.row().get()) != self.owner.1.row().get();
+                        // A relative reference can follow its caller out
+                        // of bounds even when its original target is outside
+                        // the selection. ROW and COLUMN see the new address.
+                        if moved
+                            && !named
+                            && relative_rows(r.target)
+                            && matches!(usage, Usage::Address | Usage::Text)
+                        {
+                            return true;
+                        }
                         if !matches!(usage, Usage::Text | Usage::Address) {
                             self.graph.reads(self.owner, sheet, range);
                             if moved && !named {
