@@ -14,6 +14,8 @@ mod masters;
 mod media;
 mod modern_comments;
 mod notes;
+mod ole;
+mod ole_cleanup;
 #[cfg(feature = "equation")]
 mod ole_equation;
 mod picture;
@@ -22,10 +24,12 @@ mod placeholders;
 mod settings;
 pub(super) mod shape_batch;
 mod smartart;
+mod splice;
 mod table;
 mod text;
 mod theme;
 pub(crate) mod transfer;
+pub(super) mod zoom;
 
 pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;
@@ -33,6 +37,7 @@ use litchi_core::xml::is_xml_char;
 pub use media::MediaFile;
 pub use modern_comments::ModernCommentChange;
 pub(crate) use notes::{rewrite_notes_body, verify_notes_text};
+pub use ole::OleFrameChange;
 pub use settings::PresentationSettings;
 pub use smartart::SmartArtParts;
 

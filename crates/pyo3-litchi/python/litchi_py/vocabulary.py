@@ -351,6 +351,7 @@ NodeKindName: TypeAlias = Literal[
     "sheet",
     "slicer",
     "slide",
+    "slide-zoom",
     "slideLayout",
     "slideMaster",
     "slidezoom",
@@ -624,6 +625,7 @@ PropertyKey: TypeAlias = Literal[
     "colors",
     "cols",
     "colspan",
+    "column",
     "columnBandSize",
     "columnCount",
     "columnSpace",
@@ -1281,6 +1283,7 @@ PropertyKey: TypeAlias = Literal[
     "italic",
     "italic.cs",
     "italiccs",
+    "itemCount",
     "items",
     "iterate",
     "jc",
@@ -1736,6 +1739,9 @@ PropertyKey: TypeAlias = Literal[
     "photoAlbum.hasCaptions",
     "photoAlbum.layout",
     "photoAlbum.useGrayscale",
+    "pivot",
+    "pivotCacheId",
+    "pivotTable",
     "placeholder",
     "placeholderText",
     "placeholderType",
@@ -1802,6 +1808,7 @@ PropertyKey: TypeAlias = Literal[
     "recalcFields",
     "recordKind",
     "ref",
+    "referenceDeleted",
     "reflection",
     "refreshOnLoad",
     "regex",
@@ -1819,6 +1826,7 @@ PropertyKey: TypeAlias = Literal[
     "resourceCount",
     "restart",
     "result",
+    "returnToParent",
     "reverse",
     "revision.beforeLost",
     "revisionNumber",
@@ -1999,6 +2007,7 @@ PropertyKey: TypeAlias = Literal[
     "size.cs",
     "sizecs",
     "sizerepresents",
+    "slide",
     "slideCount",
     "slideHeight",
     "slideNumber",
@@ -2064,6 +2073,7 @@ PropertyKey: TypeAlias = Literal[
     "suppressOverlap",
     "tabColor",
     "tableCount",
+    "tableName",
     "tableStyle",
     "tableStyleId",
     "tablist",
@@ -2072,6 +2082,7 @@ PropertyKey: TypeAlias = Literal[
     "tag",
     "tailEnd",
     "tailEndWidth",
+    "target",
     "tblLook",
     "tblLook.bandCol",
     "tblLook.bandRow",
@@ -2154,6 +2165,7 @@ PropertyKey: TypeAlias = Literal[
     "trackChanges",
     "trackRevisions",
     "transition",
+    "transitionDur",
     "transitionDuration",
     "transitionSpeed",
     "transparency",
@@ -4031,14 +4043,19 @@ NumberingProps = TypedDict("NumberingProps", {}, total=False)
 OleProps = TypedDict(
     "OleProps",
     {
+        "alt": str,
         "contentType": str,
         "embedExt": str,
         "height": Union[int, float, str, Length],
+        "name": str,
         "oleKind": Literal["object", "package"],
+        "path": str,
         "preview": str,
         "progId": str,
         "src": str,
         "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
     },
     total=False,
 )
@@ -4872,7 +4889,24 @@ SheetProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Sheet``."""
 
-SlicerProps = TypedDict("SlicerProps", {}, total=False)
+SlicerProps = TypedDict(
+    "SlicerProps",
+    {
+        "caption": str,
+        "column": str,
+        "columnCount": int,
+        "field": str,
+        "name": str,
+        "pivot": str,
+        "pivotTable": str,
+        "position": str,
+        "rowHeight": int,
+        "source": str,
+        "style": str,
+        "tableName": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Slicer``."""
 
 SlideProps = TypedDict(
@@ -5302,7 +5336,21 @@ WatermarkProps = TypedDict(
 WorkbookProps = TypedDict("WorkbookProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Workbook``."""
 
-ZoomProps = TypedDict("ZoomProps", {}, total=False)
+ZoomProps = TypedDict(
+    "ZoomProps",
+    {
+        "height": Union[int, float, str, Length],
+        "name": str,
+        "returnToParent": bool,
+        "slide": int,
+        "target": int,
+        "transitionDur": int,
+        "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Zoom``."""
 
 DocxCellProps = TypedDict(

@@ -8,6 +8,12 @@ use litchi_sheet::formula::{Expr, SheetScope, Target, text};
 use litchi_spreadsheet_drawing::grid;
 use std::sync::Arc;
 
+pub(super) struct Context<'a> {
+    pub book: &'a crate::workbook::Workbook,
+    pub index: usize,
+    pub catalog: Vec<&'a str>,
+}
+
 const XM: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 
 pub(super) fn extension(uri: &[u8], name: &[u8], workbook: bool, empty: bool) -> GridResult<()> {
@@ -36,16 +42,86 @@ pub(super) fn extension(uri: &[u8], name: &[u8], workbook: bool, empty: bool) ->
     Err("unsupported extension or alternate markup")
 }
 
+#[inline(never)]
 pub(super) fn check_parts(
     opc: &litchi_opc::OpcPackage,
     sheets: &[Arc<SheetData>],
     sheet: usize,
     shift: Shift<'_>,
+    local: &std::collections::HashMap<String, bool>,
 ) -> crate::Result<()> {
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
     let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
         let ty = part.content_type();
+        if shift.band.is_some() {
+            use litchi_opc::constants::content_type as ct;
+            match ty {
+                ct::SML_PIVOT_CACHE_DEFINITION => {
+                    shift
+                        .pivot_source(opc.get_part(part.partname())?.blob())
+                        .map_err(|e| shift.dependency(part.partname(), e))?;
+                    continue;
+                },
+                ct::SML_PIVOT_TABLE | ct::SML_PIVOT_CACHE_RECORDS => continue,
+                // The containing table owns the result range. The query
+                // definition has connection and column IDs only.
+                crate::QUERY_TABLE_CONTENT_TYPE => continue,
+                _ => {},
+            }
+        }
+        let drawing = grid::is_drawing(ty, part.partname().as_str());
+        let checked = shift.band.is_some()
+            && (drawing
+                || matches!(
+                    ty,
+                    "application/vnd.ms-office.chartex+xml"
+                        | crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
+                ));
+        if shift.band.is_some()
+            && matches!(
+                ty,
+                litchi_opc::constants::content_type::DML_CHART
+                    | "application/vnd.ms-office.chartstyle+xml"
+                    | "application/vnd.ms-office.chartcolorstyle+xml"
+            )
+        {
+            continue;
+        }
+        if checked {
+            let bytes = opc.get_part(part.partname())?.blob();
+            // Some VML contains HTML line breaks. A part without link
+            // fields has no formula dependency to decode.
+            let vml = ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
+                || part.partname().as_str().ends_with(".vml");
+            static LINKS: &[&[u8]] = &[
+                b"Fmla",
+                b"fmla",
+                b"linkedCell",
+                b"listFillRange",
+                b"textlink",
+                b"macro",
+                b"href",
+            ];
+            if !vml
+                || LINKS
+                    .iter()
+                    .any(|key| memchr::memmem::find(bytes, key).is_some())
+            {
+                let owner = (!ty.contains("chart"))
+                    .then(|| local.contains_key(&part.partname().as_str().to_ascii_lowercase()));
+                shift.links(bytes, name, owner).map_err(|_| {
+                    shift.dependency(
+                        part.partname(),
+                        unsupported(if ty.contains("chart") {
+                            "chart reference"
+                        } else {
+                            "drawing or control formula"
+                        }),
+                    )
+                })?;
+            }
+        }
         static BLOCKED: [(&str, &str); 6] = [
             ("pivot", "pivot source"),
             ("chart", "chart reference"),
@@ -55,16 +131,16 @@ pub(super) fn check_parts(
             ("controlproperties", "control property"),
         ];
         for (kind, reason) in &BLOCKED {
-            if ty.contains(kind) {
+            if !checked && ty.contains(kind) {
                 return Err(unsupported(reason));
             }
         }
-        if ty == litchi_opc::constants::content_type::SML_TABLE {
+        if ty == litchi_opc::constants::content_type::SML_TABLE && shift.band.is_none() {
             check_table(opc.get_part(part.partname())?.blob(), sheets, sheet)?;
         }
         // Inspect linked drawings on unedited sheets too. A shape or form
         // control can refer to cells on any worksheet.
-        if grid::is_drawing(ty, part.partname().as_str()) {
+        if drawing && !checked {
             grid::drawing(opc.get_part(part.partname())?.blob(), false, name, &moves)
                 .map_err(unsupported)?;
         }
@@ -120,7 +196,11 @@ fn check_table(bytes: &[u8], sheets: &[Arc<SheetData>], sheet: usize) -> crate::
     Ok(())
 }
 
-fn references_sheet(scope: &SheetScope, sheets: &[Arc<SheetData>], sheet: usize) -> bool {
+pub(super) fn references_sheet(
+    scope: &SheetScope,
+    sheets: &[Arc<SheetData>],
+    sheet: usize,
+) -> bool {
     let (first, last) = match scope {
         SheetScope::Sheet(name) => (name, None),
         SheetScope::Span(a, b) => (a, Some(b)),
@@ -142,6 +222,26 @@ fn references_sheet(scope: &SheetScope, sheets: &[Arc<SheetData>], sheet: usize)
     index(first)
         .zip(index(last))
         .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&sheet))
+}
+
+// Relationship lists and data model identifiers have no grid coordinates.
+// Their drawing anchors and pivot sources are checked at the owning parts.
+pub(super) fn identifiers(uri: &str, book: bool) -> bool {
+    static BOOK: &[&str] = &[
+        "{BBE1A952-AA13-448E-AADC-164F8A28A991}",
+        "{46BE6895-7355-4A93-B00E-2C351335B9C9}",
+        crate::timelines::TIMELINE_CACHE_EXTENSION_URI,
+        crate::workbook::data_model::DATA_MODEL_EXTENSION_URI,
+        "{841E416B-1EF1-43B6-AB56-02D37102CBD5}",
+        "{983426D0-5260-488C-9760-48F4B6AC55F4}",
+    ];
+    static SHEET: &[&str] = &[
+        "{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}",
+        crate::timelines::TIMELINES_EXTENSION_URI,
+    ];
+    (if book { BOOK } else { SHEET })
+        .iter()
+        .any(|id| uri.eq_ignore_ascii_case(id))
 }
 
 pub(super) fn uri(value: &str, book: bool) -> GridResult<()> {

@@ -138,6 +138,7 @@ enum Run {
     DeleteRow,
     DeleteColumn,
     RemoveCell,
+    Shift(bool, u32),
     Drawing,
     Conditions,
     Cell,
@@ -153,6 +154,23 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
         )
     } else {
         let (sheet, last) = item.path.as_deref()?.rsplit_once('/')?;
+        if verb == Verb::Remove
+            && !sheet.is_empty()
+            && let Some(props) = &item.props
+            && let [(key, value)] = props.as_slice()
+            && key.eq_ignore_ascii_case("shift")
+            && let Ok(cell) = litchi_sheet::Cell::from_a1(last)
+            && item.validate().is_ok()
+            && super::fields(item, &["path", "props"]).is_ok()
+        {
+            let dir = value.as_text()?;
+            if dir.eq_ignore_ascii_case("up") {
+                return Some((Run::Shift(true, cell.column().get()), sheet));
+            }
+            if dir.eq_ignore_ascii_case("left") {
+                return Some((Run::Shift(false, cell.row().get()), sheet));
+            }
+        }
         if verb == Verb::Remove && item.props.is_none() && !sheet.is_empty() {
             if litchi_sheet::Cell::from_a1(last).is_ok() {
                 return Some((Run::RemoveCell, sheet));
@@ -246,6 +264,7 @@ fn apply(
         Run::Rows => xlsx::row_batch,
         Run::Insert => xlsx::insert_batch,
         Run::RemoveCell | Run::DeleteRow | Run::DeleteColumn => xlsx::remove_batch,
+        Run::Shift(..) => xlsx::shift_batch,
         Run::Drawing => xlsx::drawing_batch,
         Run::Conditions => xlsx::rules_batch,
         Run::Cell => unreachable!("cells only join row runs"),

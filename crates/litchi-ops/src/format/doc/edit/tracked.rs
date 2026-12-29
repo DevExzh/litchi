@@ -88,3 +88,42 @@ pub(super) fn read_only(node: &super::Node<'_>) -> Option<&'static str> {
         None
     }
 }
+
+// Only inspect definitions after a failed removal of a reference run.
+fn tracked_note(doc: &litchi_doc::Document, range: litchi_doc::CpRange) -> bool {
+    for read in [
+        litchi_doc::Document::footnotes,
+        litchi_doc::Document::endnotes,
+    ] {
+        let Ok(notes) = read(doc) else { continue };
+        for note in notes {
+            if range.contains(note.reference_position)
+                && note
+                    .paragraphs
+                    .iter()
+                    .flat_map(|p| p.iter_runs())
+                    .any(|r| r.deletion_revision().is_some() || r.insertion_revision().is_some())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn removal_error(doc: &Doc, run: &litchi_doc::Run, error: NativeError) -> crate::Error {
+    let error = crate::Error::from(error);
+    if error.code() == crate::Code::UnsupportedCapability
+        && doc.parsed().has_tracked_changes()
+        && let Some(range) = run.cp_range()
+        && doc.parsed().text_in_range(range).contains('\u{2}')
+        && tracked_note(doc.parsed(), range)
+    {
+        return crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            "remove the whole DOC footnote or endnote to include its tracked text",
+        )
+        .with_format(litchi_core::FileFormat::Doc);
+    }
+    error
+}

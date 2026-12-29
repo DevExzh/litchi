@@ -7,6 +7,7 @@
 mod codec;
 mod model;
 mod package;
+mod slides;
 mod validation;
 
 #[cfg(test)]

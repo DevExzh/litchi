@@ -24,6 +24,13 @@ fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usiz
         slides(out, root, format, &Choice::default())?;
         return Ok(());
     }
+    let mut written = choose(out, root, format, limit)?;
+    // Zooms are optional even after pictures, links, groups and table formats.
+    std::mem::take(&mut written.zooms).finish(out, &written);
+    Ok(())
+}
+
+fn choose(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usize) -> Result<Written> {
     let count = super::children(root)
         .filter(|child| {
             child
@@ -42,13 +49,13 @@ fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usiz
     if !all.more {
         all.tables.finish(out);
         animations(out, all.limit);
-        return Ok(());
+        return Ok(all);
     }
     let full = bounds(out, &all);
     let crowded = full.iter().any(|slide| slide.crowded);
     if all.limit.is_none() && !crowded && within(&full, limit) {
         all.tables.warn(out);
-        return Ok(());
+        return Ok(all);
     }
 
     // Without the additions first.
@@ -60,7 +67,7 @@ fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usiz
 
     let first = bounds(out, &plain);
     if !within(&first, limit) {
-        return Ok(());
+        return Ok(plain);
     }
     let mut total = sum(&first);
     let bound = |bounds: &[Bound], number: Option<&usize>| {
@@ -92,7 +99,7 @@ fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usiz
         full[at] = true;
     }
     if !full.contains(&true) {
-        return Ok(());
+        return Ok(plain);
     }
     let choice = Choice {
         full,
@@ -105,17 +112,42 @@ fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usiz
     if within(&bounds(out, &written), limit) {
         written.tables.warn(out);
         animations(out, plain.limit);
+        Ok(written)
     } else {
         out.items = items;
         out.warnings.truncate(start);
         out.warnings.extend(warnings);
+        Ok(plain)
     }
-    Ok(())
 }
 
 /// What each slide of the replay takes at most.
 fn bounds(out: &Out, written: &Written) -> Vec<Bound> {
-    let mut bounds = history::bounds(&out.items);
+    with_links(history::bounds(&out.items), written)
+}
+
+pub(super) fn zoom_trials(out: &Out, written: &Written) -> crate::batch::dump::trial::Uncertain {
+    let needs = |bounds: &[Bound]| {
+        let total = sum(bounds);
+        history::over(total.history)
+            || bounds.iter().any(|s| s.crowded)
+            || total.parts + 8 > litchi_pptx::opened::Limits::DEFAULT.max_parts()
+    };
+    let trial = |mode| {
+        needs(&with_links(
+            history::bounds_for(&out.items, mode, true),
+            written,
+        ))
+    };
+    let best_effort = trial(crate::BatchMode::BestEffort);
+    let atomic = best_effort && trial(crate::BatchMode::Atomic);
+    crate::batch::dump::trial::Uncertain {
+        best_effort,
+        atomic,
+    }
+}
+
+fn with_links(mut bounds: Vec<Bound>, written: &Written) -> Vec<Bound> {
     for (number, repeated) in written.numbers.iter().zip(&written.repeated) {
         let slide = number.checked_sub(1).and_then(|at| bounds.get_mut(at));
         if let Some(slide) = slide {
@@ -320,6 +352,42 @@ mod tests {
                     "{boxes:?} {mode:?} {retained} {bound}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn slide_zooms_share_a_preview_and_count_both_slides() {
+        let picture = [("src", "data:image/png;base64,iVBORw0KGgo=")];
+        let shared = [("src", "cid:/slide[1]/picture[1]")];
+        let slide = add("/", ElementKind::Slide, &[("layout", "Blank")]);
+        let mut items = vec![
+            slide.clone(),
+            add("/slide[1]", ElementKind::Picture, &picture),
+            slide,
+            add("/slide[2]", ElementKind::Picture, &shared),
+            add("/slide[2]", ElementKind::Table, &[("data", "a,b;c,d")]),
+        ];
+        let before = history::bounds(&items);
+        for (from, target) in [(1, 2), (2, 1)] {
+            let mut zoom = add(&format!("/slide[{from}]"), ElementKind::Zoom, &[]);
+            zoom.props = Some(Props::new().with(Key::wire("target"), target));
+            items.push(zoom);
+        }
+        let (file, _) = replay(&items, BatchMode::Atomic);
+        trial::REPLAYS.set(0);
+        let out = within_limit(&file, usize::MAX);
+        assert_eq!(trial::REPLAYS.get(), 0);
+        let bounds = history::bounds(&out.items);
+        assert_eq!(sum(&bounds).parts, sum(&before).parts + 3);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let (deck, retained) = replay(&out.items, mode);
+            let total = sum(&history::bounds_for(&out.items, mode, true));
+            assert!(
+                total.history >= retained,
+                "{mode:?} {} < {retained}",
+                total.history
+            );
+            assert_eq!(deck.query("zoom").unwrap().count(), 2);
         }
     }
 
