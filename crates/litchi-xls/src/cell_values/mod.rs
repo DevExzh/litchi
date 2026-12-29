@@ -6198,7 +6198,9 @@ impl SemanticPatch {
     ///
     /// Returns an error if the retained operations exceed their wire bounds.
     pub fn to_deterministic_json(&self) -> Result<Vec<u8>> {
-        self.inner.to_deterministic_json().map_err(patch_error)
+        self.inner
+            .to_deterministic_json()
+            .map_err(|error| patch_size::export_error(error, self.inner.operations()))
     }
 
     /// Number of semantic cell operations.
@@ -6661,6 +6663,7 @@ fn append_structural_semantic(
             );
         }
     }
+    let has_results = inverse_preconditions.contains_key("formula_results");
     let inverse = PatchOperation::new(
         limits,
         inverse_op,
@@ -6668,7 +6671,7 @@ fn append_structural_semantic(
         inverse_preconditions,
         inverse_value,
     )
-    .map_err(patch_error)?;
+    .map_err(|error| patch_size::inverse_error(error, has_results))?;
     operations.push(ReversibleOperation::new(forward, inverse));
     Ok(())
 }
