@@ -140,7 +140,12 @@ impl Edit {
             let Some((_, body)) = old.split_once('\u{5}') else {
                 return Err(Error::Refused(Refusal::StructuralContent));
             };
-            let start = r.text_end_cp - body.encode_utf16().count() as u32;
+            let units =
+                u32::try_from(body.encode_utf16().count()).map_err(|_| super::cp_overflow())?;
+            let start = r
+                .text_end_cp
+                .checked_sub(units)
+                .ok_or_else(super::cp_overflow)?;
             if body
                 .strip_suffix('\r')
                 .is_none_or(|s| s.replace('\r', "\n") != text)
