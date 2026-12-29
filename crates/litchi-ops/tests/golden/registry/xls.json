@@ -1447,6 +1447,7 @@
             "tableStyle",
             "tableStyleId"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true

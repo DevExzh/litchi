@@ -6,10 +6,20 @@ use crate::list_object::{
     LIST12_RECORD_TYPE as LIST, ListObject, feature_header_record,
 };
 
+impl ListObject {
+    /// Whether a new table can use this name in an otherwise empty workbook.
+    #[must_use]
+    pub fn has_valid_name(&self) -> bool {
+        super::names::name_bytes(self.name()).is_ok()
+    }
+}
+
 impl Edit {
     /// Append, replace or drop the BIFF records of one worksheet table.
     /// The caller supplies the original table on replacement or removal and
     /// coordinates header cells and workbook-wide name allocation separately.
+    /// A replacement takes its range, captions, name, style, row visibility
+    /// and filter arrows from the new table. All other metadata is retained.
     ///
     /// # Errors
     ///
@@ -99,6 +109,21 @@ impl Edit {
             if reader.finish_counting()?.0.first() != Some(old) {
                 return Err(unsupported("the worksheet table has changed"));
             }
+            if let Some(t) = after
+                && old.name() == t.name()
+                && old.range() == t.range()
+                && old.style() == t.style()
+                && old.has_header_row() == t.has_header_row()
+                && old.has_totals_row() == t.has_totals_row()
+                && old.shows_autofilter() == t.shows_autofilter()
+                && old
+                    .columns()
+                    .iter()
+                    .map(crate::ListObjectColumn::name)
+                    .eq(t.columns().iter().map(crate::ListObjectColumn::name))
+            {
+                return Ok(());
+            }
             if old.external_metadata().is_some()
                 || old.source_metadata().is_some()
                 || old.opaque_feature().is_some()
@@ -106,9 +131,6 @@ impl Edit {
                 return Err(unsupported("unlink the external or mapped table first"));
             }
             if let Some(table) = after {
-                if old == table {
-                    return Ok(());
-                }
                 let span = &records[start..end];
                 if (old.range() != table.range()
                     || old.shows_autofilter() != table.shows_autofilter())

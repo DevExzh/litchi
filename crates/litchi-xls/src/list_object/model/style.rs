@@ -102,7 +102,8 @@ impl ListObjectColumn {
         self.total_string.as_deref()
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Excel stores an empty List12 style name for a table with no style.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListObjectStyleOptions {
     pub(in crate::list_object) name: String,
     pub(in crate::list_object) first: bool,

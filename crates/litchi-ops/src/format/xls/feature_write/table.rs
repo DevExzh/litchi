@@ -28,7 +28,6 @@ pub(in crate::format::xls) static PROPS: &[PropSpec] = &{
         if i < 11 {
             fields[i] = table::PROPS[i];
         }
-        fields[i].admission.clear = false;
         fields[i].access.add = true;
         fields[i].access.set = true;
         i += 1;
@@ -79,13 +78,12 @@ impl<'a> Request<'a> {
                     )
                 },
                 11 => {
-                    filter = Some(
-                        v.with_coerced(ValueType::Bool, |v| match v {
-                            Some(Scalar::Bool(b)) => Ok(b),
-                            _ => Err(invalid(k, "expected a table flag")),
-                        })
-                        .map_err(|e| e.with_property_wire(k))?,
-                    )
+                    let mut scratch = crate::props::CoerceScratch::new();
+                    let Ok(Some(Scalar::Bool(flag))) = v.coerce(ValueType::Bool, &mut scratch)
+                    else {
+                        return Err(invalid(k, "expected a table flag"));
+                    };
+                    filter = Some(flag);
                 },
                 _ => layout.push(Key::wire(PROPS[i].name), v.reborrow()),
             }
@@ -263,10 +261,11 @@ impl Xls {
         let previous = old.and_then(ListObject::style);
         let style_name = match &change.name {
             None => previous.map_or("TableStyleMedium2", Style::name),
-            Some(Some(s)) => s.as_str(),
-            Some(None) => return Err(unsupported(key, "choose a named Excel table style")),
+            Some(Some(s)) if !s.eq_ignore_ascii_case("none") => s.as_str(),
+            Some(_) => "",
         };
-        if previous.is_none_or(|s| s.name() != style_name)
+        if !style_name.is_empty()
+            && previous.is_none_or(|s| s.name() != style_name)
             && !Style::is_builtin(style_name)
             && !self
                 .owner()
@@ -283,8 +282,12 @@ impl Xls {
                 "choose a built-in table style or a table style in this workbook",
             ));
         }
-        Ok(Style::try_new(style_name)
-            .map_err(|_| invalid(key, "invalid table style"))?
+        let style = if style_name.is_empty() {
+            Style::default()
+        } else {
+            Style::try_new(style_name).map_err(|_| invalid(key, "invalid table style"))?
+        };
+        Ok(style
             .with_row_stripes(
                 change
                     .rows
@@ -353,7 +356,9 @@ impl Xls {
         if !header && filter == Some(true) {
             return Err(unsupported(key(11), "AutoFilter requires a header row"));
         }
-        let filter = header && filter.unwrap_or(old.is_none_or(ListObject::shows_autofilter));
+        let filter = header
+            && filter
+                .unwrap_or_else(|| old.is_none_or(|t| !t.has_header_row() || t.shows_autofilter()));
         let range_key = keys[2].or(keys[9]).or(keys[8]).unwrap_or("ref");
         let mut area = match (text[2], old) {
             (Some(s), _) => super::parse_area(s)
@@ -390,7 +395,8 @@ impl Xls {
             area.last_row,
             area.first_column,
             area.last_column,
-        )?;
+        )
+        .map_err(|_| invalid(range_key, "supply a rectangular table range"))?;
         if old.is_some_and(|t| t.columns().len() != range.column_count()) {
             return Err(unsupported(
                 key(2),
@@ -471,9 +477,12 @@ impl Xls {
         let Headings { cols, headings } = headings(grid, old, area, header, text[10], column_key)?;
         let table = ListObject::try_new(id, name, range, cols, style)
             .map_err(|_| invalid(name_key, "invalid Excel table name"))?
-            .with_header_row(header)?
-            .with_totals_row(total)?
-            .with_autofilter(filter)?;
+            .with_header_row(header)
+            .map_err(|_| invalid(key(8), "invalid table header"))?
+            .with_totals_row(total)
+            .map_err(|_| invalid(key(9), "no room for a totals row"))?
+            .with_autofilter(filter)
+            .map_err(|_| invalid(key(11), "AutoFilter requires a header row"))?;
         let column_bytes = table
             .columns()
             .iter()
@@ -523,13 +532,29 @@ impl Xls {
             Some(c) => c.after.feature_edit(max.saturating_sub(c.snapshot_bytes))?,
             None => self.feature_edit(max)?,
         };
-        let field = keys[11]
-            .or(keys[8])
-            .or(keys[10])
-            .or(keys[2])
-            .or(keys[9])
-            .or(keys[0])
-            .or(keys[1])
+        // Warning mode retries the other assignments, including ones
+        // that already match. Attribute a refusal to the changed field.
+        let field = old
+            .and_then(|t| {
+                if t.has_header_row() != header {
+                    keys[8]
+                } else if t.shows_autofilter() != filter {
+                    keys[11]
+                } else if t.range() != range {
+                    Some(range_key)
+                } else if t.name() != table.name() {
+                    Some(name_key)
+                } else if t
+                    .columns()
+                    .iter()
+                    .map(ListObjectColumn::name)
+                    .ne(table.columns().iter().map(ListObjectColumn::name))
+                {
+                    keys[10]
+                } else {
+                    None
+                }
+            })
             .or_else(|| keys.iter().flatten().next().copied())
             .unwrap_or("ref");
         edit.change_table(sheet, old, Some(&table))

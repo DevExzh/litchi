@@ -150,6 +150,7 @@ On creation, `totalRow=true` adds an empty totals row below the range.
 When setting `ref` on an existing table, include the totals row in the
 range. Use `style` for an Excel table style, such as `TableStyleMedium2`,
 and `bandedRows`, `bandedCols`, `firstCol` and `lastCol` for its options.
+Use `style=none` to clear the style.
 Edit linked or mapped tables in Excel.
 
 ## XLSX tables

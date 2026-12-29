@@ -210,3 +210,30 @@ fn showing_headers_respects_an_explicit_filter_setting_in_either_order() {
         assert_eq!(get(&shown, TABLE, "autoFilter"), "false");
     }
 }
+
+#[test]
+fn an_empty_excel_style_is_preserved_and_can_be_restored() {
+    let book = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/spreadsheet/ConditionalFormattingSamples.xls"
+    ))
+    .unwrap();
+    let table = "/table[@name=Table1]";
+    let empty = get(&book, table, "style");
+    assert!(empty.is_empty());
+    let equal = book
+        .set(table, Props::from_wire([("style", empty)]))
+        .unwrap();
+    assert_eq!(equal.to_bytes().unwrap(), book.to_bytes().unwrap());
+    let styled = book
+        .set(table, Props::from_wire([("style", "TableStyleLight5")]))
+        .unwrap();
+    let restored = styled
+        .set(table, Props::from_wire([("style", "none")]))
+        .unwrap();
+    assert_eq!(get(&restored, table, "style"), "");
+    assert_eq!(
+        get(&restored, "/table[@name=Table6]", "style"),
+        "TableStyleMedium9"
+    );
+}
