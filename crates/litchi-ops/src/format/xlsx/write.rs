@@ -543,7 +543,7 @@ impl PreparedCells {
         limits: &SemanticLimits,
         editor: Option<&xlsx::Package>,
     ) -> Result<Self> {
-        let mut operation = admit_properties_with_limits(props, limits)?;
+        let mut operation = for_workbook(file, props, limits)?;
         let per_target = per_target_charge(&operation, limits)?;
         let targets = admit_targets(file, target, per_target, limits, editor)?;
         let charge = targets.len().saturating_mul(per_target);
@@ -994,6 +994,20 @@ fn staged_bytes_limit(observed: usize, maximum: usize) -> Error {
 
 fn allocation(resource: &'static str, source: TryReserveError) -> Error {
     Error::from(xlsx::Error::Allocation { resource, source }).with_format(FileFormat::Xlsx)
+}
+
+fn for_workbook(
+    file: &Xlsx,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<CellAssignments> {
+    let mut op = admit_properties_with_limits(props, limits)?;
+    if op.date.is_some()
+        && let Some(CellOperation::Set(xlsx::Content::Value(value))) = &mut op.payload
+    {
+        date::before_epoch(file, value, &mut op.date);
+    }
+    Ok(op)
 }
 
 fn admit_properties_with_limits(
@@ -2921,7 +2935,7 @@ fn apply_operation(
                         .map_err(native_error)?;
                 },
                 Some(CellOperation::Retype(cell_type)) => {
-                    date = retype(&mut worksheet, target.address, *cell_type)?;
+                    date = retype(file, &mut worksheet, target.address, *cell_type)?;
                 },
                 None => {},
             };
@@ -2975,6 +2989,7 @@ fn apply_operation(
 /// Convert the value stored at `address` to `cell_type`: an
 /// empty coordinate is left alone, and a formula cell is refused.
 fn retype(
+    file: &Xlsx,
     worksheet: &mut xlsx::workbook::edit::Sheet<'_>,
     address: Address,
     cell_type: CellType,
@@ -2985,12 +3000,12 @@ fn retype(
     };
     match content {
         xlsx::Cell::Value(value) => {
-            let format = if cell_type == CellType::Date {
+            let mut format = if cell_type == CellType::Date {
                 date::kind(&value)
             } else {
                 None
             };
-            let content = if cell_type == CellType::RichText {
+            let mut content = if cell_type == CellType::RichText {
                 let text = value_text(&value)
                     .ok_or_else(|| invalid_property("type", cell_type::ERROR_RUNS))?;
                 worksheet
@@ -3000,6 +3015,7 @@ fn retype(
             } else {
                 typed_value(value, cell_type)?
             };
+            date::before_epoch(file, &mut content, &mut format);
             worksheet
                 .set(address, xlsx::cell::Content::Value(content))
                 .map_err(native_error)?;
@@ -3165,8 +3181,8 @@ pub(crate) mod refresh;
 
 pub(crate) mod coalesce {
     use super::{
-        CellOperation, CellTarget, Commit, Xlsx, admit_properties_with_limits,
-        edit_with_snapshot_limit, native_error, snapshot_limit,
+        CellOperation, CellTarget, Commit, Xlsx, edit_with_snapshot_limit, for_workbook,
+        native_error, snapshot_limit,
     };
     use crate::error::{Code, Error, Result};
     use crate::format::signature::Signature;
@@ -3295,7 +3311,7 @@ pub(crate) mod coalesce {
                 if props.cell_decimal().is_some() {
                     return Ok(None);
                 }
-                let assignments = admit_properties_with_limits(props, limits)?;
+                let assignments = for_workbook(self, props, limits)?;
                 // Finish each font edit in submission order. The style
                 // resolver applies the default XF even to absent cells.
                 // Only its published patch establishes the item's change

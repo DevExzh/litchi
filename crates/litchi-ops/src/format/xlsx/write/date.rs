@@ -32,6 +32,23 @@ pub(super) fn kind(value: &Value) -> Option<DateFormat> {
     }
 }
 
+/// Excel reads a pre-epoch ISO cell as #VALUE!. Keep its spelling as
+/// text, just as when importing the same value from a delimited file.
+pub(super) fn before_epoch(file: &Xlsx, value: &mut Value, kind: &mut Option<DateFormat>) {
+    use litchi_core::sheet::WorkbookTrait as _;
+    if let Value::Date(date) = value {
+        let epoch = if file.is_1904_date_system() {
+            "1904-"
+        } else {
+            "1900-"
+        };
+        if date.as_str() < epoch {
+            *value = Value::text(date.as_str());
+            *kind = None;
+        }
+    }
+}
+
 pub(super) fn format_for(
     file: &Xlsx,
     target: CellTarget,

@@ -9,7 +9,7 @@ pub fn serial(days: i64, seconds: f64, date1904: bool) -> Option<f64> {
     const FIRST_1900: i64 = -25_567;
     const LEAP_BUG: i64 = -25_508;
     let whole = if date1904 {
-        let serial = days - EXCEL_1904_BASE;
+        let serial = days.checked_sub(EXCEL_1904_BASE)?;
         if serial < 0 {
             return None;
         }
@@ -21,7 +21,7 @@ pub fn serial(days: i64, seconds: f64, date1904: bool) -> Option<f64> {
         // February 1900 are one day lower than the true day count.
         days - EXCEL_1900_BASE - 1
     } else {
-        days - EXCEL_1900_BASE
+        days.checked_sub(EXCEL_1900_BASE)?
     };
     Some(whole as f64 + seconds / 86_400.0)
 }
