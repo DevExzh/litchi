@@ -1,4 +1,5 @@
 //! Replace picture-frame BLIPs without changing any other consumers of a slot.
+mod add;
 use std::collections::HashMap;
 
 use litchi_odraw::image::{self, builder::BlipBuilder};
@@ -212,12 +213,18 @@ fn append_bitmap(
     slots: usize,
     kind: image::Kind,
     data: &[u8],
+    geometry: Option<(image::Rect, image::Point)>,
 ) -> Result<Vec<u8>> {
     if slots == 4095 {
         return Err(PackageError::ResourceLimit("the PPT picture store is full".into()).into());
     }
     let offset = u32::try_from(pictures.len()).map_err(|_| missing())?;
-    let image = BlipBuilder::bitmap(kind, data).map_err(|_| missing())?;
+    let image = if let Some((bounds, extent)) = geometry {
+        BlipBuilder::meta(kind, data, bounds, extent)
+    } else {
+        BlipBuilder::bitmap(kind, data)
+    }
+    .map_err(|_| missing())?;
     image
         .write(pictures, Default::default())
         .map_err(|_| missing())?;
@@ -322,7 +329,13 @@ impl Transaction {
                 let next = if let Some(&next) = stored.get(payload) {
                     next
                 } else {
-                    entries.push(append_bitmap(&mut pictures, entries.len(), kind, payload)?);
+                    entries.push(append_bitmap(
+                        &mut pictures,
+                        entries.len(),
+                        kind,
+                        payload,
+                        None,
+                    )?);
                     counts.push(0);
                     stored.insert(payload, entries.len());
                     entries.len()
@@ -500,6 +513,18 @@ pub(super) struct FillStore {
 
 impl FillStore {
     pub(super) fn register(reader: &Presentation, changes: &[&DrawingChange]) -> Result<Self> {
+        let payloads = changes
+            .iter()
+            .map(|c| c.bitmap_payload())
+            .collect::<Vec<_>>();
+        Self::register_payloads(reader, &payloads, None)
+    }
+
+    fn register_payloads(
+        reader: &Presentation,
+        payloads: &[Option<(image::Kind, std::borrow::Cow<'_, [u8]>)>],
+        geometry: Option<(image::Rect, image::Point)>,
+    ) -> Result<Self> {
         let original = reader.pictures_bytes()?;
         let source = original.unwrap_or_default();
         let blocks = reader
@@ -508,10 +533,6 @@ impl FillStore {
             .transpose()
             .map_err(PackageError::from)?
             .unwrap_or_default();
-        let payloads = changes
-            .iter()
-            .map(|c| c.bitmap_payload())
-            .collect::<Vec<_>>();
         let mut stored =
             stored_images(&blocks, image::Delay::new(source, Default::default()), true);
         let mut result = Self {
@@ -519,7 +540,7 @@ impl FillStore {
             ..Self::default()
         };
         let mut pictures = Vec::new();
-        for item in &payloads {
+        for item in payloads {
             let Some((kind, payload)) = item else {
                 result.slots.push(0);
                 continue;
@@ -533,7 +554,7 @@ impl FillStore {
                 let n = blocks.len() + result.entries.len();
                 result
                     .entries
-                    .push(append_bitmap(&mut pictures, n, *kind, payload)?);
+                    .push(append_bitmap(&mut pictures, n, *kind, payload, geometry)?);
                 stored.insert(payload.as_ref(), n + 1);
                 n + 1
             };
@@ -565,7 +586,18 @@ impl FillStore {
         reader: &Presentation,
         update: Rewrite,
     ) -> Result<()> {
-        let document = tx.working.document.bytes();
+        self.publish_with_document(tx, reader, update, None)
+    }
+
+    fn publish_with_document(
+        self,
+        tx: &mut Transaction,
+        reader: &Presentation,
+        update: Rewrite,
+        resized: Option<&[u8]>,
+    ) -> Result<()> {
+        let original = tx.working.document.bytes();
+        let document = resized.unwrap_or(original);
         let expanded;
         let after = if self.entries.is_empty() {
             document
@@ -579,11 +611,11 @@ impl FillStore {
         let mut edits = Vec::with_capacity(3);
         if (!self.slots.is_empty() || has_reference(&update.before))
             && let Some(after) = release_slots(reader, Some(after), &update.before, &update.after)?
-            && after != document
+            && after != original
         {
             edits.push(Rewrite {
                 owner: Owner::Document,
-                before: document.into(),
+                before: original.into(),
                 after: after.into(),
             });
         }

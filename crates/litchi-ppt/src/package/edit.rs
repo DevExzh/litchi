@@ -11,6 +11,7 @@
 
 mod connector;
 mod slides;
+pub use slides::PictureSource;
 
 #[doc(hidden)]
 pub use crate::slide_order::navigation::SlideRemovals;

@@ -29,6 +29,56 @@ pub fn replacement_kind(data: &[u8]) -> Result<Kind, Refusal> {
     })
 }
 
+/// Check a standalone picture and borrow the bytes stored in its OfficeArt BLIP.
+///
+/// # Errors
+///
+/// Refuses unknown file types and incomplete bitmap or metafile headers.
+pub fn picture_payload(data: &[u8]) -> Result<(Kind, &[u8]), Refusal> {
+    let invalid = || Refusal::InvalidElementValue {
+        element: "src",
+        reason: "the picture has an incomplete metafile header",
+    };
+    match super::detect(data) {
+        Some(Kind::Emf) => {
+            if data.len() < 88 || !data.starts_with(&1u32.to_le_bytes()) {
+                return Err(invalid());
+            }
+            Ok((Kind::Emf, data))
+        },
+        Some(Kind::Wmf) => {
+            let body = if data.starts_with(&[0xd7, 0xcd, 0xc6, 0x9a]) {
+                data.get(22..).ok_or_else(invalid)?
+            } else {
+                data
+            };
+            if body.len() < 18 || !matches!(body, [1 | 2, 0, 9, 0, ..]) {
+                return Err(invalid());
+            }
+            Ok((Kind::Wmf, body))
+        },
+        // PICT files have a 512-byte application header before the frame
+        // rectangle and version opcode. OfficeArt starts at the size word.
+        None if data
+            .get(522..)
+            .is_some_and(|b| matches!(b, [0x11, 1, ..] | [0, 0x11, 2, 0xff, ..])) =>
+        {
+            Ok((Kind::Pict, &data[512..]))
+        },
+        None if data
+            .get(10..)
+            .is_some_and(|b| matches!(b, [0x11, 1, ..] | [0, 0x11, 2, 0xff, ..])) =>
+        {
+            Ok((Kind::Pict, data))
+        },
+        None => Err(Refusal::UnsupportedElement {
+            element: "src",
+            reason: "use a PNG, JPEG, BMP, TIFF, EMF, WMF or PICT file for a PPT picture",
+        }),
+        _ => Ok((replacement_kind(data)?, super::bitmap_payload(data))),
+    }
+}
+
 // SOF contains the dimensions. Skip length-delimited segments so an embedded
 // thumbnail in APP1 cannot supply the frame or the end marker.
 fn jpeg(data: &[u8]) -> bool {

@@ -211,7 +211,7 @@ pub(super) fn attach(
 impl Transaction {
     /// The working presentation and the position of a slide in it.
     #[inline(never)]
-    fn located(&self, slide: Position) -> Result<(crate::Presentation, usize)> {
+    pub(super) fn located(&self, slide: Position) -> Result<(crate::Presentation, usize)> {
         self.require_position(slide)?;
         let persist = self.document.slides()?[slide.get()].persist_id();
         let mut slides = self.working.document.slides().iter();

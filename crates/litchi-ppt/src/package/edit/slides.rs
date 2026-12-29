@@ -1,7 +1,31 @@
 //! Slide content, color schemes and master fills.
 use super::{Edit, NewSlide, Position, Result};
 
+/// The image of a new embedded picture frame.
+#[derive(Debug)]
+pub enum PictureSource {
+    /// A complete PNG, JPEG, BMP, TIFF, EMF, WMF or PICT file.
+    File(Vec<u8>),
+    /// A picture already embedded in the same presentation.
+    Stored(crate::writer::PictureId),
+}
+
 impl Edit {
+    /// Append a picture to a slide, reusing an identical stored image.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or malformed images, invalid anchors and drawings
+    /// without room for another shape.
+    pub fn append_picture(
+        &mut self,
+        slide: Position,
+        anchor: crate::Anchor,
+        source: PictureSource,
+    ) -> Result<super::Target> {
+        self.stage(1, |tx| tx.append_picture(slide, anchor, source))
+    }
+
     /// Append a rectangular table to a slide. Coordinates, column widths and
     /// row heights are in master units (1/576 inch). Supply one string per
     /// cell in row-major order, with CR between paragraphs.
