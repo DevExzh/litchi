@@ -934,8 +934,9 @@
         },
         "arrayformula": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "writeType": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "arrayref": {
@@ -1456,7 +1457,7 @@
         "ref": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         }
       },
@@ -2007,7 +2008,13 @@
         "ref": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": false
+        },
+        "arrayformula": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": false
         },
         "sortHeader": {
@@ -3297,6 +3304,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "titleLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legendLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotArea.layoutTarget": {
+          "type": "string",
+          "add": false,
+          "set": false,
           "get": true
         },
         "series1": {
@@ -6009,15 +6034,6 @@
       "reason": "in-cell pictures are not read"
     },
     {
-      "subject": "operation",
-      "verb": "get",
-      "element": "cell",
-      "context": "gradient-fill-projection",
-      "code": "unsupported_capability",
-      "followUp": "XLSX lossless scalar gradient property projection",
-      "reason": "ordinary fill readback follows OfficeCLI RGB stop text and integer degrees; complete geometry, stop positions and native colors remain available through Node::cell_format"
-    },
-    {
       "subject": "element",
       "element": "smartart",
       "code": "unsupported_capability",
@@ -6031,7 +6047,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "use Flavor::Document; XLSX template creation",
-      "reason": "the XLSX creator currently authors ordinary workbooks and refuses template requests"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -6040,52 +6056,43 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",
-      "reason": "the XLSX creator emits Transitional packages and refuses Strict requests"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
       "verb": "create",
       "element": "workbook",
       "context": "unrepresentable-initial-metadata",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "CreateOptions::metadata (OOXML document properties)",
-      "reason": "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped"
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "execution-context-budgeting",
-      "code": "unsupported_capability",
-      "followUp": "managed OOXML open and publication",
-      "reason": "OpenOptions::execution checks open-boundary cancellation only; unified opens do not yet retain a managed owner for publication budgeting"
+      "reason": "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "conditionalFormatting",
       "context": "rule-formulas",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a cell reference or a defined name for the rule operand.",
-      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+      "reason": "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "dataValidation",
       "context": "rule-formulas",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a cell reference or a defined name for the rule operand.",
-      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+      "reason": "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule."
     },
     {
       "subject": "operation",
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the OOXML document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata() and the root node"
+      "code": "path_not_found",
+      "followUp": "File::metadata()",
+      "reason": "Use File::metadata() to read properties because get treats /metadata as a sheet name."
     },
     {
       "subject": "operation",
@@ -6094,25 +6101,25 @@
       "context": "merge-native-preservation-guards",
       "code": "unsupported_capability",
       "followUp": "XLSX dependency-aware and compatibility-aware merge edits",
-      "reason": "native merge edits refuse follower content, overlapping geometry, table intersections, group formulas and unmodeled or compatibility-owned payloads instead of discarding them"
+      "reason": "A merge cannot discard data or overlap protected ranges, so clear the other cells and choose a free rectangle."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "column",
       "context": "unit-qualified-width-input",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "XLSX OfficeCLI column width input conversion",
-      "reason": "column width accepts native character-unit numbers; OfficeCLI unit-qualified width conversion remains pending"
+      "reason": "Column widths cannot include measurement units, so enter a number of characters."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "workbook",
       "context": "row-column-table-targets",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "XLSX row/column payload and table write admission",
-      "reason": "row and column layout properties support scoped selectors; whole-row/column cell payloads, styles, table-driven keys and table writes remain pending"
+      "reason": "Row and column layout targets cannot accept cell values, so set the values on a cell range."
     },
     {
       "subject": "operation",
@@ -6121,25 +6128,25 @@
       "context": "structural-and-coalesced-commands",
       "code": "unsupported_capability",
       "followUp": "XLSX structure and native transaction coalescing",
-      "reason": "worksheet lifecycle commands and distinct direct cell payload coalescing are integrated; other structural targets, broader coalescing and read commands remain pending"
+      "reason": "Read commands have no batch results, so run get, query or view separately."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "officecli-input-conventions",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "XLSX OfficeCLI input policy",
-      "reason": "cell values preserve typed scalar input; formulas use native formula text without a leading equals sign; OfficeCLI string inference and extended clear modes remain pending"
+      "reason": "A cell formula cannot start with an equals sign, so supply the expression alone."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "number-format-input-repair",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "XLSX explicit number-format compatibility input policy",
-      "reason": "numberformat accepts checked native codes and OfficeCLI keyword aliases; malformed quotes are rejected under strict defaults rather than repaired by dropping trailing characters"
+      "reason": "Unbalanced quotes in a number format are invalid, so close each quoted string."
     },
     {
       "subject": "operation",
@@ -6148,16 +6155,16 @@
       "context": "fill-replacement-opaque-content",
       "code": "unsupported_capability",
       "followUp": "XLSX lossless replacement of extended fill children",
-      "reason": "typed solid, pattern and gradient fills support whole-fill replacement; a changed replacement refuses opaque content inside the replaced pattern or gradient child, while exact no-ops retain it"
+      "reason": "Replacing the entire fill would discard unknown formatting, so change individual colors instead."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "border-color-without-line",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "XLSX explicit invisible-border color authoring policy",
-      "reason": "border colors require a resulting visible line; strict input admission rejects colors OfficeCLI silently discards on an unstyled side; clearing a line retains existing source color markup"
+      "reason": "A border color needs a visible line, so set the line style before or alongside the color."
     },
     {
       "subject": "operation",
@@ -6166,34 +6173,16 @@
       "context": "border-opaque-content",
       "code": "unsupported_capability",
       "followUp": "XLSX lossless replacement of extended border content",
-      "reason": "granular border edits preserve unrelated markup; removing a side or color refuses opaque content that would be discarded"
-    },
-    {
-      "subject": "operation",
-      "verb": "get",
-      "element": "cell",
-      "context": "border-color-projection",
-      "code": "unsupported_capability",
-      "followUp": "XLSX complete scalar border color projection",
-      "reason": "ordinary border color readback follows OfficeCLI RGB projection; native theme, indexed, automatic colors and tints remain available through Node::cell_format"
+      "reason": "Clearing the border color would discard unknown markup, so change the color without removing it."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "border-native-only-edges",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "XLSX logical and interior border property vocabulary",
-      "reason": "the native border editor supports Strict start/end edges, interior edges and outline; the unified OfficeCLI vocabulary currently exposes physical left/right, top/bottom and diagonal edges only"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "style-resource-compaction",
-      "code": "unsupported_capability",
-      "followUp": "XLSX generated style resource lifecycle",
-      "reason": "cell formatting edits reuse matching resources and retain existing stylesheet records; reverting formatting across separate commits can retain unused generated records"
+      "reason": "Logical start and end borders cannot be set here, so specify the left or right edge."
     },
     {
       "subject": "operation",
@@ -6202,25 +6191,25 @@
       "context": "font-authoring-profile",
       "code": "unsupported_capability",
       "followUp": "XLSX stylesheet creation, markup compatibility and inherited formatting",
-      "reason": "supported cell formatting edits preserve proven Ignorable markup and require existing direct font and cell-format tables; alternate content, unproven directives, escaped namespace bindings and inherited formatting remain unsupported"
+      "reason": "Alternate font definitions prevent safe formatting changes, so simplify the styles in Excel first."
     },
     {
       "subject": "operation",
       "verb": "remove",
       "element": "sheet",
       "context": "non-worksheet-tabs",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "XLSX non-worksheet tab removal",
-      "reason": "worksheet removal uses native dependency guards; removal of chart, dialog and macro tabs remains pending"
+      "reason": "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "sheet",
       "context": "officecli-sheet-input-conventions",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "XLSX sheet creation property and replay conventions",
-      "reason": "sheet creation supports name, hidden and explicit placement, defaulting name to Sheet plus catalog count plus one; ifExists, placeholder claiming and additional sheet properties remain pending"
+      "reason": "Sheet creation cannot apply ifExists, so check existing names before adding a sheet."
     },
     {
       "subject": "operation",
@@ -6229,7 +6218,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -6238,7 +6227,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -6247,7 +6236,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -6256,7 +6245,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -6265,7 +6254,7 @@
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",
       "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
     },
     {
       "subject": "operation",
@@ -6274,7 +6263,7 @@
       "context": "encrypted-without-reencrypt",
       "code": "document_protected",
       "followUp": "SaveOptions::reencrypt",
-      "reason": "an encrypted XLSX requires explicit re-encryption for publication; ordinary output never silently emits plaintext"
+      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",

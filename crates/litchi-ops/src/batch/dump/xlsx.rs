@@ -2,6 +2,7 @@
 use super::{BatchItem, ElementKind, Node, Out, Props, trial};
 use crate::{Key, transaction::SemanticLimits};
 
+pub(super) mod arrays;
 mod blocks;
 mod core;
 mod filter;

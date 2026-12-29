@@ -58,3 +58,38 @@ fn batch_reports_effective_slide_changes_in_order() {
         }
     }
 }
+
+#[test]
+fn transition_and_layout_share_one_edit_and_report_each_slide() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Props};
+    for file in presentations(FLAT) {
+        for order in [
+            [("transition", "none"), ("layout", "Layout")],
+            [("layout", "Layout"), ("transition", "none")],
+        ] {
+            let set = |path, props| {
+                let mut item = BatchItem::new("set");
+                item.path = Some(std::borrow::Cow::Borrowed(path));
+                item.props = Some(props);
+                item
+            };
+            let same = set(FIRST, Props::from_wire(order));
+            let fade = set(SECOND, Props::from_wire([("transition", "fade")]));
+            let clear = set(SECOND, Props::from_wire([("transition", "none")]));
+            let one = file.apply(&fade).unwrap();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch([&same, &fade], mode).unwrap();
+                assert_eq!(batch.diagnostics().commits(), 1);
+                assert_eq!(
+                    batch.file().to_bytes().unwrap(),
+                    one.file().to_bytes().unwrap()
+                );
+                let back = file.batch([&same, &fade, &fade, &clear], mode).unwrap();
+                for (result, expected) in back.value().iter().zip([false, true, false, true]) {
+                    assert!(matches!(result, ItemResult::Applied(a) if a.changed == expected));
+                }
+                check(back.file(), SECOND, "transition", "none");
+            }
+        }
+    }
+}

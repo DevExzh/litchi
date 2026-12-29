@@ -198,19 +198,20 @@ impl Package {
             staged.replace_blob(main.partname(), raw::recalc::invalidate(main.blob())?)?;
             crate::workbook::edit::drop_chain(book, staged)?;
         }
-        if same.is_some() {
-            // Preserve unmodelled sort attributes when only the rows changed.
-            staged.replace_blob(&uri, bytes)?;
-            return Ok(skipped);
-        }
-        if let Some(part) = table {
-            state::table(staged, &uri, part.relationship_id(), area, keys)?;
-        } else {
-            let filtered =
-                filter.is_some_and(|f| f.union(area) == f && f.start().row() < area.start().row());
-            bytes = state::write(&bytes, area, keys, false, filtered)?;
+        // Preserve unmodelled sort attributes when only the rows changed.
+        if same.is_none() {
+            if let Some(part) = table {
+                state::table(staged, &uri, part.relationship_id(), area, keys)?;
+            } else {
+                let filtered = filter
+                    .is_some_and(|f| f.union(area) == f && f.start().row() < area.start().row());
+                bytes = state::write(&bytes, area, keys, false, filtered)?;
+            }
         }
         staged.replace_blob(&uri, bytes)?;
+        if order.changed() {
+            crate::workbook::edit::arrays::invalidate_region(book, staged, position, &[area])?;
+        }
         Ok(skipped)
     }
 }

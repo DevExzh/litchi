@@ -17,6 +17,39 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
 properties.
 
+In XLSX, set `arrayformula` to an expression without a leading `=` to
+enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
+`/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
+cell, omit `ref`. You can also add a `cell` with these properties if the
+entire range is vacant. The anchor reports `arrayformula=true`, the
+expression in `formula` and the range in `arrayref`. Use the entire range
+to replace the formula, set `clear=true` or remove the cells. Litchi
+preserves existing dynamic arrays with Excel cell metadata. Automatic cell
+placement skips every position in an array, including cells with no stored
+result. CSV and TSV imports that would overwrite part of an array fail
+before any fields are applied.
+
+With `eval`, Litchi stores results for supported expressions when it can
+verify the inputs and the entire result fits. When a later edit changes
+an input, Litchi discards the affected array results and requests
+recalculation in Excel, even if you set the same array formula again in
+the same batch. If a dump cannot reproduce an array, it
+keeps the available cached values and warns about the omitted formula.
+
+The Rust cell key takes formula text on write and returns a boolean on read.
+
+```rust
+use litchi::{FileFormat, keys, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1:A3", props! { keys::cell::VALUE => 5 })?
+        .set("/Sheet1/B1:B3", props! { keys::cell::ARRAYFORMULA => "A1:A3*2" })?;
+    assert_eq!(book.get("/Sheet1/B1")?.get(keys::cell::ARRAYFORMULA)?, Some(true));
+    Ok(())
+}
+```
+
 ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
 You can write a formula in this syntax or the way Excel shows it:
@@ -396,6 +429,37 @@ for an exact match. The top-left cell reports `mergeAnchor=true`.
 Set `merge` to `false` on that cell or the exact range to unmerge it.
 Use `sweep` on a larger range to remove every merge wholly inside it.
 
+## Dates and times
+
+Use `type=date` with `set` or `add` in XLSX, XLSB, XLS and ODS. Giving
+only the type converts the stored values in a cell or range.
+
+| Value | Default number format |
+|---|---|
+| `2024-03-05` | `yyyy-mm-dd` |
+| `14:30:15` | `hh:mm:ss` |
+| `2024-03-05T14:30:15.125` | `yyyy-mm-dd hh:mm:ss` |
+
+Each cell keeps its existing number format unless it is General. This
+includes a default applied by an earlier edit. When you replace a date
+with a time, set `numberformat=hh:mm:ss` in the same command to show the
+clock. Use `numberformat=hh:mm:ss.000` in Excel workbooks to show
+milliseconds. XLSX, XLSB and ODS keep existing number formats when
+importing dates from CSV or TSV.
+
+Single-digit months, days and hours are padded with zeros. Use local
+times or a UTC timestamp ending in `Z`. Numeric time zone offsets cannot
+be written as cell dates. Give the local time without the offset, or use
+`type=string` to preserve it. CSV import keeps timestamps with numeric
+offsets or invalid seconds as text.
+
+XLSX retains the ISO date in the cell, so `get` returns the original
+date text. Dates before the first day of the workbook's 1900 or 1904
+calendar are kept as text in XLSX. XLS and XLSB store serial numbers
+and require `type=string` for earlier dates. ODS stores native date
+and time values. For dates before 1900 in an ODS file intended for
+Excel, use `type=string` to avoid an Excel error.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
@@ -486,10 +550,9 @@ reports `volatile`, and a list validation accepts `showDropDown`.
 
 XLSB cells and ranges accept these properties with the same values as in XLSX:
 
-- `type` converts the value given with it, or else the stored value:
-  `string`, `number`, `boolean`, `date`, `error` or `richtext`. With `date`
-  the value is a serial number, because XLSB cannot store ISO 8601 text. Set
-  `numberformat` too, or Excel shows the number.
+- `type` converts the supplied or stored value to `string`, `number`,
+  `boolean`, `date`, `error` or `richtext`. For `date`, supply an ISO date,
+  a time or a serial number. See [dates and times](#dates-and-times).
 - `runs` replaces the value by formatted text. It takes a JSON array such as
   `[{"text":"Total "},{"text":"due","bold":true}]`. Runs that replace earlier
   ones keep a theme colour, a double underline and phonetic text, which

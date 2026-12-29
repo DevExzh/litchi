@@ -80,6 +80,10 @@ fn with_slicer(file: &File) -> File {
 }
 
 fn restored(file: &File, pivots: usize, views: usize, charts: usize) {
+    restored_as(file, file, pivots, views, charts);
+}
+
+fn restored_as(file: &File, expected: &File, pivots: usize, views: usize, charts: usize) {
     let source = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
     let dump = source.dump().unwrap();
     for (kind, count) in [("pivottable", pivots), ("slicer", views), ("chart", charts)] {
@@ -110,7 +114,7 @@ fn restored(file: &File, pivots: usize, views: usize, charts: usize) {
         assert_eq!(out.query("slicer").unwrap().count(), views);
         assert_eq!(out.query("chart").unwrap().count(), charts);
         assert_eq!(parts(&out, "/pivotCache/pivotCacheDefinition").len(), 1);
-        assert_eq!(cells(&out, "B3:D8"), cells(file, "B3:D8"));
+        assert_eq!(cells(&out, "B3:D8"), cells(expected, "B3:D8"));
         assert_eq!(
             prop(&out, "/Report/H4", "display"),
             prop(file, "/Report/H4", "display")
@@ -165,4 +169,126 @@ fn two_reports_on_one_cache_survive_beside_a_chart() {
         .file;
     restored(&f, 2, 0, 1);
     restored(&with_slicer(&f), 2, 1, 1);
+}
+
+const REPORT: &str = "/xl/worksheets/sheet2.xml";
+
+fn dated(epoch: bool, columns: bool, explicit: bool) -> File {
+    let mut dates = Props::from_wire([("value", "2024-01-02"), ("type", "date")]);
+    if explicit {
+        dates.push(Key::wire("numberformat"), "dd/mm/yyyy");
+    }
+    let mut pivot = NewNode::wire("pivottable")
+        .prop(Key::wire("source"), "Sheet1!A1:E6")
+        .prop(Key::wire("name"), "First")
+        .prop(Key::wire("position"), "B3")
+        .prop(Key::wire("layout"), "tabular")
+        .prop(Key::wire("repeatLabels"), true)
+        .prop(Key::wire("rows"), if columns { "Region" } else { "When" })
+        .prop(Key::wire("values"), "Price:sum");
+    if columns {
+        pivot = pivot.prop(Key::wire("columns"), "When");
+    }
+    sales()
+        .set("/", Props::from_wire([("workbook.date1904", epoch)]))
+        .unwrap()
+        .set("/Sheet1/B1", Props::from_wire([("value", "When")]))
+        .unwrap()
+        .set("/Sheet1/B2:B6", dates)
+        .unwrap()
+        .add("/Report", pivot)
+        .unwrap()
+        .file
+}
+
+fn check_date_labels(slicer: bool, legacy: bool) {
+    for epoch in [false, true] {
+        for columns in [false, true] {
+            for explicit in [false, true] {
+                let file = dated(epoch, columns, explicit);
+                let file = if slicer { with_slicer(&file) } else { file };
+                let at = if columns { "C4" } else { "B4" };
+                let serial = if epoch { "43831" } else { "45293" };
+                assert_eq!(
+                    prop(&file, &format!("/Report/{at}"), "display").unwrap(),
+                    if explicit { "02/01/2024" } else { "2024-01-02" }
+                );
+                let saved = if legacy {
+                    // Earlier writers emitted unstyled ISO labels, even for
+                    // a source column with an explicit date format.
+                    markup::edited(
+                        &file,
+                        &[(REPORT, &|xml| {
+                            xml.replace(
+                                &format!(r#"<c r="{at}" s="1"><v>{serial}</v>"#),
+                                &format!(r#"<c r="{at}" t="d"><v>2024-01-02T00:00:00</v>"#),
+                            )
+                        })],
+                    )
+                } else {
+                    file.clone()
+                };
+                restored_as(&saved, &file, 1, usize::from(slicer), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn formatted_date_labels_replay() {
+    check_date_labels(false, false);
+}
+
+#[test]
+fn formatted_date_labels_replay_with_slicers() {
+    check_date_labels(true, false);
+}
+
+#[test]
+fn legacy_iso_date_labels_replay() {
+    check_date_labels(false, true);
+}
+
+#[test]
+fn legacy_iso_date_labels_replay_with_slicers() {
+    check_date_labels(true, true);
+}
+
+#[test]
+fn changed_date_labels_keep_the_saved_cells_and_warning() {
+    let file = dated(false, false, false)
+        .set(
+            "/Report/H1",
+            Props::from_wire([("numberformat", "dd/mm/yyyy")]),
+        )
+        .unwrap();
+    for file in [&file, &with_slicer(&file)] {
+        for replacement in [
+            r#"s="2"><v>45293"#,
+            r#"s="1"><v>45294"#,
+            r#"t="d"><v>2024-01-03T00:00:00"#,
+        ] {
+            let changed = markup::edited(
+                file,
+                &[(REPORT, &|xml| xml.replace(r#"s="1"><v>45293"#, replacement))],
+            );
+            let dump = changed.dump().unwrap();
+            assert!(
+                !dump
+                    .items()
+                    .iter()
+                    .any(|i| matches!(i.kind.as_deref(), Some("pivottable" | "slicer")))
+            );
+            assert!(
+                dump.items()
+                    .iter()
+                    .any(|i| i.path.as_deref() == Some("/sheet[2]/B4"))
+            );
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.message().contains("pivot tables on /sheet[2]"))
+            );
+        }
+    }
 }

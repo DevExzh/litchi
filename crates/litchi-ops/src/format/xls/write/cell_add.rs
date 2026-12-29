@@ -198,7 +198,7 @@ pub(crate) fn add_cell(
     if let Some((key, kind)) = kind {
         super::typed::convert(file, key, kind, &mut payload, &mut format)?;
     }
-    let format = admit_cell_property(&format, limits)?;
+    let mut format = admit_cell_property(&format, limits)?;
     let staged = payload
         .staged_bytes
         .saturating_add(format.staged_bytes)
@@ -207,6 +207,14 @@ pub(crate) fn add_cell(
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file.editable_package()?.edit().map_err(native_edit_error)?;
     let at = destination(&edit, &parent, address)?;
+    if matches!(
+        kind,
+        Some((_, crate::format::workbook::cell_type::CellType::Date))
+    ) && node.props().get(crate::Key::wire("numberformat")).is_none()
+        && let CellAssignment::Format(change) = &mut format.assignment
+    {
+        super::typed::inherit(file, sheet, at, change)?;
+    }
     if merges.is_some() {
         super::merges::check_anchor(file, sheet, (at.row().into(), at.column().into()))?;
     }

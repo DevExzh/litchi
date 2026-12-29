@@ -446,6 +446,8 @@ struct Out {
     xlsx_verified: bool,
     #[cfg(feature = "xlsx")]
     omitted_arrays: bool,
+    #[cfg(feature = "xlsx")]
+    arrays: Vec<xlsx::arrays::Array>,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -477,6 +479,8 @@ struct Out {
     charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(any(feature = "ods", feature = "xlsx"))]
+    omitted_date_types: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
     #[cfg(feature = "rtf")]
@@ -543,6 +547,8 @@ impl Out {
             xlsx_verified: false,
             #[cfg(feature = "xlsx")]
             omitted_arrays: false,
+            #[cfg(feature = "xlsx")]
+            arrays: Vec::new(),
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -573,6 +579,8 @@ impl Out {
             charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(any(feature = "ods", feature = "xlsx"))]
+            omitted_date_types: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
             #[cfg(feature = "rtf")]
@@ -2466,6 +2474,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             let growth = pivots.emit(out, file, room);
             formats.apply(out, growth, false);
         }
+        if !out.arrays.is_empty() {
+            xlsx::arrays::finish(out, file);
+        }
     }
     Ok(())
 }
@@ -2612,6 +2623,17 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(any(feature = "ods", feature = "xlsx"))]
+    if std::mem::take(&mut out.omitted_date_types) {
+        out.skip_sheet_format(
+            index,
+            if out.format == FileFormat::Xlsx {
+                "XLSX date types that Excel cannot read, keeping their text"
+            } else {
+                "ODS date or time types that cannot be restored from the displayed text"
+            },
+        );
+    }
     #[cfg(feature = "xlsx")]
     if std::mem::take(&mut out.omitted_arrays) {
         out.skip_sheet_format(
@@ -2717,7 +2739,15 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     // of a cell it covers cannot be one assignment.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     const EXCLUDE_MERGES: &[&str] = &[
-        "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
+        "value",
+        "formula",
+        "arrayformula",
+        "type",
+        "clear",
+        "display",
+        "link",
+        "tooltip",
+        "merge",
     ];
     let exclude = match cell {
         #[cfg(feature = "xlsb")]
@@ -2748,7 +2778,16 @@ fn cell_content(_out: &mut Out, cell: &Node<'_>) -> Result<(Option<String>, Opti
     }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
-        return node.dump_content(&mut _out.omitted_arrays, _out.xlsx_core);
+        let mut omitted = false;
+        let content = node.dump_content(&mut omitted, _out.xlsx_core)?;
+        if omitted {
+            if let Some(array) = node.dump_array()? {
+                _out.arrays.push(array);
+            } else {
+                _out.omitted_arrays = true;
+            }
+        }
+        return Ok(content);
     }
     let mut kind = None;
     let mut formula = None;
@@ -2824,8 +2863,22 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
                 if kind.as_deref() == Some("Error") {
                     content.push(crate::Key::wire("type"), "error");
                 }
+            } else if kind.as_deref() == Some("Date")
+                && litchi_xlsx::Value::date(text.as_str()).is_err()
+            {
+                out.omitted_date_types = true;
             } else {
                 xlsx::cached_type(&mut content, kind.as_deref(), &text);
+            }
+        }
+        #[cfg(feature = "ods")]
+        if matches!(kind.as_deref(), Some("Date" | "Time"))
+            && let Some(node) = cell.as_ods()
+        {
+            if node.dump_date(&text) {
+                content.push(crate::Key::wire("type"), "date");
+            } else {
+                out.omitted_date_types = true;
             }
         }
         #[cfg(feature = "xlsb")]

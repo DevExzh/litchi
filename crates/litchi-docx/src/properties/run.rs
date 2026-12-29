@@ -201,6 +201,7 @@ impl Run {
 pub(super) struct Reader {
     run: Run,
     seen: u64,
+    style: bool,
 }
 
 impl Reader {
@@ -308,7 +309,7 @@ impl Reader {
                     .map(|value| run.style = Some(value.into_owned()))
                     .is_some()
             },
-            b"color" => set(&mut run.color, parse_color(context, element)?),
+            b"color" => set(&mut run.color, parse_color(context, element, self.style)?),
             b"spacing" => set(
                 &mut run.character_spacing,
                 value(context, element, |raw| {
@@ -507,7 +508,26 @@ pub(super) fn with_field(
     xml: &[u8],
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<(Run, Option<bool>)> {
-    let mut reader = Reader::default();
+    parse_with(xml, inherited, Reader::default())
+}
+
+pub(crate) fn parse_style_run(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Result<Run> {
+    parse_with(
+        xml,
+        inherited,
+        Reader {
+            style: true,
+            ..Reader::default()
+        },
+    )
+    .map(|(run, _)| run)
+}
+
+fn parse_with(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    mut reader: Reader,
+) -> Result<(Run, Option<bool>)> {
     let mut dirty = None;
     let mut seen = false;
     scan::walk(

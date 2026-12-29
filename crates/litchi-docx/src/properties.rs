@@ -137,7 +137,7 @@ pub(crate) use edit::{
     text_error,
 };
 pub(crate) use paragraph::{parse as parse_paragraph, parse_selected as parse_paragraph_selected};
-pub(crate) use run::parse as parse_run;
+pub(crate) use run::{parse as parse_run, parse_style_run};
 pub(crate) use table::{parse_cell, parse_row, parse_table};
 
 use crate::error::Result;
@@ -223,21 +223,37 @@ fn optional<T>(raw: Option<&str>, parse: impl Fn(&str) -> Option<T>) -> Option<O
     }
 }
 
-/// `CT_Color`; `None` when `w:val` is missing or any attribute is invalid.
-fn parse_color(context: &Context<'_>, element: &BytesStart<'_>) -> Result<Option<Color>> {
+/// For effective style colours a theme slot can supply the colour even
+/// without a cached RGB value. Direct properties still require a literal.
+fn parse_color(
+    context: &Context<'_>,
+    element: &BytesStart<'_>,
+    style: bool,
+) -> Result<Option<Color>> {
     let [value, theme, tint, shade] = collect(
         context,
         element,
         [b"val", b"themeColor", b"themeTint", b"themeShade"],
     )?;
     Ok((|| {
+        let theme = optional(theme.as_deref(), theme_color)?;
         Some(Color {
-            value: hex_color(value.as_deref()?)?,
-            theme: optional(theme.as_deref(), theme_color)?,
-            theme_tint: optional(tint.as_deref(), hex_byte)?,
-            theme_shade: optional(shade.as_deref(), hex_byte)?,
+            value: match value.as_deref() {
+                None if style && theme.is_some_and(|slot| slot != crate::color::Theme::None) => {
+                    HexColor::Auto
+                },
+                raw => hex_color(raw?)?,
+            },
+            theme,
+            theme_tint: theme_transform(tint.as_deref())?,
+            theme_shade: theme_transform(shade.as_deref())?,
         })
     })())
+}
+
+/// An optional two-digit Word colour transformation.
+pub(crate) fn theme_transform(raw: Option<&str>) -> Option<Option<u8>> {
+    optional(raw, hex_byte)
 }
 
 /// `CT_Shd`; `None` when `w:val` is missing or any attribute is invalid.

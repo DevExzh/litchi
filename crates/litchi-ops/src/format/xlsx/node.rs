@@ -478,6 +478,14 @@ impl Grid {
         }))
     }
 
+    pub(super) fn array_at(&self, at: Address) -> Result<Option<Rect>> {
+        match (&*self.0, self.0.leaf()?) {
+            (GridInner::Eager(sheet), _) => Ok(sheet.array_at(at)?),
+            (_, Some(grid)) => Ok(grid.array_at(at)?),
+            (_, None) => Err(lost_grid()),
+        }
+    }
+
     /// The record stored at `at`, as stored (a merged follower's included).
     pub(super) fn record(&self, at: Address) -> Result<Option<&xlsx::Cell>> {
         Ok(self.cells(Rect::single(at))?.next().map(|(_, cell)| cell))

@@ -16,7 +16,10 @@ use super::node::{Node, SheetHandle};
 use super::spec::{CELL_WRITE_TABLE, CellSetter};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
-use crate::format::workbook::cell_type::{self, CellType};
+use crate::format::workbook::{
+    cell_type::{self, CellType},
+    date::DateFormat,
+};
 use crate::props::{IntoProps, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -246,6 +249,7 @@ struct CellAssignments {
     payload: Option<CellOperation>,
     inferred: Option<Box<numeric::Inferred>>,
     cell_type: Option<CellType>,
+    date: Option<DateFormat>,
     runs: Option<xlsx::RichText>,
     bold: Option<Option<bool>>,
     italic: Option<Option<bool>>,
@@ -422,6 +426,9 @@ impl Xlsx {
         if let Some(commit) = self.try_set_feature(&target, &props, limits)? {
             return Ok(commit);
         }
+        if let Some(key) = array::key(&props) {
+            return array::set(self, &target, &props, key, limits);
+        }
         // Cell hyperlinks (`link`, `tooltip`, `display`) share the cell edit.
         let (link, props) = super::feature_write::split_cell_link(&props)?;
         if let Some(link) = link {
@@ -450,9 +457,11 @@ impl Xlsx {
         } else {
             self.editor_with_snapshot_limit(limits.max_snapshot_bytes())?
         };
-        let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
+        let mut cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        cells.apply(&mut edit)?;
+        cells
+            .apply_checked(self, &source, &props, &mut edit)
+            .map_err(|e| cell_type::spelled(&props, e))?;
         let native = edit
             .commit()
             .map_err(|error| payload_error(native_error(error), &props))?;
@@ -511,8 +520,8 @@ impl Xlsx {
             Some(PreparedCells::new(self, target, props, limits, None)?)
         };
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        if let Some(cells) = &cells {
-            cells.apply(&mut edit)?;
+        if let Some(mut cells) = cells {
+            cells.apply_checked(self, &source, props, &mut edit)?;
         }
         self.stage_cell_link(&mut edit, sheet, at, link)?;
         let native = edit
@@ -539,7 +548,11 @@ impl PreparedCells {
         limits: &SemanticLimits,
         editor: Option<&xlsx::Package>,
     ) -> Result<Self> {
-        let mut operation = admit_properties_with_limits(props, limits)?;
+        let mut operation = if date::repeats(file, target, props)? {
+            CellAssignments::default()
+        } else {
+            for_workbook(file, props, limits)?
+        };
         let per_target = per_target_charge(&operation, limits)?;
         let targets = admit_targets(file, target, per_target, limits, editor)?;
         let charge = targets.len().saturating_mul(per_target);
@@ -563,8 +576,32 @@ impl PreparedCells {
     pub(super) fn staged_bytes(&self) -> usize {
         self.charge
     }
-    pub(super) fn apply(&self, edit: &mut xlsx::workbook::Edit) -> Result<()> {
+    pub(super) fn apply_checked(
+        &mut self,
+        file: &Xlsx,
+        source: &xlsx::Package,
+        props: &Props<'_>,
+        edit: &mut xlsx::workbook::Edit,
+    ) -> Result<()> {
+        if self.operation.payload.is_some()
+            && let Some(area) =
+                array::existing(source, &self.targets).map_err(|e| payload_error(e, props))?
+        {
+            let sheet = self.targets[0].sheet;
+            edit.sheet(sheet)?
+                .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?
+                .edit_array(area, None, &[], false)
+                .map_err(|e| payload_error(native_error(e), props))?;
+            if matches!(self.operation.payload, Some(CellOperation::Clear)) {
+                self.operation.payload = None;
+            }
+        }
+        self.apply(file, edit)
+    }
+
+    fn apply(&self, file: &Xlsx, edit: &mut xlsx::workbook::Edit) -> Result<()> {
         apply_operation(
+            file,
             edit,
             &self.targets,
             &self.operation,
@@ -814,13 +851,13 @@ fn per_target_charge(operation: &CellAssignments, limits: &SemanticLimits) -> Re
                 .map_or(0, |value| value.len()),
         )
         .and_then(|bytes| {
-            bytes.checked_add(
-                operation
-                    .number_format
-                    .as_ref()
-                    .and_then(Option::as_ref)
-                    .map_or(0, |value| value.len()),
-            )
+            bytes.checked_add(match &operation.number_format {
+                Some(Some(code)) => code.len(),
+                None if operation.cell_type == Some(CellType::Date) => {
+                    DateFormat::staged_bytes(operation.date)
+                },
+                _ => 0,
+            })
         })
         .and_then(|bytes| {
             let has_fill = operation.fill.is_some()
@@ -993,6 +1030,20 @@ fn staged_bytes_limit(observed: usize, maximum: usize) -> Error {
 
 fn allocation(resource: &'static str, source: TryReserveError) -> Error {
     Error::from(xlsx::Error::Allocation { resource, source }).with_format(FileFormat::Xlsx)
+}
+
+fn for_workbook(
+    file: &Xlsx,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<CellAssignments> {
+    let mut op = admit_properties_with_limits(props, limits)?;
+    if op.date.is_some()
+        && let Some(CellOperation::Set(xlsx::Content::Value(value))) = &mut op.payload
+    {
+        date::before_epoch(file, value, &mut op.date);
+    }
+    Ok(op)
 }
 
 fn admit_properties_with_limits(
@@ -1720,10 +1771,10 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                         return Ok(());
                     },
                     CellSetter::Ref => {
-                        return Err(invalid_property(
-                            entry.spec.name,
-                            "ref names the cell an add creates",
-                        ));
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "ref needs an array formula or a cell add",
+                        ).with_property_wire(entry.spec.name));
                     },
                     _ => {},
                 }
@@ -1756,7 +1807,7 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
     }
 
     validate_border_assignments(&operation)?;
-    resolve_cell_type(&mut operation)?;
+    resolve_cell_type(&mut operation).map_err(|e| cell_type::spelled(props, e))?;
 
     Ok(operation)
 }
@@ -1798,6 +1849,9 @@ fn resolve_cell_type(operation: &mut CellAssignments) -> Result<()> {
                     .ok_or_else(|| invalid_property("type", cell_type::ERROR_RUNS))?;
                 CellOperation::Rich(xlsx::RichText::plain(text))
             } else {
+                if cell_type == CellType::Date {
+                    operation.date = date::kind(&value);
+                }
                 CellOperation::Set(xlsx::cell::Content::Value(typed_value(value, cell_type)?))
             }
         },
@@ -1846,11 +1900,9 @@ fn typed_value(value: xlsx::cell::Value, cell_type: CellType) -> Result<xlsx::ce
             _ => return Err(refused(cell_type::BOOLEAN)),
         },
         (CellType::Boolean, _) => return Err(refused(cell_type::BOOLEAN)),
-        (CellType::Date, Value::Date(date)) => Value::Date(date),
+        (CellType::Date, Value::Date(date)) => date::value(date.as_str())?,
         (CellType::Date, Value::Number(number)) => Value::Number(number),
-        (CellType::Date, Value::Text(text)) => {
-            Value::date(text.as_str().trim()).map_err(|_| refused(cell_type::DATE))?
-        },
+        (CellType::Date, Value::Text(text)) => date::value(text.as_str().trim())?,
         (CellType::Date, _) => return Err(refused(cell_type::DATE)),
         (CellType::Error, Value::Error(error)) => Value::Error(error),
         (CellType::Error, Value::Text(text)) => Value::Error(match text.as_str().trim() {
@@ -2786,6 +2838,7 @@ fn validate_xml_text(value: &str, key: &str) -> Result<()> {
 }
 
 fn apply_operation(
+    file: &Xlsx,
     edit: &mut xlsx::workbook::Edit,
     targets: &[CellTarget],
     operation: &CellAssignments,
@@ -2898,6 +2951,7 @@ fn apply_operation(
             .with_format(FileFormat::Xlsx)
         })?;
         while let Some(target) = targets.get(index).filter(|target| target.sheet == sheet) {
+            let mut date = operation.date;
             match &operation.payload {
                 Some(CellOperation::Set(content)) => {
                     numeric::set(
@@ -2917,7 +2971,7 @@ fn apply_operation(
                         .map_err(native_error)?;
                 },
                 Some(CellOperation::Retype(cell_type)) => {
-                    retype(&mut worksheet, target.address, *cell_type)?;
+                    date = retype(file, &mut worksheet, target.address, *cell_type)?;
                 },
                 None => {},
             };
@@ -2945,6 +2999,12 @@ fn apply_operation(
                 worksheet
                     .number_format(target.address, value.as_deref())
                     .map_err(native_error)?;
+            } else if let Some(kind) = date
+                && let Some(code) = date::format_for(file, *target, kind, false)?
+            {
+                worksheet
+                    .default_date_format(target.address, code)
+                    .map_err(native_error)?;
             }
             if !fill_changes.is_empty() {
                 worksheet
@@ -2965,30 +3025,37 @@ fn apply_operation(
 /// Convert the value stored at `address` to `cell_type`: an
 /// empty coordinate is left alone, and a formula cell is refused.
 fn retype(
+    file: &Xlsx,
     worksheet: &mut xlsx::workbook::edit::Sheet<'_>,
     address: Address,
     cell_type: CellType,
-) -> Result<()> {
+) -> Result<Option<DateFormat>> {
     let state = worksheet.state(address).map_err(native_error)?;
     let xlsx::State::Cell { content, .. } = state else {
-        return Ok(());
+        return Ok(None);
     };
     match content {
         xlsx::Cell::Value(value) => {
-            let content = if cell_type == CellType::RichText {
+            let mut format = if cell_type == CellType::Date {
+                date::kind(&value)
+            } else {
+                None
+            };
+            let mut content = if cell_type == CellType::RichText {
                 let text = value_text(&value)
                     .ok_or_else(|| invalid_property("type", cell_type::ERROR_RUNS))?;
                 worksheet
                     .set_rich_text(address, xlsx::RichText::plain(text))
                     .map_err(native_error)?;
-                return Ok(());
+                return Ok(None);
             } else {
                 typed_value(value, cell_type)?
             };
+            date::before_epoch(file, &mut content, &mut format);
             worksheet
                 .set(address, xlsx::cell::Content::Value(content))
                 .map_err(native_error)?;
-            Ok(())
+            Ok(format)
         },
         _ => Err(Error::new(Code::InvalidArgument, cell_type::STORED_FORMULA)
             .with_property_wire("type")
@@ -3016,7 +3083,7 @@ pub(crate) fn payload_error(error: Error, props: &Props<'_>) -> Error {
         .lookup(key)
         .map_or("", |(_, entry)| entry.spec.name)
     {
-        "value" | "formula" | "clear" | "runs" => 2,
+        "value" | "formula" | "arrayformula" | "clear" | "runs" => 2,
         "type" => 1,
         _ => 0,
     };
@@ -3130,6 +3197,8 @@ fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
         .with_property_wire(key.as_str().to_owned())
 }
 
+pub(super) mod array;
+mod date;
 pub(crate) mod dump;
 /// A bounded run of disjoint direct cell payload writes.
 ///
@@ -3149,8 +3218,8 @@ pub(crate) mod refresh;
 
 pub(crate) mod coalesce {
     use super::{
-        CellOperation, CellTarget, Commit, Xlsx, admit_properties_with_limits,
-        edit_with_snapshot_limit, native_error, snapshot_limit,
+        CellOperation, CellTarget, Commit, Xlsx, edit_with_snapshot_limit, for_workbook,
+        native_error, snapshot_limit,
     };
     use crate::error::{Code, Error, Result};
     use crate::format::signature::Signature;
@@ -3165,6 +3234,8 @@ pub(crate) mod coalesce {
     pub(crate) struct Plan {
         target: CellTarget,
         operation: CellOperation,
+        date_format: Option<super::DateFormat>,
+        explicit_format: bool,
         staged_bytes: usize,
         /// The package promoted while resolving the first plan for a run.
         /// The coordinator hands this owner to `Run::new` so the same source
@@ -3173,6 +3244,18 @@ pub(crate) mod coalesce {
     }
 
     impl Plan {
+        fn stage_date(&self, worksheet: &mut xlsx::workbook::edit::Sheet<'_>) -> Result<()> {
+            if let Some(kind) = self.date_format {
+                if self.explicit_format {
+                    worksheet.number_format(self.target.address, Some(kind.code()))
+                } else {
+                    worksheet.default_date_format(self.target.address, kind.code())
+                }
+                .map_err(native_error)?;
+            }
+            Ok(())
+        }
+
         fn charge(&self) -> usize {
             self.staged_bytes
         }
@@ -3220,6 +3303,7 @@ pub(crate) mod coalesce {
         allow_repeated: bool,
         /// Whether a staged formula may name a table column.
         structured: bool,
+        has_dates: bool,
     }
 
     impl Xlsx {
@@ -3273,10 +3357,13 @@ pub(crate) mod coalesce {
                 }) {
                     return Ok(None);
                 }
-                if props.cell_decimal().is_some() {
+                if props.cell_decimal().is_some() || super::array::key(props).is_some() {
                     return Ok(None);
                 }
-                let assignments = admit_properties_with_limits(props, limits)?;
+                if super::date::repeats(self, target, props)? {
+                    return Ok(None);
+                }
+                let assignments = for_workbook(self, props, limits)?;
                 // Finish each font edit in submission order. The style
                 // resolver applies the default XF even to absent cells.
                 // Only its published patch establishes the item's change
@@ -3308,7 +3395,8 @@ pub(crate) mod coalesce {
                     || assignments.protection_locked.is_some()
                     || assignments.protection_hidden.is_some()
                     || assignments.quote_prefix.is_some()
-                    || assignments.number_format.is_some()
+                    || (assignments.number_format.is_some()
+                        && assignments.cell_type != Some(super::CellType::Date))
                     || assignments.fill.is_some()
                     || assignments.fill_gradient.is_some()
                     || assignments.fill_pattern.is_some()
@@ -3346,9 +3434,28 @@ pub(crate) mod coalesce {
                 let Some((sheet, address)) = node.write_cell_target() else {
                     return Ok(None);
                 };
+                if let super::super::XlsxOwner::Eager(source) = &resolved.0.owner
+                    && let Some(ws) = source.workbook_ref().sheet(sheet)?
+                    && ws.array_at(address)?.is_some()
+                {
+                    return Ok(None);
+                }
                 super::check_range_area(1, staged_bytes, limits)?;
+                let target = CellTarget { sheet, address };
+                let date_format = assignments.date;
+                if date_format.is_some() && self.signature() == Signature::Signed {
+                    return Ok(None);
+                }
+                if let Some(code) = &assignments.number_format
+                    && (date_format.is_none()
+                        || code.as_deref() != date_format.map(super::DateFormat::code))
+                {
+                    return Ok(None);
+                }
                 Ok(Some(Plan {
-                    target: CellTarget { sheet, address },
+                    target,
+                    date_format,
+                    explicit_format: assignments.number_format.is_some(),
                     operation,
                     staged_bytes,
                     promoted_source: promoted.map(|owner| match &owner.0.owner {
@@ -3402,6 +3509,7 @@ pub(crate) mod coalesce {
                 max_snapshot_bytes: remaining_snapshot,
                 allow_repeated: base.signature() == Signature::Signed,
                 structured: false,
+                has_dates: false,
             })
         }
 
@@ -3460,7 +3568,7 @@ pub(crate) mod coalesce {
         /// missed barrier is an internal error rather than an ordinary item
         /// refusal, because staging after it would make changed attribution
         /// ambiguous.
-        pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+        pub(crate) fn stage(&mut self, mut plan: Plan, index: usize) -> Result<bool> {
             let staged = self.charges.get(&plan.key()).copied();
             let previous = staged.unwrap_or(0);
             if staged.is_some() && !self.allow_repeated
@@ -3478,6 +3586,19 @@ pub(crate) mod coalesce {
             }
             self.base.check_source_for_replay()?;
             self.check_heading(&plan).map_err(native_error)?;
+            // A preceding assignment to this address may have flushed after
+            // we planned the value. Resolve the format against this run.
+            if let Some(kind) = plan.date_format
+                && super::date::format_for(
+                    &self.resolution,
+                    plan.target,
+                    kind,
+                    plan.explicit_format,
+                )?
+                .is_none()
+            {
+                plan.date_format = None;
+            }
             self.structured |= matches!(
                 &plan.operation,
                 CellOperation::Set(xlsx::Content::Formula(formula)) if formula.text().contains('[')
@@ -3495,6 +3616,7 @@ pub(crate) mod coalesce {
                     .saturating_sub(previous)
                     .saturating_add(plan.charge());
                 self.charges.insert(plan.key(), plan.charge());
+                self.has_dates |= plan.date_format.is_some();
                 self.items.push(Item { plan, index });
             });
             let freshness = self.base.check_source_for_replay();
@@ -3539,7 +3661,7 @@ pub(crate) mod coalesce {
                         .set_coalesced(plan.target.address, content.clone())
                         .map_err(native_error)?;
                     self.capture_sheet = changed.then_some(plan.target.sheet);
-                    return Ok(changed);
+                    return Ok(changed || plan.date_format.is_some());
                 }
             }
             let before = worksheet.state(plan.target.address).map_err(native_error)?;
@@ -3578,12 +3700,13 @@ pub(crate) mod coalesce {
             let Self {
                 base,
                 source,
-                edit,
+                mut edit,
                 items,
                 initial,
                 final_states,
                 allow_repeated,
                 max_snapshot_bytes,
+                has_dates,
                 ..
             } = self;
             let logical_noop = allow_repeated
@@ -3606,6 +3729,20 @@ pub(crate) mod coalesce {
             // one canonical identity edit is allocated. The failure-only
             // locator still borrows the staged source for ordinary writes.
             let mut staged_source = Some(source);
+            // Keep a failed payload from leaving a partial style in the run.
+            if has_dates {
+                for item in &items {
+                    if item.plan.date_format.is_some() {
+                        let mut worksheet = edit
+                            .sheet(item.plan.target.sheet)
+                            .map_err(native_error)?
+                            .ok_or_else(not_coalesced)?;
+                        item.plan
+                            .stage_date(&mut worksheet)
+                            .map_err(|e| e.with_item(item.index))?;
+                    }
+                }
+            }
             let result = edit.commit().map_err(native_error).and_then(|native| {
                 if logical_noop {
                     let staged_source = staged_source
@@ -3719,7 +3856,7 @@ pub(crate) mod coalesce {
             CellOperation::Clear => worksheet.clear(plan.target.address).map_err(native_error)?,
             CellOperation::Rich(_) | CellOperation::Retype(_) => return Err(not_coalesced()),
         };
-        Ok(())
+        plan.stage_date(&mut worksheet)
     }
 
     fn not_coalesced() -> Error {

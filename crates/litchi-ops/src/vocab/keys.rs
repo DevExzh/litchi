@@ -78,8 +78,8 @@ pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 /// `areafill` (string): chart in docx, pptx, xlsb, xlsx.
 pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
 
-/// `arrayformula` (bool, read only): cell in xls, xlsb, xlsx.
-pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
+/// `arrayformula` (bool | string): cell, range in xls, xlsb, xlsx.
+pub const ARRAYFORMULA: PropKey<FormulaFlag> = PropKey::new("arrayformula");
 
 /// `arrayref` (string, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
@@ -1091,6 +1091,9 @@ pub const LEGEND: PropKey<Text> = PropKey::new("legend");
 
 /// `legendFont` (string): chart in docx, pptx, xlsb, xlsx.
 pub const LEGEND_FONT: PropKey<Text> = PropKey::new("legendFont");
+
+/// `legendLayout` (string): chart in docx, pptx, xlsb, xlsx.
+pub const LEGEND_LAYOUT: PropKey<Text> = PropKey::new("legendLayout");
 
 /// `length` (number, read only): connector in ppt.
 pub const LENGTH: PropKey<f64> = PropKey::new("length");
@@ -2121,6 +2124,9 @@ pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 /// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in doc, docx, keynote, odb, odc, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TITLE: PropKey<Text> = PropKey::new("title");
 
+/// `titleLayout` (string): chart in docx, pptx, xlsb, xlsx.
+pub const TITLE_LAYOUT: PropKey<Text> = PropKey::new("titleLayout");
+
 /// `titlePage` (bool): section in doc, docx, rtf.
 pub const TITLE_PAGE: PropKey<bool> = PropKey::new("titlePage");
 
@@ -2908,9 +2914,9 @@ pub mod cell {
     /// Declared by docx, odm, odt, oth.
     pub const ALIGN: PropKey<tokens::cell::Align> = PropKey::new("align");
 
-    /// `arrayformula` (bool, read only), scoped to the `cell` element.
+    /// `arrayformula` (bool | string), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
+    pub const ARRAYFORMULA: PropKey<FormulaFlag> = PropKey::new("arrayformula");
 
     /// `arrayref` (string, read only), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
@@ -3541,6 +3547,10 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LEGEND_FONT: PropKey<Text> = PropKey::new("legendFont");
 
+    /// `legendLayout` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LEGEND_LAYOUT: PropKey<Text> = PropKey::new("legendLayout");
+
     /// `lineDash` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const LINE_DASH: PropKey<Text> = PropKey::new("lineDash");
@@ -3801,6 +3811,10 @@ pub mod chart {
     /// Declared by docx, odc, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
+    /// `titleLayout` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_LAYOUT: PropKey<Text> = PropKey::new("titleLayout");
+
     /// `totalColor` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
@@ -3884,6 +3898,10 @@ pub mod chart {
     /// `legend.w` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const W: PropKey<f64> = PropKey::new("legend.w");
+
+    /// `plotArea.layoutTarget` (string, read only), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LAYOUT_TARGET: PropKey<Text> = PropKey::new("plotArea.layoutTarget");
 
     /// `series1.color` (string), scoped to the `chart` element.
     /// Declared by docx, ods, pptx, xlsb, xlsx.
@@ -9533,6 +9551,9 @@ pub mod plot_area {
     /// `plotArea.h` (number): chart in docx, pptx, xlsb, xlsx.
     pub const H: PropKey<f64> = PropKey::new("plotArea.h");
 
+    /// `plotArea.layoutTarget` (string, read only): chart in docx, pptx, xlsb, xlsx.
+    pub const LAYOUT_TARGET: PropKey<Text> = PropKey::new("plotArea.layoutTarget");
+
     /// `plotArea.w` (number): chart in docx, pptx, xlsb, xlsx.
     pub const W: PropKey<f64> = PropKey::new("plotArea.w");
 
@@ -9907,6 +9928,10 @@ pub mod query {
 pub mod range {
     use super::*;
 
+    /// `arrayformula` (string), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const ARRAYFORMULA: PropKey<Text> = PropKey::new("arrayformula");
+
     /// `border` (enum), scoped to the `range` element.
     /// Declared by xlsx.
     pub const BORDER: PropKey<tokens::range::BorderStyle> = PropKey::new("border");
@@ -9943,7 +9968,7 @@ pub mod range {
     /// Declared by xlsx.
     pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
-    /// `ref` (string, read only), scoped to the `range` element.
+    /// `ref` (string), scoped to the `range` element.
     /// Declared by xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
@@ -15703,6 +15728,9 @@ pub mod rtf {
 pub mod xls {
     pub mod cell {
         use super::super::*;
+        /// `arrayformula` in `xls`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
         /// `cachedValue` in `xls`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
@@ -15745,6 +15773,9 @@ pub mod xls {
 pub mod xlsb {
     pub mod cell {
         use super::super::*;
+        /// `arrayformula` in `xlsb`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
         /// `cachedValue` in `xlsb`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
