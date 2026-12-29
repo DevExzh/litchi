@@ -115,7 +115,7 @@ pub(super) fn apply(
         }
     }
 
-    let updates = result_updates(changes, Some(caches));
+    let updates = result_updates(changes, caches);
     let mut by_sheet: BTreeMap<usize, Vec<&StructuralChange>> = BTreeMap::new();
     for &sheet in updates.keys() {
         by_sheet.entry(sheet).or_default();
@@ -1158,8 +1158,7 @@ pub(super) fn certify_shift(
         Some(&mut scan),
     )?;
     book.finish()?;
-    history.caches =
-        Caches::prepare(source, scan, Some(sheet), restore, &records, &bounds)?;
+    history.caches = Caches::prepare(source, scan, Some(sheet), restore, &records, &bounds)?;
     let bound = bounds
         .get(workbook_index)
         .ok_or(Error::Internal("worksheet dependency owner disappeared"))?;

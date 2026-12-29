@@ -19,27 +19,24 @@ pub(in crate::cell_values::structural) type Updates<'a> = BTreeMap<Reference, &'
 
 pub(in crate::cell_values) fn updates<'a>(
     changes: &'a [StructuralChange],
-    writes: Option<&'a Caches>,
+    writes: &'a Caches,
 ) -> BTreeMap<usize, Updates<'a>> {
     let mut updates = BTreeMap::new();
-    for caches in writes
-        .into_iter()
-        .chain(changes.iter().filter_map(|change| {
-            if let StructuralChange::Rows {
-                edges: Some(history),
-                ..
-            }
-            | StructuralChange::Columns {
-                edges: Some(history),
-                ..
-            } = change
-            {
-                Some(&history.caches)
-            } else {
-                None
-            }
-        }))
-    {
+    for caches in std::iter::once(writes).chain(changes.iter().filter_map(|change| {
+        if let StructuralChange::Rows {
+            edges: Some(history),
+            ..
+        }
+        | StructuralChange::Columns {
+            edges: Some(history),
+            ..
+        } = change
+        {
+            Some(&history.caches)
+        } else {
+            None
+        }
+    })) {
         for (&(sheet, cell), bytes) in &caches.entries {
             updates
                 .entry(sheet)

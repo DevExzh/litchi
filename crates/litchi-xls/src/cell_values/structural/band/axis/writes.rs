@@ -40,7 +40,7 @@ impl Caches {
         tabs: Option<&TabChangeKind>,
     ) -> Result<Self> {
         let source = &edit.source;
-        if !source.inner.sheets.iter().any(|s| s.observes_formulas) {
+        if !source.inner.observes_formulas {
             return Ok(Self::default());
         }
         let mut seeds = Vec::new();
@@ -64,7 +64,8 @@ impl Caches {
                 } => {
                     if let (Some(a), Some(b)) = (before, after)
                         && records.is_none()
-                        && (a.0 == Storage::Formula || values_equal(&a.1, &b.1))
+                        && (a.0 == Storage::Formula && b.0 == Storage::Formula
+                            || values_equal(&a.1, &b.1))
                     {
                         continue;
                     }
@@ -109,29 +110,28 @@ impl Caches {
         };
         // The inverse runs in destination tab order. Keep its saved values
         // keyed by destination index even when the substreams are reordered.
-        if tabs.is_some() {
+        if let Some(kind) = tabs {
             let mut order: Vec<_> = (0..bounds.len()).collect();
-            match tabs {
-                Some(TabChangeKind::Reorder { order: moved }) => {
+            match kind {
+                TabChangeKind::Reorder { order: moved } => {
                     for (to, &from) in moved.iter().enumerate() {
                         order[from] = to;
                     }
                 },
-                Some(TabChangeKind::Insert { position, .. }) => {
+                TabChangeKind::Insert { position, .. } => {
                     for slot in &mut order[*position..] {
                         *slot += 1;
                     }
                 },
-                Some(TabChangeKind::Remove { position, .. }) => {
+                TabChangeKind::Remove { position, .. } => {
                     for slot in &mut order[*position + 1..] {
                         *slot -= 1;
                     }
                     order[*position] = usize::MAX;
                 },
-                None => {},
             }
             scan.results.tab_order = order;
-            scan.results.count_changed = !matches!(tabs, Some(TabChangeKind::Reorder { .. }));
+            scan.results.count_changed = !matches!(kind, TabChangeKind::Reorder { .. });
         }
         for (sheet, cell, formula, presence) in seeds {
             let tab = source.inner.sheets[sheet].workbook_index;
@@ -144,7 +144,9 @@ impl Caches {
                 continue;
             }
             let tokens = match rec.kind {
-                FORMULA => formula_tokens(p)?,
+                // A write leaves any RgbExtra data in place. Only the token
+                // array contributes direct references to the graph.
+                FORMULA => crate::formula_metadata::formula_payload_parts(p)?.0,
                 LBL if p.len() >= 15 => {
                     let at = 15 + usize::from(p[3]) * usize::from(1 + (p[14] & 1));
                     let len = usize::from(binary::read_u16_le_at(p, 4)?);

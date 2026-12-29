@@ -217,6 +217,28 @@ fn translated_inputs_change_formula_text_without_changing_table_values() {
     );
     let file = open(&source);
     let changed = file
+        .set("/Sheet1/H4", props! {Key::wire("value")=>8})
+        .unwrap();
+    caches(
+        &changed,
+        &["/Sheet1/H6", "/Sheet1/R5"],
+        &[("/Sheet1/R1", "=H4*H5+5"), ("/Sheet1/R2", "8")],
+    );
+    let changed = file
+        .set("/Sheet1/H6", props! {Key::wire("value")=>8})
+        .unwrap();
+    caches(
+        &changed,
+        &[
+            "/Sheet1/R1",
+            "/Sheet1/R2",
+            "/Sheet1/R4",
+            "/Sheet1/R5",
+            "/Sheet1/R6",
+        ],
+        &[("/Sheet1/R3", "{=TABLE(H5,H4)}")],
+    );
+    let changed = file
         .set("/Sheet1/H6", props! {Key::wire("formula")=>"H4*H5+2"})
         .unwrap();
     caches(
