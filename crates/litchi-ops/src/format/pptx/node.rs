@@ -1431,9 +1431,13 @@ impl<'f> Node<'f> {
                 },
                 None => None,
             },
-            Kind::Zoom | Kind::Table | Kind::Chart | Kind::Video | Kind::Audio | Kind::Media => {
-                self.format_member()?.get(index)
-            },
+            Kind::Model3d
+            | Kind::Zoom
+            | Kind::Table
+            | Kind::Chart
+            | Kind::Video
+            | Kind::Audio
+            | Kind::Media => self.format_member()?.get(index),
             Kind::SmartArt => match SmartArtKey::at(index) {
                 Some(SmartArtKey::Layout | SmartArtKey::LayoutId | SmartArtKey::NodeCount) => {
                     self.format_member()?.get(index)
@@ -1602,6 +1606,12 @@ impl<'f> Node<'f> {
                         })),
                     )
                 },
+                Kind::Model3d => (
+                    super::model3d::KEYS,
+                    PropKind::Model3d(tree.handle.model3d().ok_or_else(|| {
+                        super::structure::error(crate::Code::CorruptFile, "missing model frame")
+                    })?),
+                ),
                 Kind::Zoom => (
                     super::zoom::KEYS,
                     PropKind::Zoom(super::zoom::Values::read(self.file, tree)?),
@@ -1889,6 +1899,7 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 }
 
 enum PropKind<'a> {
+    Model3d(super::model3d::Values<'a>),
     Zoom(super::zoom::Values<'a>),
     Section(&'a SectionItem),
     Animation(&'a litchi_pptx::animations::Playback),
@@ -2705,6 +2716,7 @@ impl<'a> Props<'a> {
                 (!props.0.dumping).then(|| props.1.picture_value(index))?
             },
             PropKind::Picture(props) => props.0.linked_frame(index),
+            PropKind::Model3d(props) => super::model3d::value(*props, index),
             PropKind::Zoom(props) => props.value(index),
             PropKind::SmartArt(props) => props.value(SmartArtKey::at(index)?),
             PropKind::DiagramNode(item) => match NodeKey::at(index)? {

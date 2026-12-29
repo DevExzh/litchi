@@ -261,7 +261,7 @@ impl Pptx {
             return self.add_series(parent, node, limits);
         }
         if super::zoom::kind(node.kind_name()) {
-            return self.add_zoom(parent, node, limits);
+            return self.add_frame(parent, node, limits);
         }
         if super::animation::kind(node.kind_name()) {
             return self.add_animation(parent, node, limits);

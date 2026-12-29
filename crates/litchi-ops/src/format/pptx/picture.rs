@@ -432,20 +432,37 @@ impl super::Node<'_> {
     }
 
     pub(crate) fn picture_source(&self, pictures: &mut Pictures, path: &str) -> Option<String> {
+        self.media_source(pictures, self.picture_part()?, Some(path), false)
+    }
+
+    pub(super) fn media_source(
+        &self,
+        pictures: &mut Pictures,
+        part: litchi_opc::PackURI,
+        path: Option<&str>,
+        model: bool,
+    ) -> Option<String> {
         use std::collections::hash_map::Entry;
-        let part = self.picture_part()?;
         // As in ODT, an empty reference caches a failed read.
         let slot = match pictures.parts.entry(part.as_str().to_owned()) {
             Entry::Occupied(entry) => {
-                return (!entry.get().is_empty()).then(|| entry.get().clone());
+                let reference = entry.get();
+                return (!reference.is_empty()
+                    && (path.is_some() || model == reference.ends_with(".glb")))
+                .then(|| reference.clone());
             },
             Entry::Vacant(entry) => entry.insert(String::new()),
+        };
+        let max_bytes = if path.is_some() {
+            MAX_IMAGE_BYTES
+        } else {
+            SemanticLimits::default().max_staged_bytes()
         };
         let data;
         let bytes = match &self.file().0.owner {
             super::PptxOwner::Eager(package) => {
                 let part = package.opc().ok()?.get_part(&part).ok()?;
-                if part.payload_len().ok()? > MAX_IMAGE_BYTES {
+                if part.payload_len().ok()? > max_bytes {
                     return None;
                 }
                 part.ensure_payload().ok()?;
@@ -453,7 +470,7 @@ impl super::Node<'_> {
             },
             super::PptxOwner::Source(presentation) => {
                 let part = presentation.source_backed_package().part(&part).ok()?;
-                if part.declared_uncompressed_size().ok()? > MAX_IMAGE_BYTES as u64 {
+                if part.declared_uncompressed_size().ok()? > max_bytes as u64 {
                     return None;
                 }
                 data = part.data().ok()?;
@@ -462,8 +479,35 @@ impl super::Node<'_> {
         };
         use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
-        let (mime, _) = classify(bytes)?;
-        let hash = STANDARD.encode(Sha256::digest(bytes));
+        let (mime, ext) = if model {
+            if !litchi_pptx::model3d::is_glb(bytes) {
+                return None;
+            }
+            ("model/gltf.binary", "glb")
+        } else {
+            classify(bytes)?
+        };
+        let hash = if path.is_some() {
+            STANDARD.encode(Sha256::digest(bytes))
+        } else {
+            super::model3d::media_id(bytes, ext)
+        };
+        if path.is_none() {
+            // Keep the payload pending until both resources of the frame are
+            // known to be usable. No later frame can refer to a skipped one.
+            if !pictures.sources.contains_key(&hash) {
+                if bytes.len() + pictures.bytes > SemanticLimits::default().max_snapshot_bytes() / 4
+                {
+                    return None;
+                }
+                pictures.bytes += bytes.len();
+                let mut src = format!("data:{mime};base64,");
+                STANDARD.encode_string(bytes, &mut src);
+                pictures.sources.insert(hash.clone(), src);
+            }
+            slot.clone_from(&hash);
+            return Some(hash);
+        }
         let src = if let Some(shared) = pictures.sources.get(&hash) {
             slot.clone_from(shared);
             shared.clone()
@@ -474,7 +518,7 @@ impl super::Node<'_> {
             pictures.bytes += bytes.len();
             let mut src = format!("data:{mime};base64,");
             STANDARD.encode_string(bytes, &mut src);
-            let reference = format!("cid:{path}");
+            let reference = format!("cid:{}", path.unwrap_or(&hash));
             pictures.sources.insert(hash, reference.clone());
             *slot = reference;
             src
@@ -493,4 +537,22 @@ pub(crate) struct Pictures {
     parts: std::collections::HashMap<String, String>,
     sources: std::collections::HashMap<String, String>,
     bytes: usize,
+}
+
+impl Pictures {
+    pub(super) fn fits(&self, asset: &str, preview: &str, name: usize) -> bool {
+        // The two payloads in one command share its staging allowance.
+        let cost = |id: &str| self.sources.get(id).map_or(0, |s| s.len() * 3 / 4);
+        cost(asset) + cost(preview) + name + 512 <= SemanticLimits::default().max_staged_bytes()
+    }
+
+    pub(super) fn publish(&mut self, id: String) -> String {
+        let reference = format!("cid:{id}");
+        if let Some(src) = self.sources.get_mut(&id)
+            && !src.is_empty()
+        {
+            return std::mem::take(src);
+        }
+        reference
+    }
 }

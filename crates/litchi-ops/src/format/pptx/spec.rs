@@ -1240,12 +1240,9 @@ const fn element_gap(
     }
 }
 
-const ALTERNATE: &str =
-    "3D-model frames sit in markup-compatibility content the scene reads as its fallback";
 const NOTES_PARTS: &str =
     "notes slides are read through /slide[N]/notes; their parts have no adapter node";
 
-static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
 pub(super) use super::animation::KEYS as ANIMATION_PROPS;
 pub(super) const SECTION_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
@@ -1657,14 +1654,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/slide[N]/zoom[N]"],
             super::zoom::KEYS,
         ),
-        gap(
+        element(
             Model3d,
             "model3d",
-            &["3dmodel", "model3d"],
+            &["3dmodel", "glb", "model", "model3d"],
             &[Slide],
             &[],
+            &[],
             &["/slide[N]/model3d[N]"],
-            &MODEL3D_GAP,
+            super::model3d::KEYS,
         ),
         element(
             SlideMaster,

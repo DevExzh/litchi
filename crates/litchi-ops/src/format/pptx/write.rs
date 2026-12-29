@@ -386,8 +386,8 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
-        if kind == Kind::Zoom {
-            return self.edit_zoom(&target, Some(&props), limits);
+        if matches!(kind, Kind::Zoom | Kind::Model3d) {
+            return self.edit_frame(&target, kind, Some(&props), limits);
         }
         // Check aliases and conflicting equation sources together, before
         // the reapplication check can filter out an unchanged source.
