@@ -952,6 +952,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.
 - ODF formulas open when the body of a MathML `lambda` is an interval with two endpoints.
 - Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes, note paragraphs and symbols. DOC keeps notes attached to their text in and after nested tables, and RTF conversions retain symbol fonts inside notes. Strict conversion checks note symbols across tabs and line breaks and reports each lost reference separately from unused note definitions. DOC conversions keep paragraph mark formatting separate from footnote, endnote and comment references, even when a comment is the only reference. ODT tables share the space left after indentation among columns without widths. Conversion reports flag misplaced comments and replaced custom note marks.

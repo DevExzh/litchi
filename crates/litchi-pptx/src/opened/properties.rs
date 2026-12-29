@@ -59,13 +59,7 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
     }
 
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
-    if scene.is_rewritten() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "set_shape_properties",
-            "atomic shape property batches do not support markup-compatibility branch selection",
-        ));
-    }
+    let targets = super::mixed::Targets::new(&scene, xml)?;
     if replacements.len() > scene.len() {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::ShapeProperties),
@@ -121,7 +115,13 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
             ));
         }
         let shape = scene.at(index)?;
-        selected_spans.push(shape.common().span()?.range(xml.len())?);
+        selected_spans.push(
+            targets
+                .direct(shape, "set_shape_properties")?
+                .common()
+                .span()?
+                .range(xml.len())?,
+        );
         let current_bounds = shape
             .common()
             .bounds()
@@ -191,7 +191,7 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
         return Ok((None, 0));
     };
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
-    if published.is_rewritten() || published.len() != scene.len() {
+    if published.len() != scene.len() {
         return Err(Error::Invalid(
             "opened-presentation shape property batch changed the semantic shape graph".into(),
         ));

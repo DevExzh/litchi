@@ -814,13 +814,7 @@ fn stage_admitted_text_edits(
         }
     };
     let original = crate::shape::Scene::read(xml, shape_limits)?;
-    if original.is_rewritten() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "set_text_properties",
-            "text property edits do not support markup-compatibility branch selection",
-        ));
-    }
+    let targets = super::mixed::Targets::new(&original, xml)?;
     // Every target is a leaf element of the original scene (a text shape or
     // a table frame), so their spans are disjoint: each edit rewrites its
     // shape's current element, and the rewritten elements are spliced into
@@ -850,8 +844,16 @@ fn stage_admitted_text_edits(
     };
     let may_have_references = memchr::memchr(b'&', xml).is_some();
     for &edit in edits {
-        let shape = original.at(shape_position(edit.target).get())?;
+        let shape = targets.direct(
+            original.at(shape_position(edit.target).get())?,
+            "set_text_properties",
+        )?;
         edit.properties.validate_drawing_target(shape)?;
+        if original.is_rewritten()
+            && (edit.properties.has_body_properties() || edit.properties.has_cell_properties())
+        {
+            targets.check_body(shape)?;
+        }
         // Local text edits check only their addressed path during lookup.
         if !may_have_references
             || matches!(
@@ -927,7 +929,7 @@ fn stage_admitted_text_edits(
             changes.push(false);
         }
         let index = shape_position(edit.target).get();
-        let shape = original.at(index)?;
+        let shape = targets.direct(original.at(index)?, "set_text_properties")?;
         let slot = match slots.get(&index) {
             Some(slot) => *slot,
             None => {
@@ -1188,7 +1190,7 @@ fn stage_admitted_text_edits(
         return Ok((None, 0));
     }
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
-    if published.is_rewritten() || published.len() != original.len() {
+    if published.len() != original.len() {
         return Err(Error::Invalid(
             "opened-presentation text property batch changed the semantic shape graph".into(),
         ));
