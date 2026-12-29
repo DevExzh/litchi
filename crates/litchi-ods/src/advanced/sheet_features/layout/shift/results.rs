@@ -566,6 +566,26 @@ impl Results {
                         continue;
                     }
                 }
+                // The quoted IRI and its following # select another file,
+                // even when that file has a sheet with a local name.
+                if let Some(source) = addr.strip_prefix('[').map(str::trim_start)
+                    && source.starts_with('\'')
+                    && let Some(end) = crate::codec::formula::pieces::enclosed(source)
+                    && source[end..].trim_start().starts_with('#')
+                {
+                    continue;
+                }
+                // Calc preserves imported add-in calls as [n]!function(...).
+                // The local arguments still participate in the scan.
+                if rest.starts_with('!')
+                    && addr
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .is_some_and(|s| s.parse::<u32>().is_ok())
+                {
+                    literal = 1;
+                    continue;
+                }
                 // A relative name denotes a displacement from its base cell.
                 // Its operand can point at a different cell at every call site.
                 // Repeated formulas likewise have only one shared cache.

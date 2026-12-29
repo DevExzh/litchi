@@ -787,3 +787,21 @@ fn a_matrix_has_one_origin_even_for_relative_inputs() {
         );
     }
 }
+
+#[test]
+fn an_external_reference_does_not_read_the_local_grid() {
+    let ext = "['file:///missing.ods'#$Data.A1]";
+    let plain = cell(ext, 77);
+    let mixed = cell(&format!("{ext}+[Data.A1]"), 78);
+    let addin = cell("[1]!custom([Data.A1])", 9);
+    let file = sheet(
+        &format!("<table:table-row>{plain}{mixed}{addin}</table:table-row>"),
+        "",
+    );
+    for at in ["/Data/B2", "/Data/A1"] {
+        let edited = file.apply(set(at, "value", 42)).must();
+        assert!(part(edited.file(), "content.xml").contains(&plain));
+        assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), at == "/Data/A1");
+        assert_eq!(cache(edited.file(), "/Refs/C1").is_none(), at == "/Data/A1");
+    }
+}
