@@ -7,6 +7,8 @@
     reason = "only the tokens that name cells matter here; the shift refuses unknown ones"
 )]
 
+mod values;
+
 use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
 use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
 use crate::cell_values::CellError;
@@ -556,7 +558,18 @@ impl Edit {
         if results.len() != self.outdated.len() {
             return Err(refused("one result is needed for each outdated formula"));
         }
-        let mut results = self.outdated.iter().zip(results).peekable();
+        self.write_results(Some(results))
+    }
+
+    // BIFF12 has no absent result field. An empty string and fAlwaysCalc
+    // request a fresh result, as for a newly authored formula.
+    fn write_results(&mut self, values: Option<&[Option<FormulaResult>]>) -> Result<()> {
+        let mut results = self
+            .outdated
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v, values.and_then(|r| r[i].as_ref())))
+            .peekable();
         let mut parts = Vec::new();
         while let Some(sheet) = results.peek().map(|(v, _)| v.cell.0) {
             let uri = self.staged.worksheet(sheet)?;
@@ -603,9 +616,16 @@ impl Edit {
                         value.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
                         kind::FMLA_STRING
                     },
+                    None if values.is_none() => {
+                        value.extend_from_slice(&0u32.to_le_bytes());
+                        kind::FMLA_STRING
+                    },
                     _ => return Err(self.result_error(*outdated, false)),
                 };
                 value.extend_from_slice(p.get(flags..).ok_or_else(outside)?);
+                if values.is_none() {
+                    value[12] |= 2;
+                }
                 out.extend_from_slice(&data[from..r.offset()]);
                 Encoder::new(&mut out, limits).write_record(k, &value)?;
                 from = records.offset();

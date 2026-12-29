@@ -554,9 +554,8 @@ impl Edit {
     /// optional), keeping the cell's style.
     ///
     /// The formula is stored with `fAlwaysCalc`, so Excel recalculates it
-    /// when the workbook opens; no value is computed here. An ordinary
-    /// formula cell keeps its cached result; a value cell keeps its value as
-    /// the cached result, and a blank or new cell caches an empty string.
+    /// when the workbook opens. A new or changed expression has no
+    /// computed value until recalculation.
     /// Returns whether the staged cell changed.
     ///
     /// Formulas that name another sheet or a defined name need the workbook's
@@ -619,6 +618,8 @@ impl Edit {
                 return Ok(false);
             }
             self.raw_mut()?.set_formula(reference, formula)?;
+            self.raw_mut()?
+                .set_formula_string_cache(reference, String::new())?;
             return Ok(true);
         }
         if self.chain_present()? {
@@ -628,25 +629,7 @@ impl Edit {
                 "a value cell cannot become a formula while an opaque calculation chain is present",
             ));
         }
-        let cache = match current.value() {
-            Value::Number(value) | Value::RkNumber(value) => Value::FormulaNumberCache(*value),
-            Value::Boolean(value) => Value::FormulaBooleanCache(*value),
-            Value::Error(value) => Value::FormulaErrorCache(*value),
-            Value::InlineString(value) => Value::FormulaStringCache(value.clone()),
-            Value::SharedStringIndex(index) => {
-                Value::FormulaStringCache(self.shared_string(*index)?.text)
-            },
-            Value::RichString(value) => Value::FormulaStringCache(value.text.clone()),
-            Value::Blank => Value::FormulaStringCache(String::new()),
-            Value::FormulaStringCache(_)
-            | Value::FormulaNumberCache(_)
-            | Value::FormulaBooleanCache(_)
-            | Value::FormulaErrorCache(_) => {
-                return Err(Error::InvalidFormat(
-                    "a formula cache without a formula payload",
-                ));
-            },
-        };
+        let cache = Value::FormulaStringCache(String::new());
         self.raw_mut()?
             .replace_with_formula(reference, cache, formula)?;
         Ok(true)

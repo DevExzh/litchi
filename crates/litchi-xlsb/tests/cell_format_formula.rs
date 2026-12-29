@@ -283,14 +283,14 @@ fn formula_text_compiles_into_new_value_and_formula_cells() {
     let (text, cache) = formula(workbook, 2, 0);
     // Reads render binary operators fully parenthesized.
     assert_eq!(text, "(SUM(A1:A2)*2)");
-    assert_eq!(cache, Some(CellValue::String(String::new())));
+    assert_eq!(cache, None);
     let (text, cache) = formula(workbook, 1, 0);
     assert_eq!(text, "(A1+1)");
-    assert_eq!(cache, Some(CellValue::Float(2.0)), "the value is the cache");
+    assert_eq!(cache, None);
     let sheet = workbook.worksheet(0).unwrap();
     assert_eq!(sheet.get_cell(2, 0).unwrap().formula_flags(), Some(0x0002));
 
-    // Replacing the formula text keeps the cache; the same text is a no-op.
+    // The same text is a no-op. A different expression needs calculation.
     let mut edit = after
         .edit_cell_values(0_usize)
         .unwrap()
@@ -302,7 +302,7 @@ fn formula_text_compiles_into_new_value_and_formula_cells() {
     let replaced = edit.commit().unwrap().into_package();
     let (text, cache) = formula(replaced.workbook().unwrap(), 1, 0);
     assert_eq!(text, "(A1+2)");
-    assert_eq!(cache, Some(CellValue::Float(2.0)));
+    assert_eq!(cache, None);
 }
 
 #[test]

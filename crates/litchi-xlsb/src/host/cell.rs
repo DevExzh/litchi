@@ -212,7 +212,15 @@ impl Cell {
                 (
                     CellValue::Formula {
                         formula: text,
-                        cached_value: Some(Box::new(cached_value)),
+                        // An empty BrtFmlaString with fAlwaysCalc is the
+                        // placeholder for a result awaiting recalculation.
+                        cached_value: if formula_flags & 2 != 0
+                            && matches!(&cached_value, CellValue::String(s) if s.is_empty())
+                        {
+                            None
+                        } else {
+                            Some(Box::new(cached_value))
+                        },
                         is_array: array_range.is_some(),
                         array_range,
                     },

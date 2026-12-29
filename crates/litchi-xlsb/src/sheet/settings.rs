@@ -64,6 +64,9 @@ pub struct Edit {
     options: EditOptions,
     /// Formulas that need a new result, in tab, row and column order.
     outdated: Vec<OutdatedResult>,
+    hidden: Vec<(usize, u32)>,
+    date_changed: bool,
+    table_changed: bool,
     /// Worksheets and tables whose records were copied without reading them fully.
     copied: Vec<litchi_opc::PackURI>,
 }
@@ -82,6 +85,9 @@ impl Edit {
             staged,
             options,
             outdated: Vec::new(),
+            hidden: Vec::new(),
+            date_changed: false,
+            table_changed: false,
             copied: Vec::new(),
         }
     }
@@ -352,7 +358,9 @@ impl Edit {
             out.splice(list_end..list_end, filter);
         }
         crate::package::table::parse_table_part(&out, limits)?;
-        self.staged.replace_blob(&uri, out)
+        let changed = self.staged.replace_blob(&uri, out)?;
+        self.table_changed |= changed;
+        Ok(changed)
     }
 
     /// Change one ListObject's style record, retaining the remaining BIFF12 records.
@@ -399,6 +407,10 @@ impl Edit {
         date_1904: Option<bool>,
         calculation: Option<&crate::calc::Props>,
     ) -> Result<()> {
+        if let Some(date) = date_1904 {
+            use litchi_core::sheet::WorkbookTrait;
+            self.date_changed = self.staged.workbook()?.is_1904_date_system() != date;
+        }
         let book = self.staged.opc().main_document_part()?;
         let uri = book.partname().clone();
         let data = book.blob();
@@ -474,7 +486,7 @@ impl Edit {
     }
 
     /// Publish the settings and the reversible change.
-    pub fn commit(self) -> Result<Commit> {
+    pub fn commit(mut self) -> Result<Commit> {
         if !self.outdated.is_empty() {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -482,6 +494,7 @@ impl Edit {
                 "store the outdated formula results first",
             ));
         }
+        self.invalidate_inputs()?;
         let (package, patch) = self
             .staged
             .commit_with_snapshot_limit(self.options.max_snapshot_bytes_value())?;

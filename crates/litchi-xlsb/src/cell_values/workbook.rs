@@ -82,7 +82,7 @@ pub(crate) fn apply_retaining_parse(
     let mut candidate = package.clone();
     crate::worksheet_index::maintain(&mut candidate, worksheet, part.blob(), &updated)?;
     candidate.get_part_mut(worksheet)?.set_blob(updated);
-    let parsed = crate::Workbook::reparse_candidate_with_policy(
+    let mut parsed = crate::Workbook::reparse_candidate_with_policy(
         candidate,
         external_link_limits,
         drawing_load_policy,
@@ -102,6 +102,7 @@ pub(crate) fn apply_retaining_parse(
         ))?;
     parsed.cached_worksheet(worksheet_index)?;
     validate_dependencies(commit.snapshot(), &parsed)?;
+    parsed.invalidate_readers(worksheet_index, commit.patch().changes())?;
     Ok(Applied::Published {
         workbook: Box::new(parsed),
     })
