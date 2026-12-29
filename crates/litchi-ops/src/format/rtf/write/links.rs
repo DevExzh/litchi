@@ -28,6 +28,7 @@ fn parse<'a>(
     tables: &mut RunTables,
     adding: bool,
     current: Resources<'_>,
+    indices: &[usize],
 ) -> Result<Values<'a>> {
     let mut v = Values::default();
     let mut seen = 0u16;
@@ -81,6 +82,21 @@ fn parse<'a>(
                 run_property(file, v.format, current, p.name, value, tables)
             };
             v.format = set.map_err(|e| named_refusal(Some(key), e.with_property_wire(key)))?;
+            // Check each successive key against every non-editable result. An
+            // equal key must not mask the spelling of a later conflicting one.
+            let package = &file.0.package;
+            if indices.iter().any(|&i| {
+                package
+                    .fields()
+                    .get(i)
+                    .is_some_and(|f| !f.result_events.is_empty())
+                    && package.hyperlink_formats(i).any(|f| v.format.changes(f))
+            }) {
+                return Err(unsupported(
+                    key,
+                    "edit the target or change this nested label in Word",
+                ));
+            }
             continue;
         }
         let s = value.as_text().ok_or_else(invalid)?;
@@ -150,7 +166,7 @@ pub(super) fn create(
     props: &Props<'_>,
     tables: &mut RunTables,
 ) -> Result<InlineObject> {
-    let v = parse(file, props, tables, true, Resources::default())?;
+    let v = parse(file, props, tables, true, Resources::default(), &[])?;
     if v.url.or(v.location).is_none() {
         return Err(refuse(
             Code::MissingProperty,
@@ -193,7 +209,7 @@ pub(super) fn set(
         .reduce(Resources::common)
         .unwrap_or_default();
     let mut tables = RunTables::new(package);
-    let v = parse(file, props, &mut tables, false, current)?;
+    let v = parse(file, props, &mut tables, false, current, &indices)?;
     super::bound(
         super::LimitKind::StagedBytes,
         tables.staged_bytes(),
@@ -203,9 +219,8 @@ pub(super) fn set(
         let Some(field) = package.fields().get(i) else {
             return Err(Error::new(Code::PathNotFound, "missing RTF hyperlink"));
         };
-        let blocked =
-            !field.result_events.is_empty() || package.hyperlink_formats(i).next().is_none();
-        if (blocked || v.multiline)
+        let blocked = package.hyperlink_formats(i).next().is_none();
+        if (blocked || !field.result_events.is_empty() || v.multiline)
             && v.text.is_some_and(|t| t != field.result)
             && let Some(key) = v.label
         {

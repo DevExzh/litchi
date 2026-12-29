@@ -341,3 +341,37 @@ fn displayed_destinations_replay_without_hidden_data_and_refuse_partial_edits() 
         }
     }
 }
+
+#[test]
+fn equal_format_on_nested_results_is_a_noop() {
+    for inner in [
+        r"{\field{\*\fldinst PAGE}{\fldrslt 3}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}}",
+    ] {
+        let raw = source(&format!(r"{{\b\ul Lab{inner}el}}"));
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(property(&file, LINK, "bold"), "true");
+        for pair in [
+            [("bold", "true"), ("underline", "single")],
+            [("underline", "single"), ("bold", "true")],
+        ] {
+            let same = file.apply(set(&pair)).unwrap();
+            assert_eq!(same.file().to_bytes().unwrap(), raw.as_bytes());
+        }
+        let err = file
+            .apply(set(&[("bold", "true"), ("iTalic", "true")]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("iTalic"));
+        let changed = file
+            .apply(set(&[("bold", "true"), ("url", "https://new/")]))
+            .unwrap();
+        assert_eq!(
+            changed.file().to_bytes().unwrap(),
+            raw.replace("old", "new").as_bytes()
+        );
+        let mixed = source(&format!(r"{{\b Lab}}{inner}{{\b0 el}}"));
+        let other = open_bytes(mixed.as_bytes()).unwrap();
+        let err = other.apply(set(&[("bold", "true")])).unwrap_err();
+        assert_eq!(err.property_wire(), Some("bold"));
+    }
+}

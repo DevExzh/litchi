@@ -81,8 +81,10 @@ impl RunTables {
             }
             let replace = text.filter(|t| *t != field.result);
             if (!format.is_empty() || replace.is_some())
-                && (!field.result_events.is_empty()
-                    || !spans.iter().any(|s| matches!(s.part, LinkPart::Text(_))))
+                && (!spans.iter().any(|s| matches!(s.part, LinkPart::Text(_)))
+                    || !field.result_events.is_empty()
+                        && (replace.is_some()
+                            || source.hyperlink_formats(i).any(|f| format.changes(f))))
             {
                 return Err(refused());
             }
