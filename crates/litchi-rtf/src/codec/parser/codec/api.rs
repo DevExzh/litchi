@@ -236,7 +236,6 @@ impl<'a> Parser<'a> {
             body_paragraph_breaks: 0,
             body_after_last_paragraph_break: 0,
             body_boundaries: Vec::new(),
-            next_bookmark_order: 0,
             next_smart_tag_order: 0,
             next_move_bookmark_order: 0,
             shapes: Vec::new(),

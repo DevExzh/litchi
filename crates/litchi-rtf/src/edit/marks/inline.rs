@@ -70,7 +70,7 @@ enum Expected {
         format: Option<Box<crate::edit::RunFormatPatch>>,
         result_at: usize,
     },
-    Bookmark(String),
+    Bookmark(String, String),
     Note(bool, String),
     Break(BreakKind),
     Comment(Box<crate::Annotation<'static>>),
@@ -245,7 +245,7 @@ impl Edit {
                 let switch = super::story::delimiter(input.as_bytes(), at, r"\ftnbj");
                 edits.push((at..at, switch));
             }
-            bookmark::admit(&package, items)?;
+            bookmark::admit(places, items)?;
             picture::unwrap_neighbors(&package, items);
             for (ordinal, (place, object)) in items.iter_mut().enumerate() {
                 if places.hidden_at(place.at) {
@@ -295,7 +295,11 @@ impl Edit {
         {
             return Err(refused());
         }
-        if let Err(run) = compare_source_runs(&package, &next) {
+        let compared = match &change {
+            InlineChange::Insert(_, items) => bookmark::compare_runs(&package, &next, items),
+            _ => compare_source_runs(&package, &next),
+        };
+        if let Err(run) = compared {
             if let InlineChange::Insert(places, items) = &change
                 && let Some(at) = places.run_offset(run)
                 && let Some(index) = items.iter().position(|(place, _)| place.at == at)
@@ -357,14 +361,14 @@ fn verify(
 ) -> Result<(), Error> {
     let after = positions(new);
     let mut added = [0; 5];
-    let mut lines = 0;
+    let mut shift = 0;
     let mut breaks = None;
     let mut count = 0;
     for (i, (place, object)) in items.iter().enumerate() {
         let (list, kind) = match object.expected {
             Expected::Picture(_) => (0, InlineKind::Picture),
             Expected::Field { .. } => (1, InlineKind::Field),
-            Expected::Bookmark(_) => (2, InlineKind::Bookmark),
+            Expected::Bookmark(..) => (2, InlineKind::Bookmark),
             Expected::Note(..) => (3, InlineKind::Note),
             Expected::Comment(_) => (4, InlineKind::Comment),
             Expected::Break(kind) => {
@@ -372,10 +376,10 @@ fn verify(
                 let actual = places
                     .preceding(InlineKind::Break, *place)
                     .and_then(|n| all.get(n + count));
-                if actual != Some(&(place.position + lines, kind)) {
+                if actual != Some(&(place.position + shift, kind)) {
                     return Err(UNSAFE.at_update(i));
                 }
-                lines += usize::from(kind == BreakKind::Line);
+                shift += object.expected.inserted().len();
                 count += 1;
                 continue;
             },
@@ -385,9 +389,10 @@ fn verify(
             .preceding(kind, *place)
             .and_then(|kept| after.get(list)?.get(kept + *earlier))
             .is_some_and(|(index, position)| {
-                *position == place.position + lines && object.expected.matches(new, *index)
+                *position == place.position + shift && object.expected.matches(new, *index)
             });
         *earlier += 1;
+        shift += object.expected.inserted().len();
         if !valid {
             return Err(UNSAFE.at_update(i));
         }
@@ -401,6 +406,14 @@ fn verify(
 }
 
 impl Expected {
+    fn inserted(&self) -> &str {
+        match self {
+            Self::Bookmark(_, text) => text,
+            Self::Break(BreakKind::Line) => "\n",
+            _ => "",
+        }
+    }
+
     fn matches(&self, package: &Package, index: usize) -> bool {
         match self {
             Self::Picture(patch) => package.pictures().get(index).is_some_and(|pic| {
@@ -421,12 +434,12 @@ impl Expected {
                             .is_some_and(|f| !p.changes(f))
                     })
             }),
-            Self::Bookmark(name) => package
+            Self::Bookmark(name, text) => package
                 .model()
                 .bookmarks()
                 .bookmarks()
                 .get(index)
-                .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+                .is_some_and(|mark| mark.content == *text && mark.name == *name),
             Self::Comment(c) => package.annotations().get(index).is_some_and(|a| {
                 a.text == c.text
                     && a.author == c.author
