@@ -1503,7 +1503,7 @@ pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 /// `placeholderText` (string): sdt in docx.
 pub const PLACEHOLDER_TEXT: PropKey<Text> = PropKey::new("placeholderText");
 
-/// `placeholderType` (string, read only): placeholder, shape in odp, ppt.
+/// `placeholderType` (string): placeholder, shape in odp, ppt.
 pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
 /// `plotFill` (string): chart in docx, pptx, xls, xlsb, xlsx.
@@ -9254,7 +9254,7 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const PH_TYPE: PropKey<tokens::placeholder::PhType> = PropKey::new("phType");
 
-    /// `placeholderType` (string, read only), scoped to the `placeholder` element.
+    /// `placeholderType` (string), scoped to the `placeholder` element.
     /// Declared by odp, ppt.
     pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
@@ -11843,7 +11843,7 @@ pub mod shape {
     /// Declared by pptx.
     pub const PH_TYPE: PropKey<tokens::shape::PhType> = PropKey::new("phType");
 
-    /// `placeholderType` (string, read only), scoped to the `shape` element.
+    /// `placeholderType` (string), scoped to the `shape` element.
     /// Declared by odp.
     pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 

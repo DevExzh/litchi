@@ -115,8 +115,9 @@ fn nested_group_replay_shares_disjoint_runs_at_each_depth() {
         let size = replay.file().to_bytes().unwrap().len();
         // The slide, the first drawing, the rest of the drawings, the
         // two group levels and a possible boundary item each retain a pair.
+        // Three more pairs cover the layout, placeholder role and notes.
         assert!(
-            replay.diagnostics().snapshot_bytes() < 18 * size,
+            replay.diagnostics().snapshot_bytes() < 24 * size,
             "{mode:?} {} vs {size}",
             replay.diagnostics().snapshot_bytes()
         );
@@ -260,7 +261,15 @@ fn many_forward_connections_keep_every_label_target_and_final_slide() {
     body.push_str(&LINE.replace("/>", &format!("><text:p>{story}</text:p></d:connector>")));
     let deck = two_slides(&body, &BOX.replace(">x<", ">EndMarker<"));
     let dump = deck.dump().unwrap();
-    assert_eq!(dump.items().len(), 169);
+    assert_eq!(dump.items().len(), 170);
+    assert!(
+        dump.items()[169]
+            .props
+            .as_ref()
+            .unwrap()
+            .get(litchi_ops::Key::wire("layout"))
+            .is_some()
+    );
     assert!(
         dump.warnings()
             .iter()
