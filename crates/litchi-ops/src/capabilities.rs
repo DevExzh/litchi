@@ -1967,7 +1967,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 27] = [
+static XLSB_WRITE_GAPS: [GapSpec; 21] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1998,7 +1998,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
-        reason: "Connections, revision history and other position-dependent records block insertion, so add the sheet in Excel.",
+        reason: "Use Excel to insert a sheet if revision history, separate chart titles or unrecognized workbook records block insertion.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2009,16 +2009,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet insertion",
         reason: "A VBA project may depend on sheet positions, so insert sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet insertion",
-        reason: "A calculation chain depends on sheet positions, so insert sheets in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2048,7 +2038,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Sheets with dependent parts such as drawings or tables cannot be removed safely, so remove those dependencies first.",
+        reason: "Use Excel to remove a sheet if Litchi cannot update shared parts or workbook dependencies such as tables, connections or VBA.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2076,19 +2066,9 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
             element: ElementKind::Cell,
             context: "formula-groups",
         },
-        code: Code::UnsupportedCapability,
+        code: Code::UnsupportedType,
         follow_up: "XLSB dependency-aware formula-group removal",
         reason: "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Cell,
-            context: "calculation-chain",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware formula removal",
-        reason: "A formula cannot be removed while its calculation chain cannot be updated, so remove it in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2148,7 +2128,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel.",
+        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2158,47 +2138,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "Connections, revision history or other position-dependent records block reordering, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "A VBA project may depend on sheet positions, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "vba-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
-        reason: "A VBA project may depend on sheet positions, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "A calculation chain depends on sheet positions, so reorder the sheets in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "calculation-chain-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB calculation-chain-aware sheet ordering",
-        reason: "A calculation chain depends on sheet positions, so reorder the sheets in Excel.",
+        reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
     },
     GapSpec {
         subject: Subject::Operation {
