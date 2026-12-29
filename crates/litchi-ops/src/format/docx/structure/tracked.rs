@@ -234,7 +234,7 @@ pub(in crate::format::docx) fn publish(
             let mut next = 1;
             let mut changes = Vec::new();
             let mut wrappers = Vec::new();
-            let mut marks = mark::Cursor::new(&snapshot, inserts.len() > 1, &revisions);
+            let mut marks = mark::Cursor::new(&snapshot, inserts, &revisions);
             for (meta, target) in inserts {
                 let mut allocate = |requested: Option<&(i64, String)>| -> Result<i64> {
                     if let Some((id, name)) = requested {

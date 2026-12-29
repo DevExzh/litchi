@@ -196,7 +196,7 @@ fn appending_preserves_mark_formatting() {
         assert!(!last.contains("w:jc"));
         assert_eq!(last.contains("en-US"), pr.contains("en-US"));
         assert!(!xml(&added).contains("rPrChange"));
-        assert!(!last.split_once("<w:r>").unwrap().1.contains("en-US"));
+        assert!(!last.rsplit("</w:pPr>").next().unwrap().contains("en-US"));
     }
 }
 
@@ -285,5 +285,32 @@ fn mark_properties_retain_local_word_bindings() {
             result.contains("<local:b/>") && result.contains("xmlns:local="),
             "{result}"
         );
+    }
+}
+
+#[test]
+fn repeated_appends_share_one_edit_after_a_formatted_mark() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let file = open(
+        r#"<w:p><w:pPr><w:jc w:val="right"/><w:rPr><w:b/></w:rPr></w:pPr><w:r><w:t>old</w:t></w:r></w:p>"#,
+    );
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("paragraph".into());
+    item.props = Some(Props::from_wire([
+        ("revision.author", "Ada"),
+        ("text", "NEW"),
+    ]));
+    let mut expected = file.clone();
+    for _ in 0..3 {
+        expected = expected.apply(&item).unwrap().file().clone();
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let actual = file.batch([&item, &item, &item], mode).unwrap();
+        assert_eq!(actual.diagnostics().commits(), 1);
+        assert_eq!(xml(actual.file()), xml(&expected));
+        let rejected = reject(actual.file(), "/revision");
+        assert_eq!(rejected.text().unwrap(), file.text().unwrap());
+        assert!(xml(&rejected).contains("right"));
     }
 }

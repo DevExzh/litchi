@@ -215,22 +215,26 @@ pub(super) struct Break<'a> {
 pub(super) struct Cursor<'a> {
     doc: &'a Snapshot,
     reader: NsReader<&'a [u8]>,
-    previous: Option<Properties>,
-    grouped: bool,
+    original: formatting::Original<'a>,
+    pending: Option<(Properties, String)>,
+    group_size: usize,
+    same_author: bool,
     revisions: &'a [litchi_docx::revision::Revision],
 }
 
 impl<'a> Cursor<'a> {
     pub(super) fn new(
         doc: &'a Snapshot,
-        grouped: bool,
+        inserts: &[(super::Metadata, super::Target)],
         revisions: &'a [litchi_docx::revision::Revision],
     ) -> Self {
         Self {
             doc,
             reader: NsReader::from_reader(doc.xml_bytes()),
-            previous: None,
-            grouped,
+            pending: None,
+            original: Default::default(),
+            group_size: inserts.len(),
+            same_author: inserts.windows(2).all(|w| w[0].0.author == w[1].0.author),
             revisions,
         }
     }
@@ -318,10 +322,11 @@ impl<'a> Cursor<'a> {
         let xml = doc.xml_bytes();
         let ns = doc.word_namespace();
         let range = doc.element_range(&paragraph_at(position))?;
-        let tail = self.grouped
+        let tail = self.group_size > 1
             || (position.get() + 1 == doc.paragraph_count()
                 && anchors(&xml[range.end..doc.body_content_end()])?);
-        if tail && position.get() != 0 && self.previous.is_none() {
+        let mut source = None;
+        if tail && position.get() != 0 && self.pending.is_none() {
             let previous = doc.element_range(&paragraph_at(Position::new(position.get() - 1)))?;
             if !xml[previous.end..range.start]
                 .iter()
@@ -348,7 +353,8 @@ impl<'a> Cursor<'a> {
                     ));
                 }
             }
-            self.previous = Some(prior);
+            self.original = formatting::Original::read(xml, &prior)?;
+            source = Some(prior);
         }
         let added = Properties::read(doc, &mut self.reader, range)?;
         let mark_id = if change.has_run && !(tail && position.get() == 0) {
@@ -362,25 +368,43 @@ impl<'a> Cursor<'a> {
         } else {
             // A blank document has an implicit final paragraph. Its first
             // insertion can change the text and formatting, never the mark.
-            let start = edits.len();
-            added.save(
-                doc,
-                self.previous.as_ref(),
+            let contents = self.original.changes(
+                xml,
+                &added,
                 attributes,
-                if !change.has_run && self.previous.is_none() {
-                    Some(mark_id)
-                } else {
-                    None
-                },
+                (!change.has_run && position.get() == 0).then_some(mark_id),
                 allocate,
-                edits,
             )?;
-            if self.grouped && edits.len() != start {
-                return Err(unsupported());
+            // The next break may share this new paragraph's pPr with
+            // inherited mark formatting. Publish both in a single splice.
+            let prior = self.pending.take();
+            if position.get() + 1 == doc.paragraph_count() {
+                if !contents.is_empty() {
+                    added.add(doc, contents, edits)?;
+                }
+            } else {
+                if !contents.is_empty()
+                    && (!self.same_author
+                        || contents.len()
+                            > litchi_docx::document::raw::Limits::default().max_xml_bytes()
+                                / self.group_size)
+                {
+                    return Err(unsupported());
+                }
+                self.pending = Some((added, contents));
             }
-            let Some(old) = self.previous.replace(added) else {
-                return Ok(());
-            };
+            if let Some((p, mut props)) = prior {
+                let mut reader = quick_xml::Reader::from_reader(props.as_bytes());
+                if matches!(reader.read_event().map_err(bad_xml)?, Event::Start(e) if e.local_name().as_ref()==b"rPr")
+                {
+                    let head = reader.buffer_position() as usize;
+                    props.insert_str(head, &marker);
+                } else {
+                    props.insert_str(0, &format!(r#"<w:rPr xmlns:w="{ns}">{marker}</w:rPr>"#));
+                }
+                return p.add(doc, props, edits);
+            }
+            let Some(old) = source else { return Ok(()) };
             // A terminal insertion left by another producer has no break
             // to own. Only the new break can be reviewed at this position.
             if let Some(range) = old.inserted {

@@ -2,40 +2,49 @@
 //! mark pending even after repeated rejection. Only the paragraph's
 //! formatting changes when a break is inserted immediately before it.
 
-use super::{Edits, Properties, Result, Snapshot, bad_xml, refusal, unsupported};
+use super::{Properties, Result, bad_xml, refusal, unsupported};
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use quick_xml::{Reader, events::Event};
 use std::borrow::Cow;
 
-impl Properties {
-    pub(super) fn save(
+#[derive(Default)]
+pub(super) struct Original<'a> {
+    mark: Option<Cow<'a, str>>,
+    paragraph: Option<Cow<'a, str>>,
+}
+
+impl<'a> Original<'a> {
+    pub(super) fn read(xml: &'a [u8], prior: &Properties) -> Result<Self> {
+        if let Some(cause) = prior.blocked {
+            return Err(refusal(cause));
+        }
+        Ok(Self {
+            mark: prior.format(xml, true)?,
+            paragraph: prior.format(xml, false)?,
+        })
+    }
+
+    pub(super) fn changes(
         &self,
-        doc: &Snapshot,
-        prior: Option<&Properties>,
+        xml: &[u8],
+        added: &Properties,
         attributes: &str,
         first_id: Option<i64>,
         allocate: &mut dyn FnMut() -> Result<i64>,
-        edits: &mut Edits,
-    ) -> Result<()> {
-        if let Some(cause) = prior.and_then(|p| p.blocked) {
-            return Err(refusal(cause));
-        }
-        let xml = doc.xml_bytes();
+    ) -> Result<String> {
         let mut changes = String::new();
-        let old_mark = prior.map(|p| p.format(xml, true)).transpose()?.flatten();
-        if let Some(mark) = self.format(xml, true)? {
-            if Some(mark) != old_mark {
+        if let Some(mark) = added.format(xml, true)? {
+            if Some(mark) != self.mark {
                 return Err(refusal(
                     "Word cannot reject a formatting change on the final mark. Insert before the last paragraph or omit markRPr properties",
                 ));
             }
-        } else if let Some(mark) = old_mark {
-            changes.push_str(&mark);
+        } else if let Some(mark) = &self.mark {
+            changes.push_str(mark);
         }
-        let before = prior.map(|p| p.format(xml, false)).transpose()?.flatten();
-        if self.format(xml, false)? != before {
+        if added.format(xml, false)? != self.paragraph {
             let seq = first_id.map_or_else(allocate, Ok)?;
-            let saved = before.as_deref().unwrap_or("<w:pPr/>");
+            let saved = self.paragraph.as_deref().unwrap_or("<w:pPr/>");
             changes.push_str(&format!(
                 r#"<w:pPrChange {attributes} w:id="{seq}">{saved}</w:pPrChange>"#
             ));
@@ -44,12 +53,11 @@ impl Properties {
                 "there is no paragraph break to track in an empty document. Supply text or paragraph formatting",
             ));
         }
-        if !changes.is_empty() {
-            self.add(doc, changes, edits)?;
-        }
-        Ok(())
+        Ok(changes)
     }
+}
 
+impl Properties {
     fn format<'a>(&self, xml: &'a [u8], mark: bool) -> Result<Option<Cow<'a, str>>> {
         let (range, omit, prior) = if mark {
             (&self.mark, &self.inserted, &self.mark_history)
