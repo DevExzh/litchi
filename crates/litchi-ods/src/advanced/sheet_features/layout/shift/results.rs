@@ -27,6 +27,15 @@ struct Formula {
     text: String,
 }
 
+// Three-argument LOOKUP can read past the result vector. Only direct
+// ranges of matching shape prove that the written bounds suffice.
+#[derive(Default)]
+struct Lookup {
+    argument: usize,
+    search: Option<[u32; 2]>,
+    result: Option<[u32; 2]>,
+}
+
 type Block = (usize, [u32; 2], [u32; 2]);
 
 // A range occupies at most four blocks at its own scale. A notification
@@ -305,6 +314,7 @@ impl Results {
             let mut rest = text;
             let mut call = General;
             let mut formula_text = false;
+            let mut lookup = None::<Lookup>;
             let mut direct = false;
             stack.clear();
             for p in pieces(text) {
@@ -315,18 +325,26 @@ impl Results {
                 }
                 match token {
                     "(" => {
-                        stack.push((call, formula_text));
+                        stack.push((call, formula_text, lookup.take()));
                         formula_text = false;
                         call = General;
                         direct = true;
                         continue;
                     },
                     ")" => {
-                        stack.pop();
+                        if let Some((_, _, Some(lookup))) = stack.pop()
+                            && lookup.argument >= 2
+                            && (lookup.search.is_none() || lookup.search != lookup.result)
+                        {
+                            dynamic.push(index);
+                        }
                         direct = false;
                         continue;
                     },
                     ";" | "," => {
+                        if let Some((_, _, Some(lookup))) = stack.last_mut() {
+                            lookup.argument += 1;
+                        }
                         direct = true;
                         continue;
                     },
@@ -338,13 +356,15 @@ impl Results {
                 }
                 if rest.trim_start().starts_with('(') && token.starts_with(char::is_alphabetic) {
                     let function = token.to_ascii_uppercase();
+                    let short_name = function.rsplit('.').next();
+                    lookup = (short_name == Some("LOOKUP")).then(Lookup::default);
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
                     // SUMIF and AVERAGEIF project the criteria rectangle from
                     // the first cell of their third argument. Like OFFSET,
                     // they can read outside every explicit reference.
                     if matches!(call, Offset | Indirect)
-                        || matches!(function.rsplit('.').next(), Some("SUMIF" | "AVERAGEIF"))
+                        || matches!(short_name, Some("SUMIF" | "AVERAGEIF"))
                     {
                         if self.moved {
                             pending.push(index);
@@ -410,18 +430,29 @@ impl Results {
                     }
                     continue;
                 };
+                if arg
+                    && area.sheet == last
+                    && let Some((_, _, Some(lookup))) = stack.last_mut()
+                {
+                    let shape = [0, 1].map(|i| area.hi[i] - area.lo[i]);
+                    match lookup.argument {
+                        1 => lookup.search = Some(shape),
+                        2 => lookup.result = Some(shape),
+                        _ => {},
+                    }
+                }
                 // Only a direct range argument can inherit its function's
                 // range semantics. Operators can force scalar intersection
                 // first, even inside SUM, ROWS, or a call on the other axis.
                 let kind = if arg {
-                    stack.last().map_or(General, |&(kind, _)| kind)
+                    stack.last().map_or(General, |frame| frame.0)
                 } else {
                     General
                 };
-                if stack.iter().any(|&(_, reads_formula)| reads_formula) {
+                if stack.iter().any(|frame| frame.1) {
                     expressions.add(area, index);
                 }
-                let position = stack.iter().any(|(k, _)| matches!(k, Position | Cell));
+                let position = stack.iter().any(|frame| matches!(frame.0, Position | Cell));
                 if kind == OtherAxis {
                     continue;
                 }

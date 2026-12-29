@@ -390,3 +390,41 @@ fn dynamic_readers_notice_a_name_that_grows_beyond_the_stored_data() {
     assert_eq!(cache(&changed, "/Refs/A1"), None);
     assert_eq!(cache(&changed, "/Refs/B1"), None);
 }
+
+#[test]
+fn lookup_reads_beyond_a_short_result_vector_and_invalidates_its_dependents() {
+    let mut refs = format!(
+        "<table:table-row>{}{}{}{}{}</table:table-row>",
+        cell("LOOKUP(6;[.A2:.A7];[Data.B1:.B2])", 60),
+        cell("[.A1]+1", 61),
+        cell("LOOKUP(2;[.A2:.A3];[Data.B1:.B2])", 20),
+        cell("LOOKUP(5;[.A2:.A7])", 5),
+        cell("SUM(LOOKUP(4;[.A2:.D2];[Data.A1:.B1]))", 4)
+    );
+    refs.push_str(&format!(
+        "<table:table-row>{}{}{}{}</table:table-row>",
+        cell("", 1),
+        cell("", 2),
+        cell("", 3),
+        cell("", 4)
+    ));
+    for n in 2..=6 {
+        refs.push_str(&format!(
+            "<table:table-row>{}</table:table-row>",
+            cell("", n)
+        ));
+    }
+    let file = sheet(&refs, "");
+    for (kind, index, path) in [("row", 3, "/Refs/A1"), ("col", 2, "/Refs/E1")] {
+        let changed = file
+            .add("/Data", NewNode::wire(kind).at(pos(index)))
+            .must()
+            .file;
+        assert_eq!(cache(&changed, path), None, "{kind}");
+        if kind == "row" {
+            assert_eq!(cache(&changed, "/Refs/B1"), None);
+        }
+        assert_eq!(cache(&changed, "/Refs/C1").as_deref(), Some("20"));
+        assert_eq!(cache(&changed, "/Refs/D1").as_deref(), Some("5"));
+    }
+}
