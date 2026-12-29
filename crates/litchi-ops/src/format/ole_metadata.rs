@@ -142,6 +142,7 @@ pub(crate) fn apply(
         )
         .with_format(format));
     }
+    crate::node::metadata::check_keys(props, format)?;
     for (key, value) in props.iter() {
         let name = key.as_str();
         if let Some(custom) = strip_custom(name) {

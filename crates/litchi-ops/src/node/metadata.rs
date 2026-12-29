@@ -202,6 +202,36 @@ pub(crate) fn resolve<'f>(
     Some(crate::path::arg::validate(path).and_then(|()| MetadataNode::find(file, key)))
 }
 
+/// Check aliases before staging the first assignment, including when
+/// warning mode might later remove an unrelated key.
+#[cfg(any(
+    feature = "doc",
+    feature = "xls",
+    feature = "ppt",
+    feature = "odt",
+    feature = "ods",
+    feature = "odp",
+    odf_objects
+))]
+pub(crate) fn check_keys(props: &crate::Props<'_>, format: FileFormat) -> Result<()> {
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (key, _) in props.iter() {
+        let name = key.as_str();
+        if !seen.insert(canonical(name).to_ascii_lowercase()) {
+            return Err(crate::Error::new(
+                crate::Code::InvalidArgument,
+                "a document property was assigned more than once",
+            )
+            .with_property_wire(name)
+            .with_format(format));
+        }
+    }
+    Ok(())
+}
+
 fn canonical(name: &str) -> &str {
     if name.eq_ignore_ascii_case("creator") {
         return "author";

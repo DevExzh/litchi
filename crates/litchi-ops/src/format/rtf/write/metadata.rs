@@ -330,10 +330,10 @@ pub(super) fn set(
     let current = root.then(|| file.document().info());
     let mut seen = Vec::new();
     // Validate aliases before a refused value can be removed by warning mode.
-    if root {
+    {
         for (key, _) in props.iter() {
             let name = key.as_str();
-            let field = member(name, true)?;
+            let field = member(name, root)?;
             if seen.contains(&field) {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -347,7 +347,7 @@ pub(super) fn set(
     }
     for (i, (key, value)) in props.iter().enumerate() {
         let name = key.as_str();
-        let field = if root { seen[i] } else { member(name, false)? };
+        let field = seen[i];
         let original = if field == Member::Number(InfoNumber::Version) {
             Some(file.document().info())
         } else {

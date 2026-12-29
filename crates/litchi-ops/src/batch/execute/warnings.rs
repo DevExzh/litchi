@@ -361,6 +361,21 @@ fn apply_skipping(
             current = Some(next);
             continue;
         }
+        // The typed metadata setters retain their format-level refusal
+        // for fields the format lacks. A command can skip a named field.
+        let error = if verb == Verb::Set
+            && attempt
+                .path
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case("/metadata"))
+            && error.code() == Code::UnsupportedCapability
+            && let Some(key) = error.property_wire()
+        {
+            Error::new(Code::UnsupportedProperty, error.message().to_owned())
+                .with_property_wire(key)
+        } else {
+            error
+        };
         let error = if box_text_refusal(format, &error) {
             Error::new(Code::UnsupportedProperty, error.message().to_owned())
                 .with_format(format.unwrap_or(litchi_core::FileFormat::Odt))
