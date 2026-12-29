@@ -213,7 +213,7 @@ pub(super) fn add_notes(
     let child = parent.child(Item::Notes(page), "notes", None);
     let file = parent.file();
     let commit = if child.own_story().is_some() {
-        let plan = super::plan_set(std::slice::from_ref(&child), node.props(), limits)?;
+        let plan = super::plan_set(std::slice::from_ref(&child), node.props(), limits, false)?;
         super::commit_scene(file, &plan.cell_text, &plan.changes, limits)?
     } else {
         let values = super::admit(file, None, Kind::Notes, node.props(), limits)?;
