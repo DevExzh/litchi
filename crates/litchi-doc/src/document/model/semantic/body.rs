@@ -155,31 +155,37 @@ impl Document {
         let mut special = table
             .stored_runs_in_range(start_cp, end_cp)
             .iter()
-            .filter(|run| run.properties.is_spec)
+            .filter(|run| {
+                run.properties.is_spec || run.properties.is_revision_deleted == Some(true)
+            })
             .peekable();
         if special.peek().is_none() {
             return crate::parts::text::display_text_breaks(text).into_owned();
         }
         let mut output = String::with_capacity(text.len());
         let mut segment_start = 0usize;
+        let mut segment_cp = start_cp;
         for run in special {
             let from = run.start_cp.max(start_cp);
             let to = run.end_cp.min(end_cp);
-            let (Some(from), Some(to)) =
-                (byte_at(text, start_cp, from), byte_at(text, start_cp, to))
-            else {
+            let tail = &text[segment_start..];
+            let (Some(begin), Some(end)) = (
+                byte_at(tail, segment_cp, from),
+                byte_at(tail, segment_cp, to),
+            ) else {
                 continue;
             };
-            if from < segment_start {
-                continue;
-            }
+            segment_cp = to;
+            let (from, to) = (segment_start + begin, segment_start + end);
             output.push_str(&crate::parts::text::display_text_breaks(
                 &text[segment_start..from],
             ));
-            output.push_str(&crate::paragraph::displayed(
-                &text[from..to],
-                &run.properties,
-            ));
+            if run.properties.is_revision_deleted != Some(true) {
+                output.push_str(&crate::paragraph::displayed(
+                    &text[from..to],
+                    &run.properties,
+                ));
+            }
             segment_start = to;
         }
         output.push_str(&crate::parts::text::display_text_breaks(

@@ -1543,7 +1543,7 @@ impl MarkdownWriter {
                 }
                 for run in paragraph.iter_runs() {
                     let text = run.text()?;
-                    if !text.is_empty() {
+                    if !text.is_empty() && run.properties().is_revision_deleted != Some(true) {
                         let position = run.properties().vertical_position;
                         self.write_formatted_text(
                             text,
@@ -3403,6 +3403,9 @@ fn write_link_end(output: &mut String, destination: &str, title: Option<&str>) {
 fn doc_run_markdown_text(run: &litchi_doc::Run) -> Result<std::borrow::Cow<'_, str>> {
     let raw = run.text()?;
     let props = run.properties();
+    if props.is_revision_deleted == Some(true) {
+        return Ok(std::borrow::Cow::Borrowed(""));
+    }
     if !raw.contains(['\x0c', '\x0e']) || (props.is_spec && props.symbol.is_some()) {
         return Ok(run.displayed_text());
     }
@@ -3538,7 +3541,9 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
     match paragraph {
         #[cfg(feature = "doc")]
         Paragraph::Doc(doc) => {
-            if doc.iter_runs().any(|run| run.properties().is_spec) {
+            if doc.iter_runs().any(|run| {
+                run.properties().is_spec || run.properties().is_revision_deleted == Some(true)
+            }) {
                 let mut text = String::new();
                 for run in doc.iter_runs() {
                     text.push_str(&doc_run_markdown_text(run)?);

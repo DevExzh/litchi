@@ -720,14 +720,8 @@ impl Edit {
         let xml = owner.blob().to_vec();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(&xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(crate::Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_hyperlink",
-                "hyperlink edits do not select markup-compatibility branches",
-            ));
-        }
-        let shape = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, &xml)?;
+        let shape = targets.direct(scene.shape(key)?, "set_hyperlink")?;
         // A picture's and a group's click lives on its `p:cNvPr` alone: a
         // picture has no text body, and a group's runs belong to its members.
         match (shape, scope) {

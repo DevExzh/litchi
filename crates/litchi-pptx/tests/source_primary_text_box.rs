@@ -587,16 +587,29 @@ fn additions_do_not_activate_dangling_shape_references() {
 }
 
 #[test]
-fn addition_refuses_mce_branch_selection_before_staging() {
+fn addition_keeps_both_branches_and_reserves_the_fallback_id() {
     let extra = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><mc:Choice Requires="p14"><p:sp><p:nvSpPr><p:cNvPr id="100" name="Choice"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></mc:Choice><mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="101" name="Fallback"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></mc:Fallback></mc:AlternateContent>"#;
     let before = slide_extra(&bytes(1, false), "</p:spTree>", extra);
     let source = open(&before);
     let mut edit = source.edit().unwrap();
-    assert!(
-        edit.add_text_box(Position::new(0), "must refuse", BOUNDS)
-            .is_err()
+    assert_eq!(
+        edit.add_text_box(Position::new(0), "next", BOUNDS).unwrap(),
+        102
     );
-    assert!(edit.commit().unwrap().patch().is_noop());
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let parts = members(&after.to_bytes().unwrap());
+    let xml = std::str::from_utf8(&parts["ppt/slides/slide1.xml"]).unwrap();
+    assert!(xml.contains(extra));
+    assert!(xml.find(extra).unwrap() < xml.find(">next<").unwrap());
+    assert_eq!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
     assert_eq!(source.to_bytes().unwrap(), before);
 }
 

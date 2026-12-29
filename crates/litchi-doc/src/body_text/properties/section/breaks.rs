@@ -198,7 +198,7 @@ impl Edit {
         // bounds once, after the field and drawing tables have shifted.
         for (a, b, text) in changes.into_iter().rev() {
             let range = (origin + a, origin + b);
-            self.refuse_tracked(range.0, range.1)?;
+            self.refuse_erasure(range.0, range.1)?;
             candidate
                 .splice_story(work, slot, old.len(), range, &text)
                 .map_err(anchored)?;

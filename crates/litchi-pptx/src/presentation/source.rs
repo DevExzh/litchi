@@ -2977,7 +2977,6 @@ impl SourceBackedSlideEdit {
         hidden: Option<bool>,
     ) -> Result<bool> {
         self.check_execution()?;
-        self.refuse_enclosed("set_slide_properties")?;
         if name.is_none() && hidden.is_none() {
             return Ok(false);
         }
@@ -3086,11 +3085,6 @@ impl SourceBackedSlideEdit {
         reference: Option<&[u8]>,
     ) -> Result<bool> {
         self.check_execution()?;
-        if self.source.mce == crate::presentation::transition::SlideMce::ShapeTree {
-            return Err(crate::presentation::transition::enclosed_edit_refusal(
-                "remove_shape",
-            ));
-        }
         if self.operation_used {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -3106,24 +3100,24 @@ impl SourceBackedSlideEdit {
         self.check_execution()?;
         // A slide that encloses markup compatibility in shape children is
         // spliced on its source bytes.
-        let (xml, changed) = if self.source.mce == crate::presentation::transition::SlideMce::Plain
-        {
-            crate::opened::stage_shape_removal_from(
-                self.working.as_bytes(),
-                shape.into(),
-                self.source.max_output_bytes,
-                crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
-                reference,
-            )?
-        } else {
-            crate::opened::stage_enclosed_shape_removal_with_limits(
-                self.working.as_bytes(),
-                shape.into(),
-                self.source.max_output_bytes,
-                crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
-                reference,
-            )?
-        };
+        let (xml, changed) =
+            if self.source.mce != crate::presentation::transition::SlideMce::Enclosed {
+                crate::opened::stage_shape_removal_from(
+                    self.working.as_bytes(),
+                    shape.into(),
+                    self.source.max_output_bytes,
+                    crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+                    reference,
+                )?
+            } else {
+                crate::opened::stage_enclosed_shape_removal_with_limits(
+                    self.working.as_bytes(),
+                    shape.into(),
+                    self.source.max_output_bytes,
+                    crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+                    reference,
+                )?
+            };
         let Some(xml) = xml else {
             return Ok(false);
         };
@@ -3151,7 +3145,6 @@ impl SourceBackedSlideEdit {
         replacements: &[crate::opened::ShapeTextReplacement<'_>],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_shape_texts")?;
         if replacements.is_empty() {
             return Ok(0);
         }
@@ -3197,7 +3190,6 @@ impl SourceBackedSlideEdit {
         chunks: &[&[crate::opened::ShapeTextReplacement<'_>]],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_shape_text_chunks")?;
         let shape_limits =
             crate::open_options::selected(self.source.semantic_limits.as_ref()).shape();
         if chunks.len() > shape_limits.shapes() {
@@ -3292,7 +3284,6 @@ impl SourceBackedSlideEdit {
         replacements: &[crate::opened::ShapePropertiesReplacement<'_>],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_shape_properties")?;
         if replacements.is_empty() {
             return Ok(0);
         }
@@ -3337,7 +3328,6 @@ impl SourceBackedSlideEdit {
         chunks: &[&[crate::opened::ShapePropertiesReplacement<'_>]],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_shape_property_chunks")?;
         let shape_limits =
             crate::open_options::selected(self.source.semantic_limits.as_ref()).shape();
         if chunks.len() > shape_limits.shapes() {
@@ -3400,7 +3390,6 @@ impl SourceBackedSlideEdit {
         edits: &[crate::opened::TextAssignment<'_>],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_text_properties")?;
         if edits.is_empty() {
             return Ok(0);
         }
@@ -3436,7 +3425,6 @@ impl SourceBackedSlideEdit {
         change: &crate::opened::TextChange<'_>,
     ) -> Result<Option<litchi_core::Position>> {
         self.check_execution()?;
-        self.refuse_enclosed("text_structure")?;
         if matches!(body, crate::opened::TextBody::Notes { .. }) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -3481,7 +3469,6 @@ impl SourceBackedSlideEdit {
         mut changes: Option<&mut Vec<bool>>,
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_text_properties")?;
         if chunks.iter().all(|chunk| chunk.is_empty()) {
             if let Some(changes) = changes.as_deref_mut() {
                 changes.clear();
@@ -3526,7 +3513,6 @@ impl SourceBackedSlideEdit {
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
         self.check_execution()?;
-        self.refuse_enclosed("add_text_box")?;
         if self.operation_used {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -3569,19 +3555,6 @@ impl SourceBackedSlideEdit {
 
     fn check_execution(&self) -> Result<()> {
         check_execution_context(self.context.as_ref())
-    }
-
-    /// Shape edits retain the compatibility guard. The separate transition
-    /// path preserves the entire shape tree, while enclosed whole-child
-    /// removal keeps its dedicated source proof.
-    fn refuse_enclosed(&self, operation: &'static str) -> Result<()> {
-        if self.source.mce == crate::presentation::transition::SlideMce::Plain {
-            Ok(())
-        } else {
-            Err(crate::presentation::transition::enclosed_edit_refusal(
-                operation,
-            ))
-        }
     }
 
     fn into_commit(self) -> SourceBackedSlideCommit {
