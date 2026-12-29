@@ -143,7 +143,10 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             // Charge even repeated tags in full, plus one byte for packing.
             // This covers publishing every run separately as well as groups.
             Some("paragraph") if empty => "<text:p></text:p>".len() + 1,
-            Some("paragraph") if group.is_some() => 32,
+            Some("paragraph") if group.is_some() && count == 1 && props[0].0.as_str() == "text" => {
+                32
+            },
+            Some("paragraph") if group.is_some() => 256 + 64 * count,
             Some("paragraph") => 96 + 64 * count,
             Some("run")
                 if matches!(props, [(key, PropValue::Text(text))]
@@ -152,7 +155,13 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
                 "<text:span></text:span>".len() + 1
             },
             // A run carries its text and may name a shared automatic style.
-            Some("run") if group.is_some() && count > 1 => 256 + 64 * count,
+            Some("run")
+                if group.is_some()
+                    && (count > 1 || props.first().is_some_and(|(k, _)| k.as_str() != "text")) =>
+            {
+                256 + 64 * count
+            },
+            Some("footnote" | "endnote") if group.is_some() => 256 + 96 * count,
             Some("run") => 32 + 48 * count.saturating_sub(1),
             // Both markers and their name, metadata and paragraph. A large
             // field may also hit the XML event or patch limit after escaping.

@@ -743,10 +743,10 @@ pub(crate) fn starts_outline(item: &crate::BatchItem<'_>) -> bool {
         Some("toc" | "heading") => true,
         Some("paragraph") => {
             item.parent.as_deref() == Some("/body")
-                && item
-                    .props
-                    .as_ref()
-                    .is_some_and(|props| props.len() == 1 && props.get(crate::keys::TEXT).is_some())
+                && item.props.as_ref().is_some_and(|props| {
+                    props.get(crate::keys::TEXT).is_some()
+                        && props.get(crate::Key::wire("listStyle")).is_none()
+                })
         },
         Some("hyperlink") => item
             .props
@@ -758,6 +758,12 @@ pub(crate) fn starts_outline(item: &crate::BatchItem<'_>) -> bool {
     }
 }
 
+// Direct formatting creates one automatic style. A named style may need
+// to be resolved after a preceding edit and is handled individually.
+fn inline_key(key: &str) -> bool {
+    super::spec::RUN_PROPS[2..].iter().any(|p| p.name == key)
+}
+
 pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
     if item.command != "add" || item.after.is_some() || item.index.is_some() {
         return None;
@@ -765,7 +771,7 @@ pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
     let parent = item.parent.as_deref()?;
     let kind = match item.kind.as_deref()? {
         "paragraph" if parent == "/body" => Kind::Paragraph,
-        "run" | "hyperlink" if parent.starts_with("/body/p[") => Kind::Run,
+        "run" | "hyperlink" | "footnote" | "endnote" if parent.starts_with("/body/p[") => Kind::Run,
         "heading" if parent == "/body" => Kind::Heading,
         "bookmark" if parent.starts_with("/body/h[") => Kind::Bookmark,
         _ => return None,
@@ -777,12 +783,16 @@ pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
     if let Some(props) = &item.props {
         for (key, value) in props {
             let simple = match kind {
-                Kind::Paragraph => key.as_str() == "text",
+                // Direct paragraph properties precede tabs, borders and lists.
+                Kind::Paragraph => {
+                    key.as_str() == "text"
+                        || super::spec::PARAGRAPH_PROPS[2..27]
+                            .iter()
+                            .any(|p| p.name == key.as_str())
+                        || inline_key(key.as_str())
+                },
                 Kind::Heading => matches!(key.as_str(), "text" | "level"),
-                Kind::Run => matches!(
-                    key.as_str(),
-                    "text" | "bold" | "italic" | "underline" | "url"
-                ),
+                Kind::Run => matches!(key.as_str(), "text" | "url") || inline_key(key.as_str()),
                 _ => key.as_str() == "name",
             };
             if !simple || matches!(value, crate::PropValue::List(_)) {

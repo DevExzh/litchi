@@ -42,12 +42,19 @@ pub(super) fn group(out: &mut Out, first: usize) {
     // References to an earlier picture must stay after its add, including
     // when the first use is in a table and the second in a body paragraph.
     if !out.frames.nested {
-        group_inlines(out, first);
+        // Leave the leading outline link with its paragraph. Best effort
+        // can then recognize the outline before a long run of empty slots.
+        let leading = out.marks.contents.is_some()
+            && out.items.get(first + 1).is_some_and(|item| {
+                item.kind.as_deref() == Some("hyperlink")
+                    && crate::format::odt::write::coalesce::starts_outline(item)
+            });
+        group_inlines(out, if leading { first + 2 } else { first });
     }
 }
 
 fn group_inlines(out: &mut Out, first: usize) {
-    // Body paragraphs have no text assignment here. Their inline children
+    // Inline children follow any initial text in the paragraph add and
     // address the finished paragraph sequence, independently of layout.
     // Extract only the children. The other items stay in the dump's
     // allocation, which still has room to append the children again.
@@ -212,10 +219,15 @@ fn layout_only(item: &BatchItem<'_>) -> bool {
         })
 }
 
-/// A single plain run can share the paragraph add or the assignment
-/// which already formats a cell's first paragraph.
+/// A leading plain run can share the paragraph add in an outline.
+/// Keep cell and list packing restricted to a single plain run.
 pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
-    if let [set, run] = &mut out.items[first..]
+    if let [set, run, rest @ ..] = &mut out.items[first..]
+        && (rest.is_empty()
+            || out.marks.contents.is_some()
+                && !existing
+                && set.parent.as_deref() == Some("/body")
+                && rest[0].kind.is_some())
         && (!existing || layout_only(set))
         && run.kind.as_deref() == Some(ElementKind::Run.as_str())
         && let Some(props) = &run.props
@@ -225,7 +237,7 @@ pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
         set.props
             .get_or_insert_default()
             .push(crate::Key::wire("text"), text.clone());
-        out.items.pop();
+        out.items.remove(first + 1);
     }
 }
 

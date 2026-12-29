@@ -1934,6 +1934,7 @@ fn paragraph(
         #[cfg(feature = "odt")]
         if out.format == FileFormat::Odt
             && (existing
+                || parent == "/body" && out.marks.contents.is_some()
                 || node
                     .as_odt()
                     .and_then(|n| n.leaf())
