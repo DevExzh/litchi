@@ -17,7 +17,7 @@ impl Edit {
         slide: usize,
         ends: &[(Position, [bool; 2])],
     ) -> Result<()> {
-        let part = self.resolve_slide(slide.into())?.part_name;
+        let part = self.drawing_part(slide.into())?.part_name;
         let xml = self.working.get_part(&part)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = Scene::read(xml, limits)?;

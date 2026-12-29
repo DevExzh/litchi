@@ -1,5 +1,5 @@
 //! Resolve bindings against the original shape tree, before any ordinals change.
-use super::{Pptx, Result, Target};
+use super::{Pptx, Result, Target, TreeContainer};
 use litchi_core::Position;
 use litchi_pptx::animations::SequenceContext;
 use litchi_pptx::shape::Shape;
@@ -11,21 +11,19 @@ type Ends = Vec<(Position, [bool; 2])>;
 #[derive(Default)]
 pub(super) struct Dependencies {
     pub(super) warnings: Vec<String>,
-    pub(super) connectors: Vec<(usize, Ends)>,
+    pub(super) connectors: Vec<(TreeContainer, Ends)>,
 }
 
 impl Dependencies {
     pub(super) fn collect(file: &Pptx, positions: &[Target]) -> Result<Self> {
         let mut result = Self::default();
         for group in positions.chunk_by(|a, b| {
-            matches!((a, b), (Target::Shape { slide: a, .. }, Target::Shape { slide: b, .. }) if a == b)
+            matches!((a, b), (Target::Shape { owner: a, .. }, Target::Shape { owner: b, .. }) if a == b)
         }) {
-            let Target::Shape { slide, .. } = group[0] else {
+            let Target::Shape { owner, .. } = group[0] else {
                 continue;
             };
-            let Some(scene) = file.slide_scene(slide)? else {
-                continue;
-            };
+            let scene = owner.scene(file)?;
             let xml = litchi_pptx::shape::owned::raw::xml(&scene);
             let timing = memchr::memmem::find(xml, b"timing").is_some();
             if !timing && memchr::memmem::find(xml, b"Cxn").is_none() {
@@ -36,7 +34,7 @@ impl Dependencies {
             let mut targets = group.iter().peekable();
             for shape in scene.iter() {
                 let position = shape.position().get();
-                if targets.next_if(|t| **t == Target::Shape { slide, position }).is_some()
+                if targets.next_if(|t| **t == Target::Shape { owner, position }).is_some()
                     || shape.parent().is_some_and(|p| removed.contains(&p.position().get()))
                 {
                     removed.insert(position);
@@ -60,9 +58,9 @@ impl Dependencies {
                         ends[end] = true;
                         if removed.contains(&position) { continue; }
                         result.warnings.push(format!(
-                            "Detached connector {:?} on slide {} from shape {id}.",
+                            "Detached connector {:?} on {} from shape {id}.",
                             shape.name().unwrap_or(""),
-                            slide + 1
+                            owner.path()?
                         ));
                     }
                 }
@@ -71,9 +69,10 @@ impl Dependencies {
                 }
             }
             if !ends_by_shape.is_empty() {
-                result.connectors.push((slide, ends_by_shape));
+                result.connectors.push((owner, ends_by_shape));
             }
-            if timing {
+            if timing && let Some(slide) = owner.slide() {
+                let slide = slide as usize;
                 for (index, effect) in file.animation_effects(slide)?.iter().enumerate() {
                     let id = effect.timing.shape_id;
                     if let SequenceContext::Interactive {

@@ -90,10 +90,6 @@ fn arrange(
     order: Order<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, usize)> {
-    let slide = tree.container.slide().ok_or_else(|| {
-        error(Code::UnsupportedProperty, "zorder requires a slide drawing")
-            .with_property_wire("zorder")
-    })?;
     let from = tree.handle.position();
     // Named extremes pass ink as well, without changing the public
     // numbering of the addressable drawings.
@@ -171,7 +167,9 @@ fn arrange(
         }
     };
     let mut deferred = None;
-    if let Editable::Source(package) = &source {
+    if let Editable::Source(package) = &source
+        && let Some(slide) = tree.container.slide()
+    {
         let mut native = package.edit_with_options(super::write::source_edit_options(budget))?;
         if native
             .try_move_drawing(Position::new(slide as usize), from, to)
@@ -194,9 +192,8 @@ fn arrange(
         let mut native = base.edit_with_options(opened_edit_options(native_snapshot_budget(
             &limits.with_snapshot_budget(budget),
         )))?;
-        native
-            .move_drawing(slide as usize, from, to)
-            .map_err(refused)?;
+        let index = tree.container.select(&mut native)?;
+        native.move_drawing(index, from, to).map_err(refused)?;
         file.commit_native(source, native)?
     };
     let commit = match first {
@@ -214,9 +211,10 @@ fn arrange(
 
 fn owner(item: &Item) -> Option<(TreeContainer, Option<Position>)> {
     match item {
-        Item::Slide(s) => Some((TreeContainer::Slide(s.position), None)),
         Item::Tree(t) if t.kind == Kind::Group => Some((t.container, Some(t.handle.position()))),
-        _ => None,
+        _ => TreeContainer::drawing_parent(item)
+            .ok()
+            .map(|container| (container, None)),
     }
 }
 
@@ -266,7 +264,7 @@ impl Pptx {
         let Some(parent) = owner(resolved.item()) else {
             return Err(error(
                 Code::UnsupportedType,
-                "drawing placement requires a slide or group parent",
+                "drawing placement requires a slide, group, master or layout",
             ));
         };
         let order = match placement {
@@ -317,11 +315,6 @@ impl Pptx {
         let Item::Tree(group) = resolved.item() else {
             return Err(error(Code::UnsupportedType, "expected a group"));
         };
-        let slide = group
-            .container
-            .slide()
-            .ok_or_else(|| error(Code::UnsupportedType, "expected a group on a slide"))?
-            as usize;
         let children = || group.handle.children();
         let count = children().filter(is_content).count();
         let index = match order {
@@ -352,8 +345,8 @@ impl Pptx {
         let mut path = parent.path().clone().into_owned();
         push(&mut path, numbered(kind.name(), ordinal))?;
         // Reuse the ordinary writer for the drawing and its relationships.
-        // The temporary slide append and the group splice publish as one edit.
-        let root = Path::from_steps([numbered("slide", slide)]);
+        // The temporary append and the group splice publish as one edit.
+        let root = group.container.path()?;
         let added = NewNode::wire(node.kind_name()).with_props(remaining(node.props()))?;
         let (first, appended) = if kind == Kind::Connector {
             self.add_connector((&root).into(), &added, limits, Some(&group.handle))?
@@ -373,6 +366,7 @@ impl Pptx {
                 .saturating_sub(first.snapshot_bytes()),
         );
         let mut edit = file.native_edit(&source, &limits)?;
+        let slide = group.container.select(&mut edit)?;
         edit.nest_drawing(slide, group.handle.position(), id, index)?;
         let next = file.commit_native(source, edit)?;
         let result = crate::path::resolve::get(&Nav::new(&next.after), &PathArg::from(&path))?;

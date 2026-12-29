@@ -26,7 +26,7 @@ impl Connections {
     pub(super) fn resolve(
         &self,
         file: &Pptx,
-        slide: usize,
+        owner: super::super::node::TreeContainer,
         connector: Option<Position>,
         group: Option<&Handle>,
     ) -> Result<Endpoints> {
@@ -38,9 +38,7 @@ impl Connections {
         {
             return Ok(endpoints);
         }
-        let scene = file
-            .slide_scene(slide)?
-            .ok_or_else(|| error(Code::PathNotFound, "connector slide is missing"))?;
+        let scene = owner.scene(file)?;
         let mut current = [None; 2];
         if let Some(shape) = connector {
             let handle = scene
@@ -146,9 +144,7 @@ impl Connections {
                         let Item::Tree(tree) = target.item() else {
                             return Err(invalid());
                         };
-                        if tree.container.slide().map(|s| s as usize) != Some(slide)
-                            || !available(&tree.handle)
-                        {
+                        if tree.container != owner || !available(&tree.handle) {
                             return Err(invalid());
                         }
                         tree.handle.clone()

@@ -5,6 +5,7 @@ pub(super) mod animation;
 mod background;
 mod comments;
 mod copy;
+mod design;
 mod disconnect;
 mod drawing_order;
 #[cfg(feature = "equation")]
@@ -85,6 +86,7 @@ pub struct Edit {
     working: Working,
     slides: Vec<Slide>,
     slide_name_index: Option<SlideNameIndex>,
+    design: Option<design::DrawingPart>,
     state_ready: bool,
     /// Slide payloads this transaction read back as a complete scene when it
     /// staged them, by part name.
@@ -206,6 +208,7 @@ impl Edit {
             working: Working::new(Arc::clone(&source.package)),
             slides: Vec::new(),
             slide_name_index: None,
+            design: None,
             state_ready: false,
             scene_read: HashMap::new(),
             planned: None,
@@ -229,6 +232,7 @@ impl Edit {
             working: Working::new(Arc::clone(&package)),
             slides: Vec::new(),
             slide_name_index: None,
+            design: None,
             state_ready: false,
             scene_read: HashMap::new(),
             planned: None,
@@ -842,11 +846,11 @@ impl Edit {
         shape: impl Into<crate::shape::Key<'k>>,
         text: impl AsRef<str>,
     ) -> Result<bool> {
-        let selected_slide = self.resolve_slide(slide.into())?;
+        let selected_slide = self.drawing_part(slide.into())?;
         let key = shape.into();
         let text = text.as_ref();
         let owner = self.working.get_part(&selected_slide.part_name)?;
-        crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        crate::parts::validate_content_type(owner, selected_slide.content_type)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let selected_shape = scene.shape(key)?;
@@ -1181,9 +1185,9 @@ impl Edit {
         slide: impl Into<crate::slide::Selector<'s>>,
         edits: &[super::TextAssignment<'_>],
     ) -> Result<usize> {
-        let selected_slide = self.resolve_slide(slide.into())?;
+        let selected_slide = self.drawing_part(slide.into())?;
         let owner = self.working.get_part(&selected_slide.part_name)?;
-        crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        crate::parts::validate_content_type(owner, selected_slide.content_type)?;
         let text = self.source_ref()?.limits.max_text_bytes();
         let shape = self.semantic_limits().shape();
         let mut stage = |xml: &[u8], chunks: &[&[super::TextAssignment<'_>]]| {
@@ -1348,7 +1352,7 @@ impl Edit {
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
@@ -1366,7 +1370,7 @@ impl Edit {
             conformance,
             self.source_ref()?.limits,
         )?;
-        self.append_checked_shape(&selected, shape_id, fragment.as_bytes())?;
+        self.append_checked_shape(&selected.part_name, shape_id, fragment.as_bytes())?;
         Ok(shape_id)
     }
 
@@ -1386,7 +1390,7 @@ impl Edit {
             return Err(invalid("invalid connector geometry"));
         }
         super::geometry::validate_bounds_domain(bounds, false)?;
-        let selected = self.resolve_slide(crate::slide::Selector::Position(
+        let selected = self.drawing_part(crate::slide::Selector::Position(
             litchi_core::Position::new(slide),
         ))?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
@@ -1443,7 +1447,7 @@ impl Edit {
         shape: litchi_core::Position,
         sites: [Option<Option<(u32, u32)>>; 2],
     ) -> Result<bool> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, limits)?;
@@ -1528,7 +1532,7 @@ impl Edit {
         resource: &crate::media_parts::Resource,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         validate_bounds(bounds, "picture")?;
         validate_shape_text(name.as_ref(), self.source_ref()?.limits, "picture name")?;
         if resource.data.is_empty() {
@@ -1560,7 +1564,7 @@ impl Edit {
 
     fn insert_picture(
         &mut self,
-        selected: Slide,
+        selected: design::DrawingPart,
         name: &str,
         preferred: PackURI,
         resource: Option<&crate::media_parts::Resource>,
@@ -1618,12 +1622,20 @@ impl Edit {
         slide: impl Into<crate::slide::Selector<'s>>,
         shape: impl Into<crate::shape::Key<'k>>,
     ) -> Result<bool> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let key = shape.into();
         let owner = self.working.get_part(&selected.part_name)?;
         let blob = owner.blob();
         let shape_limits = self.semantic_limits().shape();
-        let span = super::xml::shape_removal_span_with_limits(blob, key, shape_limits)?;
+        let design = if selected.content_type == litchi_opc::constants::content_type::PML_SLIDE {
+            None
+        } else {
+            design::remove_member(blob, key, shape_limits)?
+        };
+        let span = match &design {
+            Some((span, _)) => span.clone(),
+            None => super::xml::shape_removal_span_with_limits(blob, key, shape_limits)?,
+        };
         let mut removed_relationships =
             shape_relationship_ids(super::xml::span_bytes(blob, span.clone())?, owner.rels())?;
         // A SmartArt's cached drawing is related by the slide but named only
@@ -1633,19 +1645,22 @@ impl Edit {
             .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
             .collect();
         removed_relationships.extend(drawings);
-        let (xml, _) = super::xml::stage_shape_removal_from(
-            blob,
-            key,
-            self.semantic_limits().shape().output_bytes(),
-            shape_limits,
-            self.source_ref()?
-                .package
-                .get_part(&selected.part_name)
-                .ok()
-                .map(|p| p.blob()),
-        )?;
-        let xml =
-            xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;
+        let xml = if let Some((_, xml)) = design {
+            xml
+        } else {
+            let (xml, _) = super::xml::stage_shape_removal_from(
+                blob,
+                key,
+                self.semantic_limits().shape().output_bytes(),
+                shape_limits,
+                self.source_ref()?
+                    .package
+                    .get_part(&selected.part_name)
+                    .ok()
+                    .map(|p| p.blob()),
+            )?;
+            xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?
+        };
         let has_timing = memchr::memmem::rfind(blob, b"timing").is_some();
         let retained_relationships = shape_relationship_ids(&xml, owner.rels())?;
         let mut candidate = self.working.clone();
@@ -1974,7 +1989,7 @@ impl Edit {
         cells: &[Vec<String>],
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
@@ -2076,7 +2091,7 @@ impl Edit {
         if name.contains('\0') || name.len() > 32_767 {
             return Err(invalid("chart frame name is not valid text"));
         }
-        let selected = self.resolve_slide(slide)?;
+        let selected = self.drawing_part(slide)?;
         let spec = chart.clone().with_binding(Binding::sheet("Sheet1"));
         let extended = spec.variant().kind.is_extended();
         let workbook =
@@ -2997,7 +3012,7 @@ impl Edit {
         bounds: (i64, i64, i64, i64),
         fill_color: Option<&str>,
     ) -> Result<u32> {
-        let selected = self.resolve_slide(slide)?;
+        let selected = self.drawing_part(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
         let scene = crate::shape::Scene::read(owner.blob(), self.semantic_limits().shape())?;
         let shape_id = next_shape_id(&scene, owner.blob(), label)?;
@@ -3008,7 +3023,7 @@ impl Edit {
         )?;
         let fragment =
             preset_shape_fragment(preset, label, bounds, fill_color, shape_id, conformance)?;
-        self.append_checked_shape(&selected, shape_id, fragment.as_bytes())?;
+        self.append_checked_shape(&selected.part_name, shape_id, fragment.as_bytes())?;
         Ok(shape_id)
     }
 
@@ -3024,25 +3039,25 @@ impl Edit {
         id: u32,
         kind: InsertedKind,
     ) -> Result<(litchi_core::Position, litchi_core::Position)> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         inserted_location(xml, id, kind, self.semantic_limits().shape())
     }
 
     fn append_checked_shape(
         &mut self,
-        slide: &Slide,
+        part: &PackURI,
         shape_id: u32,
         fragment: &[u8],
     ) -> Result<litchi_core::Position> {
         let shape_limits = self.semantic_limits().shape();
         let xml = super::xml::append_shape_with_limit(
-            self.working.get_part(&slide.part_name)?.blob(),
+            self.working.get_part(part)?.blob(),
             fragment,
             shape_limits.output_bytes(),
         )?;
         let (position, _) = inserted_location(&xml, shape_id, InsertedKind::Shape, shape_limits)?;
-        self.working.get_part_mut(&slide.part_name)?.set_blob(xml);
+        self.working.get_part_mut(part)?.set_blob(xml);
         Ok(position)
     }
 
