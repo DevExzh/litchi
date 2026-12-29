@@ -8,6 +8,50 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Add a comment on a main-story range and return its position in
+    /// reference order. An empty range creates a point comment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing author, an unrepresentable field or an
+    /// anchor inside a field or a reply chain.
+    pub fn insert_comment(
+        &mut self,
+        range: CpRange,
+        fields: body_text::CommentUpdate<'_>,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_comment(range, fields)
+            .map(Position::new)
+            .map_err(Error::from)
+    }
+
+    /// Change selected fields of a comment in reference order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the comment is absent or a field cannot be stored.
+    pub fn set_comment(
+        &mut self,
+        index: Position,
+        fields: body_text::CommentUpdate<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_comment(index.get(), fields)
+            .map_err(Error::from)
+    }
+
+    /// Remove one comment in reference order, or all comments for `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an absent comment or an unsafe reference to remove.
+    pub fn remove_comment(&mut self, index: Option<Position>) -> Result<()> {
+        self.inner_mut()?
+            .remove_comment(index.map(Position::get))
+            .map_err(Error::from)
+    }
+
     /// Accept or reject a selection from [`crate::Document::all_story_revisions`]
     /// in document order. All ranges refer to the same staged document.
     ///

@@ -19,6 +19,34 @@ pub struct DateTime {
     pub weekday: u8,
 }
 
+impl DateTime {
+    /// Build a Word timestamp for a valid date and minute in 1900–2411.
+    #[must_use]
+    pub fn from_minute(year: u16, month: u8, day: u8, hour: u8, minute: u8) -> Option<Self> {
+        if !(1900..=2411).contains(&year) {
+            return None;
+        }
+        let clock = litchi_core::metadata::WallTime {
+            year: year.into(),
+            month: month as i8,
+            day: day as i8,
+            hour: hour as i8,
+            minute: minute as i8,
+            second: 0,
+            nanosecond: 0,
+        }
+        .civil()?;
+        Some(Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            weekday: clock.weekday().to_sunday_zero_offset() as u8,
+        })
+    }
+}
+
 /// Word 2002+ metadata associated with a comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtendedMetadata {

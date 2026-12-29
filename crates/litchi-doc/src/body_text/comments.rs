@@ -1,0 +1,189 @@
+//! Comment references in the main story and their annotation paragraphs.
+
+use super::{Edit, Error, Refusal, Result, stories::anchored};
+use crate::tracked_revision::{Splices, StorySlot, StoryText};
+use crate::{CpRange, DateTime};
+
+/// Fields to write on a new or existing DOC comment. Unspecified fields
+/// stay unchanged on an existing comment.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CommentUpdate<'a> {
+    /// Paragraphs separated by line feeds.
+    pub text: Option<&'a str>,
+    /// Owner name (up to 55 UTF-16 units).
+    pub author: Option<&'a str>,
+    /// Initials (up to nine UTF-16 units).
+    pub initials: Option<&'a str>,
+    /// Word's timestamp, at minute precision.
+    pub date: Option<DateTime>,
+}
+
+impl CommentUpdate<'_> {
+    fn validate(&self, edit: &Edit) -> Result<()> {
+        for (field, max) in [(self.author, 55), (self.initials, 9)] {
+            if field
+                .is_some_and(|s| s.encode_utf16().count() > max || s.chars().any(char::is_control))
+            {
+                return Err(Error::Refused(
+                    Refusal::ReplacementContainsStructuralContent,
+                ));
+            }
+        }
+        if self.date.is_some() && !edit.editor.comment_dates().map_err(Error::Invalid)? {
+            return Err(Error::Refused(Refusal::PositionDependency {
+                fib_index: 112,
+            }));
+        }
+        Ok(())
+    }
+}
+
+fn paragraphs(text: &str, body: &mut StoryText) -> Result<()> {
+    for line in text.split('\n') {
+        body.text(&super::stories::stored(line)?, &[]);
+        body.paragraph(&[], &[0, 0]).map_err(Error::Invalid)?;
+    }
+    Ok(())
+}
+
+impl Edit {
+    pub(crate) fn insert_comment(
+        &mut self,
+        range: CpRange,
+        patch: CommentUpdate<'_>,
+    ) -> Result<usize> {
+        patch.validate(self)?;
+        let at = range.end();
+        if patch.author.is_none() || at >= self.editor.main_story_cp_len() {
+            return Err(Error::Refused(Refusal::TargetNotFound));
+        }
+        if self
+            .editor
+            .is_inside_field(StorySlot::Main, at)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
+        self.refuse_tracked(at, at)?;
+        let table = self.editor.comments().map_err(Error::Invalid)?;
+        let next = table.references().partition_point(|r| r.reference_cp < at);
+        if table
+            .references()
+            .get(next)
+            .and_then(|r| r.extended_metadata)
+            .is_some_and(|m| m.depth != 0)
+        {
+            return Err(Error::Refused(Refusal::AnchoredContent));
+        }
+        let mut body = StoryText::default();
+        body.annotation_mark();
+        paragraphs(patch.text.unwrap_or_default(), &mut body)?;
+        let added = body.len().map_err(Error::Invalid)? as usize + 1;
+        self.ensure_replacement_capacity(added)?;
+        self.ensure_operation_capacity()?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        let index = candidate
+            .add_annotation(&mut work, range, &body)
+            .map_err(anchored)?;
+        candidate
+            .annotation_properties(&mut work, index, &patch, true)
+            .map_err(Error::Invalid)?;
+        self.adopt_stories(candidate, work, added)?;
+        Ok(index)
+    }
+
+    pub(crate) fn set_comment(&mut self, index: usize, mut patch: CommentUpdate<'_>) -> Result<()> {
+        let table = self.editor.comments().map_err(Error::Invalid)?;
+        let r = table
+            .references()
+            .get(index)
+            .ok_or(Error::Refused(Refusal::TargetNotFound))?;
+        patch.author = patch.author.filter(|s| *s != r.author);
+        patch.initials = patch.initials.filter(|s| *s != r.descriptor.initials);
+        patch.date = patch
+            .date
+            .filter(|d| r.extended_metadata.and_then(|m| m.modified_at) != Some(*d));
+        patch.validate(self)?;
+        let mut added = 0;
+        let mut work = Splices::default();
+        let mut candidate = self.editor.clone();
+        if let Some(text) = patch.text {
+            let old = self
+                .editor
+                .decode_text_range(r.marker_cp, r.text_end_cp)
+                .map_err(Error::Invalid)?;
+            let Some((_, body)) = old.split_once('\u{5}') else {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            };
+            let start = r.text_end_cp - body.encode_utf16().count() as u32;
+            if body
+                .strip_suffix('\r')
+                .is_none_or(|s| s.replace('\r', "\n") != text)
+            {
+                self.refuse_erasure(start, r.text_end_cp)?;
+                let mut content = StoryText::default();
+                paragraphs(text, &mut content)?;
+                added = content.len().map_err(Error::Invalid)? as usize;
+                self.ensure_replacement_capacity(added)?;
+                candidate
+                    .splice_story(
+                        &mut work,
+                        StorySlot::Comment,
+                        index,
+                        (start, r.text_end_cp),
+                        &content,
+                    )
+                    .map_err(anchored)?;
+            }
+        }
+        if patch.author.is_some() || patch.initials.is_some() || patch.date.is_some() {
+            candidate
+                .annotation_properties(&mut work, index, &patch, false)
+                .map_err(Error::Invalid)?;
+        } else if added == 0 {
+            return Ok(());
+        }
+        self.ensure_operation_capacity()?;
+        self.adopt_stories(candidate, work, added)
+    }
+
+    pub(crate) fn remove_comment(&mut self, index: Option<usize>) -> Result<()> {
+        let table = self.editor.comments().map_err(Error::Invalid)?;
+        let indices = match index {
+            Some(i) if i >= table.count() => return Err(Error::Refused(Refusal::TargetNotFound)),
+            Some(i) => i..i + 1,
+            None if table.count() == 0 => return Ok(()),
+            None => 0..table.count(),
+        };
+        self.ensure_operation_capacity()?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        for i in indices.rev() {
+            let r = &table.references()[i];
+            let at = r.reference_cp;
+            if at >= self.editor.main_story_cp_len()
+                || self
+                    .editor
+                    .decode_text_range(at, at + 1)
+                    .map_err(Error::Invalid)?
+                    != "\u{5}"
+            {
+                return Err(Error::Refused(Refusal::TargetNotFound));
+            }
+            self.refuse_erasure(at, at + 1)?;
+            self.refuse_erasure(r.marker_cp, r.text_end_cp)?;
+            candidate
+                .delete_annotation(&mut work, i, at, index.and(r.descriptor.bookmark_tag))
+                .map_err(anchored)?;
+        }
+        if let Some(i) = index {
+            candidate
+                .annotation_removed(&mut work, i, table.count() - 1)
+                .map_err(Error::Invalid)?;
+        } else {
+            candidate.clear_annotations().map_err(Error::Invalid)?;
+        }
+        self.adopt_stories(candidate, work, 0)
+    }
+}

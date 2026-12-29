@@ -6,6 +6,7 @@
 //! change of length moves every later CP of that space, the CPs relative to
 //! the edited story, and the length the FIB records for it.
 
+mod comments;
 mod review;
 
 use super::reclaim::Reclaimed;
@@ -57,6 +58,7 @@ impl StorySlot {
     const fn references(self) -> Option<usize> {
         match self {
             Self::Footnote => Some(2),
+            Self::Comment => Some(super::PLCFANDREF),
             Self::Endnote => Some(46),
             _ => None,
         }
@@ -159,6 +161,7 @@ pub(crate) struct Splices {
     text: Option<Reclaimed>,
     papx: Vec<PapxRun>,
     tables: Vec<CpTable>,
+    blocks: Vec<(usize, Vec<u8>)>,
 }
 
 /// Tables of ranges that keep starts and ends apart, each with the size of
@@ -781,15 +784,15 @@ impl RevisionEditor {
         slot: StorySlot,
         at: u32,
         text: &StoryText,
+        record: &[u8],
     ) -> Result<usize> {
         let (Some(references), Some(bounds)) = (slot.references(), slot.bounds()) else {
             return Err(corrupted("the story has no notes"));
         };
         let main = self.main_ccp;
-        let table = self.cp_table_mut(references, 2, main);
+        let table = self.cp_table_mut(references, record.len(), main);
         let index = table.cps[..table.cps.len() - 1].partition_point(|&cp| cp < at);
-        // A number other than zero marks a numbered note.
-        super::properties::insert_entry(table, at, &1u16.to_le_bytes())?;
+        super::properties::insert_entry(table, at, record)?;
         if self.story_length(slot as usize)? == 0 {
             Self::put_story_bounds(work, slot, vec![0, 0]);
             self.create_story(work, slot, 1)?;
@@ -821,8 +824,9 @@ impl RevisionEditor {
             return Err(corrupted("the story has no notes"));
         };
         let main = self.main_ccp;
-        let table = self.cp_table_mut(references, 2, main);
-        super::properties::remove_entries(table, at, at + 1, 2)?;
+        let size = if slot == StorySlot::Comment { 30 } else { 2 };
+        let table = self.cp_table_mut(references, size, main);
+        super::properties::remove_entries(table, at, at + 1, size)?;
         if table.cps.len() == 1 {
             self.cp_tables.retain(|t| t.index != references);
             put_fib_pair(&mut self.word, references, 0, 0)?;
@@ -861,12 +865,20 @@ impl RevisionEditor {
         let papx = match work.text {
             Some(reclaimed) => {
                 let plc = self.papx_bin_table(reclaimed)?;
-                let tables: Vec<usize> = work.tables.iter().map(|table| table.index).collect();
+                let tables: Vec<usize> = work
+                    .tables
+                    .iter()
+                    .map(|table| table.index)
+                    .chain(work.blocks.iter().map(|b| b.0))
+                    .collect();
                 self.reclaim_tables(&tables)?;
                 Some(plc)
             },
             None => None,
         };
+        for (index, bytes) in work.blocks {
+            append_table_block(&mut self.word, &mut self.table, index, &bytes)?;
+        }
         for table in &work.tables {
             if table.cps.len() == 1 {
                 put_fib_pair(&mut self.word, table.index, 0, 0)?;

@@ -150,7 +150,7 @@ impl Edit {
             .splice_story(&mut work, StorySlot::Main, 0, (at, at), &reference)
             .map_err(anchored)?;
         let index = candidate
-            .insert_note_text(&mut work, slot, at, &note)
+            .insert_note_text(&mut work, slot, at, &note, &1u16.to_le_bytes())
             .map_err(Error::Invalid)?;
         self.adopt_stories(candidate, work, added)?;
         Ok(index)
