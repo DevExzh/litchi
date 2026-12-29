@@ -111,6 +111,17 @@ fn adding_to_a_link_returns_the_paragraph_run_path() {
         let file = open(eager, package(raw));
         let link = "/body/p[1]/hyperlink[1]";
         let new = || NewNode::wire("run").prop(Key::wire("text"), "New");
+        let before = file
+            .add(link, new().at(Placement::before(LINK).unwrap()))
+            .unwrap();
+        assert_eq!(before.path.to_string(), LINK);
+        assert!(
+            file.add(
+                link,
+                new().at(Placement::before("/body/p[1]/r[1]").unwrap())
+            )
+            .is_err()
+        );
         let added = file.add(link, new()).unwrap();
         assert_eq!(added.path.to_string(), "/body/p[1]/r[3]");
         assert!(document_xml(&added).contains(">New</w:t></w:r></w:hyperlink>"));

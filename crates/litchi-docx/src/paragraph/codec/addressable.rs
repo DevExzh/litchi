@@ -230,11 +230,10 @@ impl Paragraph {
             if !run.addressable {
                 continue;
             }
-            if run.start >= link.start {
+            if run.start >= link.start
+                && let Some(RunLocation::Hyperlink(_, position)) = run.location
+            {
                 if index == Some(within) {
-                    let Some(RunLocation::Hyperlink(_, position)) = run.location else {
-                        return Ok(None);
-                    };
                     return Ok(Some((Some(position), Position::new(ordinal), run.start)));
                 }
                 within += 1;

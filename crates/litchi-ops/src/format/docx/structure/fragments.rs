@@ -10,7 +10,7 @@ use super::super::{
     spec::Kind,
     write::{Commit, WorkEdit},
 };
-use super::new_run;
+use super::{new_run, resolve_path};
 use crate::{NewNode, Placement, Result};
 use litchi_core::{Position, selector::Path};
 use litchi_docx::document::{ElementPath, RunAnchor, Snapshot};
@@ -18,6 +18,7 @@ use litchi_docx::paragraph::RunLocation;
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use std::ops::Range;
 
+#[derive(PartialEq, Eq)]
 struct Fragment {
     paragraph: ElementPath,
     run: Option<Position>,
@@ -87,20 +88,31 @@ impl Docx {
         let b = Fragment::of(right)?;
         self.change_main(editor, budget, 1, |xml, _, source, _| {
             let left = a.range(source)?;
-            let right = b.range(source)?;
-            if left == right {
+            if a == b {
                 return Ok(xml.clone());
             }
-            let scope = |at| InScopeNamespaces::at_offset(xml, at, &Default::default()).map_err(litchi_docx::Error::from);
-            if scope(left.start)? != scope(right.start)? {
-                return Err(refusal("the fragments inherit different namespaces, choose positions with the same bindings"));
-            }
-            let (destination, replacement) = match placement {
-                Some(Placement::Before(_)) => (right.start..right.start, Vec::new()),
-                Some(Placement::After(_)) => (right.end..right.end, Vec::new()),
-                None => (right.clone(), xml[right].to_vec()),
-                _ => return Err(refusal("choose a run to move before or after")),
+            let (destination, replacement) = if let Some(placement) = placement {
+                let ordinal = b.run.ok_or_else(|| refusal("choose a run to move before or after"))?;
+                let anchor = if matches!(placement, Placement::Before(_)) {
+                    RunAnchor::Before(ordinal)
+                } else {
+                    RunAnchor::After(ordinal)
+                };
+                let (at, _) = source.adjacent_run_slot(&b.paragraph, anchor)?;
+                (at..at, Vec::new())
+            } else {
+                let right = b.range(source)?;
+                (right.clone(), xml[right].to_vec())
             };
+            let scope = |at| {
+                InScopeNamespaces::at_offset(xml, at, &Default::default())
+                    .map_err(litchi_docx::Error::from)
+            };
+            if scope(left.start)? != scope(destination.start)? {
+                return Err(refusal(
+                    "the fragments inherit different namespaces. Choose positions with the same bindings",
+                ));
+            }
             let fragment = xml[left.clone()].to_vec();
             splice(xml, vec![(left, replacement), (destination, fragment)], budget)
         })
@@ -117,6 +129,8 @@ impl Docx {
             for node in nodes {
                 edits.push((Fragment::of(node)?.range(source)?, Vec::new()));
             }
+            edits.sort_unstable_by_key(|(range, _)| range.start);
+            edits.dedup_by_key(|(range, _)| range.start);
             splice(xml, edits, budget)
         })
     }
@@ -169,6 +183,7 @@ impl Docx {
         editor: DocxEditor,
         link: &Node<'_>,
         node: &NewNode<'_>,
+        budget: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let paragraph = parent_node(self, link)?;
         let path = structural_path(link)?;
@@ -176,10 +191,22 @@ impl Docx {
             None | Some(Placement::End) => None,
             Some(Placement::Start) => Some(Position::new(0)),
             Some(Placement::Position(at)) => Some(*at),
-            _ => {
-                return Err(refusal(
-                    "use an index inside the hyperlink or add relative to a run under its paragraph",
-                ));
+            Some(Placement::Before(at) | Placement::After(at)) => {
+                let target = resolve_path(self, at)?;
+                if target.kind != Kind::Run
+                    || structural_path(&target)?
+                        .split_last()
+                        .is_none_or(|(owner, _)| owner != path)
+                {
+                    return Err(refusal("choose a direct run in the destination hyperlink"));
+                }
+                return self.add_beside_run(editor, &paragraph, node, &target, budget);
+            },
+            Some(Placement::Into(owner, index)) => {
+                if structural_path(&resolve_path(self, owner)?)? != path {
+                    return Err(refusal("the placement parent must match the hyperlink"));
+                }
+                *index
             },
         };
         let run = new_run(node.props(), self.covers_fill(node.props(), &paragraph)?)?;

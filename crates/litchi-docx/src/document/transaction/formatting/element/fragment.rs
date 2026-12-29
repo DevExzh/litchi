@@ -27,6 +27,7 @@ impl Snapshot {
         let xml = self.xml_bytes();
         let Some(ordinal) = run else {
             let range = self.element_range(paragraph)?;
+            self.check_field_boundary(range.start)?;
             let inherited = bindings_at(xml, range.start)?;
             paragraph_dependencies(&xml[range.clone()], &inherited)
                 .refuse(Removal::Move)

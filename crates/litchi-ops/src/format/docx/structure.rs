@@ -280,7 +280,9 @@ impl Docx {
                     },
                 )
             },
-            (NewKind::Run, Kind::Hyperlink) => return self.add_link_run(editor, &parent, &node),
+            (NewKind::Run, Kind::Hyperlink) => {
+                return self.add_link_run(editor, &parent, &node, snapshot_budget);
+            },
             (NewKind::Run, _) => {
                 return Err(refusal("add a DOCX run under a paragraph or hyperlink"));
             },
