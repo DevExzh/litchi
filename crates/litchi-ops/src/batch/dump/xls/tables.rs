@@ -11,7 +11,8 @@ fn properties(grid: &Worksheet, t: &ListObject) -> Option<Props<'static>> {
     let r = t.range();
     let style = t.style()?;
     let total = t.has_totals_row();
-    if !Style::is_builtin(style.name())
+    if (!style.name().is_empty() && !Style::is_builtin(style.name()))
+        || !t.has_valid_name()
         || t.columns().is_empty()
         || r.last_row() - r.first_row() < u16::from(t.has_header_row()) + u16::from(total)
         || t.external_metadata().is_some()
@@ -78,6 +79,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     };
     let start = out.items.len();
     let mut growth = 0;
+    let mut names = None;
     for (sheet, tab) in reader.sheets().iter().enumerate() {
         let Some(grid) = tab
             .parsed_worksheet_index()
@@ -88,17 +90,29 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
         if grid.list_objects().is_empty() {
             continue;
         }
+        let names = names.get_or_insert_with(|| {
+            reader
+                .defined_names()
+                .iter()
+                .map(|n| n.name.to_lowercase())
+                .collect::<std::collections::HashSet<_>>()
+        });
         let path = format!("/sheet[{}]", sheet + 1);
         let mut omitted = false;
         for t in grid.list_objects() {
-            if let Some(props) = properties(grid, t) {
+            if let Some(props) = properties(grid, t)
+                && names.insert(t.name().to_lowercase())
+            {
                 growth += 4096
                     + t.columns()
                         .iter()
                         .map(|c| 128 + c.name().len() * 4)
                         .sum::<usize>();
                 out.add(&path, ElementKind::Table, props);
-                omitted |= !t.comment().is_empty()
+                omitted |= t.columns().iter().any(|c| {
+                    c.total_aggregation() != litchi_xls::ListTotalAggregation::None
+                        || c.total_string().is_some()
+                }) || !t.comment().is_empty()
                     || t.autofilter12_criteria().is_some()
                     || !t.opaque_future_records().is_empty();
             } else {
@@ -113,6 +127,17 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     if count == 0 {
         return;
     }
+    // An already full cell plan has priority. Replaying it to see if one
+    // more table would fit can cost thousands of unrelated cell edits.
+    let (_, remaining, size) = replay_cost::remaining(&out.items[..start], source, 0, &mut None);
+    if remaining == 0 {
+        out.items.truncate(start);
+        out.warnings.push(crate::Error::new(
+            crate::Code::UnsupportedElement,
+            "dump omitted XLS tables at the replay limit",
+        ));
+        return;
+    }
     let before = out.items[..start]
         .iter()
         .position(|item| {
@@ -125,7 +150,6 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     for (i, rank) in ranks[before..before + count].iter_mut().enumerate() {
         *rank = i as u32 + 1;
     }
-    let (_, remaining, size) = replay_cost::remaining(&out.items, source, 0, &mut None);
     let near = 2 * (count + start - before) * (growth + size) > remaining;
     let mut omitted = false;
     trial::settle(
