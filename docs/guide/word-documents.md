@@ -115,8 +115,10 @@ neighbours. Adding a paragraph before or after a wrapped paragraph puts it
 inside the same wrapper. Moving or swapping paragraphs leaves their wrappers
 in place. For example, you can add a paragraph to
 `/body/tbl[1]/tr[1]/tc[2]` or edit its `p[1]/r[1]` even when a rich text
-control surrounds the row or cell. A cell needs a paragraph. To empty it,
-clear the text of its last paragraph.
+control surrounds the row or cell. A cell must end with a paragraph.
+Adding or moving a table to the end of a cell adds an empty paragraph after
+it. To remove or move the paragraph that follows the last table, add another
+paragraph at the end of the cell first.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. When the parent is the paragraph, adding

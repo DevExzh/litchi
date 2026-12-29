@@ -41,6 +41,7 @@ use super::{
 use crate::properties;
 
 mod breaks;
+mod cell_end;
 mod cell_text;
 mod embedded_object;
 mod equation;
@@ -2530,7 +2531,7 @@ impl Edit {
 
     /// Insert a table into the body, a table cell or a block content control
     /// at `anchor`, and return its position among the container's direct
-    /// tables.
+    /// tables. At the end of a cell a new paragraph follows the table.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -2565,9 +2566,16 @@ impl Edit {
         let child = child_index(&children, local, anchor)?;
         let prefix = children.prefix.clone();
         let xml = self.table_markup(prefix.as_deref(), table)?;
-        let position = children.count_before(b"tbl", child);
-        self.insert_element(container, Position::new(child), &Arc::new(xml))?;
-        Ok(Position::new(position))
+        let position = Position::new(children.count_before(b"tbl", child));
+        if let Some(cell) = cell_end::cell(container) {
+            let mut candidate = self.try_clone()?;
+            candidate.insert_element(container, Position::new(child), &Arc::new(xml))?;
+            candidate.finish_cell(&cell, Some(ElementStep::Table(position)))?;
+            *self = candidate;
+        } else {
+            self.insert_element(container, Position::new(child), &Arc::new(xml))?;
+        }
+        Ok(position)
     }
 
     /// Insert a row of `cells` empty-paragraph cells (holding `texts`, in
@@ -2679,9 +2687,6 @@ impl Edit {
             .index_of(step.local(), step.position())
             .ok_or_else(not_found)?;
         let last_required = match (local, step) {
-            (b"tc" | b"customXml", ElementStep::Paragraph(_)) => {
-                wrappers::last_in_cell(&self.projected, &parent, &children, None)?
-            },
             (b"tr", ElementStep::Cell(_)) => children.count(b"tc") == 1,
             (b"tbl", ElementStep::Row(_)) => children.count(b"tr") == 1,
             _ => false,
@@ -2689,7 +2694,15 @@ impl Edit {
         if last_required {
             return Err(refusal(Refusal::ComplexContent));
         }
-        self.remove_element(&parent, Position::new(child), &xml)
+        if let Some(cell) = cell_end::cell(&parent) {
+            let mut candidate = self.try_clone()?;
+            candidate.remove_element(&parent, Position::new(child), &xml)?;
+            candidate.finish_cell(&cell, None)?;
+            *self = candidate;
+            Ok(self)
+        } else {
+            self.remove_element(&parent, Position::new(child), &xml)
+        }
     }
 
     /// Move the element at `path` into `container` at `anchor` (evaluated
@@ -2732,9 +2745,6 @@ impl Edit {
             .index_of(step.local(), step.position())
             .ok_or_else(not_found)?;
         let last_required = match (source_local, step) {
-            (b"tc" | b"customXml", ElementStep::Paragraph(_)) => {
-                wrappers::last_in_cell(&self.projected, &parent, &source_children, Some(container))?
-            },
             (b"tr", ElementStep::Cell(_)) => source_children.count(b"tc") == 1,
             (b"tbl", ElementStep::Row(_)) => source_children.count(b"tr") == 1,
             _ => false,
@@ -2767,12 +2777,20 @@ impl Edit {
         }
         let mut candidate = self.try_clone()?;
         candidate.remove_element(&parent, Position::new(source_child), &xml)?;
+        if let Some(cell) = cell_end::cell(&parent)
+            && Some(&cell) != cell_end::cell(container).as_ref()
+        {
+            candidate.finish_cell(&cell, None)?;
+        }
         // The destination path's own positions may shift when the source
         // preceded one of its steps in the same container; re-derive it.
         let destination = shifted_after_removal(container, &parent, step);
         let (moved_children, _) = container_children(&candidate.projected, &destination)?;
         let position = moved_children.count_before(step.local(), target_child);
         candidate.insert_element(&destination, Position::new(target_child), &xml)?;
+        if let Some(cell) = cell_end::cell(&destination) {
+            candidate.finish_cell(&cell, Some(step))?;
+        }
         *self = candidate;
         Ok(destination.child(step.with_position(Position::new(position))))
     }

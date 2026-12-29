@@ -230,3 +230,107 @@ fn a_move_into_a_locked_control_leaves_both_owners_intact() {
         }
     }
 }
+
+const CELL: &str = "/body/tbl[1]/tr[1]/tc[1]";
+
+fn table(content: &str) -> String {
+    format!("<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>")
+}
+
+#[test]
+fn tables_inserted_or_moved_to_cell_ends_get_a_paragraph_and_exact_undo() {
+    let inner = table(&paragraph("Inside"));
+    let commands = litchi_ops::batch::from_bytes(br#"[
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]","type":"table","props":{"rows":"1","cols":"1"}},
+        {"command":"move","path":"/body/tbl[2]","to":"/body/tbl[1]/tr[1]/tc[1]"}
+    ]"#, &Default::default()).unwrap();
+    let plain = table(&paragraph("First"));
+    let row = plain
+        .replace("<w:tr>", "<w:customXml><w:tr>")
+        .replace("</w:tr>", "</w:tr></w:customXml>");
+    let cell = plain
+        .replace("<w:tc>", "<w:sdt><w:sdtContent><w:tc>")
+        .replace("</w:tc>", "</w:tc></w:sdtContent></w:sdt>");
+    for outer in [plain, row, cell] {
+        for eager in [false, true] {
+            let file = open(eager, document(&format!("{outer}{inner}")));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file.batch(&commands, mode).unwrap();
+                assert!(
+                    result
+                        .value()
+                        .iter()
+                        .all(|i| matches!(i,ItemResult::Applied(a) if a.changed))
+                );
+                let saved = reopen(result.file(), eager);
+                let xml = document_xml(&saved);
+                assert_eq!(xml.matches("</w:tbl><w:p/>").count(), 2, "{xml}");
+                assert_eq!(
+                    text(&saved, &format!("{CELL}/tbl[2]/tr[1]/tc[1]/p[1]")),
+                    "Inside"
+                );
+                assert_eq!(
+                    result
+                        .patch()
+                        .inverse()
+                        .apply(result.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    file.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_or_moving_the_last_paragraph_cannot_expose_a_nested_table() {
+    let inner = table(&paragraph("Inside"));
+    let last = format!("{inner}{}", paragraph("Last"));
+    for (tail, path) in [
+        (last.clone(), "p[2]"),
+        (custom(&last), "p[2]"),
+        (control(&last), "sdt[1]/p[1]"),
+        (format!("{inner}{}", control(&paragraph("Last"))), "sdt[1]"),
+    ] {
+        let body = table(&format!("{}{tail}", paragraph("First")));
+        let file = open(false, document(&format!("{body}{}", paragraph("Outside"))));
+        let target = format!("{CELL}/{path}");
+        let before = document_xml(&file);
+        let first = format!("{CELL}/p[1]");
+        for error in [
+            file.remove(target.as_str()).unwrap_err(),
+            file.move_to(target.as_str(), Placement::after("/body/p[1]").unwrap())
+                .unwrap_err(),
+        ] {
+            assert!(error.message().contains("end with a paragraph"), "{error}");
+        }
+        match file.move_to(target.as_str(), Placement::before(first.as_str()).unwrap()) {
+            Err(error) => assert!(error.message().contains("end with a paragraph"), "{error}"),
+            Ok(moved) => assert!(document_xml(&moved).contains("</w:tbl><w:p/></w:tc>")),
+        }
+        assert_eq!(document_xml(&file), before);
+    }
+}
+
+#[test]
+fn a_table_before_a_wrapped_paragraph_needs_no_extra_paragraph() {
+    let content = custom(&format!("{}{}", paragraph("A"), paragraph("B")));
+    let body = table(&content);
+    let file = open(
+        false,
+        document(&format!("{body}{}", table(&paragraph("Inner")))),
+    );
+    let first = format!("{CELL}/p[1]");
+    let changed = file
+        .move_to("/body/tbl[2]", Placement::after(first.as_str()).unwrap())
+        .unwrap();
+    assert!(document_xml(&changed).contains(&format!("</w:tbl>{}</w:customXml>", paragraph("B"))));
+    let malformed = table(&table(&paragraph("Existing")));
+    let file = open(false, document(&format!("{malformed}{}", paragraph("Old"))));
+    let edited = file
+        .set("/body/p[1]", props! {Key::wire("text")=>"New"})
+        .unwrap();
+    assert!(document_xml(&edited).contains(&malformed));
+}

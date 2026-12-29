@@ -90,47 +90,6 @@ pub(super) fn grid_child(
     }
 }
 
-// The last paragraph belongs to the cell even when custom XML wraps it.
-// Moving it between wrappers in the same cell keeps that invariant.
-pub(super) fn last_in_cell(
-    snapshot: &Snapshot,
-    parent: &super::ElementPath,
-    children: &super::Children,
-    destination: Option<&super::ElementPath>,
-) -> Result<bool> {
-    let outside_wrapper = |step: &ElementStep| !matches!(step, ElementStep::CustomXml(_));
-    let Some(index) = parent.steps().iter().rposition(outside_wrapper) else {
-        return Ok(false);
-    };
-    let owner = &parent.steps()[..=index];
-    if !matches!(owner.last(), Some(ElementStep::Cell(_)))
-        || destination.is_some_and(|path| {
-            path.steps().starts_with(owner)
-                && !path.steps()[owner.len()..].iter().any(outside_wrapper)
-        })
-    {
-        return Ok(false);
-    }
-    if owner.len() == parent.steps().len() && children.count(b"customXml") == 0 {
-        return Ok(children.count(b"p") == 1);
-    }
-    let range = super::locate_path(snapshot, owner, true)?;
-    let blocks = crate::Blocks::index(
-        snapshot.shared_xml()?,
-        range.start as u32,
-        (range.end - range.start) as u32,
-        &bindings_at(snapshot.xml_bytes(), range.start)?,
-        crate::document::ContainerRoot::CELL,
-        RawPositions::Preserved,
-    )?;
-    Ok(blocks
-        .iter()
-        .filter(|block| block.paragraph().is_some())
-        .take(2)
-        .count()
-        < 2)
-}
-
 pub(super) fn check_control(snapshot: &Snapshot, start: usize, end: usize) -> Result<()> {
     let control = BlockContentControl::new(
         snapshot.shared_xml()?,
