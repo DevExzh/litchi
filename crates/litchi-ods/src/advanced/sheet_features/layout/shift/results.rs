@@ -742,8 +742,10 @@ fn local_dependencies_avoid_owned_address_parts() {
         ("[.$A1:.C$4]", [0, 0], [3, 2]),
         ("[.B$8:.$A2]", [1, 0], [7, 1]),
     ] {
-        let (area, last) = results.area(5, reference).unwrap();
-        assert_eq!((area.sheet, area.lo, area.hi, last), (5, lo, hi, 5));
+        let bounds = results
+            .area(5, reference)
+            .map(|(area, last)| (area.sheet, area.lo, area.hi, last));
+        assert_eq!(bounds, Some((5, lo, hi, 5)), "{reference}");
     }
     assert_eq!(OWNED_ADDRESSES.get(), 0);
 }
