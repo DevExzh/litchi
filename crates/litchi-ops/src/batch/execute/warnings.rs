@@ -101,7 +101,13 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
+    #[cfg(any(
+        feature = "ppt",
+        feature = "xls",
+        feature = "xlsb",
+        feature = "ods",
+        feature = "rtf"
+    ))]
     if result.changed
         && let Some(warning) = step_warning(edit)
     {
@@ -206,8 +212,19 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 }
 
 /// What the latest native edit could not do although it succeeded.
-#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
+#[cfg(any(
+    feature = "ppt",
+    feature = "xls",
+    feature = "xlsb",
+    feature = "ods",
+    feature = "rtf"
+))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "rtf")]
+    if let Some(warning) = edit.bookmark_warning() {
+        return Some(warning.clone());
+    }
+
     #[cfg(feature = "ods")]
     if let Some(displaced) = edit.calc_only_rule() {
         let message = if displaced.is_empty() {

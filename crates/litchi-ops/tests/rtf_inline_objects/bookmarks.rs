@@ -276,3 +276,55 @@ fn hidden_names_follow_their_scoped_unicode_fallback() {
         );
     }
 }
+
+#[test]
+fn rename_reports_only_references_that_keep_the_old_name() {
+    let fields = [
+        "REF Ref",
+        "PAGEREF Ref",
+        "NOTEREF Ref",
+        r#"HYPERLINK \\l "Ref""#,
+        r#"HYPERLINK "https://example.org/" \\l "Ref""#,
+        "REF Different",
+    ];
+    let mut source = r"{\rtf1\ansi\pard {\*\bkmkstart Ref}Entry{\*\bkmkend Ref}".to_owned();
+    for code in fields {
+        source.push_str(&format!(
+            r"{{\field{{\*\fldinst {code}}}{{\fldrslt result}}}}"
+        ));
+    }
+    source.push_str(r"\par}");
+    let file = open_bytes(source.as_bytes().to_vec()).unwrap();
+    let rename = |name: &'static str| {
+        let mut op = BatchItem::new("set");
+        op.path = Some("/bookmark[1]".into());
+        op.props = Some(wire_props! {"NaMe"=>name}.into_iter().collect());
+        op
+    };
+    let once = file.apply(rename("New")).unwrap();
+    assert_eq!(once.value().warnings.len(), 1);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch(
+                [rename("Ref"), rename("New"), rename("New"), rename("Ref")],
+                mode,
+            )
+            .unwrap();
+        for (i, r) in result.value().iter().enumerate() {
+            let ItemResult::Applied(done) = r else {
+                panic!("failed rename")
+            };
+            assert_eq!(done.warnings.len(), usize::from(i == 1));
+            if i == 1 {
+                let w = &done.warnings[0];
+                assert!(
+                    w.message().contains("4") && w.message().contains("Ref"),
+                    "{w}"
+                );
+                assert_eq!(w.item(), Some(1));
+                assert_eq!(w.property_wire(), Some("NaMe"));
+            }
+        }
+        assert_eq!(result.file().to_bytes().unwrap(), source.as_bytes());
+    }
+}

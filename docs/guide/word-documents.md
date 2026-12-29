@@ -959,6 +959,11 @@ litchi set report.rtf '/bookmark[1]' --prop name=Opening
 litchi move report.rtf '/bookmark[@name=Opening]' --to '/body/p[2]'
 ```
 
+A name in any story, including a header or a field result, is already
+taken. Renaming leaves field instructions unchanged. The CLI and batch
+results warn how many REF, PAGEREF, NOTEREF and local HYPERLINK fields
+still refer to the old name.
+
 Use a numbered path when a source repeats a name. A move transfers a
 point or an isolated plain label with both markers. Removing a bookmark
 leaves the text in place. Dumps retain plain labels at paragraph edges

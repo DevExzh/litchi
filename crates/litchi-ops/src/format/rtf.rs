@@ -81,6 +81,7 @@ pub struct Rtf(Arc<RtfState>);
 
 #[derive(Clone)]
 struct RtfState {
+    bookmark_warning: Option<Arc<crate::Error>>,
     origin: Option<Arc<Path>>,
     /// The native immutable owner, including retained open policies.
     package: Package,
@@ -99,6 +100,10 @@ const _: () = {
 };
 
 impl Rtf {
+    pub(crate) fn bookmark_warning(&self) -> Option<&crate::Error> {
+        self.0.bookmark_warning.as_deref()
+    }
+
     /// Stream native RTF text through the leaf's bounded writer.
     pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
         &self,
@@ -126,6 +131,7 @@ impl Rtf {
     /// A header or footer that shares the tables of this file.
     fn with_view(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
+            bookmark_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Arc::clone(&self.0.style_names),
@@ -142,6 +148,7 @@ impl Rtf {
     /// keeps saving to the same origin as its input.
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
+            bookmark_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Default::default(),
@@ -319,6 +326,7 @@ impl Rtf {
         }
         let package = Package::new()?;
         Ok(Self(Arc::new(RtfState {
+            bookmark_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Default::default(),
@@ -338,6 +346,7 @@ impl Rtf {
         let package =
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
+            bookmark_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
             style_names: Default::default(),

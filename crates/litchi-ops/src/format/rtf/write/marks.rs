@@ -419,27 +419,21 @@ pub(super) fn set(
             let name = field
                 .as_text()
                 .ok_or_else(|| invalid(key, "an RTF bookmark name is text"))?;
-            if targets.len() > 1 {
+            let [Target::Bookmark(index)] = targets else {
                 return Err(Error::new(
                     Code::InvalidArgument,
                     "RTF bookmark names are unique; rename one bookmark at a time",
                 )
                 .with_format(FileFormat::Rtf));
-            }
+            };
             let bookmarks = package.raw().bookmarks().bookmarks();
-            if let [Target::Bookmark(index)] = targets
-                && bookmarks.get(*index).is_some_and(|b| b.name == name)
-            {
+            if bookmarks.get(*index).is_some_and(|b| b.name == name) {
                 return publish(file, 0, limits, &|_| Ok(()));
             }
             litchi_rtf::edit::InlineObject::bookmark(name.to_owned())
                 .map_err(|_| super::objects::Objects::invalid_name(key))?;
-            publish(file, 1, limits, &|edit| {
-                for target in targets {
-                    if let Target::Bookmark(index) = target {
-                        edit.rename_bookmark(*index, name)?;
-                    }
-                }
+            let mut commit = publish(file, 1, limits, &|edit| {
+                edit.rename_bookmark(*index, name)?;
                 Ok(())
             })
             .map_err(|error| {
@@ -448,7 +442,37 @@ pub(super) fn set(
                 } else {
                     error
                 }
-            })
+            })?;
+            if let Some(mark) = bookmarks.get(*index) {
+                let old = mark.name.as_ref();
+                let count = package
+                    .fields()
+                    .iter()
+                    .filter(|f| {
+                        if let Some(link) = f.hyperlink() {
+                            link.external_target().is_none() && link.bookmark() == Some(old)
+                        } else {
+                            f.reference_field().is_some_and(|r| r.bookmark() == old)
+                        }
+                    })
+                    .count();
+                if count > 0 {
+                    let usage = if count == 1 {
+                        "field still uses"
+                    } else {
+                        "fields still use"
+                    };
+                    let warning = Error::new(
+                        Code::UnsupportedCapability,
+                        format!("{count} {usage} the old bookmark name {old}."),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Rtf);
+                    std::sync::Arc::make_mut(&mut commit.after.0).bookmark_warning =
+                        Some(std::sync::Arc::new(warning));
+                }
+            }
+            Ok(commit)
         },
         Some(Target::Hyperlink(_)) => super::links::set(file, targets, props, limits),
         Some(Target::Field(_) | Target::Toc(_)) => {
