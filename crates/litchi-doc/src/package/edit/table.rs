@@ -4,9 +4,10 @@ use super::{DeferredOpenState, Edit, Error, Result, body_text};
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
-    /// Insert a rectangular main-story table before an ordinary paragraph,
+    /// Insert a main-story table before an ordinary paragraph,
     /// or append it with a trailing empty paragraph when `before` is absent.
-    /// Missing cells in `data` are empty. Every row has the same layout.
+    /// Missing cells in `data` are empty. With `TableValue::RowWidths`,
+    /// `columns` is the maximum cell count across rows.
     ///
     /// # Errors
     ///
@@ -83,6 +84,43 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     /// Returns the errors of [Self::remove_table] and refuses vertical merges.
     pub fn remove_table_row(&mut self, row: &crate::Row) -> Result<()> {
         self.inner_mut()?.remove_table_row(row).map_err(Error::from)
+    }
+
+    /// Insert a plain cell at the zero-based position in a current row or
+    /// every row of a table. The width is in twips. The following cell
+    /// supplies the layout, or the last one when appending.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid positions and sizes, merged or nested cells, tracked
+    /// changes and dependencies that would be split by insertion.
+    pub fn insert_table_cells(
+        &mut self,
+        rows: &[crate::Row],
+        position: litchi_core::Position,
+        text: &str,
+        width: i16,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .change_cells(rows, position.get(), Some((text, width)))
+            .map_err(Error::from)
+    }
+
+    /// Remove a cell from one current row or the same column from every
+    /// row. Removing the only cell removes the row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [Self::insert_table_cells] and refuses to
+    /// remove anchored content without its records.
+    pub fn remove_table_cells(
+        &mut self,
+        rows: &[crate::Row],
+        position: litchi_core::Position,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .change_cells(rows, position.get(), None)
+            .map_err(Error::from)
     }
 
     /// Insert a row before the zero-based position, or append at the row count.

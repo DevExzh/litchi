@@ -1,4 +1,4 @@
-//! A rectangular table with a shared row layout and plain cell text.
+//! A table with shared or per-row widths and plain cell text.
 use super::{
     Edit, Error, INVALID, Refusal, Result, Storage, TableValue as V, format_copy, op, twips,
 };
@@ -51,10 +51,32 @@ impl Edit {
         cell.push(1);
         cell.extend(op::SPRM_P_ITAP.to_le_bytes());
         cell.extend(1i32.to_le_bytes());
-        let mark = row_mark(columns, &cell, values)?;
+        let mut marks = Vec::new();
+        if let Some((slot, V::RowWidths(grids))) = values
+            .iter()
+            .enumerate()
+            .find(|(_, v)| matches!(v, V::RowWidths(_)))
+        {
+            if grids.len() != rows || grids.iter().map(Vec::len).max() != Some(columns) {
+                return Err(INVALID);
+            }
+            let mut common = values[..slot].to_vec();
+            common.push(V::Columns(Vec::new()));
+            common.extend_from_slice(&values[slot + 1..]);
+            for (i, widths) in grids.iter().enumerate() {
+                let n = widths.len();
+                if n == 0 || data.get(i).is_some_and(|r| r.len() > n) {
+                    return Err(INVALID);
+                }
+                common[slot] = V::Columns(widths.clone());
+                marks.push((n, row_mark(n, &cell, &common)?));
+            }
+        } else {
+            marks.push((columns, row_mark(columns, &cell, values)?));
+        }
         let mut units = Vec::with_capacity(length);
         for r in 0..rows {
-            for c in 0..columns {
+            for c in 0..marks.get(r).unwrap_or(&marks[0]).0 {
                 if let Some(text) = data.get(r).and_then(|cells| cells.get(c)) {
                     units.extend(text.encode_utf16());
                 }
@@ -65,8 +87,9 @@ impl Edit {
         if at == end {
             units.push(13);
         }
+        let length = units.len();
         self.editor
-            .insert_table_block(at, units, columns, &cell, &mark)
+            .insert_table_block(at, units, &cell, &marks)
             .map_err(Error::Invalid)?;
         self.replacement_units += length;
         self.auxiliary_changed = true;
