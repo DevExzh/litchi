@@ -2153,8 +2153,7 @@ fn officecli_smoke_script_replays() {
 }
 
 /// OfficeCLI's `add --from`, `set --find/--replace` and `remove --prop`
-/// reach the command channel, which refuses them with typed errors instead
-/// of a usage error.
+/// reach the command channel for validation and tracked removal.
 #[test]
 fn officecli_option_spellings_reach_the_command_channel() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2218,9 +2217,14 @@ fn officecli_option_spellings_reach_the_command_channel() {
     assert_eq!(error["property"], "replace");
     // `set` still needs something to set.
     expect(2, ["set", arg(&path), "/body/p[1]"]);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "refusals write nothing"
+    );
 
     let run = expect(
-        4,
+        0,
         [
             "remove",
             arg(&path),
@@ -2230,14 +2234,8 @@ fn officecli_option_spellings_reach_the_command_channel() {
             "--json",
         ],
     );
-    let error: Value = serde_json::from_str(&run.stderr).expect("JSON error");
-    assert_eq!(error["code"], "invalid_argument");
-
-    assert_eq!(
-        std::fs::read(&path).expect("read"),
-        before,
-        "refusals write nothing"
-    );
+    assert_eq!(applied(&run)["results"][0]["changed"], true);
+    assert_eq!(text_of(&path, "/revision[@author=Bob][@type=del]"), "fox");
 }
 
 /// `set --find T --replace R` rewrites the matches and reports their count
