@@ -152,6 +152,42 @@ impl Builder {
 }
 
 impl Builder {
+    /// Bind hyperlinks to the slide identifiers assigned on save.
+    pub fn use_slide_ids_for_hyperlinks(&mut self) {
+        self.hyperlinks.slide_ids = true;
+    }
+
+    /// Register a hyperlink and its optional PowerPoint 9 screen tip.
+    pub fn add_hyperlink_with_tip(
+        &mut self,
+        link: crate::writer::Hyperlink,
+        tip: Option<String>,
+    ) -> u32 {
+        let named = matches!(link.target, crate::writer::HyperlinkTarget::CustomShow(_));
+        let id = self.add_hyperlink(link);
+        if tip.is_some() || named {
+            self.hyperlinks.tips.push((id, tip, named));
+        }
+        id
+    }
+
+    /// Set the properties and action owned by the innermost open group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no open group.
+    pub fn set_group_frame(
+        &mut self,
+        frame: crate::writer::shape_options::GroupFrame,
+    ) -> Result<(), WriteError> {
+        let slide = self
+            .active_group_slide
+            .ok_or_else(|| WriteError::InvalidData("no group is open".into()))?;
+        super::semantic::group_mut(&mut self.slides[slide].groups, &self.active_group_path)?
+            .frame = Some(Box::new(frame));
+        Ok(())
+    }
+
     /// Attach a hyperlink to the last shape added on a slide
     ///
     /// # Errors

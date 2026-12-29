@@ -22,7 +22,7 @@ pub(crate) fn build_shape_properties(shape: &UserShapeData) -> Vec<Property> {
         props.push(Property::new(*id, *value));
     }
 
-    // Picture shapes have special handling - BLIP reference only, no fill/line.
+    // A picture uses a BLIP reference instead of a fill.
     if let Some(picture_index) = shape.picture_index {
         props.push(Property::new(0x007F, 0x0080_0080));
         props.push(Property::new(0x4104, picture_index));
@@ -30,12 +30,11 @@ pub(crate) fn build_shape_properties(shape: &UserShapeData) -> Vec<Property> {
             prop_id::NO_FILL_HIT_TEST,
             ppt_prop_value::FILL_STYLE_DISABLED,
         ));
-        props.push(Property::new(prop_id::LINE_STYLE_BOOL, 0x0008_0000));
-        return props;
-    }
-
-    // Fill properties.
-    if let Some(fill_color) = shape.fill_color {
+        if shape.line_color.is_none() {
+            props.push(Property::new(prop_id::LINE_STYLE_BOOL, 0x0008_0000));
+            return props;
+        }
+    } else if let Some(fill_color) = shape.fill_color {
         if let Some(fill_type) = shape.fill_type {
             props.push(Property::new(prop_id::FILL_TYPE, fill_type));
         }
@@ -62,7 +61,9 @@ pub(crate) fn build_shape_properties(shape: &UserShapeData) -> Vec<Property> {
         ));
     }
 
-    if let Some(blip_index) = shape.fill_blip_index {
+    if shape.picture_index.is_none()
+        && let Some(blip_index) = shape.fill_blip_index
+    {
         props.push(Property::new(prop_id::FILL_BLIP, blip_index));
     }
 
@@ -113,6 +114,10 @@ pub(crate) fn build_shape_properties(shape: &UserShapeData) -> Vec<Property> {
     } else {
         props.push(Property::new(prop_id::LINE_COLOR, 0x0800_0001));
         props.push(Property::new(prop_id::LINE_STYLE_BOOL, 0x0008_0000));
+    }
+
+    if shape.picture_index.is_some() {
+        return props;
     }
 
     // Shadow properties.

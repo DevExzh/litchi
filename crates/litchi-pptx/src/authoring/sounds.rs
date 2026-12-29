@@ -40,3 +40,29 @@ pub enum SoundTrigger {
     /// A trigger without a matching target operation, such as animation audio.
     Unsupported,
 }
+
+/// Where a click occurs on a slide. Shape and run clicks can coexist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClickSite {
+    /// Zero-based slide index.
+    pub slide: usize,
+    /// Drawing key in the slide tree, as specified by the reader or writer.
+    pub shape: u32,
+    /// Zero-based row and column for a table cell.
+    pub cell: Option<(usize, usize)>,
+    /// Zero-based paragraph and run for a text link.
+    pub run: Option<(usize, usize)>,
+}
+
+impl ClickSite {
+    /// The click on the drawing itself.
+    #[must_use]
+    pub const fn shape(slide: usize, shape: u32) -> Self {
+        Self {
+            slide,
+            shape,
+            cell: None,
+            run: None,
+        }
+    }
+}

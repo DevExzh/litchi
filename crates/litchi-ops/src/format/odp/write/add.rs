@@ -136,24 +136,9 @@ pub(crate) fn add_with_limits(
             steps.push(crate::node::PathStep::new("hyperlink"));
             Ok((commit, owned_path(&steps)))
         },
-        (Item::Run(story, paragraph, run), "hyperlink" | "hlink") => {
-            let values = link_values(node.props())?;
-            let Some(link) = values.link.filter(|link| !link.eq_ignore_ascii_case("none")) else {
-                return Err(missing_link());
-            };
-            super::super::parts::check_url(&link).map_err(link_refusal)?;
-            check_link_run(&parent,node.props())?;
-            let commit = commit_changes(
-                file,
-                &[Change::LinkRun {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                    run: *run,
-                    href: link,
-                    title: values.tooltip.filter(|tooltip| !tooltip.is_empty()),
-                }],
-                limits,
-            )?;
+        (Item::Run(..), "hyperlink" | "hlink") => {
+            let change = run_link(&parent, node.props())?;
+            let commit = commit_changes(file, &[change], limits)?;
             let mut steps = parent.steps().to_vec();
             steps.push(crate::node::PathStep::new("hyperlink"));
             Ok((commit, owned_path(&steps)))
@@ -182,4 +167,26 @@ pub(crate) fn add_with_limits(
         )
         .with_format(FileFormat::Odp)),
     }
+}
+
+pub(super) fn run_link(parent: &super::Node<'_>, props: &crate::Props<'_>) -> Result<Change> {
+    let Item::Run(story, paragraph, run) = parent.item() else {
+        unreachable!("resolved run")
+    };
+    let values = link_values(props)?;
+    let Some(link) = values
+        .link
+        .filter(|link| !link.eq_ignore_ascii_case("none"))
+    else {
+        return Err(missing_link());
+    };
+    super::super::parts::check_url(&link).map_err(link_refusal)?;
+    check_link_run(parent, props)?;
+    Ok(Change::LinkRun {
+        story: story.clone(),
+        paragraph: *paragraph,
+        run: *run,
+        href: link,
+        title: values.tooltip.filter(|tooltip| !tooltip.is_empty()),
+    })
 }

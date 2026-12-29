@@ -1428,6 +1428,7 @@ impl Builder {
             .get(slide)
             .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
         let group = WritableGroup {
+            frame: None,
             anchor: ChildAnchor {
                 left: pt_to_emu_i32(x),
                 top: pt_to_emu_i32(y),
@@ -2468,7 +2469,7 @@ fn default_font_collections() -> FontCollections {
     }
 }
 
-fn group_mut<'a>(
+pub(super) fn group_mut<'a>(
     groups: &'a mut [WritableGroup],
     path: &[usize],
 ) -> Result<&'a mut WritableGroup, WriteError> {

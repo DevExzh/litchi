@@ -99,6 +99,9 @@ fn build_group_shape_header(group: &GroupShape, role: GroupRole) -> Result<Vec<u
     shape.add_data(Sp::with_flags(group.id, flags).as_bytes());
     container.add_data(&shape.build()?);
 
+    if let Some(frame) = &group.frame {
+        container.add_data(&super::frame_properties(frame)?);
+    }
     if let Some(anchor_data) = group.anchor {
         // A 16-byte ClientAnchor is left, top, right, bottom like a
         // ChildAnchor, as `PowerPoint` writes it.
@@ -109,6 +112,9 @@ fn build_group_shape_header(group: &GroupShape, role: GroupRole) -> Result<Vec<u
         let mut anchor = EscherBuilder::new(header_version::SIMPLE, 0, anchor_kind);
         anchor.add_data(anchor_data.as_bytes());
         container.add_data(&anchor.build()?);
+    }
+    if let Some(click) = group.frame.as_ref().and_then(|f| f.click.as_ref()) {
+        container.add_data(&super::interaction_data(click)?);
     }
     container.build()
 }
