@@ -1680,7 +1680,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "paragraph text, alignment and layout updates require the native editor to prove the source formatting and destination closure",
+        "replace runs separately when paragraph text crosses an inline object. Layout edits need a boundary that preserves neighboring formatting",
     ),
     operation_gap(
         "remove",
@@ -1743,7 +1743,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "cell",
         "native-source-closure",
         TABLE_EDITOR,
-        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell formatting requires separate edits on unmerged rows with explicit definitions",
+        "cell text can span character groups. Paragraph resets, other destinations and nested tables can prevent replacement. Format cells separately on unmerged rows with explicit definitions",
     ),
     operation_gap(
         "set",

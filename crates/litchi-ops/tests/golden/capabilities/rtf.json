@@ -3821,7 +3821,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "paragraph text, alignment and layout updates require the native editor to prove the source formatting and destination closure"
+      "reason": "replace runs separately when paragraph text crosses an inline object. Layout edits need a boundary that preserves neighboring formatting"
     },
     {
       "subject": "operation",
@@ -3902,7 +3902,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell formatting requires separate edits on unmerged rows with explicit definitions"
+      "reason": "cell text can span character groups. Paragraph resets, other destinations and nested tables can prevent replacement. Format cells separately on unmerged rows with explicit definitions"
     },
     {
       "subject": "operation",

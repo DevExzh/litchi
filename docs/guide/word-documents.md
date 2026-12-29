@@ -145,6 +145,24 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
+cell, a field result and a line break do not take run numbers. You can
+change text or formatting, insert or remove a run, and move or swap runs
+within a paragraph. A move must preserve the run's formatting and stay
+within the same bookmark and comment ranges.
+
+```sh
+litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
+litchi move report.rtf '/body/p[2]/r[2]' --index 0
+```
+
+Setting paragraph text keeps inline objects at the start or end of the
+paragraph. If a field, picture or note sits between the words you want
+to replace, set the runs on each side separately. Body edits preserve
+the transport of compressed RTF documents. Cell, header and note text
+can span several character formatting groups. Replacement text takes
+the first group's formatting.
+
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
@@ -920,6 +938,10 @@ contents tables. A warning names what a dump leaves out. If the commands for
 them would exceed the limits of one replay, the dump omits them and says so.
 
 ## RTF document properties
+
+When a document property exceeds the RTF decoder's text limit or would
+bring the retained information text above 1 MiB, the reader skips that
+property and records its offset in the tolerance report.
 
 Read or edit the properties at `/`. To select a document by author, use
 `document[author=Ada]`. Use JSON `null` in a batch to clear a property.
