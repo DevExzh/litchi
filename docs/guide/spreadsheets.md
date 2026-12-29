@@ -153,6 +153,12 @@ and `\\` for a backslash. Empty label slots and `none` functions clear
 their previous values. A label and a function cannot occupy the same cell.
 Set `totalRow=true` in the same edit if the totals row is hidden.
 
+If you replace a total directly in its cell, repeating the same declaration
+keeps your replacement. To change or clear that column’s total through
+the table, clear the replacement first or restore the old total. The
+error identifies the occupied cell. With `--unsupported warn`, Litchi
+skips the conflicting list and applies the other supported properties.
+
 A query such as `row[Price>20]` returns the table name as `matchedTable`.
 When the query uses a detected header block, the row reports its range
 as `matchedTable` and `detected` as `tableSource`.

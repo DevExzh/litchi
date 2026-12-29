@@ -99,6 +99,16 @@ pub enum Error {
     /// A staging or apply operation refused a well-formed request.
     #[error("XLSX {} refused ({}): {}", .0.operation(), .0.kind(), .0.reason())]
     Refused(litchi_core::edit::Refusal),
+    /// An edited table total would replace an independent cell value.
+    #[error(
+        "cell {address} contains a different value. Clear the cell or restore its previous total before changing {key}"
+    )]
+    TableTotalOccupied {
+        /// The cell blocking the edit.
+        address: Address,
+        /// The list that changed this cell.
+        key: &'static str,
+    },
     /// A sort key depends on a formula that has not been calculated.
     #[error("sort key {0} has no cached formula result. Recalculate the workbook before sorting")]
     UncalculatedSortKey(Address),

@@ -409,7 +409,10 @@ impl Package {
                 totals.resize(i, None);
                 totals.push(Some(formula.text().to_owned()));
             } else if occupied {
-                if !holds_total(total.stored(), function) {
+                let data = Rect::at(first + header, col, end, col + 1)?;
+                if !matches!(total.stored(), Some(crate::Cell::Formula(formula))
+                    if totals::matches_subtotal(formula.text(), function, data, grid.name(), &table.name, name))
+                {
                     return Err(total_refused(
                         "the row below the table is occupied and does not hold these totals",
                     ));

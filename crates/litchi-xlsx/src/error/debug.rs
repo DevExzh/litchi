@@ -69,6 +69,7 @@ debug_variants!(
     [
         #[cfg(feature = "encryption")]
         EncryptionPolicy { operation, source },
+        TableTotalOccupied { address, key },
         PivotField { key, name, reason },
         InternalLink { part, target },
         Limit {

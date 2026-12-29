@@ -83,16 +83,53 @@ impl Package {
             let at = Address::at(row, col)?;
             let cell = grid.cell(at)?;
             let stored = cell.stored();
-            if column.totals_row_formula.is_some() || function == Some(Function::Custom) {
-                if change
-                    || !matches!((stored, &column.totals_row_formula),
-                    (Some(Cell::Formula(formula)), Some(total)) if formula.text() == total.text)
-                {
-                    return Err(function_refused(
-                        "changing a custom total requires its formula",
-                    ));
-                }
+            let empty = matches!(stored, None | Some(Cell::Empty));
+            if !change && !empty {
+                // The declaration can outlive an independent cell edit.
                 continue;
+            }
+            let range = || {
+                Rect::at(first, col, row, col + 1)
+                    .map_err(|_| function_refused("a totals function requires data rows"))
+            };
+            let matches = |f: Option<Function>, label: Option<&str>| match stored {
+                Some(Cell::Value(Value::Text(t))) => label == Some(t.as_str()),
+                Some(Cell::Formula(formula)) => f.is_some_and(|f| {
+                    if f == Function::Custom {
+                        return column
+                            .totals_row_formula
+                            .as_ref()
+                            .is_some_and(|old| old.text == formula.text());
+                    }
+                    range().is_ok_and(|data| {
+                        matches_subtotal(
+                            formula.text(),
+                            f,
+                            data,
+                            grid.name(),
+                            &table.display_name,
+                            &column.heading(),
+                        )
+                    })
+                }),
+                _ => false,
+            };
+            let already = !empty && matches(function, label);
+            if !empty && !already && !matches(column.totals_row_function, old.as_deref()) {
+                return Err(crate::Error::TableTotalOccupied {
+                    address: at,
+                    key: if function != column.totals_row_function {
+                        "totalFunction"
+                    } else {
+                        "totalLabel"
+                    },
+                });
+            }
+            if change && (column.totals_row_formula.is_some() || function == Some(Function::Custom))
+            {
+                return Err(function_refused(
+                    "changing a custom total requires its formula",
+                ));
             }
             if change {
                 output.extend_from_slice(&xml[copied..tag.start]);
@@ -108,27 +145,25 @@ impl Package {
                 )?);
                 copied = tag.end;
             }
+            if already || (empty && function.is_none() && label.is_none()) {
+                continue;
+            }
             if let Some(f) = function {
-                let range = Rect::at(first, col, row, col + 1)
-                    .map_err(|_| function_refused("a totals function requires data rows"))?;
-                let formula = format!("SUBTOTAL({},{})", subtotal(f), range.a1());
-                if let Some(Cell::Formula(source)) = stored
-                    && matches_subtotal(
-                        source.text(),
-                        f,
-                        range,
-                        grid.name(),
-                        &table.display_name,
-                        &column.heading(),
-                    )
-                {
-                    continue;
-                }
+                let formula = if f == Function::Custom {
+                    column
+                        .totals_row_formula
+                        .as_ref()
+                        .filter(|f| f.array != Some(true))
+                        .ok_or_else(|| {
+                            function_refused("a custom total requires a scalar formula")
+                        })?
+                        .text
+                        .clone()
+                } else {
+                    format!("SUBTOTAL({},{})", subtotal(f), range()?.a1())
+                };
                 ws.set(at, Content::Formula(Formula::new(formula)?))?;
             } else if let Some(text) = label {
-                if matches!(stored, Some(Cell::Value(Value::Text(t))) if t.as_str() == text) {
-                    continue;
-                }
                 ws.set(at, Content::from(text))?;
             } else {
                 ws.clear(at)?;
@@ -158,7 +193,7 @@ impl Package {
 
 /// Only the column's data cells, spelled as A1 coordinates or a structured
 /// reference, can identify the generated total.
-fn matches_subtotal(
+pub(super) fn matches_subtotal(
     text: &str,
     function: Function,
     range: Rect,
@@ -212,5 +247,22 @@ fn matches_subtotal(
                 && a.row.max(b.row) + 1 == range.end().0
         },
         _ => false,
+    }
+}
+
+impl crate::TableColumn {
+    /// Does the stored formula match this column's declared total?
+    #[doc(hidden)]
+    pub fn holds_total(&self, cell: Option<&Cell>, range: Rect, sheet: &str, table: &str) -> bool {
+        let (Some(Cell::Formula(formula)), Some(f)) = (cell, self.totals_row_function) else {
+            return false;
+        };
+        if f == Function::Custom {
+            return self
+                .totals_row_formula
+                .as_ref()
+                .is_some_and(|c| c.text == formula.text());
+        }
+        matches_subtotal(formula.text(), f, range, sheet, table, &self.heading())
     }
 }

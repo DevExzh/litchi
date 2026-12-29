@@ -458,6 +458,12 @@ impl super::Node<'_> {
         let row = area.end().0 - 1;
         let mut totals = Vec::new();
         let mut labels_match = true;
+        let name = self.sheet_name().ok()??;
+        let first = area
+            .start()
+            .row()
+            .get()
+            .checked_add(table.header_row_count.unwrap_or(1))?;
         for (i, column) in table.columns.iter().enumerate() {
             let at = litchi_xlsx::Address::at(row, area.start().column().get() + i as u32).ok()?;
             let view = sheet.grid.get()?.view(at).ok()?;
@@ -468,9 +474,13 @@ impl super::Node<'_> {
                             && !t.as_str().is_empty() && !t.as_str().contains('\0')
                             && t.as_str().encode_utf16().count() <= 255);
             }
-            totals.push(column.totals_row_function.filter(|function| {
-                litchi_xlsx::sheet::settings::holds_total(view.stored(), *function)
-            }));
+            let col = at.column().get();
+            let data = litchi_sheet::Rect::at(first, col, row, col + 1).ok()?;
+            totals.push(
+                column
+                    .totals_row_function
+                    .filter(|_| column.holds_total(view.stored(), data, name, &table.display_name)),
+            );
         }
         Some((totals, labels_match))
     }

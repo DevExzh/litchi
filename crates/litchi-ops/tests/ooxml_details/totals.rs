@@ -1,5 +1,8 @@
 //! The declaration and the cell in an Excel totals row.
-use super::{File, FileFormat, Key, NewNode, create, prop, props, set, unchanged};
+use super::{
+    Code, File, FileFormat, Key, MODES, NewNode, Options, Unsupported, create, prop, props, set,
+    unchanged,
+};
 
 const TABLE: &str = "/Sheet1/table[1]";
 
@@ -46,4 +49,155 @@ fn structured_totals_keep_escaped_headings() {
             .unwrap()
             .contains("104,D2:D5")
     );
+}
+
+#[test]
+fn replacements_in_the_totals_row_survive_unrelated_edits() {
+    let file = sales()
+        .apply(set(TABLE, &[("totalFunction", "none,sum,sum")]))
+        .unwrap()
+        .into_file()
+        .set("/Sheet1/A6", props! {Key::wire("value")=>"Sum of all"})
+        .unwrap()
+        .set("/Sheet1/B6", props! {Key::wire("value")=>777})
+        .unwrap()
+        .set(
+            "/Sheet1/C6",
+            props! {Key::wire("formula")=>"SUM(C2:C5)*1.19"},
+        )
+        .unwrap();
+    let keep = |other: &File| {
+        for at in ["/Sheet1/A6", "/Sheet1/B6", "/Sheet1/C6"] {
+            assert_eq!(
+                file.get(at).unwrap().view().text().unwrap(),
+                other.get(at).unwrap().view().text().unwrap()
+            );
+            assert_eq!(prop(&file, at, "formula"), prop(other, at, "formula"));
+        }
+    };
+    unchanged(
+        &file,
+        &set(
+            TABLE,
+            &[
+                ("totalLabel", "Total"),
+                ("totalFunction", "none,sum,sum,none"),
+            ],
+        ),
+    );
+    let change = set(TABLE, &[("totalFunction", "none,sum,sum,max")]);
+    let off = set(TABLE, &[("totalRow", "false")]);
+    let edited = file.apply(&change).unwrap();
+    keep(edited.file());
+    assert!(
+        prop(edited.file(), "/Sheet1/D6", "formula")
+            .unwrap()
+            .contains("104,D2:D5")
+    );
+    for mode in MODES {
+        let batch = file.batch(&[change.clone(), off.clone()], mode).unwrap();
+        keep(batch.file());
+        assert_eq!(
+            prop(batch.file(), TABLE, "totalRow").as_deref(),
+            Some("false")
+        );
+    }
+    for (bad, value, cell) in [
+        ("TotalLabel", "New", "A6"),
+        ("totalLabel", "", "A6"),
+        ("totalFunction", "none", "B6"),
+        ("totalsRowFunction", "none,sum,min,sum", "C6"),
+    ] {
+        for reverse in [true, false] {
+            let mut pairs = [(bad, value), ("bandedCols", "true")];
+            if reverse {
+                pairs.reverse();
+            }
+            let item = set(TABLE, &pairs);
+            let error = file.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(bad));
+            assert!(error.to_string().contains(cell), "{error}");
+            for mode in MODES {
+                let opt = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let single = file.apply_with(&item, &opt).unwrap();
+                assert_eq!(single.value().warnings[0].property_wire(), Some(bad));
+                let batch = file.batch_with(std::slice::from_ref(&item), &opt).unwrap();
+                for after in [single.file(), batch.file()] {
+                    keep(after);
+                    assert_eq!(prop(after, TABLE, "bandedCols").as_deref(), Some("true"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_a_total_requires_the_correct_old_range_or_a_free_cell() {
+    let change = set(TABLE, &[("totalFunction", "none,min,sum,sum")]);
+    for formula in [
+        "SUBTOTAL(109,B1:B5)",
+        "SUBTOTAL(109,Other[Amount '[€']])",
+        "SUBTOTAL(109,Sales['#Items])",
+        "SUBTOTAL(109,B2:B5)+1",
+    ] {
+        let file = sales()
+            .set("/Sheet1/B6", props! {Key::wire("formula")=>formula})
+            .unwrap();
+        assert_eq!(
+            file.apply(&change).unwrap_err().property_wire(),
+            Some("totalFunction"),
+            "{formula}"
+        );
+    }
+    let file = sales()
+        .set(
+            "/Sheet1/B6",
+            props! {Key::wire("formula")=>"subtotal(109,$B$2:$B$5)"},
+        )
+        .unwrap();
+    assert!(file.apply(&change).is_ok());
+    let no_total = file
+        .apply(set(TABLE, &[("totalFunction", "none,none,sum,sum")]))
+        .unwrap()
+        .into_file();
+    let user = no_total
+        .set("/Sheet1/B6", props! {Key::wire("value")=>777})
+        .unwrap();
+    assert_eq!(
+        user.apply(&change).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+    let ready = no_total
+        .set(
+            "/Sheet1/B6",
+            props! {Key::wire("formula")=>"SUBTOTAL(105,B2:B5)"},
+        )
+        .unwrap();
+    assert!(ready.apply(&change).is_ok());
+}
+
+#[test]
+fn wrong_subtotals_do_not_become_declared_totals_on_replay() {
+    let formula = "SUBTOTAL(109,C2:C5)+1";
+    let file = sales()
+        .set("/Sheet1/B6", props! {Key::wire("formula")=>formula})
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(!dump.warnings().is_empty());
+    for mode in MODES {
+        let copy = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap()
+            .into_file();
+        assert_eq!(
+            prop(&copy, TABLE, "totalFunction").as_deref(),
+            Some("none,none,sum,sum")
+        );
+        assert_eq!(
+            prop(&copy, "/Sheet1/B6", "formula").as_deref(),
+            Some(formula)
+        );
+    }
 }

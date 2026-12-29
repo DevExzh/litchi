@@ -133,6 +133,10 @@ pub(in crate::format::xlsx) fn apply(
     )
     .map(Some)
     .map_err(|e| match e {
+        litchi_xlsx::Error::TableTotalOccupied { key: blocked, .. } => {
+            let slot = usize::from(blocked == "totalLabel");
+            unsupported(keys[slot].unwrap_or(key), &e.to_string())
+        },
         litchi_xlsx::Error::Refused(r) if r.operation() == "table_total" => {
             unsupported(keys[0].unwrap_or(key), r.reason())
         },
