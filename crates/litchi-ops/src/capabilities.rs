@@ -3890,7 +3890,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 17] = [
+static PPTX_WRITE_GAPS: [GapSpec; 16] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3978,7 +3978,7 @@ static PPTX_WRITE_GAPS: [GapSpec; 17] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPTX dependency-aware shape removal",
-        reason: "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure",
+        reason: "Removing a shape also removes its supported animations. A remaining connector or animation reference prevents removal.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -4009,16 +4009,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 17] = [
         code: Code::UnsupportedCapability,
         follow_up: "PPTX OLE frame editing across Choice and Fallback",
         reason: "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Table,
-            context: "merged-table-dividers",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX merged cell formatting",
-        reason: "A table-wide interior border requires unmerged cells on both sides of each divider.",
     },
     GapSpec {
         subject: Subject::Operation {

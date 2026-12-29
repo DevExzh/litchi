@@ -9994,7 +9994,7 @@
       "context": "dependency-topology",
       "code": "unsupported_capability",
       "followUp": "PPTX dependency-aware shape removal",
-      "reason": "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure"
+      "reason": "Removing a shape also removes its supported animations. A remaining connector or animation reference prevents removal."
     },
     {
       "subject": "operation",
@@ -10022,15 +10022,6 @@
       "code": "unsupported_capability",
       "followUp": "PPTX OLE frame editing across Choice and Fallback",
       "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "table",
-      "context": "merged-table-dividers",
-      "code": "unsupported_type",
-      "followUp": "PPTX merged cell formatting",
-      "reason": "A table-wide interior border requires unmerged cells on both sides of each divider."
     },
     {
       "subject": "operation",

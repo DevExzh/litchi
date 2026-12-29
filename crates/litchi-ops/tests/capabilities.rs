@@ -2023,7 +2023,7 @@ fn pptx_reports_selection_and_structural_writes() {
         (
             "dependency-topology",
             "PPTX dependency-aware shape removal",
-            "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure",
+            "Removing a shape also removes its supported animations. A remaining connector or animation reference prevents removal.",
         ),
         (
             "master-or-layout",
