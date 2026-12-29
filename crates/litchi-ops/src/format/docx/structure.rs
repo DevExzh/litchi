@@ -24,6 +24,8 @@ use crate::registry::{Access, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 
+pub(super) mod tracked;
+
 /// A checked structural target.  The selection is computed from the source
 /// snapshot before the editor is staged, so later removals cannot shift an
 /// unproved ordinal.
@@ -211,12 +213,15 @@ impl Docx {
             return Ok((commit, Path::from_steps([Step::new("watermark")])));
         }
         let kind = new_kind(node.kind_name())?;
+        let insertion = match kind {
+            NewKind::Paragraph | NewKind::Run => tracked::Insertion::parse(node.props())?,
+            _ => None,
+        };
+        let props = insertion.as_ref().map_or(node.props(), |i| &i.props);
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {
-                let (paragraph, list) = new_paragraph_with_list(
-                    node.props(),
-                    self.covers_fill(node.props(), &parent)?,
-                )?;
+                let (paragraph, list) =
+                    new_paragraph_with_list(props, self.covers_fill(props, &parent)?)?;
                 let anchor = body_anchor(self, placement.as_ref(), false)?;
                 (
                     PlannedNode::Paragraph(Box::new(paragraph), list),
@@ -257,7 +262,7 @@ impl Docx {
                 {
                     return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
                 }
-                let run = new_run(node.props(), self.covers_fill(node.props(), &parent)?)?;
+                let run = new_run(props, self.covers_fill(props, &parent)?)?;
                 let at = match run_position(self, &parent, placement.as_ref()) {
                     Err(e)
                         if e.code() == Code::UnsupportedCapability
@@ -308,6 +313,16 @@ impl Docx {
             // Tab stops and breaks.
             (NewKind::Mark(mark), _) => return self.add_mark(editor, &parent, mark, &node),
         };
+        if let Some(insertion) = insertion.and_then(|i| i.metadata) {
+            return insertion.add(
+                self,
+                editor,
+                &parent,
+                (planned, anchor),
+                snapshot_budget,
+                command_text,
+            );
+        }
         self.owner().check_source()?;
         // A new list definition is a new part, which only the
         // owning package publishes.
@@ -894,6 +909,13 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
+    // Direct body additions have already consumed the revision metadata.
+    if matches!(entry.access, Access::Add(Setter::Insertion(_))) {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "tracked additions require a paragraph in /body or a run in a direct body paragraph without hyperlinks",
+        ));
+    }
     let value = super::setters::text_effects::for_new_entry(entry.access, value).unwrap_or(value);
     entry
         .prepare(Operation::Add, value, |setter, value| {

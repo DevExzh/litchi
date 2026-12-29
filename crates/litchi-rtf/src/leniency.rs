@@ -326,6 +326,9 @@ impl FontDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DestinationDefect {
+    /// A document property exceeded the decoder or aggregate information
+    /// text budget. Its source remains available in the original document.
+    OversizedInfoText,
     /// A starred destination held contents or sat in a place its grammar
     /// does not allow.
     ///
@@ -427,6 +430,9 @@ impl DestinationDefect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::OversizedInfoText => {
+                "skipped a document property that exceeded the RTF text limit"
+            },
             Self::UninterpretableDestination => {
                 "retained the uninterpretable starred destination as inert opaque syntax"
             },
@@ -589,6 +595,7 @@ pub struct ToleratedDefect {
 pub struct ToleranceReport {
     defects: Vec<ToleratedDefect>,
     unrecorded: u32,
+    oversized_info_text: bool,
 }
 
 impl ToleranceReport {
@@ -610,6 +617,13 @@ impl ToleranceReport {
     #[inline]
     pub fn iter(&self) -> std::slice::Iter<'_, ToleratedDefect> {
         self.defects.iter()
+    }
+
+    /// Whether the reader skipped any document properties because of a
+    /// text limit, even if the individual defect list was already full.
+    #[must_use]
+    pub const fn skipped_info_text(&self) -> bool {
+        self.oversized_info_text
     }
 
     /// Defects that were repaired but not stored, once the bound was reached.
@@ -635,6 +649,10 @@ impl ToleranceReport {
     }
 
     fn push(&mut self, tolerated: ToleratedDefect) {
+        self.oversized_info_text |= matches!(
+            tolerated.defect,
+            Defect::Destination(DestinationDefect::OversizedInfoText)
+        );
         if self.defects.len() < MAX_RECORDED_DEFECTS {
             self.defects.push(tolerated);
         } else {
@@ -647,6 +665,7 @@ impl ToleranceReport {
     /// The stored-entry bound applies to the merged report as a whole; entries
     /// that no longer fit join the unrecorded count.
     pub(crate) fn append(&mut self, other: Self) {
+        self.oversized_info_text |= other.oversized_info_text;
         for tolerated in other.defects {
             self.push(tolerated);
         }
@@ -834,6 +853,7 @@ mod tests {
             Defect::from(FontDefect::UnmappedCharset),
             Defect::from(FontDefect::InvalidPitch),
             Defect::from(FontDefect::UndecodableName),
+            Defect::from(DestinationDefect::OversizedInfoText),
             Defect::from(DestinationDefect::UninterpretableDestination),
             Defect::from(DestinationDefect::RepeatedSectionNumberingLevel),
             Defect::from(DestinationDefect::MisplacedEntryControl),
