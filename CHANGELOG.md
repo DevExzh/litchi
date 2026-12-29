@@ -953,7 +953,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- ODS row and column edits clear affected formula values and displayed text for recalculation, including cross-sheet dependencies, database ranges and short result ranges in `SUMIF`, `AVERAGEIF` and `LOOKUP`.
+- ODS row and column edits clear affected formula values and displayed text for recalculation, including cross-sheet references, named database ranges and short result ranges in `SUMIF`, `AVERAGEIF` and `LOOKUP`.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.
