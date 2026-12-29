@@ -56,7 +56,8 @@ impl Pptx {
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
         self.admit_remove_owner()?;
         if super::write::request::target_kind(&target) == Some(super::spec::Kind::Zoom) {
-            return self.edit_zoom(&target, None, limits);
+            let commit = self.edit_zoom(&target, None, limits)?;
+            return Ok(self.after_last_block(&commit, limits).unwrap_or(commit));
         }
         if super::write::request::target_kind(&target) == Some(super::spec::Kind::Animation) {
             return self.edit_animation(&target, None, limits);
@@ -152,18 +153,6 @@ impl Pptx {
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
-                if changed
-                    && let Some(commit) = self.after_last_block(
-                        &source,
-                        package,
-                        &target,
-                        &patch,
-                        operations,
-                        native_limit,
-                    )
-                {
-                    return Ok(commit);
-                }
                 (
                     Editable::Eager(Arc::new(target)),
                     Proof::Eager(patch),
@@ -179,33 +168,36 @@ impl Pptx {
         } else {
             self.clone()
         };
-        Ok(Commit::new(after, source, target, proof, operations))
+        let commit = Commit::new(after, source, target, proof, operations);
+        Ok(self.after_last_block(&commit, limits).unwrap_or(commit))
     }
 
     // A prior eager operation on a mixed slide kept its original whitespace.
     // Once the last block leaves, the eager writer would compact that slide
     // on the next edit. Resume source editing as a separate command would.
     // A retained archive must fit the same snapshot budget as a slide copy.
-    fn after_last_block(
-        &self,
-        source: &Editable,
-        before: &litchi_pptx::Package,
-        after: &litchi_pptx::Package,
-        patch: &litchi_pptx::opened::Patch,
-        operations: usize,
-        budget: usize,
-    ) -> Option<Commit> {
-        if self.origin().is_none() && self.0.source_guard.is_none() {
+    fn after_last_block(&self, commit: &Commit, limits: &SemanticLimits) -> Option<Commit> {
+        let (Editable::Eager(after), Proof::Eager(patch)) = (&commit.target, &commit.proof) else {
             return None;
-        }
-        let old = before.opc().ok()?;
+        };
+        let old = match &commit.source {
+            // A zoom removal goes through the eager writer even on a fresh
+            // source. It always removes a compatibility block.
+            Editable::Source(_) => None,
+            Editable::Eager(before) if self.origin().is_some() || self.0.source_guard.is_some() => {
+                Some(before.opc().ok()?)
+            },
+            Editable::Eager(_) => return None,
+        };
         let new = after.opc().ok()?;
         let lost_block = patch.resources().any(|name| {
             new.part_metadata(name).is_some_and(|part| {
                 part.content_type() == litchi_opc::constants::content_type::PML_SLIDE
-            }) && old.get_part(name).is_ok_and(|part| {
-                memchr::memmem::find(part.blob(), b"AlternateContent").is_some()
-                    && litchi_ooxml_common::mce::mentions_namespace(part.blob())
+            }) && old.is_none_or(|package| {
+                package.get_part(name).is_ok_and(|part| {
+                    memchr::memmem::find(part.blob(), b"AlternateContent").is_some()
+                        && litchi_ooxml_common::mce::mentions_namespace(part.blob())
+                })
             }) && new
                 .get_part(name)
                 .is_ok_and(|part| memchr::memmem::find(part.blob(), b"AlternateContent").is_none())
@@ -215,7 +207,7 @@ impl Pptx {
         }
         let bytes = after.to_bytes().ok()?;
         let charge = bytes.len();
-        if charge > budget {
+        if charge > native_snapshot_budget(limits) {
             return None;
         }
         let options = litchi_pptx::OpenOptions::default().source_limits(self.0.ooxml_limits);
@@ -228,10 +220,10 @@ impl Pptx {
         let target = next.editable_owner().ok()?;
         Some(Commit::new(
             next,
-            source.clone(),
+            commit.source.clone(),
             target,
             Proof::Copied(charge),
-            operations,
+            commit.operations,
         ))
     }
 

@@ -498,3 +498,16 @@ fn deleting_the_just_added_equation_shape_cancels_the_add() {
         assert!(!batch.diagnostics().changed());
     }
 }
+
+#[test]
+fn a_followup_after_the_last_zoom_keeps_the_same_slide_bytes() {
+    let input = fixture("microsoft-office/powerpoint/powerpoint-master-motion.pptx");
+    let file = check_commands(
+        &input,
+        &[
+            remove("/slide[2]/zoom[1]"),
+            set("/slide[2]/shape[1]", "fill", "112233"),
+        ],
+    );
+    assert!(file.get("/slide[2]/zoom[1]").is_err());
+}
