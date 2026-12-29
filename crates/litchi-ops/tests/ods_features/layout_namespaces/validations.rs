@@ -183,3 +183,31 @@ fn changing_a_condition_keeps_foreign_attributes_and_message_markup() {
         Some("Retry")
     );
 }
+
+#[test]
+fn relative_conditions_start_at_the_first_bound_cell() {
+    let xml = input("", "v").replace("S.A1", "S.A3").replace(
+        "<t:table-row>",
+        r#"<t:table-row t:number-rows-repeated="5">"#,
+    );
+    let file = packed(&xml).must();
+    let path = "/S/dataValidation[1]";
+    for update in [
+        props! { Key::wire("type") => "custom", Key::wire("formula1") => "B1>7" },
+        props! { Key::wire("formula1") => "B1>7", Key::wire("type") => "custom" },
+        props! { Key::wire("type") => "whole", Key::wire("formula1") => "B1" },
+    ] {
+        let changed = file.set(path, update).must();
+        assert_eq!(prop(&changed, path, "ref").as_deref(), Some("A1:A5"));
+        assert!(part(&changed, "content.xml").contains(r#"t:base-cell-address="S.A1""#));
+    }
+    for update in [
+        props! { Key::wire("error") => "No" },
+        props! { Key::wire("allowBlank") => true },
+    ] {
+        let changed = file.set(path, update).must();
+        let xml = part(&changed, "content.xml");
+        assert!(xml.contains(r#"t:base-cell-address="S.A3""#));
+        assert!(xml.contains("cell-content()&gt;100"));
+    }
+}

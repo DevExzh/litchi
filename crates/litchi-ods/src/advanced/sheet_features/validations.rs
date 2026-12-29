@@ -80,7 +80,7 @@ pub(super) fn replacement(
         };
         tag = scope.set(&tag, TABLE, "table:display-list", Some(value))?;
     }
-    if spec.ranges != held.ranges
+    if (spec.ranges != held.ranges || spec.condition != held.condition)
         && let Some(r) = spec.ranges.first()
     {
         let base = super::address(sheet, (r.0, r.1, r.0, r.1));
