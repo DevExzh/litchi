@@ -26,6 +26,18 @@ pub(in crate::pivot) fn mark(xml: &[u8]) -> usize {
 impl Element {
     /// Read the one root element of a part.
     pub(super) fn parse(xml: &[u8]) -> Result<Self> {
+        Self::read(xml, false)
+    }
+
+    /// Only materialize the extension list. Worksheet data and styles
+    /// outside the list can be much larger than the controls themselves.
+    pub(super) fn extensions(xml: &[u8]) -> Result<Self> {
+        Self::read(xml, true)
+    }
+
+    #[inline(never)]
+    fn read(xml: &[u8], extensions: bool) -> Result<Self> {
+        let mut skip = 0;
         let mark = mark(xml);
         let mut reader = Reader::from_reader(&xml[mark..]);
         let mut open: Vec<Self> = Vec::new();
@@ -33,6 +45,28 @@ impl Element {
             let start = mark + reader.buffer_position() as usize;
             let event = reader.read_event().map_err(malformed)?;
             let end = mark + reader.buffer_position() as usize;
+            if extensions {
+                match &event {
+                    Event::DocType(_) | Event::PI(_) => {
+                        return Err(invalid("DTDs and processing instructions are rejected"));
+                    },
+                    Event::Start(tag) | Event::Empty(tag)
+                        if skip > 0
+                            || (open.len() == 1 && tag.local_name().as_ref() != b"extLst") =>
+                    {
+                        skip += usize::from(matches!(event, Event::Start(_)));
+                        if skip >= 256 {
+                            return Err(invalid("worksheet markup is nested too deeply"));
+                        }
+                        continue;
+                    },
+                    Event::End(_) if skip > 0 => {
+                        skip -= 1;
+                        continue;
+                    },
+                    _ => {},
+                }
+            }
             let done = match event {
                 Event::Start(ref tag) | Event::Empty(ref tag) => {
                     let mut attrs = Vec::new();
