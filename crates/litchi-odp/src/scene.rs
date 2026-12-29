@@ -61,7 +61,7 @@ pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
     Scope, ShapeAction, SlideContent, StoryRef,
 };
-pub(crate) use publication::apply_changes;
+pub(crate) use publication::{apply_changes, apply_reporting};
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
     TextPropertyUpdate,
@@ -115,6 +115,7 @@ litchi_odf_common::odf_keyword_enum! {
 pub struct Scene {
     inline: Vec<scan::Piece>,
     pub(crate) pages: Vec<Page>,
+    pub(crate) direct: Option<Vec<Range<usize>>>,
     pub(crate) prefixes: Prefixes,
     /// Where an inserted page goes when the body has no page yet: just
     /// before the end tag of `office:presentation`.
@@ -686,6 +687,7 @@ pub struct Paragraph {
     /// (frames, notes, annotations, fields, hyperlinks), at most eight:
     /// a text set that would replace one is refused.
     pub(crate) objects: Vec<(usize, String)>,
+    pub(crate) has_fields: bool,
 }
 
 /// One enclosing list wrapper of a paragraph.
@@ -697,6 +699,12 @@ pub(crate) struct Wrapper {
 }
 
 impl Paragraph {
+    /// Whether the paragraph contains a field, even without cached text.
+    #[must_use]
+    pub fn has_fields(&self) -> bool {
+        self.has_fields
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {

@@ -253,7 +253,7 @@ impl Worksheet {
         let [uri] = names.as_slice() else {
             return Ok(None);
         };
-        if !reports::candidate(pkg.get_part(uri)?.blob()) {
+        if !reports::candidate(pkg.get_part(uri)?.blob(), relationships(self)?) {
             return Ok(None);
         }
         reports::eager(pkg, uri, self.name(), &Default::default()).map(Some)
@@ -271,6 +271,33 @@ impl Worksheet {
     /// Whether this worksheet has a pivot relationship, without reading any report.
     pub fn has_pivot_tables(&self) -> Result<bool> {
         Ok(has_pivot_tables(relationships(self)?))
+    }
+
+    /// Whether the worksheet relates to slicer views, without loading a cache.
+    pub fn has_slicers(&self) -> Result<bool> {
+        Ok(relationships(self)?
+            .iter()
+            .any(|r| r.reltype() == crate::slicer_cache::views::SLICERS_RELATIONSHIP_TYPE))
+    }
+
+    /// Slicer views with the fields and button counts of their caches.
+    pub fn slicer_controls(&self) -> Result<Vec<crate::slicer::Control>> {
+        let views = self.slicer_views()?;
+        if views.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pkg = &self.owner.package;
+        crate::slicer::controls(
+            views,
+            self.data.native_id,
+            pkg.main_document_part()?.rels(),
+            relationships(self)?,
+            &|uri, visit| {
+                let bytes = pkg.get_part(uri)?.blob();
+                crate::source_limits::validate_xml_limits(bytes, pkg.read_limits())?;
+                visit(bytes)
+            },
+        )
     }
 
     /// Whether this worksheet has a table relationship, without parsing any table.

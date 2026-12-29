@@ -120,19 +120,22 @@ pub(crate) fn comment_splice(
     xml: &str,
     page: usize,
     index: Option<usize>,
-    annotation: &Annotation,
+    annotations: &[Annotation],
+    limits: &XmlStreamLimits,
 ) -> Result<Vec<(std::ops::Range<usize>, Fragment)>> {
-    let limits = XmlStreamLimits::default();
-    let parsed = scan(xml, &limits)?;
+    let parsed = scan(xml, limits)?;
     if let Some(i) = index {
         return parsed
             .records
             .get(i)
             .ok_or_else(|| bounds(i, parsed.records.len()))?
-            .patch(xml, annotation, &limits);
+            .patch(xml, &annotations[0], limits);
     }
-    let fragment = serialize_like(annotation, &limits, parsed.records.first())?;
-    validate_new_name(&parsed, annotation.name())?;
+    let mut fragment = String::new();
+    for annotation in annotations {
+        validate_new_name(&parsed, annotation.name())?;
+        fragment.push_str(&serialize_like(annotation, limits, parsed.records.first())?);
+    }
     let site = site_for(&parsed, &Position::Page { index: page })?;
     if let Some(at) = site.span.close_start {
         return Ok(vec![(at..at, Fragment::Markup(fragment))]);

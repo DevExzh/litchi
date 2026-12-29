@@ -618,6 +618,7 @@ PropertyKey: TypeAlias = Literal[
     "colors",
     "cols",
     "colspan",
+    "column",
     "columnCount",
     "columnSpace",
     "columns",
@@ -1251,6 +1252,7 @@ PropertyKey: TypeAlias = Literal[
     "isTitle",
     "italic",
     "italic.cs",
+    "itemCount",
     "items",
     "iterate",
     "justification",
@@ -1658,6 +1660,9 @@ PropertyKey: TypeAlias = Literal[
     "photoAlbum.hasCaptions",
     "photoAlbum.layout",
     "photoAlbum.useGrayscale",
+    "pivot",
+    "pivotCacheId",
+    "pivotTable",
     "placeholder",
     "placeholderText",
     "placeholderType",
@@ -1724,6 +1729,7 @@ PropertyKey: TypeAlias = Literal[
     "recalcFields",
     "recordKind",
     "ref",
+    "referenceDeleted",
     "reflection",
     "refreshOnLoad",
     "regex",
@@ -1987,6 +1993,7 @@ PropertyKey: TypeAlias = Literal[
     "suppressOverlap",
     "tabColor",
     "tableCount",
+    "tableName",
     "tableStyle",
     "tableStyleId",
     "tablist",
@@ -4626,7 +4633,24 @@ SheetProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Sheet``."""
 
-SlicerProps = TypedDict("SlicerProps", {}, total=False)
+SlicerProps = TypedDict(
+    "SlicerProps",
+    {
+        "caption": str,
+        "column": str,
+        "columnCount": int,
+        "field": str,
+        "name": str,
+        "pivot": str,
+        "pivotTable": str,
+        "position": str,
+        "rowHeight": int,
+        "source": str,
+        "style": str,
+        "tableName": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Slicer``."""
 
 SlideProps = TypedDict(
