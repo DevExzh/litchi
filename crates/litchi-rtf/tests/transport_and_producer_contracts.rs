@@ -1,7 +1,6 @@
 use litchi_core::Position;
 use litchi_rtf::{
     Package,
-    edit::Error,
     transport::{CompressionLimits, DecompressionLimits, compress, decompress, is_compressed_rtf},
 };
 
@@ -42,7 +41,7 @@ fn literal_byte1252_transport_is_exact_and_changed_write_is_atomic_on_refusal() 
 }
 
 #[test]
-fn specification_lzfu_transport_is_exact_and_changed_write_fails_closed() {
+fn specification_lzfu_transport_survives_edit_and_exact_undo() {
     assert!(is_compressed_rtf(LZFU_SPEC));
     assert_eq!(
         decompress(LZFU_SPEC, DecompressionLimits::default()).unwrap(),
@@ -68,8 +67,19 @@ fn specification_lzfu_transport_is_exact_and_changed_write_fails_closed() {
     let mut edit = document.edit();
     edit.replace_paragraph_text(Position::new(0), "changed")
         .unwrap();
-    assert!(
-        matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
+    let commit = edit.commit().unwrap();
+    let changed = commit.package().to_bytes().unwrap();
+    assert_eq!(&changed[8..12], b"LZFu");
+    let reopened = Package::from_bytes(&changed).unwrap();
+    assert_eq!(reopened.text(), "changed");
+    assert_eq!(
+        reopened
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        LZFU_SPEC
     );
     assert_eq!(document.to_bytes().unwrap(), LZFU_SPEC);
 }

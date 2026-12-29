@@ -440,14 +440,24 @@ fn native_dependent_formatting_boundaries_keep_original_artifacts() {
         let bytes = native(name);
         let p = Package::from_bytes(&bytes).unwrap();
         let mut layout = p.edit();
-        assert!(
-            matches!(layout.patch_paragraph_layout(Position::new(0),ParagraphLayoutPatch::new().with_frame(frame())),Err(Error::Refused(r)) if r.reason()=="paragraph-layout editing refuses opaque dependent destinations")
-        );
-        assert_eq!(layout.operation_count(), 0);
-        assert_eq!(
-            layout.commit().unwrap().package().to_bytes().unwrap(),
-            bytes
-        );
+        layout
+            .patch_paragraph_layout(
+                Position::new(0),
+                ParagraphLayoutPatch::new().with_frame(frame()),
+            )
+            .unwrap();
+        if name == TABLES {
+            assert!(matches!(layout.commit(), Err(Error::Refused(r))
+                if r.reason() == "a paragraph ends inside a group that continues with more content"));
+        } else {
+            let layout = layout.commit().unwrap();
+            let changed = save_reopen(&p, &layout);
+            assert_eq!(
+                changed.body().paragraphs().next().unwrap().format().frame(),
+                Some(frame())
+            );
+            assert_eq!(changed.text(), p.text());
+        }
         let mut edit = p.edit();
         edit.patch_run_format(
             Position::new(0),
@@ -455,9 +465,9 @@ fn native_dependent_formatting_boundaries_keep_original_artifacts() {
             RunFormatPatch::new().with_bold(true),
         )
         .unwrap();
-        assert!(
-            matches!(edit.commit(),Err(Error::Refused(r)) if r.reason()=="run-format editing refuses dependent body destinations or review content")
-        );
+        let changed = save_reopen(&p, &edit.commit().unwrap());
+        assert!(changed.body().runs().next().unwrap().format().bold());
+        assert_eq!(changed.text(), p.text());
         assert_eq!(p.to_bytes().unwrap(), bytes);
     }
 }
