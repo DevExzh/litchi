@@ -2,6 +2,8 @@
 //! translations use the same row rebuild as whole-row moves, keeping the
 //! FormulaValue, options and any String companions intact.
 
+mod table;
+
 use super::*;
 use crate::cell_values::{FormulaCache, encode_formula_cache};
 use crate::formula::{ShiftFormula, resolve_shared_reference};
@@ -13,6 +15,12 @@ pub(super) fn empty() -> [u8; 8] {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
     Cell(usize, u16, u16),
+    Text(usize, u16, u16),
+    Presence(usize, u16, u16),
+    GroupText(usize, u16, u16),
+    AnyText,
+    Indirect,
+    Offsets(usize),
     Name(u32),
     Address(u32),
     Shape(u32),
@@ -20,6 +28,7 @@ enum Source {
     Caller(u32, bool),
     Intersection(u32, bool),
     Group(usize, u16, u16),
+    Table(usize, u16, u16),
 }
 
 impl Source {
@@ -31,6 +40,13 @@ impl Source {
         };
         match self {
             Self::Cell(s, r, c) => cell(s, r, c),
+            Self::Text(s, r, c) => (7 << 56) | cell(s, r, c),
+            Self::Presence(s, r, c) => (8 << 56) | cell(s, r, c),
+            Self::GroupText(s, r, c) => (9 << 56) | cell(s, r, c),
+            Self::AnyText => 10 << 56,
+            Self::Indirect => 12 << 56,
+            Self::Offsets(sheet) => (13 << 56) | sheet as u64,
+            Self::Table(s, r, c) => (11 << 56) | cell(s, r, c),
             Self::Group(s, r, c) => (1 << 56) | cell(s, r, c),
             Self::Name(n) => (2 << 56) | u64::from(n),
             Self::Address(n) => (3 << 56) | u64::from(n),
@@ -43,6 +59,7 @@ impl Source {
 
 #[derive(Clone, Copy)]
 enum Usage {
+    Text(bool),
     Position,
     Aggregate,
     Cell,
@@ -53,6 +70,10 @@ enum Usage {
 
 #[derive(Default)]
 pub(super) struct Results {
+    pub(super) track_text: bool,
+    pub(super) renamed: Vec<usize>,
+    pub(super) tab_order: Vec<usize>,
+    pub(super) count_changed: bool,
     sheet: usize,
     whole_lines: bool,
     array: bool,
@@ -61,6 +82,8 @@ pub(super) struct Results {
     name: u32,
     owner: Option<Source>,
     cells: Vec<(usize, Source)>,
+    written: HashSet<u64>,
+    substitutions: table::Substitutions,
     pending: Vec<Source>,
     dynamic: Vec<Source>,
     offsets: HashMap<usize, Vec<Source>>,
@@ -88,7 +111,41 @@ impl Results {
         }
     }
 
-    pub(super) fn begin(&mut self, index: usize, record: &RawRecord, p: &[u8]) -> Result<()> {
+    pub(super) fn for_writes(bounds: &[BoundSheet], renamed: Vec<usize>) -> Self {
+        Self {
+            target: usize::MAX,
+            name_changed: !renamed.is_empty(),
+            renamed,
+            ..Self::for_axis(bounds, 0)
+        }
+    }
+
+    pub(super) fn write(&mut self, tab: usize, cell: Reference, formula: bool, presence: bool) {
+        let (s, r, c) = (self.positions[tab], cell.row(), u16::from(cell.column()));
+        let source = Source::Cell(s, r, c);
+        self.written.insert(source.key());
+        self.pending.push(source);
+        if formula {
+            self.pending.push(Source::Text(s, r, c));
+        }
+        if presence {
+            self.pending.push(Source::Presence(s, r, c));
+        }
+    }
+
+    pub(super) fn unknown(&mut self) {
+        if let Some(owner) = self.owner {
+            self.dynamic.push(owner);
+        }
+    }
+
+    pub(super) fn begin(
+        &mut self,
+        index: usize,
+        record: &RawRecord,
+        p: &[u8],
+        band: Band,
+    ) -> Result<()> {
         self.array = record.kind == ARRAY;
         match record.kind {
             0x0809 => {
@@ -100,12 +157,28 @@ impl Results {
                     binary::read_u16_le_at(p, 0)?,
                     binary::read_u16_le_at(p, 2)?,
                 );
-                self.cells.push((index, cell));
+                if p.get(22) == Some(&2) {
+                    self.table_member(cell, formula_tokens(p)?);
+                }
+                if self.written.is_empty() || !self.written.contains(&cell.key()) {
+                    self.cells.push((index, cell));
+                }
                 self.owner = Some(cell);
+            },
+            TABLE => {
+                self.table(index, p, band)?;
+                self.owner = None;
             },
             LBL => {
                 self.name += 1;
                 self.owner = Some(Source::Name(self.name));
+                if (!self.tab_order.is_empty() || !self.renamed.is_empty())
+                    && let Some(name) = crate::sheet_features::edit::defined_name(p)
+                    && (name.eq_ignore_ascii_case("_xlfn.SHEET")
+                        || self.count_changed && name.eq_ignore_ascii_case("_xlfn.SHEETS"))
+                {
+                    self.pending.push(Source::Name(self.name));
+                }
             },
             // The group record immediately follows its anchor Formula.
             ARRAY | SHARED_FORMULA => {
@@ -122,6 +195,17 @@ impl Results {
         if let Some(owner) = self.owner {
             self.participants
                 .push((Source::Group(self.sheet, row, col), owner));
+        }
+    }
+
+    fn changed_text(&mut self, owner: Source) {
+        if !self.track_text {
+            return;
+        }
+        match owner {
+            Source::Cell(s, r, c) => self.pending.push(Source::Text(s, r, c)),
+            Source::Group(s, r, c) => self.pending.push(Source::GroupText(s, r, c)),
+            _ => {},
         }
     }
 
@@ -146,11 +230,26 @@ impl Results {
             band.vertical,
             (!ordinary).then_some((0, 0)),
             &|index, n| local_name(index) && xti.average_if_names.binary_search(&n).is_ok(),
+            &|index, n| {
+                if !local_name(index) {
+                    return None;
+                }
+                xti.observers
+                    .binary_search_by_key(&n, |v| v.0)
+                    .ok()
+                    .map(|i| xti.observers[i].1)
+            },
         )?;
         let Some(owner) = self.owner else {
             return Some(formula);
         };
+        if formula.computed_text {
+            self.links.push((Source::AnyText, owner));
+        }
         let moved = self.moved(owner, band);
+        if formula.dynamic && self.count_changed {
+            self.pending.push(owner);
+        }
         if formula.dynamic {
             self.dynamic.push(owner);
         }
@@ -243,7 +342,13 @@ impl Results {
                 crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
                 crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
             };
-            if formula.positional(at) {
+            if let Some(&(_, presence)) = formula
+                .text
+                .iter()
+                .find(|&&(start, _)| start + prefix == at)
+            {
+                Usage::Text(presence)
+            } else if formula.positional(at) {
                 Usage::Position
             } else if !array
                 && value_class(at - prefix)
@@ -288,6 +393,11 @@ impl Results {
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
+                if self.renamed.contains(&(first as usize))
+                    || self.renamed.contains(&(last as usize))
+                {
+                    self.changed_text(owner);
+                }
                 for sheet in first.min(last)..=first.max(last) {
                     self.input(
                         band,
@@ -325,6 +435,14 @@ impl Results {
     ) {
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
+        if let Usage::Text(presence) = usage {
+            let key = if presence {
+                Source::Presence(sheet, area.first_row, area.first_column)
+            } else {
+                Source::Text(sheet, area.first_row, area.first_column)
+            };
+            self.links.push((key, owner));
+        }
         let [first, last, x, y] = band.axes(area);
         // A value-class area selects by the caller's row or column.
         // Translating both together preserves the selected cell. A name
@@ -345,6 +463,9 @@ impl Results {
             }
         }
         if sheet == self.target && band.touches(area) {
+            if self.track_text && band.moved(area).ok().flatten() != Some(area) {
+                self.changed_text(owner);
+            }
             // A name can move or grow entirely beyond the stored cells.
             // INDIRECT may read it by spelling rather than a name token.
             if matches!(owner, Source::Name(_)) && band.moved(area).ok().flatten() != Some(area) {
@@ -372,7 +493,9 @@ impl Results {
                 self.pending.push(Source::Address(n));
             }
         }
-        self.link(sheet, area, owner);
+        if !matches!(usage, Usage::Text(_)) {
+            self.link(sheet, area, owner);
+        }
     }
 
     fn link(&mut self, sheet: usize, area: Area, owner: Source) {
@@ -390,6 +513,13 @@ impl Results {
         let templates = std::mem::take(&mut self.templates);
         for (anchor, member) in std::mem::take(&mut self.participants) {
             self.links.push((anchor, member));
+            self.substitutions.member(anchor, member);
+            if self.track_text
+                && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (anchor, member)
+            {
+                self.links
+                    .push((Source::GroupText(s, r, c), Source::Text(s, row, col)));
+            }
             let Some(offsets) = templates.get(&anchor) else {
                 continue;
             };
@@ -450,42 +580,84 @@ impl Results {
             .map(|(input, reader)| (input.key(), reader))
             .collect();
         links.sort_unstable_by_key(|&(input, _)| input);
-        let mut pending = self.pending;
+        let mut ordinary = self.pending;
         let mut affected = HashSet::new();
         let mut ranges = Ranges::default();
         for (sheet, area, reader) in self.ranges {
             ranges.insert(sheet, area, reader);
         }
-        // Follow chains in either storage order and stop at cycles.
-        while let Some(key) = pending.pop() {
-            let id = key.key();
-            if !affected.insert(id) {
-                continue;
+        let inputs = self.substitutions.separate(&mut ordinary);
+        let mut seen = HashMap::new();
+        let mut pending = Vec::new();
+        // A model excludes at most two inputs. On the third distinct
+        // cause, propagate the change unconditionally in the final pass.
+        // This bounds the work even for chains of tables in a large batch.
+        for input in inputs.into_iter().map(Some).chain([None]) {
+            if let Some(input) = input {
+                pending.push(input);
+            } else {
+                pending = std::mem::take(&mut ordinary);
             }
-            let first = links.partition_point(|&(input, _)| input < id);
-            for &(input, reader) in &links[first..] {
-                if input != id {
-                    break;
+            let cause = input.map(Source::key);
+            while let Some(key) = pending.pop() {
+                let id = key.key();
+                if let Some(origin) = cause {
+                    let last = seen.entry(id).or_insert((0, 0));
+                    if last.0 == origin || last.1 == 3 {
+                        continue;
+                    }
+                    *last = (origin, last.1 + 1);
+                    if last.1 == 3 {
+                        ordinary.push(key);
+                        continue;
+                    }
+                } else if !affected.insert(id) {
+                    continue;
                 }
-                pending.push(reader);
+                match key {
+                    Source::Indirect => {
+                        pending.extend_from_slice(&self.dynamic);
+                        continue;
+                    },
+                    Source::Offsets(sheet) => {
+                        pending.extend_from_slice(&self.offsets[&sheet]);
+                        continue;
+                    },
+                    _ => {},
+                }
+                if matches!(key, Source::Text(..)) {
+                    pending.push(Source::AnyText);
+                }
+                let first = links.partition_point(|&(input, _)| input < id);
+                for &(input, reader) in &links[first..] {
+                    if input != id {
+                        break;
+                    }
+                    if !cause.is_some_and(|origin| self.substitutions.blocks(origin, id, reader)) {
+                        pending.push(reader);
+                    }
+                }
+                if let Source::Cell(sheet, row, col) = key {
+                    // INDIRECT can read any cleared result. A direct OFFSET
+                    // or implied range observes changes on its base sheet.
+                    if !self.dynamic.is_empty() {
+                        pending.push(Source::Indirect);
+                    }
+                    if self.offsets.contains_key(&sheet) {
+                        pending.push(Source::Offsets(sheet));
+                    }
+                    ranges.visit(sheet, row, col, &mut pending, cause.is_some());
+                }
             }
-            if let Source::Cell(sheet, row, col) = key {
-                // An edit can clear a result without moving a stored cell,
-                // e.g. ROWS of an empty range read by INDIRECT.
-                if !self.dynamic.is_empty() {
-                    pending.append(&mut self.dynamic);
-                }
-                // OFFSET and implied ranges can observe a cleared result
-                // outside their written references. Visit each sheet once.
-                if let Some(readers) = self.offsets.remove(&sheet) {
-                    pending.extend(readers);
-                }
-                ranges.visit(sheet, row, col, &mut pending);
-            }
+            ranges.resume(&seen);
         }
         self.cells
             .into_iter()
-            .filter_map(|(i, cell)| affected.contains(&cell.key()).then_some(i))
+            .filter_map(|(i, cell)| {
+                (affected.contains(&cell.key())
+                    || !seen.is_empty() && seen.contains_key(&cell.key()))
+                .then_some(i)
+            })
             .collect()
     }
 
@@ -498,14 +670,23 @@ impl Results {
         let mut strings = Vec::new();
         for i in self.affected(band) {
             let rec = &records[i];
-            let p = &mut workbook[rec.start + 4..rec.end];
-            p[6..14].copy_from_slice(&empty());
-            p[14] |= 1;
-            if string_records(records, i).is_some() {
+            clear_at(workbook, rec.start);
+            if rec.kind == FORMULA && string_records(records, i).is_some() {
                 strings.push(rec.start);
             }
         }
         strings
+    }
+}
+
+// Both FormulaValue and the TABLE flags begin six bytes into the payload.
+pub(super) fn clear_at(workbook: &mut [u8], start: usize) {
+    let field = start + 10;
+    if workbook[start..start + 2] == TABLE.to_le_bytes() {
+        workbook[field] |= 1;
+    } else {
+        workbook[field..field + 8].copy_from_slice(&empty());
+        workbook[field + 8] |= 1;
     }
 }
 
@@ -534,6 +715,7 @@ pub(super) fn string_records(records: &[RawRecord], i: usize) -> Option<std::ops
 struct Ranges {
     sizes: Vec<(u32, u32)>,
     blocks: HashMap<u64, Vec<(Area, Source)>>,
+    deferred: Vec<(u64, Area, Source)>,
 }
 
 impl Ranges {
@@ -559,20 +741,38 @@ impl Ranges {
             }
         }
     }
-    fn visit(&mut self, sheet: usize, row: u16, col: u16, pending: &mut Vec<Source>) {
+    fn visit(
+        &mut self,
+        sheet: usize,
+        row: u16,
+        col: u16,
+        pending: &mut Vec<Source>,
+        conditional: bool,
+    ) {
         let key = |v: u16, n: u32| (2 * (u32::from(v) / n) + 1) * n;
         for &(h, w) in &self.sizes {
-            if let Some(entries) =
-                self.blocks
-                    .get_mut(&Self::block(sheet, key(row, h), key(col, w)))
-            {
+            let block = Self::block(sheet, key(row, h), key(col, w));
+            if let Some(entries) = self.blocks.get_mut(&block) {
                 entries.retain(|&(a, reader)| {
                     let hit = a.overlaps(Area::cell(row, col));
                     if hit {
+                        if conditional {
+                            self.deferred.push((block, a, reader));
+                        }
                         pending.push(reader);
                     }
                     !hit
                 });
+            }
+        }
+    }
+
+    // A range only needs one hit per cause. Further inputs may still
+    // affect a table that substituted the previous input.
+    fn resume(&mut self, seen: &HashMap<u64, (u64, u8)>) {
+        for (block, area, reader) in self.deferred.drain(..) {
+            if !seen.get(&reader.key()).is_some_and(|&(_, n)| n == 3) {
+                self.blocks.entry(block).or_default().push((area, reader));
             }
         }
     }
