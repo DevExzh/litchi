@@ -2,24 +2,33 @@
 //! shift. Their semantic inverse also needs the old FormulaValue, calculation
 //! bit and any String records, since it normally just removes the inserted line.
 
+mod writes;
 use super::*;
 use crate::cell_values::{Snapshot, parse_reference, record_group};
 use litchi_core::patch::PatchOperation;
+pub(in crate::cell_values) use writes::formula_observer;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(in crate::cell_values::structural) struct Caches {
+pub(in crate::cell_values) struct Caches {
     forward: Vec<u8>,
     inverse: Vec<u8>,
     entries: BTreeMap<(usize, Reference), Vec<u8>>,
+    tables: Vec<(usize, Reference, bool)>,
+    fixed: Vec<usize>,
 }
 
-pub(in crate::cell_values::structural) type Updates<'a> = BTreeMap<Reference, &'a [u8]>;
+#[derive(Default)]
+pub(in crate::cell_values) struct Updates<'a> {
+    pub(in crate::cell_values) cells: BTreeMap<Reference, &'a [u8]>,
+    tables: Vec<(Reference, bool)>,
+}
 
-pub(in crate::cell_values) fn updates(
-    changes: &[StructuralChange],
-) -> BTreeMap<usize, Updates<'_>> {
-    let mut updates = BTreeMap::new();
-    for change in changes {
+pub(in crate::cell_values) fn updates<'a>(
+    changes: &'a [StructuralChange],
+    writes: &'a Caches,
+) -> BTreeMap<usize, Updates<'a>> {
+    let mut updates = BTreeMap::<usize, Updates<'_>>::new();
+    for caches in std::iter::once(writes).chain(changes.iter().filter_map(|change| {
         if let StructuralChange::Rows {
             edges: Some(history),
             ..
@@ -29,12 +38,16 @@ pub(in crate::cell_values) fn updates(
             ..
         } = change
         {
-            for (&(sheet, cell), bytes) in &history.caches.entries {
-                updates
-                    .entry(sheet)
-                    .or_insert_with(BTreeMap::new)
-                    .insert(cell, bytes.as_slice());
-            }
+            Some(&history.caches)
+        } else {
+            None
+        }
+    })) {
+        for (&(sheet, cell), bytes) in &caches.entries {
+            updates.entry(sheet).or_default().cells.insert(cell, bytes);
+        }
+        for &(sheet, cell, flag) in &caches.tables {
+            updates.entry(sheet).or_default().tables.push((cell, flag));
         }
     }
     updates
@@ -98,6 +111,7 @@ pub(in crate::cell_values::structural) struct Scan {
     results: results::Results,
     band: Band,
     depth: usize,
+    shifts: BTreeMap<usize, Band>,
 }
 
 impl Scan {
@@ -106,6 +120,15 @@ impl Scan {
         tab: usize,
         shift: AxisShift,
     ) -> Self {
+        Self {
+            results: results::Results::for_axis(bounds, tab),
+            band: Self::axis(shift),
+            depth: 0,
+            shifts: BTreeMap::new(),
+        }
+    }
+
+    fn axis(shift: AxisShift) -> Band {
         let (start, count, insert, _) = rules::axis(shift);
         let end = start.saturating_add(count - 1);
         let vertical = matches!(shift, AxisShift::Rows { .. });
@@ -114,15 +137,10 @@ impl Scan {
         } else {
             Area::new(0, start, u16::MAX, end)
         };
-        let band = Band {
+        Band {
             area,
             vertical,
             insert,
-        };
-        Self {
-            results: results::Results::for_axis(bounds, tab),
-            band,
-            depth: 0,
         }
     }
 
@@ -139,7 +157,8 @@ impl Scan {
             _ => {},
         }
         if self.depth == 1 {
-            self.results.begin(i, rec, p)?;
+            self.results.track_text = !xti.observers.is_empty();
+            self.results.begin(i, rec, p, self.band)?;
             if matches!(rec.kind, ARRAY | SHARED_FORMULA) {
                 let at = if rec.kind == ARRAY { 14 } else { 10 };
                 let len = usize::from(binary::read_u16_le_at(p, at - 2)?);
@@ -190,7 +209,7 @@ impl Caches {
     pub(in crate::cell_values::structural) fn prepare(
         source: &Snapshot,
         scan: Scan,
-        sheet: usize,
+        sheet: Option<usize>,
         restore: Option<&PatchOperation>,
         records: &[RawRecord],
         bounds: &[BoundSheet],
@@ -200,15 +219,21 @@ impl Caches {
             plan.forward = record_group::decode_patch(field)?;
         }
         let Scan {
-            mut results, band, ..
+            mut results,
+            band,
+            shifts,
+            ..
         } = scan;
-        let target = &source.inner.sheets[sheet];
-        let tab = target.workbook_index;
-        results.cells_moved = if band.vertical {
-            target.any_rows(band.area.first_row, u16::MAX)
-        } else {
-            target.any_columns(band.area.first_column as u8, u8::MAX)
-        };
+        let tab = sheet.map(|sheet| {
+            let target = &source.inner.sheets[sheet];
+            results.cells_moved = if band.vertical {
+                target.any_rows(band.area.first_row, u16::MAX)
+            } else {
+                target.any_columns(band.area.first_column as u8, u8::MAX)
+            };
+            target.workbook_index
+        });
+        let order = std::mem::take(&mut results.tab_order);
         let invalid = results.affected(band);
         if plan.forward.is_empty() && invalid.is_empty() {
             return Ok(plan);
@@ -238,11 +263,21 @@ impl Caches {
         for i in invalid {
             let rec = &records[i];
             let p = &bytes[rec.start + 4..rec.end];
-            let cell = parse_reference(p, FORMULA)?;
+            let cell = if rec.kind == TABLE {
+                Reference::new(binary::read_u16_le_at(p, 0)?.into(), p[4].into())?
+            } else {
+                parse_reference(p, FORMULA)?
+            };
             let (_, &(sheet, index)) = sheets.range(..=rec.start).next_back().ok_or_else(stale)?;
+            let destination = order.get(index).copied().unwrap_or(index);
+            if destination == usize::MAX {
+                continue;
+            }
             let point = Area::cell(cell.row(), cell.column().into());
-            let Some(to) = (if index == tab {
+            let Some(to) = (if Some(index) == tab {
                 band.moved(point)?
+            } else if let Some(shift) = shifts.get(&sheet) {
+                shift.moved(point)?
             } else {
                 Some(point)
             }) else {
@@ -250,12 +285,21 @@ impl Caches {
             };
             // A preceding edit in a batch may already have invalidated
             // this result. No cache needs saving or ordering in that case.
-            let empty = p[6..14] == results::empty() && p[14] & 1 != 0;
+            let empty = if rec.kind == TABLE {
+                p[6] & 1 != 0
+            } else {
+                p[6..14] == results::empty() && p[14] & 1 != 0
+            };
             if !plan.forward.is_empty() || !empty {
-                affected.push((sheet, cell, index, point, to, i, empty));
+                let slot = if plan.forward.is_empty() {
+                    destination
+                } else {
+                    index
+                };
+                affected.push((sheet, cell, slot, point, to, i, empty));
             }
         }
-        affected.sort_unstable_by_key(|&(sheet, cell, ..)| (sheet, cell));
+        affected.sort_unstable_by_key(|&(_, cell, slot, _, _, i, _)| (slot, cell, i));
         let mut input = plan.forward.as_slice();
         for (sheet, cell, index, point, to, i, empty) in affected {
             let rec = &records[i];
@@ -263,13 +307,34 @@ impl Caches {
             let key = |a: Area| {
                 ((index as u64) << 24) | (u64::from(a.first_row) << 8) | u64::from(a.first_column)
             };
-            let saved = input.starts_with(&key(point).to_le_bytes()[..7]);
+            // Tag the TABLE separately from the Formula at the same address.
+            // Earlier inverses without this tag leave the owner untouched.
+            const TABLE_FLAG: u64 = 0x92 << 56;
+            if rec.kind == TABLE {
+                if plan.forward.is_empty() {
+                    plan.inverse
+                        .extend_from_slice(&(key(to) | TABLE_FLAG).to_le_bytes());
+                    plan.tables.push((sheet, cell, true));
+                    if tab.is_none() {
+                        plan.fixed.push(rec.start);
+                    }
+                } else if input.starts_with(&(key(point) | TABLE_FLAG).to_le_bytes()) && empty {
+                    input = &input[8..];
+                    plan.tables.push((sheet, cell, false));
+                }
+                continue;
+            }
+            let saved =
+                input.starts_with(&key(point).to_le_bytes()[..7]) && input.get(7) != Some(&0x92);
             if !saved && (empty || restoring_edges) {
                 continue;
             }
             let value = if plan.forward.is_empty() {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
                 save(&mut plan.inverse, key(to), &p[6..15], string);
+                if tab.is_none() && string.is_empty() {
+                    plan.fixed.push(rec.start);
+                }
                 let mut value = results::empty().to_vec();
                 value.push(1);
                 value
@@ -288,12 +353,28 @@ impl Caches {
     }
 }
 
-// Only cache fields and String companions may be restored from a patch.
+#[cfg(test)]
+thread_local! {
+    static ROW_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Only calculation flags, cache fields and String companions may be restored from a patch.
 pub(in crate::cell_values::structural) fn apply(
     rows: &mut BTreeMap<u16, RowData>,
     updates: &Updates<'_>,
 ) -> Result<()> {
-    let mut remaining = updates.len();
+    #[cfg(test)]
+    ROW_PASSES.set(ROW_PASSES.get() + 1);
+    for &(cell, flag) in &updates.tables {
+        let data = rows.get_mut(&cell.row()).ok_or_else(stale)?;
+        let record = data
+            .cell_records
+            .iter_mut()
+            .find(|r| record_kind(r).ok() == Some(TABLE) && r.get(8) == Some(&cell.column()))
+            .ok_or_else(stale)?;
+        record[10] = (record[10] & !1) | u8::from(flag);
+    }
+    let mut remaining = updates.cells.len();
     for (&row, data) in rows {
         let records = &mut data.cell_records;
         for i in (0..records.len()).rev() {
@@ -301,7 +382,7 @@ pub(in crate::cell_values::structural) fn apply(
                 continue;
             }
             let cell = Reference::new(row.into(), cell_column(&records[i])?.into())?;
-            let Some(value) = updates.get(&cell) else {
+            let Some(value) = updates.cells.get(&cell) else {
                 continue;
             };
             remaining = remaining.checked_sub(1).ok_or_else(stale)?;
@@ -360,4 +441,21 @@ fn compact_and_legacy_results_replay_together() {
         assert_eq!(restored[8], 1);
     }
     assert!(input.is_empty());
+}
+
+#[test]
+fn numeric_writes_use_the_original_formula_offsets_without_rebuilding_rows() {
+    let book = crate::Package::from_bytes(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-formula-owners.xls"
+    )))
+    .unwrap();
+    ROW_PASSES.set(0);
+    let mut edit = book.edit().unwrap();
+    edit.set_value("Sheet1", Reference::new(4, 11).unwrap(), Value::Number(25.))
+        .unwrap();
+    let changed = edit.commit().unwrap();
+    let reader = changed.package().reader_ref().unwrap();
+    assert!(reader.xls_worksheet(0).unwrap().data_tables()[1].always_calc());
+    assert_eq!(ROW_PASSES.get(), 0);
 }
