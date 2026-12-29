@@ -6,6 +6,8 @@
 //! protection, markup-compatibility fences and the exact SpreadsheetML
 //! rewrite.
 
+mod normal;
+
 use std::collections::HashSet;
 use std::collections::TryReserveError;
 
@@ -486,20 +488,22 @@ fn physical_width(file: &Xlsx, value: &PropValue<'_>) -> Result<Option<PropValue
         ("Aptos Narrow", 11.0, 7.0),
         ("Aptos Narrow", 12.0, 8.0),
     ];
-    let base = super::node::base_format(file)?;
-    let font = base.as_ref().and_then(|format| format.font());
-    let digit = match (font.and_then(|f| f.name()), font.and_then(|f| f.size())) {
-        (None, None) => Some(7.0),
-        (Some(name), Some(size)) => METRICS
-            .iter()
-            .find(|(face, pt, _)| name.eq_ignore_ascii_case(face) && size == *pt)
-            .map(|&(_, _, digit)| digit),
-        _ => None,
-    }
+    let mut normal_font = None;
+    file.inspect_styles(&mut |xml| normal_font = normal::font(xml))?;
+    let digit = normal_font.filter(|font| !font.bold).and_then(|font| {
+        match (font.name.as_deref(), font.size) {
+            (None, None) => Some(7.0),
+            (Some(name), Some(size)) => METRICS
+                .iter()
+                .find(|(face, pt, _)| name.eq_ignore_ascii_case(face) && size == *pt)
+                .map(|&(_, _, digit)| digit),
+            _ => None,
+        }
+    })
     .ok_or_else(|| {
         Error::new(
             Code::UnsupportedProperty,
-            "the default font's digit width is unknown. Specify the column width in characters",
+            "the Normal style uses a bold or unmeasured font. Give the width as a plain number of characters",
         )
     })?;
     let pixels = (length.emu() as f64 / 9_525.0).round();

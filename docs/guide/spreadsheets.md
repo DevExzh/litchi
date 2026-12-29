@@ -246,10 +246,11 @@ and `border.left.color=#2370BA` together. If a targeted side has no line,
 Use `width=12` for a column in character units or `height=18` for a row in
 points. Both also accept `cm`, `mm`, `in`, `pt` and `px`. A column width
 such as `width=1in` includes padding. Litchi rounds the length to whole
-pixels at 96 dpi and stores the width in character units. This works on
-new files and with Calibri or Aptos Narrow at 11 or 12 points, Arial at
-10 points and Verdana at 10 points. For other default fonts or an
-incomplete font description, use a number in character units.
+pixels at 96 dpi and stores the width in character units using the
+workbook’s Normal style. This works on new files and with Calibri or
+Aptos Narrow at 11 or 12 points, Arial at 10 points and Verdana at 10
+points. If Normal is bold, uses another font or has incomplete font
+information, give the width as a plain number of characters.
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
 from the longest line of formatted text or cached formula results. Wide
