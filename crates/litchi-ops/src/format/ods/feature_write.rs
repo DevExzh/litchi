@@ -1821,12 +1821,12 @@ fn add_validation(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let named = props.iter().any(|(key, _)| {
+    let named = props.iter().find(|(key, _)| {
         ["ref", "sqref", "range"]
             .iter()
             .any(|name| key.as_str().eq_ignore_ascii_case(name))
     });
-    let ranges = match (parent.reference, named) {
+    let ranges = match (parent.reference, named.is_some()) {
         (_, true) => vec![(0, 0, 0, 0)],
         (Some(rect), false) => vec![rect],
         (None, false) => return Err(missing("ref", "a data validation needs a ref")),
@@ -1848,7 +1848,9 @@ fn add_validation(
         error: None,
     };
     state.apply(props, Operation::Add)?;
-    let existing = features::list(file, parent.sheet, Kind::DataValidation)?;
+    let key = named.map_or("ref", |(key, _)| key.as_str());
+    let existing = features::list(file, parent.sheet, Kind::DataValidation)
+        .map_err(|e| e.with_property_wire(key))?;
     if existing.iter().any(|feature| match &feature.data {
         Data::Validation(held) => overlaps(&held.ranges, &state.ranges),
         _ => false,
@@ -1857,13 +1859,15 @@ fn add_validation(
             Code::InvalidArgument,
             "the range overlaps an existing data validation",
         )
-        .with_property_wire("ref"));
+        .with_property_wire(key));
     }
     let spec = state.leaf()?;
     let name = sheet_name(file, parent.sheet)?;
     let mut index = 0;
     let commit = publish(file, limits, |edit| {
-        index = edit.add_sheet_validation(&name, &spec).map_err(native)?;
+        index = edit
+            .add_sheet_validation(&name, &spec)
+            .map_err(|e| native(e).with_property_wire(key))?;
         Ok(())
     })?;
     Ok((
