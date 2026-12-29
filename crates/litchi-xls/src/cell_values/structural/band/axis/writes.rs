@@ -7,6 +7,14 @@ use crate::cell_values::{
 use litchi_core::patch::ReversibleOperation;
 
 pub(in crate::cell_values) fn formula_observer(p: &[u8]) -> Option<bool> {
+    // GET.CELL is a macro function in a defined name. Look for its
+    // PtgFuncVar before decoding formulas, then check its selector in scan.
+    if p.get(15..).is_some_and(|body| {
+        body.windows(4)
+            .any(|w| matches!(w, [0x22 | 0x42 | 0x62, 2, 185, 0]))
+    }) {
+        return Some(false);
+    }
     if !matches!(p.get(3), Some(15 | 17)) {
         return None;
     }
