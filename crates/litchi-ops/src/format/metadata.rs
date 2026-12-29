@@ -10,8 +10,8 @@
 //! property. `keywords` takes a list, or text split at `;` and `,`. A key no OOXML part
 //! stores (`contentType`) is refused by the leaf with a typed `UnsupportedProperty`
 //! refusal whose reason is fixed and content-free. Unlike OfficeCLI, a set never stamps
-//! `modified` (determinism). The path is set-only; reads go through
-//! `File::metadata()` and the root node's properties.
+//! `modified` (determinism). The explicit path also reads the extended and
+//! custom properties omitted by the ordinary root view.
 
 #![cfg_attr(
     not(any(feature = "pptx", feature = "xlsx", feature = "xlsb")),
@@ -31,6 +31,28 @@ use std::mem::size_of;
 use crate::error::{Code, Error, Result};
 use crate::props::{PropValue, Props};
 use crate::target::TargetArg;
+
+pub(crate) fn source_custom(
+    package: &litchi_opc::SourceBackedPackage,
+    format: FileFormat,
+    out: &mut crate::node::properties::Custom,
+) -> Result<()> {
+    if package
+        .rels()
+        .iter()
+        .any(|rel| rel.reltype() == litchi_opc::constants::relationship_type::CUSTOM_PROPERTIES)
+    {
+        let host = match format {
+            FileFormat::Docx => custom::Host::Word,
+            FileFormat::Pptx => custom::Host::PowerPoint,
+            _ => custom::Host::Excel,
+        };
+        let snapshot = properties::Snapshot::read_source_backed(package, host)
+            .map_err(|e| native_error(e, format))?;
+        crate::node::properties::ooxml(out, snapshot.custom_props());
+    }
+    Ok(())
+}
 
 /// The path segment of the metadata node.
 const SEGMENT: &str = "metadata";

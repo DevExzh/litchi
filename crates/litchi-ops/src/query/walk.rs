@@ -678,7 +678,7 @@ where
         let walk = self.hit.walk;
         let nav = &walk.nav;
         match &walk.plan.scope {
-            ScopePlan::Root => {},
+            ScopePlan::Root | ScopePlan::Metadata(_) => {},
             ScopePlan::Path(path) => {
                 if !path.steps().is_empty() {
                     fmt::Display::fmt(path, f)?;
@@ -740,6 +740,12 @@ where
         let (plan, nav) = (self.plan, self.nav);
         let (root, kind) = match &plan.scope {
             ScopePlan::Root => (nav.root()?, N::Kind::ROOT),
+            ScopePlan::Metadata(_) => {
+                return Err(Error::new(
+                    Code::InvalidSelector,
+                    "set document properties on /metadata by path",
+                ));
+            },
             ScopePlan::Path(path) => {
                 let mut arg = PathArg::from(&**path);
                 arg.raw = plan.raw;
@@ -965,7 +971,7 @@ where
         }
         match plan.scope {
             // `*` lists the scope's direct children only.
-            ScopePlan::Path(_) | ScopePlan::Sheet(_) => false,
+            ScopePlan::Path(_) | ScopePlan::Sheet(_) | ScopePlan::Metadata(_) => false,
             ScopePlan::Root => (bit(kind) | reach) & plan.top_parents != 0,
         }
     }

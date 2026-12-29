@@ -1,0 +1,170 @@
+//! Direct and projected document property reads.
+#![cfg(all(
+    feature = "doc",
+    feature = "docx",
+    feature = "rtf",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "odt",
+    feature = "ods",
+    feature = "odp",
+    feature = "odg",
+    feature = "odc",
+    feature = "odi",
+    feature = "odb",
+    feature = "odf-formula"
+))]
+
+use litchi_core::FileFormat::*;
+use litchi_ops::query::{Plan, Query};
+use litchi_ops::{ElementKind, File, Key, create, open_bytes, props};
+use serde_json::{Value, json};
+
+fn read(file: &File, path: &str) -> Value {
+    let node = file
+        .get(path)
+        .unwrap_or_else(|e| panic!("{:?} {path}: {e}", file.format()));
+    assert_eq!(node.kind(), ElementKind::Metadata);
+    assert_eq!(node.path().to_string(), path);
+    let view = serde_json::to_value(node.view()).unwrap();
+    let plan = Plan::compile(&Query::parse(path).unwrap(), file.format().unwrap()).unwrap();
+    let found = file.query(&plan).unwrap().first().unwrap().unwrap();
+    assert_eq!(serde_json::to_value(found.view()).unwrap(), view);
+    view["format"].clone()
+}
+
+#[test]
+fn metadata_and_single_properties_follow_edits() {
+    for format in [
+        Doc, Docx, Rtf, Xls, Xlsx, Xlsb, Ppt, Pptx, Odt, Ods, Odp, Odg, Odc, Odi, Odb, Odf,
+    ] {
+        let original = create(format).unwrap();
+        let before = original.to_bytes().unwrap();
+        let commit = original
+            .edit(|e| {
+                e.set(
+                    "/metadata",
+                    props! { Key::wire("title") => "Paper", Key::wire("keywords") => "a,b" },
+                )?;
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        let edited = commit.file();
+        let bytes = edited.to_bytes().unwrap();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(edited)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before,
+            "{format:?}"
+        );
+        for file in [edited, &open_bytes(bytes.clone()).unwrap()] {
+            let all = read(file, "/metadata");
+            assert_eq!(all["title"], "Paper", "{format:?}");
+            assert_eq!(all["keywords"], json!(["a", "b"]), "{format:?}");
+            assert_eq!(read(file, "/metadata/title"), json!({"title":"Paper"}));
+            assert!(file.find("/metadata/absent").unwrap().is_none());
+            assert!(
+                file.query("metadata[title=Paper]")
+                    .unwrap()
+                    .first()
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(
+                file.query("metadata[title=Other]")
+                    .unwrap()
+                    .first()
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(file.query("metadata").unwrap().limit(0).next().is_none());
+            assert_eq!(
+                file.set("/metadata", props! {Key::wire("title")=>"Paper"})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes,
+                "{format:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn custom_property_types_and_extended_fields() {
+    for format in [Doc, Docx, Xls, Xlsx, Xlsb, Ppt, Pptx] {
+        let set = props! {Key::wire("custom.Reviewed") => true, Key::wire("custom.Priority") => 3_i64,
+        Key::wire("custom.Cost") => 1.5, Key::wire("custom.Owner")=>"Ada",
+        Key::wire("extended.company")=>"Studio",Key::wire("version")=>"3", Key::wire("language")=>"en-US"};
+        let edited = create(format)
+            .unwrap()
+            .set("/metadata", set.clone())
+            .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        let bytes = edited.to_bytes().unwrap();
+        for file in [&edited, &open_bytes(bytes.clone()).unwrap()] {
+            let all = read(file, "/metadata");
+            assert_eq!(all["custom.Reviewed"], true, "{format:?}");
+            assert_eq!(all["custom.Priority"], 3);
+            assert_eq!(all["custom.Cost"], 1.5);
+            assert_eq!(all["custom.Owner"], "Ada");
+            assert_eq!(all["company"], "Studio");
+            assert_eq!(all["version"], "3");
+            assert_eq!(all["language"], "en-US");
+            assert_eq!(
+                file.set("/metadata", set.clone())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes,
+                "{format:?}"
+            );
+            let prop = file.get("/metadata/custom.Reviewed").unwrap();
+            assert_eq!(
+                serde_json::to_value(prop.view()).unwrap()["format"],
+                json!({"custom.Reviewed":true})
+            );
+            assert!(
+                file.query("/metadata/custom.Reviewed")
+                    .unwrap()
+                    .first()
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+}
+
+#[test]
+fn path_owners_and_staged_edits_see_the_current_properties() {
+    for path in [
+        "ole/doc/documentProperties.doc",
+        "ooxml/docx/documentProperties.docx",
+        "ole/xls/Simple.xls",
+        "ooxml/xlsx/SimpleNormal.xlsx",
+        "ooxml/xlsb/date.xlsb",
+        "ole/ppt/SampleShow.ppt",
+        "ooxml/pptx/smartart-simple.pptx",
+    ] {
+        let source = litchi_ops::open(format!("../../test-data/{path}")).unwrap();
+        let set = |value| props! {Key::wire("custom.Project/State")=>value};
+        let first = source.set("/metadata", set("first")).unwrap();
+        let second = first.set("/metadata", set("second")).unwrap();
+        for (file, expected) in [(&first, "first"), (&second, "second")] {
+            let target = r#"/metadata/"custom.Project/State""#;
+            let node = file.get(target).unwrap();
+            assert_eq!(node.path().to_string(), target);
+            let value = serde_json::to_value(node.view()).unwrap();
+            assert_eq!(value["format"]["custom.Project/State"], expected, "{path}");
+            let found = file.query(target).unwrap().first().unwrap().unwrap();
+            assert_eq!(serde_json::to_value(found.view()).unwrap(), value);
+        }
+    }
+}

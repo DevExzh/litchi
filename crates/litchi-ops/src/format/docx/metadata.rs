@@ -16,6 +16,7 @@ use super::write::{Commit, Publish, WorkEdit};
 use super::{Docx, DocxOwner};
 use crate::error::{Code, Error, Result};
 use crate::format::metadata;
+use crate::node::properties;
 use crate::props::Props;
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -291,5 +292,24 @@ fn native(error: litchi_docx::metadata::Error) -> Error {
             metadata::native_error(error, FileFormat::Docx)
         },
         error => Error::from(error),
+    }
+}
+
+impl Docx {
+    pub(crate) fn read_properties(
+        &self,
+        data: &mut litchi_core::Metadata,
+        custom: &mut properties::Custom,
+    ) -> Result<()> {
+        if let Some(app) = self.app_props()? {
+            app.project_into(data);
+        }
+        match self.owner() {
+            DocxOwner::Eager(package) => properties::ooxml(custom, package.custom_props()),
+            DocxOwner::Source(package) => {
+                metadata::source_custom(package.source_backed_package()?, FileFormat::Docx, custom)?
+            },
+        }
+        self.owner().check_source()
     }
 }

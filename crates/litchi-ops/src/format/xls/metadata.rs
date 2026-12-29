@@ -9,6 +9,7 @@ use super::write::{StepPatch, WriteCommit};
 use crate::Props;
 use crate::error::{Error, Result};
 use crate::format::ole_metadata;
+use crate::node::properties;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 /// Build the minimal workbook with creation-time metadata.
@@ -107,5 +108,29 @@ impl Xls {
             operations,
             snapshot_bytes,
         })
+    }
+}
+
+impl Xls {
+    pub(crate) fn read_properties(
+        &self,
+        data: &mut Metadata,
+        custom: &mut properties::Custom,
+    ) -> Result<()> {
+        if let Some(cfb) = self.owner().source() {
+            properties::ole(data, custom, cfb)?;
+        } else {
+            let bytes = self.owner().reader_ref()?.get_ref().get_ref();
+            let mut cfb = litchi_cfb::OleFile::open(
+                std::io::Cursor::new(bytes.as_slice()),
+                Default::default(),
+            )?;
+            let name = litchi_ole_common::property_set::Binding::DocumentSummaryInformation.name();
+            if cfb.exists(&[name.as_str()]) {
+                properties::ole_fields(data, custom, &cfb.open_stream(&[name.as_str()])?)?;
+            }
+        }
+        self.check_source()?;
+        Ok(())
     }
 }

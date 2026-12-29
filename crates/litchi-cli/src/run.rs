@@ -455,6 +455,21 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
         .as_deref()
         .or(args.mode.as_deref())
         .unwrap_or("text");
+    if name
+        .split('/')
+        .nth(1)
+        .is_some_and(|step| name.starts_with('/') && step.eq_ignore_ascii_case("metadata"))
+    {
+        return get(
+            &cli::Get {
+                file: args.file.clone(),
+                path: name.to_owned(),
+                depth: 0,
+            },
+            json,
+            out,
+        );
+    }
     let mode = Mode::parse(name).ok_or_else(|| {
         Error::new(Code::InvalidArgument, format!("unknown view mode `{name}`"))
             .with_suggestion("use text, annotated, outline, stats or issues")

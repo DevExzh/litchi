@@ -15,6 +15,7 @@ use super::{Editable, Pptx, PptxOwner, PptxState};
 use crate::error::Result;
 use crate::format::metadata::{self, Assignments};
 use crate::format::signature::Opened;
+use crate::node::properties;
 use crate::options::OpenOptions;
 use crate::props::Props;
 use crate::target::TargetArg;
@@ -189,4 +190,17 @@ pub(super) fn create(package: pptx::Package, metadata: &Metadata) -> Result<Pptx
     )
     .map_err(|error| metadata::with_unsupported_property(error, unsupported_property))?;
     Pptx::from_package(package, &OpenOptions::new())
+}
+
+impl Pptx {
+    pub(crate) fn read_custom(&self, custom: &mut properties::Custom) -> Result<()> {
+        match &self.0.owner {
+            PptxOwner::Source(deck) => {
+                metadata::source_custom(deck.source_backed_package(), FileFormat::Pptx, custom)?
+            },
+            PptxOwner::Eager(package) => properties::ooxml(custom, &package.custom_props()?),
+        }
+        self.check_owner()?;
+        Ok(())
+    }
 }

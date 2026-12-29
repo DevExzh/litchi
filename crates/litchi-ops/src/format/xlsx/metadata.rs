@@ -12,6 +12,7 @@ use super::write::Commit;
 use super::{Xlsx, XlsxOwner};
 use crate::error::Result;
 use crate::format::metadata::{self, Assignments};
+use crate::node::properties;
 use crate::options::OpenOptions;
 use crate::props::Props;
 use crate::target::TargetArg;
@@ -381,5 +382,18 @@ impl Xlsx {
             return self.clone();
         };
         self.adopt_metadata(workbook.clone(), metadata)
+    }
+}
+
+impl Xlsx {
+    pub(crate) fn read_custom(&self, custom: &mut properties::Custom) -> Result<()> {
+        match &self.0.owner {
+            XlsxOwner::Source(book) => {
+                metadata::source_custom(book.source_backed_package()?, FileFormat::Xlsx, custom)?
+            },
+            XlsxOwner::Eager(package) => properties::ooxml(custom, &package.custom_props()?),
+        }
+        self.check_source()?;
+        Ok(())
     }
 }

@@ -17,6 +17,7 @@ use super::write::{Commit, snapshot_limit};
 use super::{Xlsb, XlsbOwner};
 use crate::error::Result;
 use crate::format::metadata::{self, Assignments};
+use crate::node::properties;
 use crate::options::OpenOptions;
 use crate::props::Props;
 use crate::target::TargetArg;
@@ -297,6 +298,34 @@ pub(super) fn create(package: xlsb::Package, metadata: &Metadata) -> Result<Xlsb
     )
     .map_err(|error| metadata::with_unsupported_property(error, unsupported_property))?;
     Xlsb::from_package(package, &OpenOptions::new())
+}
+
+impl Xlsb {
+    pub(crate) fn read_custom(&self, custom: &mut properties::Custom) -> Result<()> {
+        match &self.0.owner {
+            XlsbOwner::Source(source) => {
+                let book = source.workbook();
+                if book.has_metadata_edits() {
+                    // The physical archive predates this metadata revision.
+                    let revision = book.edit_metadata().map_err(native)?;
+                    properties::ooxml(custom, revision.custom_props());
+                } else {
+                    metadata::source_custom(
+                        book.source_backed_package(),
+                        FileFormat::Xlsb,
+                        custom,
+                    )?;
+                }
+            },
+            XlsbOwner::Eager(package) => {
+                use litchi_ooxml_common::custom::{Host, Props};
+                let props = Props::read_for(package.opc_package(), Host::Excel)
+                    .map_err(super::metadata_error)?;
+                properties::ooxml(custom, &props);
+            },
+        }
+        self.check_source()
+    }
 }
 
 #[cfg(test)]

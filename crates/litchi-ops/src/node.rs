@@ -73,6 +73,7 @@ macro_rules! dispatch {
             Node::Iwork($inner) => $body,
             #[cfg(any(test, feature = "test-support"))]
             Node::Fake($inner) => $body,
+            Node::Metadata($inner) => $body,
             Node::Unavailable($inner) => $body,
         }
     };
@@ -81,6 +82,9 @@ macro_rules! dispatch {
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod fake;
+pub(crate) mod metadata;
+pub(crate) mod properties;
+pub use metadata::MetadataNode;
 mod path;
 mod serialize;
 pub(crate) mod spec;
@@ -168,6 +172,8 @@ pub use view::{
     reason = "format nodes stay inline so spreadsheet traversal does not allocate a box per cell"
 )]
 pub enum Node<'f> {
+    /// Explicit document properties, including custom fields with file-defined names.
+    Metadata(MetadataNode),
     /// A WordprocessingML node (DOCX adapter).
     #[cfg(feature = "docx")]
     Docx(crate::format::docx::Node<'f>),

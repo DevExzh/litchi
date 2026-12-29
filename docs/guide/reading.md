@@ -77,6 +77,32 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+### Document properties by name
+
+`get("/metadata")` returns a node whose `format` uses the property names
+accepted by `set`. Use `/metadata/title` to select just the title. A missing
+property gives no match in `find` or `query`. A file without any properties
+still has a metadata node.
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/documentProperties.docx")?;
+    let title = file.get("/metadata/title")?;
+    assert_eq!(title.get(litchi::keys::metadata::TITLE)?.as_deref(), Some("Hello World"));
+    assert!(file.query("metadata[title]")?.first()?.is_some());
+    Ok(())
+}
+```
+
+DOC, XLS, PPT and their Office XML counterparts, including XLSB, also
+expose custom text, Boolean and numeric values under `custom.<name>`.
+For example, `/metadata/custom.Reviewed` selects the value named
+`Reviewed`. Quote a path segment containing a slash, as in
+`/metadata/"custom.Q1/Q2"`. The JSON view includes custom fields in
+`format`. In Rust, the `Metadata` node's `custom_properties()` returns these
+file-defined keys separately from the static keys in `view().format()`.
+Numbers and Keynote expose their document properties for reading only.
+
 ## Family views
 
 Family reads go through the view of the file's family: `document()`,

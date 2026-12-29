@@ -97,6 +97,32 @@ pub struct Plan<'q> {
 }
 
 impl<'q> Plan<'q> {
+    pub(super) fn empty(format: FileFormat, reach: &'static [u128], top_parents: u128) -> Self {
+        Plan {
+            raw: false,
+            format,
+            scope: ScopePlan::Root,
+            top: Vec::new(),
+            chains: Vec::new(),
+            links: Vec::new(),
+            lists: Vec::new(),
+            compounds: Vec::new(),
+            exprs: Vec::new(),
+            expr_args: Vec::new(),
+            conds: Vec::new(),
+            headers: Vec::new(),
+            collisions: Vec::new(),
+            reach,
+            wanted: 0,
+            top_parents,
+            memo_slots: 0,
+            rows_mode: None,
+            shallow: false,
+            fast: None,
+            diagnostics: Vec::new(),
+        }
+    }
+
     /// Compiles `query` for documents of `format`.
     ///
     /// # Errors
@@ -110,6 +136,13 @@ impl<'q> Plan<'q> {
     /// support yet.
     pub fn compile(query: &Query<'q>, format: FileFormat) -> Result<Self> {
         super::bounds::validate(query)?;
+        if let Some(subject) = super::metadata::selector(query, format)
+            && crate::read::Adapter::of(format).is_some()
+        {
+            let mut plan = Self::empty(format, &[], 0);
+            plan.scope = ScopePlan::Metadata(Box::new(subject.clone()));
+            return Ok(plan);
+        }
         // Each format adapter adds an arm compiling for its `Inspect`
         // implementation.
         match format {
@@ -177,7 +210,7 @@ impl<'q> Plan<'q> {
     /// Whether this plan has a document-wide scope suitable for a mutation.
     pub(crate) fn is_scoped(&self) -> bool {
         match &self.scope {
-            ScopePlan::Root => false,
+            ScopePlan::Root | ScopePlan::Metadata(_) => false,
             ScopePlan::Path(path) => path.is_absolute(),
             ScopePlan::Sheet(_) => true,
         }
@@ -194,13 +227,14 @@ impl<'q> Plan<'q> {
     /// The number of comma-separated alternatives.
     #[must_use]
     pub fn alternatives(&self) -> usize {
-        self.top.len()
+        self.top.len() + usize::from(matches!(self.scope, ScopePlan::Metadata(_)))
     }
 }
 
 /// Where a plan's walk starts.
 #[derive(Debug, Clone)]
 pub(crate) enum ScopePlan<'q> {
+    Metadata(Box<litchi_core::selector::Compound<'q>>),
     /// The document root.
     Root,
     /// A path resolved through the format adapter (`/body/tbl[1]/...`),

@@ -198,6 +198,11 @@ pub(crate) fn node_text(out: &mut impl Write, view: &View<'_, '_>, indent: usize
         )
         .map_err(|error| io(&error))?;
     }
+    if let litchi_ops::node::Node::Metadata(node) = view.node() {
+        for (key, value) in node.custom_properties() {
+            writeln!(out, "{:width$}{key}={value}", "", width = indent + 2).map_err(|e| io(&e))?;
+        }
+    }
     if listed {
         let options = view.child_options();
         for child in view.children() {

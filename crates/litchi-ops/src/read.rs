@@ -276,69 +276,72 @@ impl File {
     /// ```
     pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Result<Node<'_>> {
         match self {
+            Self::Signed(signed) => return signed.file().get(path),
+            Self::Locked(locked) => return Err(locked.read_error()),
+            #[allow(unreachable_patterns)]
+            _ => {},
+        }
+        let path = path.into_path()?;
+        if let Some(found) = crate::node::metadata::resolve(self, &path) {
+            let found = found?;
+            return found.ok_or_else(|| {
+                Error::new(
+                    Code::PathNotFound,
+                    format!("no document property at {path}"),
+                )
+            });
+        }
+        match self {
             #[cfg(feature = "docx")]
-            Self::Docx(handle) => {
-                let path = path.into_path()?;
-                handle.get_path(&path).map(|n| Node::Docx(n.direct()))
-            },
+            Self::Docx(handle) => handle.get_path(&path).map(|n| Node::Docx(n.direct())),
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::doc::Nav::new(handle), &path)
                     .map(Node::Doc)
             },
             #[cfg(feature = "xlsx")]
             Self::Xlsx(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::xlsx::Nav::new(handle), &path)
                     .map(Node::Xlsx)
             },
             #[cfg(feature = "pptx")]
             Self::Pptx(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::pptx::Nav::new(handle), &path)
                     .map(|node| Node::Pptx(node.direct()))
             },
             #[cfg(feature = "ppt")]
             Self::Ppt(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::ppt::Nav::new(handle), &path)
                     .map(Node::Ppt)
             },
             #[cfg(feature = "xlsb")]
             Self::Xlsb(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::xlsb::Nav::new(handle), &path)
                     .map(Node::Xlsb)
             },
             #[cfg(feature = "xls")]
             Self::Xls(handle) => {
-                let path = path.into_path()?;
                 // Through the handle's sheet-step cache.
                 crate::format::xls::get(handle, &path).map(Node::Xls)
             },
             #[cfg(feature = "rtf")]
             Self::Rtf(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::rtf::Nav::new(handle), &path)
                     .map(Node::Rtf)
             },
             #[cfg(feature = "ods")]
             Self::Ods(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::ods::Nav::new(handle), &path)
                     .map(Node::Ods)
             },
             #[cfg(feature = "odt")]
             Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::odt::Nav::new(handle), &path)
                     .map(Node::Odt)
                     .map_err(|error| handle.retag(error))
             },
             #[cfg(feature = "odp")]
             Self::Odp(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::odp::Nav::new(handle), &path)
                     .map(Node::Odp)
             },
@@ -347,17 +350,11 @@ impl File {
             | Self::Odc(handle)
             | Self::Odi(handle)
             | Self::Odb(handle)
-            | Self::Odf(handle) => {
-                let path = path.into_path()?;
-                crate::format::odf_tree::get(handle, &path)
-            },
+            | Self::Odf(handle) => crate::format::odf_tree::get(handle, &path),
             #[cfg(iwork_adapter)]
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
-                let path = path.into_path()?;
                 crate::format::iwork::get(handle, &path)
             },
-            Self::Signed(signed) => signed.file().get(path),
-            Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
         }
@@ -369,71 +366,69 @@ impl File {
     /// As [`Self::get`], except a missing target is `Ok(None)`.
     pub fn find<'p>(&self, path: impl IntoPath<'p>) -> Result<Option<Node<'_>>> {
         match self {
+            Self::Signed(signed) => return signed.file().find(path),
+            Self::Locked(locked) => return Err(locked.read_error()),
+            #[allow(unreachable_patterns)]
+            _ => {},
+        }
+        let path = path.into_path()?;
+        if let Some(found) = crate::node::metadata::resolve(self, &path) {
+            let found = found?;
+            return Ok(found);
+        }
+        match self {
             #[cfg(feature = "docx")]
-            Self::Docx(handle) => {
-                let path = path.into_path()?;
-                handle
-                    .find_path(&path)
-                    .map(|node| node.map(|n| Node::Docx(n.direct())))
-            },
+            Self::Docx(handle) => handle
+                .find_path(&path)
+                .map(|node| node.map(|n| Node::Docx(n.direct()))),
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::doc::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Doc))
             },
             #[cfg(feature = "xlsx")]
             Self::Xlsx(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::xlsx::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Xlsx))
             },
             #[cfg(feature = "pptx")]
             Self::Pptx(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::pptx::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Pptx))
             },
             #[cfg(feature = "ppt")]
             Self::Ppt(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::ppt::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Ppt))
             },
             #[cfg(feature = "xlsb")]
             Self::Xlsb(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::xlsb::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Xlsb))
             },
             #[cfg(feature = "xls")]
             Self::Xls(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::xls::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Xls))
             },
             #[cfg(feature = "rtf")]
             Self::Rtf(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::rtf::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Rtf))
             },
             #[cfg(feature = "ods")]
             Self::Ods(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::ods::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Ods))
             },
             #[cfg(feature = "odt")]
             Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::odt::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Odt))
                     .map_err(|error| handle.retag(error))
             },
             #[cfg(feature = "odp")]
             Self::Odp(handle) => {
-                let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::odp::Nav::new(handle), &path)
                     .map(|node| node.map(Node::Odp))
             },
@@ -442,17 +437,11 @@ impl File {
             | Self::Odc(handle)
             | Self::Odi(handle)
             | Self::Odb(handle)
-            | Self::Odf(handle) => {
-                let path = path.into_path()?;
-                crate::format::odf_tree::find(handle, &path)
-            },
+            | Self::Odf(handle) => crate::format::odf_tree::find(handle, &path),
             #[cfg(iwork_adapter)]
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
-                let path = path.into_path()?;
                 crate::format::iwork::find(handle, &path)
             },
-            Self::Signed(signed) => signed.file().find(path),
-            Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
         }
@@ -482,6 +471,11 @@ impl File {
     /// that cannot be read reports that before a malformed selector.
     #[inline(never)]
     fn query_arg<'q>(&self, selector: Result<QueryArg<'q>>) -> Result<Matches<'_, 'q>> {
+        if let Ok(arg) = &selector
+            && let Some(matches) = Matches::metadata(self, arg)?
+        {
+            return Ok(matches);
+        }
         match self {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => crate::format::docx::Nav::new(handle)
