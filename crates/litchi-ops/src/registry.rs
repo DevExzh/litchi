@@ -214,7 +214,7 @@ impl<S: Copy> Entry<S> {
             return stage(setter, None);
         }
         let mut scratch = CoerceScratch::new();
-        prepare_value(&self.spec, &self.constraint, value, &mut scratch)
+        prepare_value(&self.spec, &self.constraint, operation, value, &mut scratch)
             .and_then(|value| stage(setter, Some(value)))
             .map_err(|error| error.with_property_wire(self.spec.name))
     }
@@ -226,13 +226,17 @@ impl<S: Copy> Entry<S> {
 fn prepare_value<'s>(
     spec: &PropSpec,
     constraint: &Constraint,
+    operation: Operation,
     value: &'s PropValue<'_>,
     scratch: &'s mut CoerceScratch,
 ) -> Result<Scalar<'s>> {
     if matches!(value, PropValue::Null) {
         return Err(Error::new(
-            Code::InvalidValue,
-            "the property cannot be cleared",
+            match operation {
+                Operation::Set => Code::UnsupportedProperty,
+                Operation::Add => Code::InvalidValue,
+            },
+            "the property cannot be cleared, supply a replacement value",
         ));
     }
     let scalar = if matches!(spec.ty, ValueType::Bool)

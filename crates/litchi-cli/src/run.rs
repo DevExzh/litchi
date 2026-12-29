@@ -52,7 +52,11 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
                 .collect();
             let mut item = BatchItem::new("set");
             item.path = Some(args.path.as_str().into());
-            item.props = Some(props(&assignments)?);
+            let mut values = props(&assignments)?;
+            for name in &args.clear {
+                values.push(litchi_ops::Key::new(name), litchi_ops::PropValue::Null);
+            }
+            item.props = Some(values);
             write(
                 &args.file,
                 item,
@@ -541,6 +545,9 @@ fn schema(args: &cli::Schema, json: bool, out: &mut impl Write) -> Result<u8> {
                 property.name(),
                 property.value_type().schema_type()
             ));
+            if property.clearable() {
+                text.push_str(" clearable");
+            }
             let aliases: Vec<_> = property.aliases().collect();
             if !aliases.is_empty() {
                 text.push_str(&format!(" aliases={}", aliases.join(",")));

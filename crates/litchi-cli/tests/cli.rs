@@ -24,6 +24,8 @@ mod odp;
 mod ppt_chart;
 #[path = "cli/ppt_navigation.rs"]
 mod ppt_navigation;
+#[path = "cli/property_reset.rs"]
+mod property_reset;
 #[path = "cli/xls_cell_runs.rs"]
 mod xls_cell_runs;
 #[path = "cli/xls_picture.rs"]

@@ -47,7 +47,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
-| `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
+| `set FILE PATH [--prop K=V]... [--clear K]... [--find T] [--replace T]` | Set or clear properties on a node or every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
 | `add FILE PARENT (--type T \| --from PATH) [--prop K=V...] [--index N \| --after PATH \| --before PATH]` | Add an element, or a copy of the element at `--from`. `--at` is another name for `--index`. |
 | `remove FILE PATH [--prop K=V...] [--shift left \| up]` | Remove a node. |
 | `move FILE PATH [--to PARENT] [--index N \| --after PATH \| --before PATH]` | Move a node. |
@@ -281,6 +281,23 @@ and cache records stay unchanged until the spreadsheet application refreshes
 the report. You can also
 [change the source, fields, values and position](guide/editing.md#changing-or-removing-a-pivot-table-in-xlsx-or-xlsb)
 or remove the pivot. These changes write the saved cells again.
+
+### Resetting properties
+
+Use `set --clear KEY` for properties marked `"clearable": true` in
+`schema` or `capabilities` JSON. In a batch, give that key the JSON value
+`null`. Clearing a formatting property removes the local override so that
+the style or default applies. Clearing it again leaves the bytes unchanged.
+Use a key only once per command.
+
+```sh
+litchi set report.docx '/body/p[1]/r[1]' --clear bold --prop italic=true
+litchi batch report.docx --commands '[{"command":"set","path":"/body/tbl[1]/tr[1]","props":{"height":null,"header":null}}]'
+```
+
+Existing property-specific inputs such as `off`, `auto`, `none` and an
+empty value keep their meanings. For example, `bold=off` on a DOCX run
+overrides an inherited bold style, and `text=none` writes the word “none”.
 
 ### XLSX pivot slicers
 

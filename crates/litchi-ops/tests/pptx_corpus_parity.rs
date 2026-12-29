@@ -136,7 +136,7 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
                 )
                 .unwrap_err()
                 .code(),
-            Code::InvalidValue
+            Code::UnsupportedProperty
         );
         // A scheme colour is not writable natively; the input is unchanged.
         assert_eq!(

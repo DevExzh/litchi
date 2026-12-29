@@ -289,9 +289,12 @@ pub(crate) struct Set {
     #[arg(
         long = "prop",
         value_name = "KEY=VALUE",
-        required_unless_present_any = ["find", "replace"]
+        required_unless_present_any = ["find", "replace", "clear"]
     )]
     pub(crate) props: Vec<String>,
+    /// Remove a direct property. Repeat for several keys marked clearable in the schema.
+    #[arg(long, value_name = "KEY", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub(crate) clear: Vec<String>,
     /// Text to find: the same as `--prop find=TEXT` (OfficeCLI's option).
     #[arg(long, value_name = "TEXT")]
     pub(crate) find: Option<String>,
