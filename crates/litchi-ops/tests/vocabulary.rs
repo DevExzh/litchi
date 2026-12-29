@@ -747,9 +747,12 @@ fn scoped_ident(element: &str, name: &str) -> String {
         let field = name.trim_end_matches(".src").rsplit('.').next().unwrap();
         let suffix = if last == "src" { "_SRC" } else { "" };
         format!("EFFECTIVE_{}{suffix}", screaming(field))
-    } else if element == "section" && name.contains('.') && !name.starts_with("columns.") {
-        // Keep the section's type, note types, page sides and story
-        // references distinct when several paths end in the same key.
+    } else if element == "section" && name.contains('.') && !name.starts_with("columns.")
+        || element == "document"
+            && (name.starts_with("footnotePr.") || name.starts_with("endnotePr."))
+    {
+        // Keep note classes, page sides and story references distinct
+        // when several paths end in the same key.
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")
     } else {
         screaming(last)

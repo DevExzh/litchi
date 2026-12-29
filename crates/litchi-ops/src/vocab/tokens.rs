@@ -1918,6 +1918,7 @@ pub mod document {
     pub use super::CharSpacingControl;
     pub use super::Direction;
     pub use super::GridType;
+    pub use super::NoteNumFmt;
     pub use super::Orientation;
     pub use super::PageNumFmt;
     pub use super::Protection;
@@ -2211,6 +2212,10 @@ pub mod tc {
     pub use super::TextDirection;
     pub use super::Underline;
     pub use super::VAlign;
+}
+
+pub mod toc {
+    pub use super::Leader;
 }
 
 pub mod workbook {
