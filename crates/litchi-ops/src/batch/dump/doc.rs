@@ -13,6 +13,12 @@ pub(super) mod runs;
 mod tables;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
+    if source.parsed().has_tracked_changes() {
+        warn(
+            out,
+            "dump omitted DOC tracked changes, including deleted text, authors and dates",
+        );
+    }
     let (document, skipped) = doc::replay_document(source);
     if skipped {
         warn(
