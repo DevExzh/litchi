@@ -333,6 +333,28 @@ worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
 
+## XLS worksheet defaults and printed text
+
+Set `defaultRowHeight` and `defaultColWidth` on a worksheet such as
+`/Sheet1`. Height is in points (0.05 to 408.95). Width uses the same
+character units as `width` on a column (1/256 to 255). Excel subtracts
+cell padding when it displays widths. Stored rows and columns keep their
+own sizes. To restore a row's automatic height, set its `height` to
+`auto` or JSON `null`.
+
+A sheet reports its stored default height and any explicit standard column
+width. A dump keeps automatic row sizing automatic. For example, query
+`sheet[defaultRowHeight=21pt]` to select sheets with that height.
+
+Use `header` and `footer` for the ordinary pages. Setting `firstHeader`
+or `firstFooter` enables a separate first page. Setting `evenHeader` or
+`evenFooter` enables separate even pages. Each pair starts blank.
+Use Excel's formatting codes in the whole string, or append `.left`,
+`.center` or `.right` to edit just that section. For example, set
+`footer.right` to `Page &P` or query `sheet[evenHeader.left=Sales]`.
+Use `&&` for a literal ampersand. Write either the whole string or its
+sections in one command.
+
 ## XLS outlines and column widths
 
 Set `outline` on a row such as `/Sheet1/row[3]` or a column such as
