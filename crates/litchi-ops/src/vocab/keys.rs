@@ -525,7 +525,7 @@ pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 /// `d` (string): animation in pptx.
 pub const D: PropKey<Text> = PropKey::new("d");
 
-/// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, table in doc, docx, keynote, ods, pages, ppt, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -1691,6 +1691,9 @@ pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 
 /// `rowHeight` (length): table in odp, ppt, pptx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
+
+/// `rowHeights` (string): table in ppt.
+pub const ROW_HEIGHTS: PropKey<Text> = PropKey::new("rowHeights");
 
 /// `rowSpan` (int): tc in odp.
 pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
@@ -13284,7 +13287,7 @@ pub mod table {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `data` (string), scoped to the `table` element.
-    /// Declared by doc, docx, keynote, pages, pptx, rtf.
+    /// Declared by doc, docx, keynote, pages, ppt, pptx, rtf.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `description` (string), scoped to the `table` element.
@@ -13370,6 +13373,10 @@ pub mod table {
     /// `rowHeight` (length), scoped to the `table` element.
     /// Declared by odp, ppt, pptx.
     pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
+
+    /// `rowHeights` (string), scoped to the `table` element.
+    /// Declared by ppt.
+    pub const ROW_HEIGHTS: PropKey<Text> = PropKey::new("rowHeights");
 
     /// `rows` (int | string), scoped to the `table` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf.
