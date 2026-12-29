@@ -186,7 +186,10 @@ impl Checks {
         );
         if fmt == Doc {
             let edits = fixture("unified-ops/acceptance-fixtures/edits.doc");
-            self.check("picture",&edits,"/body/p[2]/picture[1]",&[],"src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC");
+            // DOC replacement needs a bitmap with the same encoded size.
+            let red = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
+            let green = "src=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
+            self.check("picture", &two, P, &[red], green);
             self.check("revision", &edits, "/revision[1]", &[], "action=accept");
             return;
         }
