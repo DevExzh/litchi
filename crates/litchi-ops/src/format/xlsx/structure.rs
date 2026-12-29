@@ -4,6 +4,7 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsx as xlsx;
 
+pub(super) mod create;
 pub(super) mod grid;
 
 use super::node::Node;
@@ -103,17 +104,13 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
-        let placement = node.placement().cloned();
-        let (mut tab, mut settings) = crate::format::workbook::settings::split_add(node.props());
-        tab.retain(&mut |key, value| {
-            if super::layout::PAGE.lookup(key).is_some() {
-                settings.push(crate::Key::wire(key.to_owned()), value.clone());
-                return false;
-            }
-            true
-        });
-        let properties = super::sheet_write::admit_sheet_properties(Operation::Add, &tab)?;
-        let name = match properties.name {
+        let create::Creation {
+            mut tab,
+            placement,
+            skip,
+            settings,
+        } = create::parse(&node, self.0.owner.len())?;
+        let name = match tab.name.take() {
             Some(name) => name,
             None => {
                 let next = self.0.owner.len().checked_add(1).ok_or_else(|| {
@@ -134,13 +131,14 @@ impl Xlsx {
             },
         };
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        let position = add_at(
-            &mut edit,
-            name,
-            placement.as_ref(),
-            properties.hidden.unwrap_or(false),
-            self,
-        )?;
+        if skip && let Some(existing) = source.workbook_ref().sheet(name.as_str())? {
+            create::validate(&settings).map_err(|e| create::spelled(&settings, e))?;
+            let native = edit.commit().map_err(native_error)?;
+            let commit =
+                Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())?;
+            return Ok((commit, sheet_path(existing.position())));
+        }
+        let position = add_at(&mut edit, name, placement.as_ref(), &tab, self)?;
         let native = edit.commit().map_err(native_error)?;
         let commit =
             Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())?;
@@ -152,7 +150,8 @@ impl Xlsx {
         let (middle, source, _, _) = commit.into_parts();
         let target = crate::IntoTarget::into_target(&path)?;
         let second = middle
-            .try_set_sheet(&target, &settings, limits)?
+            .try_set_sheet(&target, &settings, limits)
+            .map_err(|e| create::spelled(&settings, e))?
             .ok_or_else(|| {
                 Error::new(
                     Code::InternalError,
@@ -160,13 +159,14 @@ impl Xlsx {
                 )
             })?;
         let charge = first_charge.max(second.snapshot_bytes());
+        let check_settings_ownership = second.check_settings_ownership;
         let (after, _, target, _) = second.into_parts();
         let excess = charge.saturating_sub(
             source
                 .retained_bytes()
                 .saturating_add(target.retained_bytes()),
         );
-        let result = Commit::from_metadata(
+        let mut result = Commit::from_metadata(
             self,
             after,
             source,
@@ -176,6 +176,7 @@ impl Xlsx {
             excess,
             limits.max_snapshot_bytes(),
         )?;
+        result.check_settings_ownership = check_settings_ownership;
         Ok((result, path))
     }
 
@@ -505,16 +506,16 @@ fn add_at(
     edit: &mut xlsx::workbook::Edit,
     name: xlsx::sheet::Name,
     placement: Option<&Placement<'_>>,
-    hidden: bool,
+    tab: &super::sheet_write::SheetAssignments,
     file: &Xlsx,
 ) -> Result<usize> {
     let position = match placement {
         None | Some(Placement::End) => {
             let mut sheet = edit.add(name).map_err(native_error)?;
-            set_new_sheet_visibility(&mut sheet, hidden);
+            set_new_sheet_visibility(&mut sheet, tab);
             sheet.position()
         },
-        Some(Placement::Start) => add_before_or_tail(edit, name, 0, hidden, file)?,
+        Some(Placement::Start) => add_before_or_tail(edit, name, 0, tab, file)?,
         Some(Placement::Position(position)) => {
             let position = position.get();
             if position > file.0.owner.len() {
@@ -524,14 +525,14 @@ fn add_at(
             }
             if position == file.0.owner.len() {
                 let mut sheet = edit.add(name).map_err(native_error)?;
-                set_new_sheet_visibility(&mut sheet, hidden);
+                set_new_sheet_visibility(&mut sheet, tab);
                 sheet.position()
             } else {
                 let mut sheet = edit
                     .add_before(name, position)
                     .map_err(native_error)?
                     .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-                set_new_sheet_visibility(&mut sheet, hidden);
+                set_new_sheet_visibility(&mut sheet, tab);
                 sheet.position()
             }
         },
@@ -541,7 +542,7 @@ fn add_at(
                 .add_before(name, anchor)
                 .map_err(native_error)?
                 .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-            set_new_sheet_visibility(&mut sheet, hidden);
+            set_new_sheet_visibility(&mut sheet, tab);
             sheet.position()
         },
         Some(Placement::After(path)) => {
@@ -550,7 +551,7 @@ fn add_at(
                 .add_after(name, anchor)
                 .map_err(native_error)?
                 .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-            set_new_sheet_visibility(&mut sheet, hidden);
+            set_new_sheet_visibility(&mut sheet, tab);
             sheet.position()
         },
         Some(Placement::Into(path, position)) => {
@@ -568,14 +569,14 @@ fn add_at(
             }
             if position == file.0.owner.len() {
                 let mut sheet = edit.add(name).map_err(native_error)?;
-                set_new_sheet_visibility(&mut sheet, hidden);
+                set_new_sheet_visibility(&mut sheet, tab);
                 sheet.position()
             } else {
                 let mut sheet = edit
                     .add_before(name, position)
                     .map_err(native_error)?
                     .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-                set_new_sheet_visibility(&mut sheet, hidden);
+                set_new_sheet_visibility(&mut sheet, tab);
                 sheet.position()
             }
         },
@@ -587,24 +588,29 @@ fn add_before_or_tail(
     edit: &mut xlsx::workbook::Edit,
     name: xlsx::sheet::Name,
     position: usize,
-    hidden: bool,
+    tab: &super::sheet_write::SheetAssignments,
     file: &Xlsx,
 ) -> Result<usize> {
     if file.0.owner.len() == 0 {
         let mut sheet = edit.add(name).map_err(native_error)?;
-        set_new_sheet_visibility(&mut sheet, hidden);
+        set_new_sheet_visibility(&mut sheet, tab);
         return Ok(sheet.position());
     }
     let mut sheet = edit
         .add_before(name, position)
         .map_err(native_error)?
         .ok_or_else(|| not_found("the XLSX sheet insertion anchor disappeared"))?;
-    set_new_sheet_visibility(&mut sheet, hidden);
+    set_new_sheet_visibility(&mut sheet, tab);
     Ok(sheet.position())
 }
 
-fn set_new_sheet_visibility(sheet: &mut xlsx::workbook::NewSheet<'_>, hidden: bool) {
-    if hidden {
+fn set_new_sheet_visibility(
+    sheet: &mut xlsx::workbook::NewSheet<'_>,
+    tab: &super::sheet_write::SheetAssignments,
+) {
+    if tab.very_hidden {
+        sheet.very_hide();
+    } else if tab.hidden == Some(true) {
         sheet.hide();
     }
 }

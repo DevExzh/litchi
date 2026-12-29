@@ -1527,7 +1527,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, pivottable, run, slicer in doc, docx, odc, xlsb, xlsx.
+/// `position` (int | length | string): legend, paragraph, pivottable, run, sheet, slicer in doc, docx, odc, xlsb, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -12200,6 +12200,10 @@ pub mod sheet {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
+    /// `ifExists` (enum), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const IF_EXISTS: PropKey<tokens::sheet::IfExists> = PropKey::new("ifExists");
+
     /// `merge` (scalar), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
     pub const MERGE: PropKey<AnyScalar> = PropKey::new("merge");
@@ -12223,6 +12227,10 @@ pub mod sheet {
     /// `passwordHash` (string, read only), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
+
+    /// `position` (int), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const POSITION: PropKey<i64> = PropKey::new("position");
 
     /// `printArea` (string), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.

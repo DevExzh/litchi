@@ -2288,7 +2288,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 14] = [
+static XLSX_WRITE_GAPS: [GapSpec; 13] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2400,16 +2400,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 14] = [
         code: Code::UnsupportedType,
         follow_up: "XLSX non-worksheet tab removal",
         reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "officecli-sheet-input-conventions",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX sheet creation property and replay conventions",
-        reason: "Sheet creation cannot apply ifExists, so check existing names before adding a sheet.",
     },
 ];
 

@@ -669,6 +669,18 @@ names before formulas and validations that use them.
 
 ## XLSX worksheet layout
 
+To add a worksheet, run `litchi add book.xlsx / --type sheet --prop
+name=Sales --prop position=0 --prop tabColor=#357DBB --prop freeze=A2`.
+The zero-based `position` works like `--index`. Use one placement option
+per command or omit it to append. You can include the view, filter,
+protection and print settings below in the same command. Use
+`hidden=true` to hide the tab or `visibility=veryHidden` to keep it
+out of Excel’s Unhide dialog.
+
+By default, a duplicate name fails (`ifExists=error`). With
+`ifExists=skip`, a matching name returns the existing tab’s path and
+leaves the entire workbook unchanged. Use `set` to change that tab.
+
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
 --prop paperSize=9 --prop fitToPage=1x0 --prop margin.left=0.5in` prints

@@ -1124,7 +1124,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 (element.name(), property.name()),
                 ("row", "height" | "hidden" | "cols") | ("column", "width" | "hidden" | "name")
             );
-            let write_only = (dimension_add && matches!(property.name(), "cols" | "name"))
+            let sheet_option =
+                element.name() == "sheet" && matches!(property.name(), "position" | "ifExists");
+            let write_only = sheet_option
+                || (dimension_add && matches!(property.name(), "cols" | "name"))
                 || (sort && property.name() == "sortHeader")
                 || layout_write
                 || autofit
@@ -1164,19 +1167,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 "{}",
                 property.name()
             );
-            // An added cell takes the cell setters; an added sheet takes its
-            // tab color, auto-filter and page dimensions.
             let cell_add = element.name() == "cell" && (cell_write || link_write);
-            let sheet_add = element.name() == "sheet"
-                && matches!(
-                    property.name(),
-                    "tabColor" | "autoFilter" | "paperSize" | "fitToPage"
-                );
             assert_eq!(
                 property.add(),
-                (sheet_write && property.name() != "visibility")
+                sheet_write
+                    || sheet_setting
+                    || layout_write
+                    || sheet_option
                     || cell_add
-                    || sheet_add
                     || dimension_add,
                 "{}",
                 property.name()
