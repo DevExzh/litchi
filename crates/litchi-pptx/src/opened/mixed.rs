@@ -197,11 +197,40 @@ pub(super) fn removal(
     std::collections::BTreeSet<u32>,
     usize,
 )> {
-    let (_, removed, count) = super::xml::shape_removal_plan_in(scene, scene.xml(), key)?;
+    let (processed, removed, count) = super::xml::shape_removal_plan_in(scene, scene.xml(), key)?;
     let targets = Targets::new(scene, xml)?;
     let selected = scene.shape(key)?;
     let span = match targets.direct(selected, "remove_shape") {
         Ok(raw) => raw.span()?.range(xml.len())?,
+        Err(err)
+            if matches!(selected, Shape::Picture(_))
+                && selected.common().parent_index().is_some() =>
+        {
+            // The grouped picture can be a slide zoom's fallback. Remove
+            // both representations only when the frame ID and the whole
+            // source child agree on the same block.
+            let mut block = None;
+            crate::shape::zoom::frame::scan_frames(xml, true, &mut |site| {
+                if selected.id() == Some(site.frame.id)
+                    && site.frame.kind == "slide"
+                    && !site.ambiguous
+                {
+                    if block.is_some() {
+                        return Err(refused("remove_shape"));
+                    }
+                    block = Some(site.block);
+                }
+                Ok(())
+            })?;
+            let Some(span) = block else { return Err(err) };
+            if !super::enclosed_removal::source_spans(scene, xml, true)?
+                .iter()
+                .any(|(part, raw)| *part == processed && *raw == span)
+            {
+                return Err(err);
+            }
+            span
+        },
         #[cfg(feature = "equation")]
         Err(error) if matches!(selected, Shape::Auto(_)) => {
             // A shape with a single equation representation and a matching

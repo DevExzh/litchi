@@ -177,6 +177,8 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in
 `src` (also `path`). Word, Excel and PowerPoint files keep their native
 format, including older binary files, macro-enabled files and templates.
+For a renamed Office Open XML file, the main part identifies the program
+and file type. The frame keeps the original file name unless you set `name`.
 Other files, including ZIP archives and OpenDocument files, go inside an
 OLE Package with their file name. Supply a `preview` image for the slide
 or keep the neutral page icon. The file, preview and other properties
@@ -937,7 +939,9 @@ to append an effect. For example, `--prop effect=fade --prop class=exit
 --prop trigger=afterPrevious --prop duration=400` makes the object fade
 out after the preceding effect. Finite `duration` and `delay` are in
 milliseconds. Use `set` or `remove` at the effect path to change or
-delete one main-sequence effect. On a shape, `set` with
+delete one main-sequence effect. You can also remove an effect triggered
+by a click on another shape. Removing the last effect in the sequence
+releases its trigger. On a shape, `set` with
 `--prop animation=fly-in-left-500-after` replaces its main effects with
 one fly-in. Use `--prop animation=none` to clear them. Chart animations
 apply to the whole chart. A dump warns when a target or timing sequence
