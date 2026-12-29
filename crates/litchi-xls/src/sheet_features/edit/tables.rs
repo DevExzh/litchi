@@ -193,3 +193,28 @@ impl Edit {
         Ok(())
     }
 }
+
+/// A table has its own filter. The worksheet filter must stay outside it.
+pub(super) fn check_filter(layout: &super::Sheet, bytes: &[u8], area: super::Area) -> Result<()> {
+    for (_, r) in layout
+        .tail()
+        .filter(|(_, r)| matches!(r.kind, FEATURE | FEATURE12))
+    {
+        let p = r.payload(bytes);
+        if u16_at(p, 12) == ISF_LIST
+            && (p.len() < 35
+                || u16_at(p, 19) != 1
+                || area.overlaps(super::Area::new(
+                    u16_at(p, 27),
+                    u16_at(p, 31),
+                    u16_at(p, 29),
+                    u16_at(p, 33),
+                )))
+        {
+            return Err(unsupported(
+                "choose a worksheet filter range outside the table",
+            ));
+        }
+    }
+    Ok(())
+}

@@ -1101,6 +1101,9 @@ impl Edit {
         if current == Some(area.map(Some).unwrap_or(None)) && area.is_some() {
             return Ok(());
         }
+        if let Some(area) = area {
+            tables::check_filter(&layout, &self.stream, area)?;
+        }
         if let Some(Some(old)) = current
             && layout.find(FILTER_MODE).is_some()
         {

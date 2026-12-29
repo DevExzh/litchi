@@ -5,7 +5,7 @@ use crate::{
     format::{workbook::Label, xls::Xls},
 };
 use litchi_core::sheet::Cell as _;
-use litchi_xls::{ListObject, ListObjectStyleOptions as Style, Worksheet};
+use litchi_xls::{ListObject, ListObjectStyleOptions as Style, Worksheet, sheet_features::Area};
 
 fn properties(grid: &Worksheet, t: &ListObject) -> Option<Props<'static>> {
     let r = t.range();
@@ -73,7 +73,12 @@ fn properties(grid: &Worksheet, t: &ListObject) -> Option<Props<'static>> {
     Some(props)
 }
 
-pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
+pub(in crate::batch::dump) fn emit(
+    out: &mut Out,
+    book: &Xls,
+    source: usize,
+    filters: &[Option<Area>],
+) {
     let Ok(reader) = book.owner().reader_ref() else {
         return;
     };
@@ -99,7 +104,20 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
         });
         let path = format!("/sheet[{}]", sheet + 1);
         let mut omitted = false;
+        let mut overlap = false;
         for t in grid.list_objects() {
+            let r = t.range();
+            if filters.get(sheet + 1).copied().flatten().is_some_and(|a| {
+                a.overlaps(Area::new(
+                    r.first_row(),
+                    r.first_column(),
+                    r.last_row(),
+                    r.last_column(),
+                ))
+            }) {
+                overlap = true;
+                continue;
+            }
             if let Some(props) = properties(grid, t)
                 && names.insert(t.name().to_lowercase())
             {
@@ -118,6 +136,9 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
             } else {
                 omitted = true;
             }
+        }
+        if overlap {
+            out.skip_sheet_format(sheet + 1, "XLS tables overlapping the worksheet filter");
         }
         if omitted {
             out.skip_sheet_format(sheet + 1, "XLS tables or table details");
