@@ -40,10 +40,13 @@ use crate::{Package, Result};
 
 #[path = "authoring/edit.rs"]
 mod edit;
+mod paragraph_moves;
 pub use edit::{Commit, Diagnostics, Edit, Error, LimitKind, Patch};
 use litchi_ooxml_common::properties::time::DateTime;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
+#[doc(hidden)]
+pub use paragraph_moves::is_paragraph_anchor;
 
 const W_TRANSITIONAL: &[u8] = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const W_STRICT: &[u8] = b"http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -301,7 +304,6 @@ struct Wrapper {
 struct MoveRange {
     start_marker: Span,
     end_marker: Span,
-    content: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -969,12 +971,13 @@ struct RawWrapper {
 
 #[derive(Debug, Clone)]
 struct RawRange {
+    wrappers_end: usize,
+    paragraph_mark: Option<usize>,
     side: Side,
     metadata: Metadata,
     name: String,
     start_marker: Span,
     end_marker: Span,
-    content: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -1077,6 +1080,7 @@ pub fn content_splices(
     let selected: HashSet<_> = positions.iter().copied().collect();
     let groups = parse_selected(source, limits, Some((&selected, include_moves)))?;
     let mut found = 0;
+    let mut discarded_until = 0;
     let mut splices = Vec::new();
     for group in groups {
         let count = group
@@ -1086,6 +1090,17 @@ pub fn content_splices(
             .count();
         if count > 0 {
             found += count;
+            // Groups are in source order. Rejecting an insertion already
+            // discards every selected deletion within that insertion.
+            if group.order < discarded_until {
+                continue;
+            }
+            if disposition == Disposition::Reject
+                && let [wrapper] = group.wrappers.as_slice()
+                && wrapper.kind == ChangeKind::Insert
+            {
+                discarded_until = wrapper.whole.end;
+            }
             plan_group(source, &group, disposition, &mut splices)?;
         }
     }
@@ -1106,7 +1121,8 @@ fn parse_selected(
     focus: Option<(&HashSet<usize>, bool)>,
 ) -> Result<Vec<Group>> {
     let scan_moves = focus.is_none_or(|(_, moves)| moves);
-    let classify = |at: usize, local: &[u8], ns, parent: Option<&Frame>| {
+    let classify = |at: usize, local: &[u8], ns: NamespaceKind, frames: &[Frame]| {
+        let parent = frames.last();
         if let Some((wanted, moves)) = focus
             && !wanted.contains(&at)
             && !(moves
@@ -1114,6 +1130,16 @@ fn parse_selected(
                 && legal_run_level_parent(parent))
         {
             return Ok(None);
+        }
+        if focus.is_some()
+            && ns.is_word()
+            && local == b"del"
+            && let [.., owner, insertion] = frames
+            && insertion.namespace.is_word()
+            && insertion.local == b"ins"
+            && legal_run_level_parent(Some(owner))
+        {
+            return Ok(Some((ChangeKind::Delete, None)));
         }
         classify_wrapper(local, ns, parent)
     };
@@ -1137,6 +1163,7 @@ fn parse_selected(
         })?;
     let mut wrappers = Vec::<RawWrapper>::new();
     let mut ranges = Vec::<RawRange>::new();
+    let mut paragraphs = paragraph_moves::ParagraphMoves::default();
     let mut open_ranges = HashMap::<(Side, String), OpenRange>::new();
     let mut range_start_ids = HashSet::<(Option<Side>, String)>::new();
     let mut events = 0usize;
@@ -1164,6 +1191,9 @@ fn parse_selected(
         }
         let resolver = reader.resolver();
         let (resolved, event) = resolver.resolve_event(event);
+        if !open_ranges.is_empty() {
+            paragraphs.observe_gap(source, begin, end, namespace_kind(&resolved), &event);
+        }
         match event {
             Event::Start(element) => {
                 reject_unknown_namespace(&resolved)?;
@@ -1253,7 +1283,7 @@ fn parse_selected(
                         "tracked revision property changes are outside the authoring owner",
                     ));
                 }
-                let classified = classify(begin, local.as_slice(), namespace, parent)?;
+                let classified = classify(begin, local.as_slice(), namespace, &frames)?;
                 if scan_moves && classify_range(local.as_slice(), namespace).is_some() {
                     return Err(invalid(
                         "tracked move range markers must be empty WordprocessingML elements",
@@ -1265,7 +1295,12 @@ fn parse_selected(
                             "tracked revisions inside markup-compatibility alternatives are unsupported",
                         ));
                     }
-                    if frames.iter().any(|frame| frame.wrapper.is_some()) {
+                    if frames.iter().any(|frame| frame.wrapper.is_some())
+                        && !(focus.is_some()
+                            && kind == ChangeKind::Delete
+                            && parent_wrapper
+                                .is_some_and(|i| wrappers[i].kind == ChangeKind::Insert))
+                    {
                         return Err(invalid(
                             "nested WordprocessingML tracked changes are unsupported",
                         ));
@@ -1316,7 +1351,9 @@ fn parse_selected(
                 } else {
                     None
                 };
-                if let Some(parent_wrapper) = parent_wrapper {
+                if let Some(parent_wrapper) = parent_wrapper
+                    && wrapper.is_none()
+                {
                     let (namespace_declarations, scope_attributes) = collect_hoisted_attributes(
                         source,
                         begin,
@@ -1343,7 +1380,7 @@ fn parse_selected(
                 if (local.as_slice() == b"delText"
                     || focus.is_some() && local.as_slice() == b"delInstrText")
                     && namespace.is_word()
-                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                    && (focus.is_none() || selected_text_owner(&frames))
                 {
                     let wrapper = frames
                         .iter()
@@ -1427,10 +1464,9 @@ fn parse_selected(
                 )?;
                 reject_active_markup_compatibility(namespace, &frames, &open_ranges)?;
                 let parent = frames.last();
-                let parent_wrapper = parent.and_then(|frame| frame.wrapper);
-                if scan_moves
-                    && classify_range(local.as_slice(), namespace).is_some()
-                    && !legal_run_level_parent(parent)
+                let mut parent_wrapper = parent.and_then(|frame| frame.wrapper);
+                let range = classify_range(&local, namespace);
+                if scan_moves && matches!(range, Some((_, true))) && !legal_run_level_parent(parent)
                 {
                     return Err(invalid(
                         "tracked move range marker has an unsupported paragraph or property owner",
@@ -1458,13 +1494,47 @@ fn parse_selected(
                         "tracked revision property changes are outside the authoring owner",
                     ));
                 }
-                if let Some((kind, side)) = classify(begin, local.as_slice(), namespace, parent)? {
+                if let Some((wanted, true)) = focus
+                    && let Some((owner, side)) = paragraph_moves::marker(&frames, namespace, &local)
+                    && !active_mce
+                    && !has_field_or_control_ancestor(&frames)
+                    && !frames.iter().any(|f| f.wrapper.is_some())
+                {
+                    paragraphs.check_pending(wanted)?;
+                    // Keep the candidate out of the group inventory until its
+                    // range closes. Unrelated standalone marks stay untouched.
+                    let metadata = parse_metadata(
+                        source,
+                        begin,
+                        end,
+                        &element,
+                        resolver,
+                        reader.decoder(),
+                        limits,
+                        &mut metadata_bytes,
+                        false,
+                    );
+                    match metadata {
+                        Ok(metadata) => {
+                            paragraphs.record(owner, side, Span::new(begin, end)?, metadata)
+                        },
+                        Err(Error::InvalidFormat(_)) if !wanted.contains(&begin) => {},
+                        Err(error) => return Err(error),
+                    }
+                } else if let Some((kind, side)) =
+                    classify(begin, local.as_slice(), namespace, &frames)?
+                {
                     if active_mce {
                         return Err(invalid(
                             "tracked revisions inside markup-compatibility alternatives are unsupported",
                         ));
                     }
-                    if frames.iter().any(|frame| frame.wrapper.is_some()) {
+                    if frames.iter().any(|frame| frame.wrapper.is_some())
+                        && !(focus.is_some()
+                            && kind == ChangeKind::Delete
+                            && parent_wrapper
+                                .is_some_and(|i| wrappers[i].kind == ChangeKind::Insert))
+                    {
                         return Err(invalid(
                             "nested WordprocessingML tracked changes are unsupported",
                         ));
@@ -1474,6 +1544,9 @@ fn parse_selected(
                             "tracked revisions inside fields or structured document controls are unsupported",
                         ));
                     }
+                    // Both selected wrappers disappear, so the outer
+                    // wrapper must not hoist scope onto this child.
+                    parent_wrapper = None;
                     let metadata = parse_metadata(
                         source,
                         begin,
@@ -1510,9 +1583,7 @@ fn parse_selected(
                         },
                         "tracked revision wrappers",
                     )?;
-                } else if scan_moves
-                    && let Some((side, is_start)) = classify_range(local.as_slice(), namespace)
-                {
+                } else if scan_moves && let Some((side, is_start)) = range {
                     if active_mce {
                         return Err(invalid(
                             "tracked move ranges inside markup-compatibility alternatives are unsupported",
@@ -1598,9 +1669,18 @@ fn parse_selected(
                         let open = open_ranges
                             .remove(&key)
                             .ok_or_else(|| invalid("orphaned tracked move range end"))?;
-                        if open.parent_frame != frames.last().map(|frame| frame.id) {
-                            return Err(invalid("tracked move range crosses XML ownership"));
-                        }
+                        let paragraph_mark = if open.parent_frame
+                            == frames.last().map(|frame| frame.id)
+                        {
+                            None
+                        } else {
+                            let mark = paragraphs.take(source, begin, &open).ok_or_else(|| {
+                                invalid("tracked move range crosses XML ownership")
+                            })?;
+                            let offset = mark.start.start;
+                            push_bounded(&mut wrappers, mark, "tracked revision wrappers")?;
+                            Some(offset)
+                        };
                         if open_ranges.values().any(|other| other.order > open.order) {
                             return Err(invalid("tracked move ranges overlap or cross"));
                         }
@@ -1610,12 +1690,13 @@ fn parse_selected(
                         push_bounded(
                             &mut ranges,
                             RawRange {
+                                paragraph_mark,
                                 side: open.side,
                                 metadata: open.metadata,
                                 name: open.name,
                                 start_marker: open.marker,
                                 end_marker: Span::new(begin, end)?,
-                                content: Span::new(open.marker.end, begin)?,
+                                wrappers_end: wrappers.len(),
                             },
                             "tracked revision move ranges",
                         )?;
@@ -1623,7 +1704,7 @@ fn parse_selected(
                 } else if namespace.is_word()
                     && (local.as_slice() == b"delText"
                         || focus.is_some() && local.as_slice() == b"delInstrText")
-                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                    && (focus.is_none() || selected_text_owner(&frames))
                 {
                     let wrapper = frames
                         .iter()
@@ -1692,6 +1773,9 @@ fn parse_selected(
                         "tracked revision XML element nesting is inconsistent",
                     ));
                 }
+                if scan_moves {
+                    paragraphs.close(&frame, end);
+                }
                 if let Some(index) = frame.wrapper {
                     let end_span = Span::new(begin, end)?;
                     let wrapper = wrappers
@@ -1703,7 +1787,7 @@ fn parse_selected(
                 if frame.namespace.is_word()
                     && (frame.local.as_slice() == b"delText"
                         || focus.is_some() && frame.local.as_slice() == b"delInstrText")
-                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                    && (focus.is_none() || selected_text_owner(&frames))
                 {
                     let wrapper = frames
                         .iter()
@@ -1796,6 +1880,9 @@ fn parse_selected(
             "tracked revisions with custom XML range closures are outside the authoring owner",
         ));
     }
+    if let Some((wanted, true)) = focus {
+        paragraphs.check_pending(wanted)?;
+    }
     build_groups(wrappers, ranges, limits)
 }
 
@@ -1815,7 +1902,7 @@ fn build_groups(
     // Ranges are owned by their shared w:name. Their marker IDs are only the
     // local start/end closure token and must never pair source and destination
     // containers.
-    for range in ranges {
+    for range in &ranges {
         let key = GroupKey::MoveRange(range.name.clone());
         ensure_group_slot(&mut groups, &key, limits.max_changes)?;
         let group = groups.entry(key).or_default();
@@ -1829,19 +1916,32 @@ fn build_groups(
         let move_range = MoveRange {
             start_marker: range.start_marker,
             end_marker: range.end_marker,
-            content: range.content,
         };
         if target.replace(move_range).is_some() {
             return Err(invalid("duplicate tracked move range owner"));
         }
     }
 
-    for wrapper in wrappers {
+    // Ranges cannot nest or cross. Follow their closing order, since a
+    // paragraph mark is recorded at the range end even though it precedes the runs.
+    let mut ranges = ranges.into_iter().peekable();
+    for (i, wrapper) in wrappers.into_iter().enumerate() {
         let key = if wrapper.kind == ChangeKind::Move {
-            let name = containing_move_range(&groups, &wrapper)?.ok_or_else(|| {
-                invalid("tracked move wrapper must be contained by its complete named move range")
-            })?;
-            GroupKey::MoveRange(name)
+            while ranges.next_if(|r| r.wrappers_end <= i).is_some() {}
+            let range = ranges
+                .peek()
+                .filter(|r| {
+                    Some(r.side) == wrapper.side
+                        && (r.paragraph_mark == Some(wrapper.start.start)
+                            || (wrapper.whole.start >= r.start_marker.end
+                                && wrapper.whole.end <= r.end_marker.start))
+                })
+                .ok_or_else(|| {
+                    invalid(
+                        "tracked move wrapper must be contained by its complete named move range",
+                    )
+                })?;
+            GroupKey::MoveRange(range.name.clone())
         } else {
             // A reused w:id does not tie ordinary wrappers together. The
             // opening position identifies the selected insertion or deletion.
@@ -1920,32 +2020,6 @@ fn ensure_group_slot(
             resource: "tracked revision groups",
         })?;
     Ok(())
-}
-
-fn containing_move_range(
-    groups: &HashMap<GroupKey, Group>,
-    wrapper: &RawWrapper,
-) -> Result<Option<String>> {
-    let mut found = None;
-    for (key, group) in groups {
-        let GroupKey::MoveRange(name) = key else {
-            continue;
-        };
-        let range = match wrapper.side {
-            Some(Side::From) => group.from_range.as_ref(),
-            Some(Side::To) => group.to_range.as_ref(),
-            None => None,
-        };
-        if range.is_some_and(|range| {
-            wrapper.whole.start >= range.content.start && wrapper.whole.end <= range.content.end
-        }) {
-            if found.is_some() {
-                return Err(invalid("tracked move wrapper belongs to multiple ranges"));
-            }
-            found = Some(name.clone());
-        }
-    }
-    Ok(found)
 }
 
 fn append_wrapper(group: &mut Group, wrapper: RawWrapper) -> Result<()> {
@@ -2053,6 +2127,16 @@ fn legal_run_level_parent(parent: Option<&Frame>) -> bool {
                 b"p" | b"hyperlink" | b"customXml" | b"smartTag" | b"dir" | b"bdo"
             )
     })
+}
+
+// An unselected deletion inside a selected insertion owns its own
+// delText and delInstrText. Unwrapping the insertion must leave them intact.
+fn selected_text_owner(frames: &[Frame]) -> bool {
+    frames
+        .iter()
+        .rev()
+        .find(|f| f.wrapper.is_some() || f.namespace.is_word() && f.local == b"del")
+        .is_some_and(|f| f.wrapper.is_some())
 }
 
 fn direct_run_track_change_frame(frames: &[Frame]) -> bool {
@@ -2300,36 +2384,9 @@ fn reject_active_markup_compatibility(
 fn is_run_track_change_child(local: &[u8]) -> bool {
     matches!(
         local,
-        b"customXml"
-            | b"smartTag"
-            | b"sdt"
-            | b"dir"
-            | b"bdo"
-            | b"r"
-            | b"proofErr"
-            | b"permStart"
-            | b"permEnd"
-            | b"bookmarkStart"
-            | b"bookmarkEnd"
-            | b"moveFromRangeStart"
-            | b"moveFromRangeEnd"
-            | b"moveToRangeStart"
-            | b"moveToRangeEnd"
-            | b"commentRangeStart"
-            | b"commentRangeEnd"
-            | b"customXmlInsRangeStart"
-            | b"customXmlInsRangeEnd"
-            | b"customXmlDelRangeStart"
-            | b"customXmlDelRangeEnd"
-            | b"customXmlMoveFromRangeStart"
-            | b"customXmlMoveFromRangeEnd"
-            | b"customXmlMoveToRangeStart"
-            | b"customXmlMoveToRangeEnd"
-            | b"ins"
-            | b"del"
-            | b"moveFrom"
-            | b"moveTo"
-    )
+        b"customXml" | b"smartTag" | b"sdt" | b"dir" | b"bdo" | b"r"
+    ) || is_run_track_change_name(local)
+        || is_paragraph_anchor(local)
 }
 
 fn classify_range(local: &[u8], namespace: NamespaceKind) -> Option<(Side, bool)> {
@@ -2523,7 +2580,7 @@ fn parse_metadata(
     if require_move_name_and_date && date.is_none() {
         return Err(invalid("tracked move range start requires w:date"));
     }
-    if require_move_name_and_date && name.is_none() {
+    if require_move_name_and_date && name.as_deref().is_none_or(str::is_empty) {
         return Err(invalid("tracked move range start requires w:name"));
     }
     let key = normalize_integer(&id)?;
