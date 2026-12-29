@@ -124,7 +124,11 @@ pub(crate) fn input<S: Copy>(entry: &Entry<S>) -> Entry<S> {
 }
 
 pub(crate) fn input_type(spec: PropSpec) -> ValueType {
-    if spec.name == "logBase" {
+    if spec.name == "logBase"
+        || (matches!(spec.ty, ValueType::Number)
+            && spec.name.contains('.')
+            && super::layout::is_layout_key(spec.name))
+    {
         ValueType::Scalar
     } else {
         spec.ty

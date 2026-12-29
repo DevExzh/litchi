@@ -195,3 +195,42 @@ fn threaded_comment_and_note_move_together() {
         f.to_bytes().unwrap()
     );
 }
+#[test]
+fn sorting_iso_cells_preserves_untouched_dates_and_checks_moved_cells() {
+    for (raw, expected) in [
+        ("2024-3-5", Some("2024-03-05")),
+        ("2024-03-05T14:30:60", None),
+        ("2024-03-05T14:30:15+02:00", None),
+        ("2024-03-05T14:30:15Z", Some("2024-03-05T14:30:15Z")),
+    ] {
+        let data = format!(
+            r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1" t="d"><v>{raw}</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>"#
+        );
+        let f = sheet(&data, "");
+        if expected != Some(raw) {
+            let same = f
+                .set(
+                    "/Sheet1/B1",
+                    Props::from_wire([("type", "date"), ("value", raw)]),
+                )
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), f.to_bytes().unwrap());
+        }
+        let untouched = f
+            .set("/Sheet1/A1", Props::from_wire([("value", 3)]))
+            .unwrap();
+        assert_eq!(
+            read(&untouched, "/Sheet1/B1", "value").as_deref(),
+            Some(raw)
+        );
+        let sorted = f.apply(set("/Sheet1", "A asc"));
+        if let Some(text) = expected {
+            assert_eq!(
+                read(sorted.unwrap().file(), "/Sheet1/B2", "value").as_deref(),
+                Some(text)
+            );
+        } else {
+            assert_eq!(sorted.unwrap_err().property_wire(), Some("SoRt"));
+        }
+    }
+}

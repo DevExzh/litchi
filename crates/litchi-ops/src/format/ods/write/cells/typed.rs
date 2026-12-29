@@ -4,6 +4,7 @@ use super::{
     Cell, CellAssignments, CellType, CellValue, Code, FormatKey, Ods, Result, Scalar, Value,
     cell_type, cell_value, refusal,
 };
+use crate::format::workbook::date::{self, DateFormat};
 
 pub(super) fn requested_text(assignments: &CellAssignments) -> Option<bool> {
     assignments
@@ -67,8 +68,14 @@ pub(super) fn convert(value: &CellValue, kind: CellType) -> Result<(CellValue, S
                 .ok_or_else(|| invalid(cell_type::NUMBER))?,
         ),
         (CellType::Number, _) => return Err(invalid(cell_type::NUMBER)),
-        (CellType::Date, Text(s) | Date(s)) if crate::import::date(s.trim()).is_some() => {
-            let iso = s.trim().replace(' ', "T");
+        (CellType::Date, Text(s) | Date(s)) => {
+            let iso = date::input(s, "type")?;
+            let (kind, _, _) = date::parse(&iso).ok_or_else(|| invalid(cell_type::DATE))?;
+            if kind == DateFormat::Time {
+                let duration = date::duration(&iso);
+                return Ok((CellValue::Time(duration), iso.into_owned()));
+            }
+            let iso = iso.into_owned();
             return Ok((Date(iso.clone()), iso));
         },
         (CellType::Date, _) => return Err(invalid(cell_type::DATE)),

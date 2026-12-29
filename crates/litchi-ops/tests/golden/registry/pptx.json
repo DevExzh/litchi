@@ -5190,6 +5190,24 @@
           "set": true,
           "get": true
         },
+        "titleLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legendLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotArea.layoutTarget": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "constraint": {
@@ -9978,9 +9996,9 @@
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the OOXML document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata() and the root node"
+      "code": "invalid_path",
+      "followUp": "File::metadata()",
+      "reason": "Read document properties with File::metadata() because /metadata is a write-only path."
     },
     {
       "subject": "operation",
@@ -9989,7 +10007,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "PPTX creation options",
-      "reason": "native PPTX template creation is not integrated"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -9998,16 +10016,16 @@
       "context": "strict",
       "code": "unsupported_capability",
       "followUp": "PPTX creation options",
-      "reason": "native PPTX Strict creation is not integrated"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
       "verb": "create",
       "element": "presentation",
       "context": "unrepresentable-metadata",
-      "code": "unsupported_capability",
+      "code": "unsupported_property",
       "followUp": "PPTX creation options",
-      "reason": "initial metadata is committed through the leaf metadata transaction; content_type, last_backup and codepage have no OOXML property part and are refused rather than dropped"
+      "reason": "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property."
     },
     {
       "subject": "operation",
@@ -10016,16 +10034,16 @@
       "context": "non-append-placement",
       "code": "unsupported_capability",
       "followUp": "PPTX non-append shape placement",
-      "reason": "PPTX shape creation currently supports append placement only"
+      "reason": "Shapes can only be appended, so add the shape at the end of the slide and then adjust its stacking order."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "shape",
       "context": "non-slide-parent",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "PPTX group/master/layout shape creation",
-      "reason": "text-box creation requires a top-level slide parent; group, master and layout insertion remain pending"
+      "reason": "A shape cannot be inserted into a group, master or layout, so add it directly to a slide."
     },
     {
       "subject": "operation",
@@ -10034,7 +10052,7 @@
       "context": "positional-owner",
       "code": "unsupported_capability",
       "followUp": "PPTX positional-owner slide ordering",
-      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
+      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
     },
     {
       "subject": "operation",
@@ -10043,7 +10061,7 @@
       "context": "positional-owner",
       "code": "unsupported_capability",
       "followUp": "PPTX positional-owner slide ordering",
-      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
+      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
     },
     {
       "subject": "operation",
@@ -10052,7 +10070,7 @@
       "context": "dependency-topology",
       "code": "unsupported_capability",
       "followUp": "PPTX dependency-aware slide removal",
-      "reason": "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused"
+      "reason": "A slide targeted by a jump cannot be removed, so redirect or remove the jump first."
     },
     {
       "subject": "operation",
@@ -10061,16 +10079,16 @@
       "context": "canonical-target",
       "code": "unsupported_capability",
       "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling"
+      "reason": "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first."
     },
     {
       "subject": "operation",
       "verb": "remove",
       "element": "shape",
       "context": "dependency-topology",
-      "code": "unsupported_capability",
+      "code": "unsupported_type",
       "followUp": "PPTX dependency-aware shape removal",
-      "reason": "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure"
+      "reason": "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first."
     },
     {
       "subject": "operation",
@@ -10079,25 +10097,16 @@
       "context": "master-or-layout",
       "code": "unsupported_capability",
       "followUp": "PPTX master and layout shape removal",
-      "reason": "shape removal requires a slide-owned shape"
+      "reason": "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "shape",
       "context": "native-shape-text-preservation",
-      "code": "unsupported_capability",
-      "followUp": "PPTX master and layout text-frame editing",
-      "reason": "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "table",
-      "context": "merged-table-dividers",
       "code": "unsupported_type",
-      "followUp": "PPTX merged cell formatting",
-      "reason": "A table-wide interior border requires unmerged cells on both sides of each divider."
+      "followUp": "PPTX master and layout text-frame editing",
+      "reason": "A shape without an editable text body cannot accept text formatting, so add a text box instead."
     },
     {
       "subject": "operation",
@@ -10106,16 +10115,7 @@
       "context": "merged-cell-formatting",
       "code": "unsupported_type",
       "followUp": "PPTX merged cell formatting",
-      "reason": "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "presentation",
-      "context": "managed-signature-removal",
-      "code": "unsupported_capability",
-      "followUp": "PPTX managed source-preserving signature removal",
-      "reason": "explicit signature removal requires native eager materialization, which managed sources refuse"
+      "reason": "A covered cell cannot be formatted separately, so edit the first cell of the merged range."
     },
     {
       "subject": "view",
