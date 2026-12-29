@@ -115,6 +115,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
+    pub(super) has_arrays: OnceLock<bool>,
     inline_runs: OnceCell<InlinePositions>,
     pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
@@ -309,10 +310,6 @@ fn page_break_projection_weight(
 #[derive(Debug)]
 pub(super) struct PageBreakProjection {
     cache: Arc<PageBreakProjectionCache>,
-    #[allow(
-        dead_code,
-        reason = "source identity is inspected by focused cache invalidation tests"
-    )]
     source: Arc<Vec<u8>>,
 }
 
@@ -353,60 +350,24 @@ pub(super) struct ValidatedWorksheetStore {
     pub(super) store: Store,
 }
 
-struct SourcePageBreakProjection {
-    blob: Arc<Vec<u8>>,
-    projection: Arc<PageBreakProjection>,
-}
-
-/// Build the source cache index once per descendant snapshot. Keeping the
-/// lookup keyed by part URI avoids scanning every source sheet for each
-/// target sheet during publication.
-fn page_break_caches(source: Option<&Workbook>) -> HashMap<PackURI, SourcePageBreakProjection> {
-    let Some(source) = source else {
-        return HashMap::new();
-    };
-    let mut caches = HashMap::with_capacity(source.inner.sheets.len());
-    for sheet in source.inner.sheets.iter() {
-        let Ok(part) = source.inner.package.get_part(&sheet.part_uri) else {
-            continue;
-        };
-        caches.insert(
-            sheet.part_uri.clone(),
-            SourcePageBreakProjection {
-                blob: part.blob_arc(),
-                projection: Arc::clone(&sheet.page_breaks),
-            },
-        );
-    }
-    caches
-}
-
-/// Reuse a successful worksheet projection only when the target snapshot
-/// retains the exact source payload allocation. A publication that replaces
-/// the worksheet bytes receives a fresh cache, so no edit can observe a
-/// projection from an earlier generation.
-fn page_break_cache(
-    source_caches: &HashMap<PackURI, SourcePageBreakProjection>,
+/// Carry worksheet projections across an edit only for the exact same
+/// XML allocation. The part URI still identifies a sheet after reordering.
+fn sheet_caches(
+    source: Option<&SheetData>,
     package: &OpcPackage,
     part_uri: &PackURI,
     cache: &Arc<PageBreakProjectionCache>,
-) -> Result<Arc<PageBreakProjection>> {
-    let target_part = package.get_part(part_uri)?;
-    let target_blob = target_part.blob_arc();
-    let Some(source) = source_caches.get(part_uri) else {
-        return Ok(Arc::new(PageBreakProjection::new(
-            Arc::clone(cache),
-            target_blob,
-        )));
-    };
-    if Arc::ptr_eq(&source.blob, &target_blob) {
-        Ok(Arc::clone(&source.projection))
-    } else {
-        Ok(Arc::new(PageBreakProjection::new(
-            Arc::clone(&source.projection.cache),
-            target_blob,
-        )))
+) -> Result<(Arc<PageBreakProjection>, OnceLock<bool>)> {
+    let blob = package.get_part(part_uri)?.blob_arc();
+    if let Some(sheet) = source
+        && Arc::ptr_eq(&sheet.page_breaks.source, &blob)
+    {
+        return Ok((Arc::clone(&sheet.page_breaks), sheet.has_arrays.clone()));
     }
+    Ok((
+        Arc::new(PageBreakProjection::new(Arc::clone(cache), blob)),
+        OnceLock::new(),
+    ))
 }
 
 /// Compare the public semantic fields of one OPC relationship collection.
@@ -730,7 +691,11 @@ impl Workbook {
             || Arc::new(PageBreakProjectionCache::default()),
             |source| Arc::clone(&source.inner.page_break_cache),
         );
-        let source_page_break_caches = page_break_caches(source);
+        let source_sheets: HashMap<_, _> = source
+            .into_iter()
+            .flat_map(|book| book.inner.sheets.iter())
+            .map(|sheet| (&sheet.part_uri, sheet.as_ref()))
+            .collect();
         // A descendant reuses the lineage's cache; its allocation key keeps a
         // rewritten styles payload from reusing an earlier table.
         let format_cache = source.map_or_else(
@@ -748,8 +713,8 @@ impl Workbook {
             .map(|(position, (sheet, part))| {
                 let name_key = crate::sheet::key(&sheet.name);
                 let part_uri = part.uri;
-                let page_breaks = page_break_cache(
-                    &source_page_break_caches,
+                let (page_breaks, has_arrays) = sheet_caches(
+                    source_sheets.get(&part_uri).copied(),
                     &package,
                     &part_uri,
                     &lineage_page_break_cache,
@@ -762,6 +727,7 @@ impl Workbook {
                     visibility: codec::visibility(sheet.visibility),
                     part_uri,
                     cells: OnceLock::new(),
+                    has_arrays,
                     inline_runs: OnceCell::new(),
                     scalar_rows: OnceLock::new(),
                     web_bindings: OnceCell::new(),

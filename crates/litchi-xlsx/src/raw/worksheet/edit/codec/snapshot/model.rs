@@ -194,6 +194,8 @@ pub(crate) struct Layout {
     pub(crate) merged: Box<[SelectionRange]>,
     pub(crate) validations: Box<[SelectionRange]>,
     pub(crate) extended_validation: bool,
+    /// The array formulas follow the shared and data table ranges.
+    pub(crate) array_start: usize,
     pub(crate) formula_ranges: Box<[SelectionRange]>,
     pub(crate) shared_formulas: Box<[SharedFormulaGroup]>,
     pub(crate) has_shared_formulas: bool,

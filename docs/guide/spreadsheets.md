@@ -18,6 +18,39 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
+In XLSX, set `arrayformula` to an expression without a leading `=` to
+enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
+`/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
+cell, omit `ref`. You can also add a `cell` with these properties if the
+entire range is vacant. The anchor reports `arrayformula=true`, the
+expression in `formula` and the range in `arrayref`. Use the entire range
+to replace the formula, set `clear=true` or remove the cells. Litchi
+preserves existing dynamic arrays with Excel cell metadata. Automatic cell
+placement skips every position in an array, including cells with no stored
+result. CSV and TSV imports that would overwrite part of an array fail
+before any fields are applied.
+
+With `eval`, Litchi stores results for supported expressions when it can
+verify the inputs and the entire result fits. When a later edit changes
+an input, Litchi discards the affected array results and requests
+recalculation in Excel, even if you set the same array formula again in
+the same batch. If a dump cannot reproduce an array, it
+keeps the available cached values and warns about the omitted formula.
+
+The Rust cell key takes formula text on write and returns a boolean on read.
+
+```rust
+use litchi::{FileFormat, keys, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1:A3", props! { keys::cell::VALUE => 5 })?
+        .set("/Sheet1/B1:B3", props! { keys::cell::ARRAYFORMULA => "A1:A3*2" })?;
+    assert_eq!(book.get("/Sheet1/B1")?.get(keys::cell::ARRAYFORMULA)?, Some(true));
+    Ok(())
+}
+```
+
 ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
 You can write a formula in this syntax or the way Excel shows it:

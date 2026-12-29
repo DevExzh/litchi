@@ -426,6 +426,9 @@ impl Xlsx {
         if let Some(commit) = self.try_set_feature(&target, &props, limits)? {
             return Ok(commit);
         }
+        if let Some(key) = array::key(&props) {
+            return array::set(self, &target, &props, key, limits);
+        }
         // Cell hyperlinks (`link`, `tooltip`, `display`) share the cell edit.
         let (link, props) = super::feature_write::split_cell_link(&props)?;
         if let Some(link) = link {
@@ -454,10 +457,10 @@ impl Xlsx {
         } else {
             self.editor_with_snapshot_limit(limits.max_snapshot_bytes())?
         };
-        let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
+        let mut cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         cells
-            .apply(self, &mut edit)
+            .apply_checked(self, &source, &props, &mut edit)
             .map_err(|e| cell_type::spelled(&props, e))?;
         let native = edit
             .commit()
@@ -517,8 +520,8 @@ impl Xlsx {
             Some(PreparedCells::new(self, target, props, limits, None)?)
         };
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        if let Some(cells) = &cells {
-            cells.apply(self, &mut edit)?;
+        if let Some(mut cells) = cells {
+            cells.apply_checked(self, &source, props, &mut edit)?;
         }
         self.stage_cell_link(&mut edit, sheet, at, link)?;
         let native = edit
@@ -573,7 +576,30 @@ impl PreparedCells {
     pub(super) fn staged_bytes(&self) -> usize {
         self.charge
     }
-    pub(super) fn apply(&self, file: &Xlsx, edit: &mut xlsx::workbook::Edit) -> Result<()> {
+    pub(super) fn apply_checked(
+        &mut self,
+        file: &Xlsx,
+        source: &xlsx::Package,
+        props: &Props<'_>,
+        edit: &mut xlsx::workbook::Edit,
+    ) -> Result<()> {
+        if self.operation.payload.is_some()
+            && let Some(area) =
+                array::existing(source, &self.targets).map_err(|e| payload_error(e, props))?
+        {
+            let sheet = self.targets[0].sheet;
+            edit.sheet(sheet)?
+                .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?
+                .edit_array(area, None, &[], false)
+                .map_err(|e| payload_error(native_error(e), props))?;
+            if matches!(self.operation.payload, Some(CellOperation::Clear)) {
+                self.operation.payload = None;
+            }
+        }
+        self.apply(file, edit)
+    }
+
+    fn apply(&self, file: &Xlsx, edit: &mut xlsx::workbook::Edit) -> Result<()> {
         apply_operation(
             file,
             edit,
@@ -1748,10 +1774,10 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                         return Ok(());
                     },
                     CellSetter::Ref => {
-                        return Err(invalid_property(
-                            entry.spec.name,
-                            "ref names the cell an add creates",
-                        ));
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "ref needs an array formula or a cell add",
+                        ).with_property_wire(entry.spec.name));
                     },
                     _ => {},
                 }
@@ -3059,7 +3085,7 @@ pub(crate) fn payload_error(error: Error, props: &Props<'_>) -> Error {
         .lookup(key)
         .map_or("", |(_, entry)| entry.spec.name)
     {
-        "value" | "formula" | "clear" | "runs" => 2,
+        "value" | "formula" | "arrayformula" | "clear" | "runs" => 2,
         "type" => 1,
         _ => 0,
     };
@@ -3170,6 +3196,7 @@ fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
         .with_property_wire(key.as_str().to_owned())
 }
 
+pub(super) mod array;
 mod date;
 pub(crate) mod dump;
 /// A bounded run of disjoint direct cell payload writes.
@@ -3330,7 +3357,7 @@ pub(crate) mod coalesce {
                 }) {
                     return Ok(None);
                 }
-                if props.cell_decimal().is_some() {
+                if props.cell_decimal().is_some() || super::array::key(props).is_some() {
                     return Ok(None);
                 }
                 if super::date::repeats(self, target, props)? {
@@ -3407,6 +3434,12 @@ pub(crate) mod coalesce {
                 let Some((sheet, address)) = node.write_cell_target() else {
                     return Ok(None);
                 };
+                if let super::super::XlsxOwner::Eager(source) = &resolved.0.owner
+                    && let Some(ws) = source.workbook_ref().sheet(sheet)?
+                    && ws.array_at(address)?.is_some()
+                {
+                    return Ok(None);
+                }
                 super::check_range_area(1, staged_bytes, limits)?;
                 let target = CellTarget { sheet, address };
                 let date_format = assignments.date;
