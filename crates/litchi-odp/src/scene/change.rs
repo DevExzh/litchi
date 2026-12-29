@@ -197,7 +197,7 @@ fn missing(what: &str) -> Error {
 
 struct Planner<'a> {
     source: Option<&'a crate::core::OwnedPackage>,
-    annotation_limits: &'a litchi_odf_common::XmlStreamLimits,
+    comments: crate::annotation::Comments<'a>,
     roles: Option<Box<placeholders::Roles>>,
     xml: &'a str,
     scene: &'a Scene,
@@ -240,7 +240,7 @@ pub(super) fn plan_in(
     }
     let mut planner = Planner {
         source,
-        annotation_limits,
+        comments: crate::annotation::Comments::new(xml, annotation_limits),
         roles: None,
         xml,
         scene,
