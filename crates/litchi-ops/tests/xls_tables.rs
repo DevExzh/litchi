@@ -170,21 +170,77 @@ fn contradictory_or_unsafe_edits_are_atomic() {
 }
 
 #[test]
-fn shifts_that_would_separate_headings_from_a_table_name_it() {
+fn ordinary_table_ranges_follow_rows_and_whole_column_shifts() {
+    use litchi_ops::Placement;
     let file = create(FileFormat::Xls)
         .unwrap()
         .add("/Sheet1", add())
-        .unwrap();
-    for kind in ["row", "col"] {
-        let e = file
-            .add(
-                "/Sheet1",
-                NewNode::wire(kind).at(litchi_ops::Placement::Start),
-            )
-            .unwrap_err();
-        assert!(e.message().contains("Sales"), "{e}");
+        .unwrap()
+        .file;
+    for (axis, range) in [("row", "A2:B5"), ("col", "B1:C4")] {
+        let moved = file
+            .add("/Sheet1", NewNode::wire(axis).at(Placement::Start))
+            .unwrap();
+        assert_eq!(get(&moved, TABLE, "ref"), range);
+        let path = if axis == "row" {
+            "/Sheet1/row[1]"
+        } else {
+            "/Sheet1/col[A]"
+        };
+        let restored = moved.remove(path).unwrap();
+        assert_eq!(get(&restored, TABLE, "ref"), "A1:B4");
     }
-    assert_eq!(get(&file, TABLE, "ref"), "A1:B4");
+    let edit = file
+        .edit(|e| {
+            e.add(
+                "/Sheet1",
+                NewNode::wire("row").at(Placement::before("/Sheet1/row[3]").unwrap()),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(get(edit.file(), TABLE, "ref"), "A1:B5");
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    let smaller = edit.file().remove("/Sheet1/row[3]").unwrap();
+    assert_eq!(get(&smaller, TABLE, "ref"), "A1:B4");
+    let split = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("col").at(Placement::before("/Sheet1/col[B]").unwrap()),
+        )
+        .unwrap_err();
+    assert!(split.message().contains("Sales"), "{split}");
+}
+
+#[test]
+fn shifting_a_complete_table_band_moves_both_corners() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .add("/Sheet1", add())
+        .unwrap()
+        .file;
+    let shifted = file
+        .add(
+            "/Sheet1/A1:B1",
+            NewNode::wire("cell").prop(Key::wire("shift"), "down"),
+        )
+        .unwrap();
+    assert_eq!(get(&shifted, TABLE, "ref"), "A2:B5");
+    assert!(
+        file.add(
+            "/Sheet1/A1",
+            NewNode::wire("cell").prop(Key::wire("shift"), "down")
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -260,4 +316,29 @@ fn resolve_custom_style_using_the_workbook_spelling() {
         .add("/Sheet1", add().prop(Key::wire("tableStyle"), "salesstyle"))
         .unwrap();
     assert_eq!(get(&edited, TABLE, "style"), "SalesStyle");
+}
+
+#[test]
+fn table_shift_requires_the_whole_width_and_preserves_totals() {
+    use litchi_ops::Placement;
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .add("/Sheet1", add().prop(Key::wire("totalRow"), true))
+        .unwrap()
+        .file;
+    let moved = file
+        .add(
+            "/Sheet1/A3:B3",
+            NewNode::wire("cell").prop(Key::wire("shift"), "down"),
+        )
+        .unwrap();
+    assert_eq!(get(&moved, TABLE, "ref"), "A1:B6");
+    let with_total = file
+        .set("/Sheet1/B5", Props::from_wire([("formula", "SUM(B2:B4)")]))
+        .unwrap();
+    let e = with_total
+        .add("/Sheet1", NewNode::wire("row").at(Placement::Start))
+        .unwrap_err();
+    assert!(e.message().contains("Sales"), "{e}");
+    assert!(file.remove("/Sheet1/row[5]").is_err());
 }

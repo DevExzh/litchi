@@ -120,38 +120,18 @@ pub(super) fn move_name(name: &str, tokens: &mut [u8], shift: AxisShift) -> Resu
 }
 
 /// Move a view or a cache source with the cells of the sheet `tab`. `on_tab`
-/// says whether the record itself lies on that sheet, `named` whether a cache
-/// can find its source by the name of a table.
+/// says whether the record itself lies on that sheet.
 #[inline(never)]
 pub(super) fn shift_record(
     kind: u16,
     payload: &mut [u8],
     tab: &str,
     on_tab: bool,
-    named: bool,
     shift: AxisShift,
 ) -> Result<()> {
     match kind {
         SXVIEW_TYPE if on_tab => shift_view(payload, tab, shift),
         DCON_REF_RECORD_TYPE => shift_source(payload, tab, shift),
-        // The range in the future-record header may be undefined. The
-        // table owns the Ref8U following the shared feature header.
-        TABLE_11 | TABLE_12
-            if on_tab && binary::read_u16_le_at(payload, 12)? == crate::list_object::ISF_LIST =>
-        {
-            let last_row = binary::read_u16_le_at(payload, 29)?;
-            let last_column = binary::read_u16_le_at(payload, 33)?;
-            if moved([0, last_row, 0, last_column], shift, true).0 {
-                let name = crate::list_object::feature_name(payload, kind)?;
-                let source = if named {
-                    "possible pivot source table"
-                } else {
-                    "worksheet table"
-                };
-                return Err(blocked(&format!("the {source} {name:?} on sheet"), tab));
-            }
-            Ok(())
-        },
         _ => Ok(()),
     }
 }
