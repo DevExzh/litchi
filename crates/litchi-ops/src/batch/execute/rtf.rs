@@ -87,6 +87,12 @@ pub(super) fn apply(
     }
 }
 
+pub(super) fn bookmark_add(item: &BatchItem<'_>) -> bool {
+    item.kind
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("bookmark"))
+}
+
 pub(super) fn paragraph_add(item: &BatchItem<'_>) -> bool {
     item.parent.as_deref().or(item.path.as_deref()) == Some("/body")
         && item.kind.as_deref().is_some_and(|kind| {
@@ -192,7 +198,24 @@ fn stage(
         let Ok(super::BatchOp::Add { parent, node }) = command else {
             unreachable!("add admission returned a different command");
         };
-        let mut applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
+        // A duplicate fails before the object builder changes. Keep the
+        // accepted prefix and its name index for the following commands.
+        let path = match edit.coalesce_add(parent, node, index) {
+            Err(error)
+                if options.mode == BatchMode::BestEffort
+                    && error.code() == Code::DuplicateName
+                    && bookmark_add(current)
+                    && error.item().is_none() =>
+            {
+                return Ok(ItemResult::Failed(
+                    error
+                        .with_item(index)
+                        .with_warnings(warnings.into_boxed_slice()),
+                ));
+            },
+            result => result?,
+        };
+        let mut applied = if let Some(path) = path {
             Applied {
                 path: Some(Box::new(path)),
                 changed: true,

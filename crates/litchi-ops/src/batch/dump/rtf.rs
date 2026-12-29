@@ -10,6 +10,7 @@ use litchi_rtf::{TableCellBorders, TableRowBorders, TableRowHeight};
 
 #[derive(Default)]
 pub(super) struct Tables {
+    labels: objects::bookmarks::Labels,
     pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,
@@ -427,7 +428,7 @@ pub(super) fn properties(
     } else {
         out.set("/", props);
     }
-    if omitted {
+    if omitted || package.tolerance_report().skipped_info_text() {
         out.warnings.push(Error::new(Code::UnsupportedProperty,
             "dump omitted RTF document properties outside Word's supported values or replay limits").with_format(FileFormat::Rtf));
     }

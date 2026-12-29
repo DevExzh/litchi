@@ -766,8 +766,7 @@ mod doc {
     }
 }
 
-/// RTF: a paragraph text set is refused while the body holds fields,
-/// pictures, bookmarks, notes or annotations.
+/// RTF paragraph replacement cannot move an intervening field to one end.
 #[cfg(feature = "rtf")]
 mod rtf {
     use litchi_ops::{Code, props};
@@ -775,11 +774,12 @@ mod rtf {
     use super::support::{count, open, refused, reopen, text};
 
     #[test]
-    fn structured_bodies_are_refused() {
+    fn text_crossing_an_inline_object_is_refused() {
         for name in ["rtf/hyperlink.rtf", "rtf/repeated-deftab.rtf"] {
             let file = open(name);
             let error = refused(&file, "/body/p[1]", "Replaced");
-            assert_eq!(error.code(), Code::UnsupportedCapability, "{name}: {error}");
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{name}: {error}");
+            assert_eq!(error.property_wire(), Some("text"));
         }
     }
 

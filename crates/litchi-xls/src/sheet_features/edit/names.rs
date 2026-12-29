@@ -52,7 +52,7 @@ fn cell_name(name: &str) -> bool {
     component(row, litchi_sheet::ROWS) && component(column, litchi_sheet::COLUMNS)
 }
 
-fn name_bytes(name: &str) -> Result<(u8, Vec<u8>)> {
+pub(super) fn name_bytes(name: &str) -> Result<(u8, Vec<u8>)> {
     let mut chars = name.chars();
     if !chars
         .next()

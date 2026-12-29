@@ -19,6 +19,7 @@ pub(crate) mod drawing;
 pub(crate) mod feature;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod fill;
+pub(crate) mod formula_input;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;
@@ -40,7 +41,7 @@ pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;
 pub(crate) mod spec;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod table;
 pub(crate) use label::Label;
 

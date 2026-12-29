@@ -235,7 +235,7 @@ pub(super) fn validate_removal_source(xml: &[u8], scene: &crate::shape::Scene<'_
     let mut unique = true;
     super::transaction::visit_shape_ids(xml, |id| unique &= ids.insert(id), |_| {})?;
     if !unique {
-        return Err(invalid(
+        return Err(super::mixed::ambiguous(
             "shape removal would restore duplicate non-visual IDs",
         ));
     }

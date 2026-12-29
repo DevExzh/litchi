@@ -48,6 +48,7 @@ impl Pptx {
         let result = self
             .remove_inner(crate::IntoTarget::into_target(&target)?, limits)
             .or_else(|error| self.continue_eagerly(error)?.remove_inner(target, limits))
+            .map(|commit| self.after_last_block(commit))
             .map_err(|error| error.with_format(FileFormat::Pptx));
         self.check_source()?;
         result
@@ -150,7 +151,7 @@ impl Pptx {
                         },
                     }
                 }
-                let (target, patch) = edit.commit()?.into_parts();
+                let (target, patch) = self.commit_splice(edit)?.into_parts();
                 let changed = !patch.is_noop();
                 (
                     Editable::Eager(Arc::new(target)),
@@ -168,6 +169,19 @@ impl Pptx {
             self.clone()
         };
         Ok(Commit::new(after, source, target, proof, operations))
+    }
+
+    // Keep the native patch and the already edited package. After the last
+    // block, a reopened slide would use source splices for ordinary edits.
+    fn after_last_block(&self, mut commit: Commit) -> Commit {
+        if let (Editable::Eager(after), Proof::Eager(patch)) = (&commit.target, &commit.proof)
+            && (self.is_source_backed() || self.origin().is_some() || self.0.source_guard.is_some())
+            && patch.removed_last_alternate()
+        {
+            commit.after =
+                self.adopt_opened(Arc::clone(after), Some(super::Resume::LastBlockRemoved));
+        }
+        commit
     }
 
     fn admit_remove_owner(&self) -> Result<()> {

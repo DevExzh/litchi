@@ -179,7 +179,8 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
                 "hyperlink",
                 &["url=https://example.org", "text=Link"],
             );
-            insert(&link, "/body/p[1]/hyperlink[1]", element, &["text=Nested"])
+            insert(&link, "/body/p[1]/hyperlink[1]", element, &["text=Nested"]).unwrap();
+            insert(&wrapped(), p, element, &["text=Nested"])
         },
         (_, _, "complex-leaf-content") => {
             let marked = add(&b, p, "bookmark", &["name=Start"]);
@@ -189,14 +190,17 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("move", "paragraph/run", "wrapped-or-unproven-selection") => {
             wrapped().move_to(p, Placement::End).map(drop)
         },
-        ("remove", "paragraph/run", "wrapped-or-unproven-selection")
-        | ("swap", "paragraph/run", "nested-or-unproven-selection") => {
+        ("swap", "paragraph/run", "nested-or-unproven-selection") => {
+            structural(&wrapped(), verb, p, "/body/p[2]")
+        },
+        ("remove", "paragraph/run", "wrapped-or-unproven-selection") => {
             let table = add(
                 &b,
                 "/body",
                 "table",
                 &["rows=2", "cols=2", "data=a,b;context,d"],
             );
+            structural(&table, "swap", cell, p).unwrap();
             structural(&table, verb, cell, p)
         },
         _ => panic!("DOCX {element} {verb} {context}"),
@@ -217,7 +221,9 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        (_, _, "native-run-edit") => structural(&file, verb, run, "/body/p[1]/r[2]"),
+        ("move" | "swap", "run", "native-run-edit") => {
+            structural(&file, verb, run, "/body/p[2]/r[1]")
+        },
         ("get", "paragraph", "table-cell-paragraphs") => {
             grid().get(format!("{cell}/p[1]").as_str()).map(drop)
         },
@@ -226,7 +232,16 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
             &format!("{cell}/tbl[1]/tr[1]/tc[1]"),
             &["text=New"],
         ),
-        ("set", "cell", "native-source-closure") => change(&grid(), cell, &["valign=center"]),
+        ("set", "cell", "native-source-closure") => {
+            let reset = br"{\rtf1\ansi\trowd\cellx1000\pard\intbl A\par\pard\intbl B\cell\row}";
+            let text = change(&open_bytes(reset.as_slice()).unwrap(), cell, &["text=New"]);
+            let formatting = change(&grid(), cell, &["valign=center"]);
+            assert_eq!(
+                text.as_ref().unwrap_err().code(),
+                formatting.unwrap_err().code()
+            );
+            text
+        },
         ("set", "table", "native-table-structure") => {
             change(&grid(), "/body/tbl[1]", &["align=center"])
         },
@@ -259,27 +274,46 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
                 change(&list, "/numbering/abstractNum[1]", &["name=New"])
             }
         },
-        (_, _, "native-source-closure") => {
-            let body = if element == "picture" {
-                br"{\rtf1\ansi\pard Lead{\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}tail\par}".as_slice()
+        ("set" | "remove", "run", "native-source-closure") => {
+            let detached =
+                open_bytes(br"{\rtf1\ansi\pard {\fldrslt Answer} Next\par}".as_slice()).unwrap();
+            if verb == "set" {
+                change(&detached, run, &["text=New"])
             } else {
-                body.as_slice()
-            };
-            let compressed =
-                litchi_rtf::transport::compress(body, true, Default::default()).unwrap();
-            let f = open_bytes(compressed).unwrap();
-            let target = if element == "run" {
-                run
-            } else if element == "picture" {
-                "/body/p[1]/picture[1]"
-            } else {
-                "/body/p[1]"
-            };
-            match verb {
-                "add" => insert(&f, "/body", element, &["text=New"]),
-                "set" => change(&f, target, &["text=New"]),
-                _ => structural(&f, verb, target, "/body/p[2]"),
+                detached.remove(run).map(drop)
             }
+        },
+        ("set", "paragraph", "native-source-closure") => {
+            let field = br"{\rtf1\ansi\pard One{\field{\*\fldinst PAGE}{\fldrslt 42}}Two\par}";
+            change(
+                &open_bytes(field.as_slice()).unwrap(),
+                "/body/p[1]",
+                &["text=New"],
+            )
+        },
+        ("remove", "paragraph", "native-source-closure") => {
+            let unknown = br"{\rtf1\ansi\pard Text\future42 More\par Next\par}";
+            open_bytes(unknown.as_slice())
+                .unwrap()
+                .remove("/body/p[1]")
+                .map(drop)
+        },
+        ("add", "paragraph", "native-source-closure")
+        | ("swap", "body", "native-source-closure") => {
+            let unfinished =
+                open_bytes(br"{\rtf1\ansi\pard One\par\pard {\i Two}}".as_slice()).unwrap();
+            if verb == "add" {
+                insert(&unfinished, "/body", element, &["text=New"])
+            } else {
+                unfinished.swap("/body/p[1]", "/body/p[2]").map(drop)
+            }
+        },
+        ("remove", "picture", "native-source-closure") => {
+            let revised = br"{\rtf1\ansi\pard First{\revised Lead}{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}} End\par}";
+            open_bytes(revised.as_slice())
+                .unwrap()
+                .remove("/body/p[1]/picture[1]")
+                .map(drop)
         },
         _ => panic!("RTF {element} {verb} {context}"),
     }
@@ -531,17 +565,11 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             insert(f, "/", "cell", &["ref=A1", "value=Hi"])
         },
         ("remove", "workbook", "non-sheet-elements") => f.remove("/").map(drop),
-        (
-            _,
-            "sheet",
-            "order-opaque-dependencies" | "vba-dependency" | "calculation-chain-dependency",
-        ) => {
-            let file = fixture(match context {
-                "vba-dependency" => "microsoft-office/excel/excel-recorded-macro.xlsb",
-                "calculation-chain-dependency" => {
-                    "microsoft-office/excel/excel-formula-owners.xlsb"
-                },
-                _ => "microsoft-office/excel/excel-connections.xlsb",
+        (_, "sheet", "order-opaque-dependencies" | "vba-dependency") => {
+            let file = fixture(match (verb, context) {
+                ("add", "vba-dependency") => "microsoft-office/excel/excel-recorded-macro.xlsb",
+                ("remove", _) => "microsoft-office/excel/excel-connections.xlsb",
+                _ => "microsoft-office/excel/excel-revisions.xlsb",
             });
             if verb == "add" {
                 file.add("/", NewNode::wire("sheet").at(Placement::Start))
@@ -586,14 +614,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             data.remove(tab).map(drop)
         },
-        ("remove", "cell", "calculation-chain") => {
-            fixture("microsoft-office/excel/excel-formula-owners.xlsb")
-                .remove("/sheet[1]/J3")
-                .map(drop)
-        },
         ("remove", "cell", "formula-groups") => {
+            // The first formula is independent. The shared group starts at A2.
             fixture("libreoffice-core/sc/qa/unit/data/xlsb/shared_formula.xlsb")
-                .remove("/sheet[1]/A1")
+                .remove("/sheet[1]/A2")
                 .map(drop)
         },
         ("set", "cell", "fill-replacement-opaque-content") => {
@@ -628,16 +652,12 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/Sheet1/A1:B1",
             &["merge=true"],
         ),
-        ("set", "column", "unit-qualified-width-input") => {
-            change(f, "/Sheet1/column[1]", &["width=2cm"])
-        },
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
         ("batch", "workbook", "structural-and-coalesced-commands") => {
             rejected_batch(f, r#"[{"command":"get","path":"/"}]"#)
         },
-        ("set", "cell", "officecli-input-conventions") => change(f, a, &["formula==1+2"]),
         ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
         ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
         ("set", "cell", "border-native-only-edges") => change(f, a, &["border.start=thin"]),
@@ -670,10 +690,7 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
             "Requires an opaque name reference after a print area."
         },
         (Xlsb, ("add" | "move" | "swap", "sheet", "noncontiguous-3d-dependency")) => {
-            "Requires a three-sheet reference without a calculation chain."
-        },
-        (Xlsb, ("move" | "swap", "sheet", "vba-dependency")) => {
-            "The available VBA workbooks have only one sheet."
+            "Requires a three-sheet reference spanning the edited position."
         },
         (Xlsb, ("remove", "cell", "unmodeled-cell-records")) => {
             "Requires a reserved cell record with no known coordinate layout."
