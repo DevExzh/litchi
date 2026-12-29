@@ -468,13 +468,7 @@ impl Checks {
             let other = fixture("poi/test-data/slideshow/bug61881.ppt");
             self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
             self.check("ole", &other, "/slide[27]/ole[1]", &[], "name=Object");
-            self.check(
-                "picture",
-                &fixture("ole/ppt/ppt_with_png.ppt"),
-                "/slide[1]/picture[1]",
-                &[],
-                "name=Logo",
-            );
+            self.check("picture", &deck, S, &[PNG], "alt=Logo");
             let title = add(f, "/", "slide", &["title=Title"]);
             self.check(
                 "placeholder",

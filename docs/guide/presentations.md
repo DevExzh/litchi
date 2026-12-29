@@ -110,7 +110,17 @@ directly on a slide keep their place in the stacking order, and connectors
 stay attached to the shapes a replay has. A plain line becomes a straight
 connector. A typeface that a new presentation does not have falls back to
 the default one. The dump's warnings name the kinds of content that a replay
-leaves out, such as pictures, charts and groups.
+leaves out, such as charts and groups.
+
+To add a `picture` to a binary PPT slide, give `src` a local file path or
+a base64 data URI. PNG, JPEG, BMP, TIFF, EMF, WMF and PICT are supported.
+Set `x`, `y`, `width` and `height` with units, such as `width=2in`. Each
+side defaults to one inch and the default position is the top left.
+Use `alt` for a description and `cropLeft=12.5` to crop 12.5 percent from
+the left. The other sides use `cropRight`, `cropTop` and `cropBottom`.
+Identical pictures share the image data. A dump emits the data once
+and can reuse it with `src=ppt:/slide[1]/picture[1]`. Replayed pictures
+come after the other drawings and may lose effects.
 
 To add a table to a binary PPT slide, use `table` under `/slide[1]`.
 For example, `data=Item,Total;Tea,12` creates two rows and two columns.

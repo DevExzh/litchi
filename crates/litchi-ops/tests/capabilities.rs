@@ -2114,7 +2114,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(operations.set, "PPT {name} setter");
         assert_eq!(
             operations.add,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} insertion"
         );
         assert_eq!(

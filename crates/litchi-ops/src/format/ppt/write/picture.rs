@@ -66,3 +66,30 @@ pub(super) fn check_frame(node: &super::Node<'_>, props: &crate::Props<'_>) -> R
     ).with_property_wire("src").with_format(FileFormat::Ppt);
     Err(super::text::authored_key(error, props))
 }
+
+/// A replay can point at a picture it already added instead of repeating its bytes.
+pub(super) fn source(
+    file: &super::Ppt,
+    src: Option<&str>,
+    limits: &SemanticLimits,
+) -> Result<litchi_ppt::package::edit::PictureSource> {
+    use litchi_ppt::package::edit::PictureSource;
+    let src = src.ok_or_else(|| {
+        Error::new(Code::MissingProperty, "a PPT picture requires src")
+            .with_property_wire("src")
+            .with_format(FileFormat::Ppt)
+    })?;
+    if src.starts_with("ppt:/") {
+        let path = crate::path::raw::path(&src[4..])?;
+        let node = crate::path::resolve::get(&super::Nav::new(file), &path)?;
+        let id = node
+            .shape()
+            .and_then(|s| s.as_picture())
+            .and_then(|p| p.blip_id())
+            .ok_or_else(|| {
+                super::invalid_geometry("select an embedded PPT picture").with_property_wire("src")
+            })?;
+        return Ok(PictureSource::Stored(id));
+    }
+    read(src, limits.max_staged_bytes()).map(PictureSource::File)
+}

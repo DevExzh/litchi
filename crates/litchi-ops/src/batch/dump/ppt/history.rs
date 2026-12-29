@@ -98,6 +98,15 @@ impl History {
         self.rewrite(&slides, text)
     }
 
+    /// A new picture extends the delayed stream once. Its frame, optional
+    /// drawing properties and slide-list flags can each add a revision.
+    pub(super) fn picture(&mut self, slide: usize, frame: usize, bytes: usize) -> bool {
+        self.file += bytes + bytes.div_ceil(64) + 1024;
+        self.revision(&[slide], frame, Some(64))
+            && self.revision(&[slide], 0, Some(0))
+            && self.revision(&[], 0, Some(0))
+    }
+
     /// Like [`Self::revision`], with the bytes added to each slide.
     pub(super) fn rewrite(&mut self, slides: &[(usize, usize)], text: Option<usize>) -> bool {
         if self.slides > 0 {

@@ -29,6 +29,7 @@ struct Drawing {
     element: Kind,
     kind: ShapeKind,
     anchor: Anchor,
+    picture: Option<litchi_ppt::package::edit::PictureSource>,
     text: String,
     values: ShapeValues,
     attachment: Option<Attachment>,
@@ -60,9 +61,15 @@ impl Drawing {
         let connector = is_connector(name);
         let element = if connector {
             Kind::Connector
+        } else if <Kind as crate::path::navigate::ElementKind>::from_name(
+            &name.to_ascii_lowercase(),
+        ) == Some(Kind::Picture)
+        {
+            Kind::Picture
         } else {
             Kind::Shape
         };
+        let mut picture = None;
         let mut click = None;
         let mut preset = None;
         let mut attachment = None;
@@ -81,6 +88,15 @@ impl Drawing {
             }
             values.geometry[2].get_or_insert(914400);
             values.geometry[3].get_or_insert(0);
+            (values, Default::default(), None)
+        } else if element == Kind::Picture {
+            let mut values = admit_shape_props(props, element, limits)?;
+            picture = Some(
+                super::picture::source(file, values.source.as_deref(), limits)
+                    .map_err(|error| super::text::authored_key(error, props))?,
+            );
+            values.geometry[2].get_or_insert(914400);
+            values.geometry[3].get_or_insert(914400);
             (values, Default::default(), None)
         } else {
             let mut other = Props::new();
@@ -193,6 +209,7 @@ impl Drawing {
             element,
             kind,
             anchor,
+            picture,
             text,
             values,
             attachment,
@@ -209,7 +226,11 @@ impl Drawing {
         edit: &mut litchi_ppt::package::edit::Edit,
     ) -> std::result::Result<usize, litchi_ppt::package::edit::Error> {
         let units = self.text.encode_utf16().count() + 1;
-        let target = edit.append_shape(self.slide, self.kind, self.anchor, self.text)?;
+        let target = if let Some(source) = self.picture {
+            edit.append_picture(self.slide, self.anchor, source)?
+        } else {
+            edit.append_shape(self.slide, self.kind, self.anchor, self.text)?
+        };
         if !self.values.drawing.is_empty() {
             edit.set_drawing(target, None, &self.values.drawing)?;
         }
@@ -397,9 +418,11 @@ pub(super) fn add_shape(
     .map_err(|e| super::connector::annotate(e, node.props()))?;
     let commit = finish_commit(file, native, limits)?;
     let page = Page::read(&commit.after, slide)?;
-    if element == Kind::Connector && page.shapes.get(at).is_none_or(|s| s.0 != Some(element)) {
+    if matches!(element, Kind::Connector | Kind::Picture)
+        && page.shapes.get(at).is_none_or(|s| s.0 != Some(element))
+    {
         return Err(unsupported_target(
-            "the new connector did not reopen as a connector",
+            "the new drawing did not reopen with the expected type",
         ));
     }
     let path = page.path(at, element);

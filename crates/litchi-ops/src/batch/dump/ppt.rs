@@ -4,6 +4,7 @@
 mod drawings;
 mod history;
 mod losses;
+mod pictures;
 mod placeholder;
 mod tables;
 
@@ -67,6 +68,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let mut commands = Vec::new();
     let mut drawings = None;
     let mut tables = tables::Tables::default();
+    let mut pictures = pictures::Pictures::default();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
@@ -84,7 +86,15 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         losses.slide(&page);
-        let mut bodies = bodies(reader, &page, index, layout, replayed + 1, &mut losses)?;
+        let mut bodies = bodies(
+            reader,
+            &page,
+            index,
+            layout,
+            replayed + 1,
+            &mut losses,
+            &mut pictures,
+        )?;
         let [has_title, has_body] =
             [0, 1].map(|slot: usize| bodies[slot].as_ref().is_some_and(|b| b.text.is_some()));
         let added = [
@@ -209,6 +219,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         drawings.write(out, &mut history, &mut losses);
     }
     tables.write(out, &mut history, &mut losses);
+    pictures.write(reader, out, &mut history, &mut losses);
     losses.warn(out);
     file.check_source()
 }
@@ -247,10 +258,23 @@ fn bodies(
     layout: Layout,
     slide: usize,
     losses: &mut Losses,
+    pictures: &mut pictures::Pictures,
 ) -> Result<[Option<Placed>; 2]> {
     let mut bodies: [Option<Placed>; 2] = [None, None];
     let drawing = page.officeart_drawing().ok().flatten();
+    let frames = std::cell::OnceCell::new();
     for (source, shape) in page.shapes()?.iter().enumerate() {
+        if slide != 0 && shape.as_picture().is_some() {
+            let native = frames.get_or_init(|| {
+                drawing
+                    .iter()
+                    .flat_map(|art| art.shapes())
+                    .map(|s| (s.id(), s))
+                    .collect::<std::collections::HashMap<_, _>>()
+            });
+            pictures.collect(slide, shape, native.get(&shape.id()).copied(), losses);
+            continue;
+        }
         let ShapeEnum::Placeholder(p) = shape else {
             if !matches!(shape, ShapeEnum::Table(_)) && !drawings::supported(shape) {
                 losses.add(Loss::Shapes);
