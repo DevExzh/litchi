@@ -10739,7 +10739,7 @@ fn verify_structural_readback(
                 snapshot,
                 source,
                 *sheet,
-                updates.get(sheet),
+                updates.get(sheet).map(|u| &u.cells),
                 Shift::Rows {
                     start: *start,
                     count: *count,
@@ -10756,7 +10756,7 @@ fn verify_structural_readback(
                 snapshot,
                 source,
                 *sheet,
-                updates.get(sheet),
+                updates.get(sheet).map(|u| &u.cells),
                 Shift::Columns {
                     start: *start,
                     count: *count,

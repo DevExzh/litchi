@@ -10,16 +10,20 @@ impl Results {
             && r != 0
             && c != 0
         {
+            // A single changed edge can miss the anchor Formula. Excel also
+            // needs fAlwaysCalc on the owner to run the table on open.
+            self.links.push((member, Source::Table(sheet, r, c)));
             self.links.push((Source::Cell(sheet, r - 1, col), member));
             self.links.push((Source::Cell(sheet, row, c - 1), member));
         }
     }
 
-    pub(super) fn table(&mut self, p: &[u8], band: Band) -> Result<()> {
+    pub(super) fn table(&mut self, index: usize, p: &[u8], band: Band) -> Result<()> {
         let table = DataTable::parse(p)?;
         let r = table.range().first_row();
         let c = u16::from(table.range().first_col());
         let group = Source::Group(self.sheet, r, c);
+        self.cells.push((index, Source::Table(self.sheet, r, c)));
         let full = Area::new(
             r - 1,
             c - 1,

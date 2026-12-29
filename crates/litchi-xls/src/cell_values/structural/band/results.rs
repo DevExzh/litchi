@@ -26,6 +26,7 @@ enum Source {
     Caller(u32, bool),
     Intersection(u32, bool),
     Group(usize, u16, u16),
+    Table(usize, u16, u16),
 }
 
 impl Source {
@@ -41,6 +42,7 @@ impl Source {
             Self::Presence(s, r, c) => (8 << 56) | cell(s, r, c),
             Self::GroupText(s, r, c) => (9 << 56) | cell(s, r, c),
             Self::AnyText => 10 << 56,
+            Self::Table(s, r, c) => (11 << 56) | cell(s, r, c),
             Self::Group(s, r, c) => (1 << 56) | cell(s, r, c),
             Self::Name(n) => (2 << 56) | u64::from(n),
             Self::Address(n) => (3 << 56) | u64::from(n),
@@ -159,7 +161,7 @@ impl Results {
                 self.owner = Some(cell);
             },
             TABLE => {
-                self.table(p, band)?;
+                self.table(index, p, band)?;
                 self.owner = None;
             },
             LBL => {
@@ -624,6 +626,10 @@ impl Results {
         for i in self.affected(band) {
             let rec = &records[i];
             let p = &mut workbook[rec.start + 4..rec.end];
+            if rec.kind == TABLE {
+                p[6] |= 1;
+                continue;
+            }
             p[6..14].copy_from_slice(&empty());
             p[14] |= 1;
             if string_records(records, i).is_some() {

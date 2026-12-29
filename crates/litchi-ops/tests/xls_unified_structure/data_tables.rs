@@ -300,3 +300,51 @@ fn shifted_cross_sheet_corner_invalidates_the_grid_and_its_readers() {
         source.to_bytes().unwrap()
     );
 }
+
+fn always_calc(bytes: &[u8]) -> bool {
+    let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(bytes)).unwrap();
+    reader.xls_worksheet(0).unwrap().data_tables()[1].always_calc()
+}
+
+#[test]
+fn recalculation_marks_the_table_even_when_its_first_result_is_unchanged() {
+    use litchi_xls::{
+        Package,
+        cell_values::{Reference, Selector, Value},
+    };
+    assert!(!always_calc(BOOK));
+    let source = Package::from_bytes(BOOK).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_value(
+        Selector::Name("Sheet1"),
+        Reference::new(4, 11).unwrap(),
+        Value::Number(25.),
+    )
+    .unwrap();
+    let changed = edit.commit().unwrap();
+    let bytes = changed.package().to_bytes().unwrap();
+    caches(
+        &open_owner(&bytes, true),
+        &["/Sheet1/M5"],
+        &[("/Sheet1/M4", "15")],
+    );
+    assert!(always_calc(&bytes));
+    let restored = changed
+        .package()
+        .apply_semantic(&changed.patch().semantic().inverse())
+        .unwrap();
+    assert!(!always_calc(&restored.package().to_bytes().unwrap()));
+    let file = open_owner(BOOK, true);
+    let removed = file.apply(shift("/Sheet1/H4", "up")).unwrap();
+    assert!(always_calc(&removed.file().to_bytes().unwrap()));
+    assert_eq!(
+        removed
+            .patch()
+            .inverse()
+            .apply(removed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        BOOK
+    );
+}

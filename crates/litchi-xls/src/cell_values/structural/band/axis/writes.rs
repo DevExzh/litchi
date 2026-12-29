@@ -30,7 +30,7 @@ pub(in crate::cell_values) fn formula_observer(p: &[u8]) -> Option<bool> {
 
 impl Caches {
     pub(in crate::cell_values) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.tables.is_empty()
     }
 
     // The saved results belong to the same atomic change as their inputs.
