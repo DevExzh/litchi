@@ -375,3 +375,53 @@ fn equal_format_on_nested_results_is_a_noop() {
         assert_eq!(err.property_wire(), Some("bold"));
     }
 }
+
+#[test]
+fn dump_excludes_deleted_text_without_changing_reads() {
+    for (result, read, shown) in [
+        (
+            r"La{\deleted\revauth1 Old}{\revised\revauth1 New}",
+            "LaOldNew",
+            "LaNew",
+        ),
+        (
+            r"{\deleted {\b \u945 ?}{\plain x}\deleted0 L}{\revised ab}el",
+            "αxLabel",
+            "Label",
+        ),
+        (r"A{\deleted x{\deleted0 y}z}\revised B", "AxyzB", "AyB"),
+        (r"{\b\deleted Gone}\revised", "Gone", ""),
+    ] {
+        let raw = source(result).replace(" tail\\par}", "\\par}");
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), read);
+        let dump = file.dump().unwrap();
+        for control in [r"\deleted", r"\revised"] {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.message().contains(control)),
+                "{control} in {result}"
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(label(replay.file()), shown, "{result}");
+        }
+    }
+}
+
+#[test]
+fn deleted_runs_do_not_supply_the_replayed_format() {
+    let raw = source(r"{\deleted\b Old}{\revised\i New}").replace(" tail\\par}", "\\par}");
+    let dump = open_bytes(raw.as_bytes()).unwrap().dump().unwrap();
+    let replay = litchi_ops::create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(label(replay.file()), "New");
+    assert_eq!(property(replay.file(), LINK, "italic"), "true");
+}

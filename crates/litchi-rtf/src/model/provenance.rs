@@ -56,6 +56,7 @@ pub(crate) struct TableSource {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
     pub(crate) links: Vec<LinkSpan>,
+    pub(crate) link_deletions: Vec<(u16, Range<u32>)>,
     pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
@@ -113,6 +114,7 @@ pub(crate) enum LinkPart {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LinkFormat {
+    pub(crate) deleted: bool,
     pub(crate) hidden: bool,
     pub(crate) font: Option<u16>,
     pub(crate) color: Option<u16>,
@@ -127,6 +129,7 @@ impl LinkFormat {
         let plain = crate::Formatting::default();
         Self {
             hidden: f.hidden,
+            deleted: false,
             font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
             color: (f.color_ref != plain.color_ref).then_some(f.color_ref),
             size: (f.font_size != plain.font_size).then_some(f.font_size),

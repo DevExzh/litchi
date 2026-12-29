@@ -339,7 +339,11 @@ fn bookmark(name: &str) -> Option<Item> {
 fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
     let field = package.fields().get(i)?;
     let code = field.instruction.trim();
-    let text = &field.result;
+    let text = if field.field_type == litchi_rtf::field::FieldType::Hyperlink {
+        package.hyperlink_replay_text(i)?
+    } else {
+        std::borrow::Cow::Borrowed(field.result.as_ref())
+    };
     if !field.result_events.is_empty()
         || code.is_empty()
         || code.chars().any(char::is_control)
@@ -359,7 +363,7 @@ fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
             + usize::from(link.bookmark().is_some())
             + usize::from(link.screen_tip().is_some())
             + usize::from(!text.is_empty());
-        n + package.hyperlink_formats(i).next().map_or(0, |f| {
+        n + package.hyperlink_replay_formats(i).next().map_or(0, |f| {
             usize::from(f.bold().is_some())
                 + usize::from(f.italic().is_some())
                 + usize::from(f.size().is_some())
@@ -386,7 +390,7 @@ fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
         push(&mut props, "instruction", Some(code));
         ElementKind::Field
     };
-    push(&mut props, "text", Some(text));
+    push(&mut props, "text", Some(&text));
     if kind == ElementKind::Field && field.field_type == litchi_rtf::field::FieldType::Hyperlink {
         *exact = false;
     }
@@ -401,7 +405,7 @@ fn link_style(
     omitted: &mut Vec<&'static str>,
 ) {
     use crate::format::rtf::links;
-    let mut formats = package.hyperlink_formats(i);
+    let mut formats = package.hyperlink_replay_formats(i);
     let Some(first) = formats.next() else {
         return;
     };

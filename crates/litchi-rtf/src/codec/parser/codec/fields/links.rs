@@ -13,6 +13,7 @@ pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
     format: LinkFormat,
     stack: SmallVec<[(LinkFormat, Story); 2]>,
+    deletions: Vec<std::ops::Range<u32>>,
     story: Story,
     rich: bool,
     loss: loss::Loss,
@@ -196,6 +197,15 @@ impl Capture {
             });
             return;
         }
+        if result && self.format.deleted {
+            // The cached result retains both revisions for ordinary reads.
+            // Replay has no revision markup, so it must omit the deletion.
+            if let Some(last) = self.deletions.last_mut().filter(|r| r.end == before as u32) {
+                last.end = after as u32;
+            } else {
+                self.deletions.push(before as u32..after as u32);
+            }
+        }
         if let Some(last) = self.spans.last_mut()
             && last.bytes.end == bytes.start
         {
@@ -258,6 +268,11 @@ impl Capture {
     ) {
         if owner == crate::FieldOwner::Body {
             self.loss.finish(parser);
+            parser.text_provenance.link_deletions.extend(
+                self.deletions
+                    .into_iter()
+                    .map(|range| (index as u16, range)),
+            );
         }
         let spans = &mut parser.text_provenance.links;
         if self.rich {
@@ -274,13 +289,23 @@ impl Capture {
         let f = &mut self.format;
         match *word {
             ControlWord::Plain => {
-                *f = LinkFormat::default();
+                *f = LinkFormat {
+                    deleted: f.deleted,
+                    ..LinkFormat::default()
+                };
                 self.loss.control(word, token, self.stack.len());
             },
             ControlWord::Hidden(hidden) => {
                 f.hidden = hidden;
                 self.loss.control(word, token, self.stack.len());
             },
+            ControlWord::Deleted(value) => {
+                f.deleted = value;
+                if value {
+                    self.loss.omit(token);
+                }
+            },
+            ControlWord::Revised(true) => self.loss.omit(token),
             ControlWord::Bold(b) => f.bold = Some(b),
             ControlWord::Italic(b) => f.italic = Some(b),
             ControlWord::FontSize(n) => {

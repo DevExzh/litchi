@@ -36,12 +36,52 @@ impl Package {
             .unwrap_or_default()
     }
 
+    /// Cached link text suitable for replay without tracked-change markup.
+    /// Deleted ranges refer to UTF-8 offsets in the original result.
+    pub fn hyperlink_replay_text(&self, index: usize) -> Option<Cow<'_, str>> {
+        let result = self.fields().get(index)?.result.as_ref();
+        let ranges = &self.model().text_provenance().link_deletions;
+        let start = ranges.partition_point(|(i, _)| usize::from(*i) < index);
+        let mut text = String::new();
+        let mut at = 0;
+        for (i, range) in ranges.get(start..)? {
+            if usize::from(*i) != index {
+                break;
+            }
+            text.push_str(result.get(at..range.start as usize)?);
+            at = range.end as usize;
+        }
+        if at == 0 {
+            return Some(Cow::Borrowed(result));
+        }
+        text.push_str(result.get(at..)?);
+        Some(Cow::Owned(text))
+    }
+
+    /// Character properties of just the runs kept by [Self::hyperlink_replay_text].
+    pub fn hyperlink_replay_formats(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = RunFormatPatch> + '_ {
+        self.link_formats(index, false)
+    }
+
     /// Character properties of each displayed run of a hyperlink, by field index.
     pub fn hyperlink_formats(&self, index: usize) -> impl Iterator<Item = RunFormatPatch> + '_ {
-        self.link_spans(index).iter().filter_map(|s| match s.part {
-            LinkPart::Text(f) => Some(f.patch()),
-            _ => None,
-        })
+        self.link_formats(index, true)
+    }
+
+    fn link_formats(
+        &self,
+        index: usize,
+        keep_deleted: bool,
+    ) -> impl Iterator<Item = RunFormatPatch> + '_ {
+        self.link_spans(index)
+            .iter()
+            .filter_map(move |s| match s.part {
+                LinkPart::Text(f) if keep_deleted || !f.deleted => Some(f.patch()),
+                _ => None,
+            })
     }
 }
 
