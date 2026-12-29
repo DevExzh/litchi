@@ -770,7 +770,7 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         "set",
         "run",
@@ -790,7 +790,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "shape",
         "non-paragraph-story",
         "ODP rich text boxes",
-        "a whole-story text set refuses a text box that holds drawing objects or other non-paragraph children; set paragraphs or runs instead",
+        "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings.",
     ),
     operation_gap(
         "add",
@@ -798,13 +798,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "positioned-insert",
         "ODP z-order insertion",
         "new text boxes are appended at the end of the slide's objects; move them afterwards",
-    ),
-    operation_gap(
-        "add",
-        "shape",
-        "picture-table-chart",
-        "ODP media and table creation",
-        "tables, charts and media require additional package resources",
     ),
     operation_gap(
         "move",
@@ -825,7 +818,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "shape",
         "referenced-object",
         "ODP reference rewriting",
-        "an object whose draw:id or xml:id animations or other markup reference is refused; notes-page objects are not removed",
+        "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name.",
     ),
     operation_gap(
         "get",

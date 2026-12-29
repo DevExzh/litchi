@@ -4027,7 +4027,7 @@
       "context": "non-paragraph-story",
       "code": "unsupported_capability",
       "followUp": "ODP rich text boxes",
-      "reason": "a whole-story text set refuses a text box that holds drawing objects or other non-paragraph children; set paragraphs or runs instead"
+      "reason": "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings."
     },
     {
       "subject": "operation",
@@ -4037,15 +4037,6 @@
       "code": "unsupported_capability",
       "followUp": "ODP z-order insertion",
       "reason": "new text boxes are appended at the end of the slide's objects; move them afterwards"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "shape",
-      "context": "picture-table-chart",
-      "code": "unsupported_capability",
-      "followUp": "ODP media and table creation",
-      "reason": "tables, charts and media require additional package resources"
     },
     {
       "subject": "operation",
@@ -4072,7 +4063,7 @@
       "context": "referenced-object",
       "code": "unsupported_capability",
       "followUp": "ODP reference rewriting",
-      "reason": "an object whose draw:id or xml:id animations or other markup reference is refused; notes-page objects are not removed"
+      "reason": "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name."
     },
     {
       "subject": "operation",
