@@ -87,17 +87,7 @@ impl Checks {
             &["rows=2", "cols=2", "data=a,b;c,d"],
             "align=center",
         );
-        self.check(
-            "row",
-            &table,
-            if fmt == Doc {
-                "/body/tbl[1]/tr[1]"
-            } else {
-                TABLE
-            },
-            &[],
-            "header=true",
-        );
+        self.check("row", &table, TABLE, &[], "header=true");
         self.check(
             "cell",
             &table,
