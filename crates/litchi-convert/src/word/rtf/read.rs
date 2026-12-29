@@ -99,31 +99,42 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
 }
 
 /// The RTF reader keeps a note's first format and the changes to its font.
-/// Split only at those changes, including a return to the surrounding font.
+/// Interleave links at their native note offsets, including at a font change.
 fn note_blocks(
     raw: &r::Tree<'_>,
     index: usize,
     text: &str,
     mut props: RunProps,
+    links: Vec<(usize, Vec<Inline>)>,
     budget: &mut Budget,
 ) -> Result<Vec<Block>> {
     let mut changes = raw.note_font_changes(index).iter().peekable();
-    if changes.peek().is_none() {
+    if changes.peek().is_none() && links.is_empty() {
         return plain(text, &props, budget);
     }
+    let mut links = links.into_iter().peekable();
     let mut blocks = Vec::new();
     let mut start = 0;
     for part in text.split('\n') {
         let end = start + part.len();
         let mut inlines = Vec::new();
-        while let Some(&(at, font)) = changes.next_if(|(at, _)| (*at as usize) <= end) {
-            text_items(&mut inlines, &text[start..at as usize], &props, budget)?;
-            start = at as usize;
-            let name = raw.font_table().get(font).map(|f| f.name.to_string());
-            props.fonts.ascii.clone_from(&name);
-            props.fonts.high_ansi = name;
+        loop {
+            let stop = links.peek().map_or(end, |(at, _)| end.min(*at));
+            while let Some(&(at, font)) = changes.next_if(|(at, _)| (*at as usize) <= stop) {
+                text_items(&mut inlines, &text[start..at as usize], &props, budget)?;
+                start = at as usize;
+                let name = raw.font_table().get(font).map(|f| f.name.to_string());
+                props.fonts.ascii.clone_from(&name);
+                props.fonts.high_ansi = name;
+            }
+            text_items(&mut inlines, &text[start..stop], &props, budget)?;
+            start = stop;
+            let Some((_, items)) = links.next_if(|(at, _)| *at <= end) else {
+                break;
+            };
+            budget.reserve(&mut inlines, items.len())?;
+            inlines.extend(items);
         }
-        text_items(&mut inlines, &text[start..end], &props, budget)?;
         budget.reserve(&mut blocks, 1)?;
         blocks.push(Block::Paragraph(Paragraph {
             inlines,
@@ -760,11 +771,31 @@ pub(super) fn lower(
         {
             rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
         }
+        let mut links = Vec::new();
+        for event in &note.story_events {
+            if let r::StoryEvent::Field(f) = event
+                && source
+                    .fields()
+                    .get(f.field_index)
+                    .is_some_and(|field| field.field_type == r::FieldType::Hyperlink)
+                && note.content.is_char_boundary(f.position)
+            {
+                budget.reserve(&mut links, 1)?;
+                links.push((
+                    f.position,
+                    field(f.field_index, source, &styles, rec, 0, budget)?,
+                ));
+            }
+        }
+        if links.len() != note.story_events.len() {
+            unsupported(rec, Category::FootnotesEndnotes)?;
+        }
         let mut blocks = note_blocks(
             raw,
             note_index,
             &note.content,
             styles.run(&note.formatting, raw),
+            links,
             budget,
         )?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
@@ -779,9 +810,6 @@ pub(super) fn lower(
         }
         if !raw.note_line_breaks(note_index).is_empty() {
             unsupported(rec, Category::ParagraphFormatting)?;
-        }
-        if !note.story_events.is_empty() {
-            unsupported(rec, Category::FootnotesEndnotes)?;
         }
         notes.push(Note { blocks });
         push_event(

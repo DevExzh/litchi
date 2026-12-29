@@ -133,3 +133,16 @@ fn rtf_link_visibility_in_stories() {
         }
     }
 }
+
+#[test]
+fn rtf_link_visibility_in_notes() {
+    for &(outer, result, full, shown) in CASES {
+        check(
+            r"\pard X{\footnote\pard\plain a@b}Y\par",
+            outer,
+            result,
+            full,
+            shown,
+        );
+    }
+}
