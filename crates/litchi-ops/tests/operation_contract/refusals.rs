@@ -476,17 +476,11 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             insert(f, "/", "cell", &["ref=A1", "value=Hi"])
         },
         ("remove", "workbook", "non-sheet-elements") => f.remove("/").map(drop),
-        (
-            _,
-            "sheet",
-            "order-opaque-dependencies" | "vba-dependency" | "calculation-chain-dependency",
-        ) => {
-            let file = fixture(match context {
-                "vba-dependency" => "microsoft-office/excel/excel-recorded-macro.xlsb",
-                "calculation-chain-dependency" => {
-                    "microsoft-office/excel/excel-formula-owners.xlsb"
-                },
-                _ => "microsoft-office/excel/excel-connections.xlsb",
+        (_, "sheet", "order-opaque-dependencies" | "vba-dependency") => {
+            let file = fixture(match (verb, context) {
+                ("add", "vba-dependency") => "microsoft-office/excel/excel-recorded-macro.xlsb",
+                ("remove", _) => "microsoft-office/excel/excel-connections.xlsb",
+                _ => "microsoft-office/excel/excel-revisions.xlsb",
             });
             if verb == "add" {
                 file.add("/", NewNode::wire("sheet").at(Placement::Start))
@@ -531,14 +525,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             data.remove(tab).map(drop)
         },
-        ("remove", "cell", "calculation-chain") => {
-            fixture("microsoft-office/excel/excel-formula-owners.xlsb")
-                .remove("/sheet[1]/J3")
-                .map(drop)
-        },
         ("remove", "cell", "formula-groups") => {
+            // The first formula is independent. The shared group starts at A2.
             fixture("libreoffice-core/sc/qa/unit/data/xlsb/shared_formula.xlsb")
-                .remove("/sheet[1]/A1")
+                .remove("/sheet[1]/A2")
                 .map(drop)
         },
         ("set", "cell", "fill-replacement-opaque-content") => {
@@ -615,10 +605,7 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
             "Requires an opaque name reference after a print area."
         },
         (Xlsb, ("add" | "move" | "swap", "sheet", "noncontiguous-3d-dependency")) => {
-            "Requires a three-sheet reference without a calculation chain."
-        },
-        (Xlsb, ("move" | "swap", "sheet", "vba-dependency")) => {
-            "The available VBA workbooks have only one sheet."
+            "Requires a three-sheet reference spanning the edited position."
         },
         (Xlsb, ("remove", "cell", "unmodeled-cell-records")) => {
             "Requires a reserved cell record with no known coordinate layout."
