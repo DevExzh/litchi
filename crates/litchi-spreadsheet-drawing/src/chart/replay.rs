@@ -124,7 +124,19 @@ impl<'a> Package<'a> {
                 "worksheet drawing exceeds the byte limit".into(),
             ));
         };
-        let frames = frames::inventory(&drawing.bytes)?.frames;
+        let mut placements = Vec::new();
+        let frames = if ordinary.is_some()
+            && drawing.rels.iter().all(|rel| {
+                frames::is_chart_relationship(rel.reltype())
+                    && rel.reltype() != chartex::RELATIONSHIP_TYPE
+            })
+            && let Some(known) = authored(&drawing.bytes)
+        {
+            placements = known.placements;
+            known.frames
+        } else {
+            frames::inventory(&drawing.bytes)?.frames
+        };
         // Replaying a shared relationship expands its part once per frame.
         // Check that cost as a group before inflating even the first copy.
         let mut uses = std::collections::HashMap::new();
@@ -175,17 +187,29 @@ impl<'a> Package<'a> {
             if !charge(remaining, FRAME) {
                 continue;
             }
-            let Ok(Some(anchor)) = frames::anchor_of(&drawing.bytes, frame) else {
-                continue;
+            let (name, anchor) = if let Some(placement) = placements.get_mut(i) {
+                if extended {
+                    continue;
+                }
+                (std::mem::take(&mut placement.0), placement.1.clone())
+            } else {
+                let fragment = &drawing.bytes[frame.anchor.clone()];
+                if !fragment.starts_with(b"<xdr:twoCellAnchor xmlns:xdr=") {
+                    continue;
+                }
+                let Ok(Some(anchor)) = frames::anchor_of(&drawing.bytes, frame) else {
+                    continue;
+                };
+                let Some((id, name)) = identity(fragment) else {
+                    continue;
+                };
+                let expected =
+                    frames::anchor_xml(&anchor, id, &name, &frame.relationship_id, extended);
+                if expected.as_bytes() != fragment {
+                    continue;
+                }
+                (name, anchor)
             };
-            let fragment = &drawing.bytes[frame.anchor.clone()];
-            let Some((id, name)) = identity(fragment) else {
-                continue;
-            };
-            let expected = frames::anchor_xml(&anchor, id, &name, &frame.relationship_id, extended);
-            if expected.as_bytes() != fragment {
-                continue;
-            }
             let Ok(Some(chart)) = self.read(&target, remaining) else {
                 continue;
             };
@@ -269,6 +293,98 @@ fn identity(fragment: &[u8]) -> Option<(u32, String)> {
             },
             Event::Eof => return None,
             _ => {},
+        }
+    }
+}
+
+// A drawing made entirely of our ordinary chart frames needs no namespace
+// walk or second pass over each anchor. Only accept an exact byte match
+// against the writer. Mixed drawings use the full inventory above.
+struct Authored {
+    frames: Vec<frames::Frame>,
+    placements: Vec<(String, Anchor)>,
+}
+
+fn authored(xml: &[u8]) -> Option<Authored> {
+    const END: &str = "</xdr:wsDr>";
+    // The chart writer joins the declaration and root with no line break.
+    let (declaration, root) = objects::EMPTY_DRAWING.strip_suffix(END)?.split_once('\n')?;
+    let body = xml
+        .strip_prefix(declaration.as_bytes())?
+        .strip_prefix(root.as_bytes())?
+        .strip_suffix(END.as_bytes())?;
+    // Bound the additional placement storage by the same frame budget.
+    if body.len() > MAX_MARKUP {
+        return None;
+    }
+    let mut start = declaration.len() + root.len();
+    let mut frames = Vec::new();
+    let mut placements = Vec::new();
+    for fragment in std::str::from_utf8(body)
+        .ok()?
+        .split_inclusive("</xdr:twoCellAnchor>")
+    {
+        if frames.len() == MAX_MARKUP / FRAME {
+            return None;
+        }
+        let mut cols = fragment.split("<xdr:col>").skip(1);
+        let mut rows = fragment.split("<xdr:row>").skip(1);
+        let cell = |s: &str| s.split_once('<')?.0.parse().ok();
+        let anchor = Anchor::new(
+            cell(cols.next()?)?,
+            cell(rows.next()?)?,
+            cell(cols.next()?)?,
+            cell(rows.next()?)?,
+        );
+        let (id, name) = identity(&fragment.as_bytes()[fragment.find("<xdr:cNvPr ")?..])?;
+        let rel = fragment.rsplit_once(" r:id=\"")?.1.split_once('"')?.0;
+        if frames::anchor_xml(&anchor, id, &name, rel, false) != fragment {
+            return None;
+        }
+        let end = start + fragment.len();
+        frames.push(frames::Frame {
+            anchor: start..end,
+            relationship_id: rel.to_owned(),
+        });
+        placements.push((name, anchor));
+        start = end;
+    }
+    Some(Authored { frames, placements })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_chart_drawings_skip_the_inventory() {
+        let a = Anchor::new(1, 2, 8, 17);
+        let b = Anchor::new(9, 5, 14, 27);
+        let one = frames::anchor_xml(&a, 4, "Sales & income", "rId7", false);
+        let two = frames::anchor_xml(&b, 3, "ユニット", "rId2", false);
+        let xml = objects::EMPTY_DRAWING
+            .replace('\n', "")
+            .replace("</xdr:wsDr>", &format!("{one}{two}</xdr:wsDr>"));
+        let known = authored(xml.as_bytes()).unwrap();
+        assert_eq!(
+            known.placements,
+            [
+                (String::from("Sales & income"), a),
+                (String::from("ユニット"), b)
+            ]
+        );
+        let original = frames::inventory(xml.as_bytes()).unwrap();
+        assert_eq!(known.frames.len(), original.frames.len());
+        for (actual, expected) in known.frames.iter().zip(&original.frames) {
+            assert_eq!(actual.anchor, expected.anchor);
+            assert_eq!(actual.relationship_id, expected.relationship_id);
+        }
+        for other in [
+            xml.replace("macro=\"\"", "macro=\"custom\""),
+            xml.replace("</xdr:wsDr>", "<xdr:pic/></xdr:wsDr>"),
+            xml.replace("r:id", "other:id"),
+        ] {
+            assert!(authored(other.as_bytes()).is_none());
         }
     }
 }
