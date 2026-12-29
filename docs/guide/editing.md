@@ -326,6 +326,35 @@ Use `get` or `query` to read manual coordinates. For a manually placed plot,
 for the area including the axis labels. New placements use `inner`.
 Editing an existing placement keeps its target.
 
+## Individual points and series markers
+
+On ordinary XLSX, XLSB, DOCX and PPTX charts, use `point1` through `point6`
+on the chart to address the first six values of its first series. The number
+is the position in the data, including gaps. The position must have a value.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop chartType=pie \
+  --prop 'data=Sales:8,9,7' --prop point2.color=E06030 --prop point2.explosion=20
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop point2.line=7A2300
+litchi query sales.xlsx 'chart[point2.explosion=20]'
+```
+
+- `point2.color` sets the fill and `point2.line` sets the outline of a column,
+  bar, bubble or slice. Use `RRGGBB`, `AARRGGBB` or `#RRGGBBAA`. Excel also
+  saves these settings for individual points on a two-dimensional area
+  chart, but displays the area with one continuous fill and outline.
+- `point2.explosion` moves a pie or doughnut slice out by a percentage
+  from 0 through 400.
+- On line, scatter and radar charts the two colors apply to the marker.
+  Use `point2.marker=diamond` to change just its symbol. Use
+  `series1.marker=circle`, `series2.marker=square` or `series3.marker=triangle`
+  for a whole series. Use a separate command for the chart-wide marker.
+  A point symbol takes precedence over its series symbol.
+
+Use `get` or `query` to read explicit settings. Worksheet dumps include
+charts with these settings when the add command reproduces the original
+chart markup. Word and PowerPoint dumps skip embedded charts.
+
 ## Chart presets
 
 On DOCX, PPTX, XLSX and XLSB charts, use `preset` with `add` or `set`.
