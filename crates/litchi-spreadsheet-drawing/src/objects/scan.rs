@@ -113,6 +113,20 @@ pub(super) fn inventory<C: Color>(
             {
                 let own = true;
                 match local {
+                    b"slicer"
+                        if depth == 7
+                            && object.kind == ElementKind::Other
+                            && stack[2].local_name().as_ref() == b"AlternateContent"
+                            && stack[3].local_name().as_ref() == b"Choice"
+                            && stack[4].local_name().as_ref() == b"graphicFrame"
+                            && stack[6].local_name().as_ref() == b"graphicData"
+                            && attribute(&stack[6], b"uri").as_deref()
+                                == Some(
+                                    "http://schemas.microsoft.com/office/drawing/2010/slicer",
+                                ) =>
+                    {
+                        object.slicer_frame = true;
+                    },
                     b"cNvPr" if depth == 4 => {
                         let [id, name, description, title] =
                             fields(&element, [b"id", b"name", b"descr", b"title"]);

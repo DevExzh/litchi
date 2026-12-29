@@ -96,7 +96,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             write(
                 &args.file,
                 item,
-                cli::UnsupportedArg::Refuse,
+                args.policy.unsupported,
                 &args.output,
                 "remove",
                 json,
