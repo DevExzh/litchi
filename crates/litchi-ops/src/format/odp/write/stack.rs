@@ -304,38 +304,120 @@ fn destination(
     Ok(to)
 }
 
+/// Relative anchors refer to the original drawing order. An absolute
+/// position counts the siblings that remain after grouping.
+pub(super) fn slot(
+    file: &Odp,
+    page: usize,
+    placement: &Placement<'_>,
+    order: &[usize],
+    members: &[usize],
+) -> Result<usize> {
+    let end = order.len() - members.len();
+    let at = match placement {
+        Placement::Before(path) | Placement::After(path) => {
+            let node = crate::path::resolve::get(&Nav::new(file), path)?;
+            let Item::Object(object, _) = node.item() else {
+                return Err(anchor_error());
+            };
+            if object.page != page || object.scope != Scope::Page || object.path.len() != 1 {
+                return Err(anchor_error());
+            }
+            let rank = order
+                .iter()
+                .position(|&i| i == object.path[0])
+                .expect("resolved drawing");
+            let gap = rank + usize::from(matches!(placement, Placement::After(_)));
+            gap - members.partition_point(|&i| i < gap)
+        },
+        Placement::Into(path, position) => {
+            let parent = crate::path::resolve::get(&Nav::new(file), path)?;
+            if !matches!(parent.item(), Item::Slide(i) if *i == page) {
+                return Err(Error::new(
+                    Code::UnsupportedType,
+                    "choose the same ODP slide for the parent and the insertion position",
+                )
+                .with_format(FileFormat::Odp));
+            }
+            position.map_or(end, Position::get)
+        },
+        Placement::Start => 0,
+        Placement::End => end,
+        Placement::Position(position) => position.get(),
+    };
+    if at > end {
+        return Err(out_of_range(
+            "the ODP insertion position is outside its parent",
+        ));
+    }
+    Ok(at)
+}
+
+fn anchor_error() -> Error {
+    Error::new(
+        Code::UnsupportedType,
+        "choose a top-level drawing on the same ODP slide as the insertion anchor",
+    )
+    .with_format(FileFormat::Odp)
+}
+
 /// Inserting a drawing must not change the relative order of the old
 /// siblings. Resolve the new slot separately because adding a missing
 /// index can change how Impress interprets every gap in the old list.
 pub(super) fn insertion(
-    scene: &super::Scene,
-    xml: &str,
+    parent: &super::Node<'_>,
     page: usize,
-    objects: &[Object],
+    node: &crate::NewNode<'_>,
     z: Option<u32>,
-) -> (Vec<usize>, Vec<Change>, usize) {
+) -> Result<(Vec<usize>, Vec<Change>, usize)> {
+    let scene = parent.scene();
+    let objects = scene.pages()[page].objects();
+    let file = parent.file();
+    let placement = node.placement().filter(|p| !matches!(p, Placement::End));
     let n = objects.len();
-    if z.is_none() && !objects.iter().any(|o| o.z_index().is_some())
-        || !scene.can_reorder(xml, objects)
+    if placement.is_none()
+        && (z.is_none() && !objects.iter().any(|o| o.z_index().is_some())
+            || !scene.can_reorder(file.content_xml()?, objects))
     {
         let mut edits = Vec::new();
         if z.is_some() {
             edits.push(index(page, n, z));
         }
-        return (Vec::new(), edits, n);
+        return Ok((Vec::new(), edits, n));
     }
     let mut order = effective(&mut objects.iter(), &[]);
-    let after = effective(&mut objects.iter(), &[z]);
-    if z.is_none() && order.iter().copied().eq(0..n) && after.iter().copied().eq(0..=n) {
-        return (Vec::new(), Vec::new(), n);
-    }
+    let requested = placement
+        .map(|p| slot(file, page, p, &order, &[]))
+        .transpose()?;
     let position = if z.is_some() {
-        after
+        let rank = effective(&mut objects.iter(), &[z])
             .iter()
             .position(|&i| i == n)
-            .expect("inserted drawing")
+            .expect("inserted drawing");
+        if requested.is_some_and(|at| at != rank) {
+            let wire = node
+                .props()
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("zorder"))
+                .map_or("zorder", |(key, _)| key.as_str());
+            return Err(super::add_property(
+                wire,
+                "zorder conflicts with the requested drawing position. Omit zorder or change the position",
+            ));
+        }
+        rank
     } else {
-        n
+        let at = requested.unwrap_or(n);
+        if at == n
+            && order.iter().copied().eq(0..n)
+            && effective(&mut objects.iter(), &[None])
+                .iter()
+                .copied()
+                .eq(0..=n)
+        {
+            return Ok((Vec::new(), Vec::new(), n));
+        }
+        at
     };
     order.insert(position, n);
     let mut edits = Vec::new();
@@ -351,24 +433,16 @@ pub(super) fn insertion(
             edits.push(index(page, slot, None));
         }
     }
-    (order, edits, position)
+    Ok((order, edits, position))
 }
 
-pub(super) fn add(
-    parent: &super::Node<'_>,
-    page: usize,
+pub(super) fn ordinal(
+    objects: &[Object],
     kind: super::Kind,
-    insert: &[Change],
-    z: Option<u32>,
-    link: Option<&str>,
-    limits: &SemanticLimits,
-) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    let file = parent.file();
-    let objects = parent.scene().pages()[page].objects();
-    let n = objects.len();
-    let (order, mut edits, position) =
-        insertion(parent.scene(), file.content_xml()?, page, objects, z);
-    let ordinal = if order.is_empty() {
+    order: &[usize],
+    position: usize,
+) -> usize {
+    if order.is_empty() {
         objects
             .iter()
             .filter(|o| super::object_kind(o) == kind)
@@ -378,7 +452,24 @@ pub(super) fn add(
             .iter()
             .filter(|&&i| super::object_kind(&objects[i]) == kind)
             .count()
-    };
+    }
+}
+
+pub(super) fn add(
+    parent: &super::Node<'_>,
+    node: &crate::NewNode<'_>,
+    kind: super::Kind,
+    insert: &[Change],
+    z: Option<u32>,
+    link: Option<&str>,
+    limits: &SemanticLimits,
+) -> Result<(WriteCommit, crate::path::Path<'static>)> {
+    let file = parent.file();
+    let page = parent.slide_position().expect("drawing parent");
+    let objects = parent.scene().pages()[page].objects();
+    let n = objects.len();
+    let (order, mut edits, position) = insertion(parent, page, node, z)?;
+    let ordinal = ordinal(objects, kind, &order, position);
     if let Some(link) = link {
         let mut click = super::shape_click_change(file, &ObjectRef::new(page, n), link)?;
         if let Change::SetShapeClick { object, .. } = &mut click {

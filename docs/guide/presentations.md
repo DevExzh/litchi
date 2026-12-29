@@ -442,9 +442,20 @@ without it can still use `lineDash=solid` or clear a marker with `none`.
 
 ## Grouping and stacking in ODP and FODP
 
+When adding a shape, picture, connector or group, use `--index`, `--before`
+or `--after` to choose its drawing order. Index zero is the back of the
+slide. Count all top-level drawings together, including tables. For example,
+`--before '/slide[1]/picture[2]'` places the new drawing immediately behind
+the second picture. The anchor must be a top-level drawing on the same
+slide. If you also give a shape or connector a `zorder` value, it must
+select the same position.
+
 Add a `group` under a slide with `shapes=1,3` to group the first and third
 drawings. You can also give a comma-separated list of drawing paths.
-The group replaces the last member in drawing order. Address a member
+By default the group replaces the last member in drawing order. An explicit
+index counts the drawings left after removing the members. A relative
+position marks a gap in the original order, even if its anchor joins the
+group. Members keep their relative order. Address a member
 with a path such as `/slide[1]/group[1]/shape[1]`. Set `ungroup=true`
 on its own to dissolve a plain group. Grouping refuses drawings wrapped
 in hyperlinks because PowerPoint drops those members. A group with its
@@ -452,8 +463,8 @@ own title, description, listener or glue point cannot be dissolved safely.
 A dump can recreate plain groups
 of text boxes.
 
-Use `zorder` on shapes and connectors or move a drawing before or after
-another drawing on the slide. The first position is at the back.
+To reorder existing drawings, set `zorder` on shapes and connectors or
+move a drawing before or after another drawing on the slide.
 
 ## Rotation and mirroring in ODP and FODP
 

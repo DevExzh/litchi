@@ -1,8 +1,8 @@
 //! Add image frames to the current slide without replacing other slide content.
 use super::super::picture::size;
 use super::{
-    Kind, Node, Odp, Placement, Position, SemanticLimits, WriteCommit, admit, check_snapshot,
-    finish, leaf_error, object_kind, owned_path,
+    Kind, Node, Odp, SemanticLimits, WriteCommit, admit, check_snapshot, drawing_path, finish,
+    leaf_error, stack,
 };
 use crate::format::odf_picture::payload;
 use crate::{Code, Error, NewNode, Result};
@@ -16,11 +16,6 @@ pub(super) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    if !matches!(node.placement(), None | Some(Placement::End)) {
-        return Err(super::unsupported_target(
-            "pictures are appended to the slide",
-        ));
-    }
     let values = admit(file, None, Kind::Picture, node.props(), limits)?;
     let src = values.src.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
@@ -43,6 +38,13 @@ pub(super) fn add(
         }
         size::validate(&values.graphic, extent).map_err(|e| e.with_property_wire(key))?;
     }
+    let (order, mut edits, position) = stack::insertion(parent, page, node, None)?;
+    let ordinal = stack::ordinal(
+        parent.scene().pages()[page].objects(),
+        Kind::Picture,
+        &order,
+        position,
+    );
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package.edit().map_err(leaf_error)?;
@@ -75,35 +77,22 @@ pub(super) fn add(
                 e
             }
         })?;
-    let objects = file
-        .scene()?
-        .page(page)
-        .ok_or_else(|| super::unsupported_target("missing ODP slide"))?
-        .objects();
-    let (order, mut edits, _) =
-        super::stack::insertion(parent.scene(), file.content_xml()?, page, objects, None);
     let mut reorder = Vec::new();
-    super::stack::reorder(page, order, &mut reorder);
+    stack::reorder(page, order, &mut reorder);
     if !reorder.is_empty() {
         edit.splice_scene(&reorder).map_err(leaf_error)?;
     }
     if !graphic.is_empty() {
         edits.push(Change::SetGraphicProperties {
-            object: litchi_odp::scene::ObjectRef::new(page, objects.len()),
+            object: litchi_odp::scene::ObjectRef::new(page, position),
             properties: graphic,
         });
     }
     if !edits.is_empty() {
         edit.splice_scene(&edits).map_err(leaf_error)?;
     }
-    let ordinal = objects
-        .iter()
-        .filter(|object| object_kind(object) == Kind::Picture)
-        .count();
-    let mut steps = parent.steps().to_vec();
-    steps.push(crate::node::PathStep::at("picture", Position::new(ordinal)));
     Ok((
         finish(file, edit, 1 + edits.len() + reorder.len(), limits, false)?,
-        owned_path(&steps),
+        drawing_path(parent, Kind::Picture, ordinal),
     ))
 }

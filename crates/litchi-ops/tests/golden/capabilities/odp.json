@@ -3856,15 +3856,6 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "shape",
-      "context": "positioned-insert",
-      "code": "unsupported_capability",
-      "followUp": "ODP z-order insertion",
-      "reason": "new text boxes are appended at the end of the slide's objects; move them afterwards"
-    },
-    {
-      "subject": "operation",
       "verb": "move",
       "element": "paragraph",
       "context": "story-reorder",

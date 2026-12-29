@@ -1,7 +1,7 @@
 //! Resolve a group's members before changing any of their positions.
 use super::{
     Change, Kind, Node, Odp, Placement, SemanticLimits, WriteCommit, admit, connector,
-    drawing_path, unsupported_target,
+    drawing_path, stack,
 };
 use crate::{Code, Error, NewNode, Result};
 use litchi_odp::scene::ObjectKind;
@@ -12,11 +12,6 @@ pub(super) fn addition(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<Change> {
-    if !matches!(node.placement(), None | Some(Placement::End)) {
-        return Err(unsupported_target(
-            "a group replaces its last member in drawing order",
-        ));
-    }
     let values = admit(file, None, Kind::Group, node.props(), limits)?;
     let text = values.members.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a group needs shapes").with_property_wire("shapes")
@@ -82,9 +77,10 @@ pub(super) fn add(
         unreachable!("group addition")
     };
     let objects = file.scene()?.pages()[page].objects();
-    let normalize = parent.scene().can_reorder(file.content_xml()?, objects);
-    let order = if normalize {
-        super::stack::effective(&mut objects.iter(), &[])
+    let placement = node.placement().filter(|p| !matches!(p, Placement::End));
+    let normalize = placement.is_some() || parent.scene().can_reorder(file.content_xml()?, objects);
+    let mut order = if normalize {
+        stack::effective(&mut objects.iter(), &[])
     } else {
         (0..objects.len()).collect()
     };
@@ -95,13 +91,37 @@ pub(super) fn add(
         if normalize && objects[i].z_index().is_some() {
             // Explicit positions belong to the old list. Both the new group
             // and its members will now use their own XML order.
-            before.push(super::stack::index(page, i, None));
+            before.push(stack::index(page, i, None));
         }
     }
     for i in members.iter_mut() {
         *i = positions[*i];
     }
     members.sort_unstable();
+    // The group normally replaces the last member. Keep that splice when
+    // the requested gap agrees, including across opaque drawing links.
+    let natural = members[members.len() - 1] + 1 - members.len();
+    if let Some(at) = placement
+        .map(|p| stack::slot(file, page, p, &order, members))
+        .transpose()?
+        && at != natural
+    {
+        // Bring the members together at the requested gap before the
+        // native group splice replaces them with a single drawing.
+        let mut block = Vec::with_capacity(members.len());
+        order.retain(|&i| {
+            if members.get(block.len()) == Some(&positions[i]) {
+                block.push(i);
+                false
+            } else {
+                true
+            }
+        });
+        order.splice(at..at, block);
+        for (rank, member) in members.iter_mut().enumerate() {
+            *member = at + rank;
+        }
+    }
     let ordinal = order[..members[members.len() - 1]]
         .iter()
         .enumerate()
@@ -109,6 +129,6 @@ pub(super) fn add(
             objects[**i].kind() == ObjectKind::Group && members.binary_search(rank).is_err()
         })
         .count();
-    let commit = super::stack::write(file, page, order, &before, vec![change], limits)?;
+    let commit = stack::write(file, page, order, &before, vec![change], limits)?;
     Ok((commit, drawing_path(parent, Kind::Group, ordinal)))
 }

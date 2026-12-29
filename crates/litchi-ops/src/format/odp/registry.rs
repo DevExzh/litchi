@@ -770,7 +770,7 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
     operation_gap(
         "set",
         "run",
@@ -791,13 +791,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "non-paragraph-story",
         "ODP rich text boxes",
         "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings.",
-    ),
-    operation_gap(
-        "add",
-        "shape",
-        "positioned-insert",
-        "ODP z-order insertion",
-        "new text boxes are appended at the end of the slide's objects; move them afterwards",
     ),
     operation_gap(
         "move",

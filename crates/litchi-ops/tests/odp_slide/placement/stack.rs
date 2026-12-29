@@ -434,6 +434,8 @@ fn forward_connector_replay_resolves_the_emitted_members_before_grouping() {
     );
 }
 
+#[path = "stack/insertion.rs"]
+mod insertion;
 #[path = "stack/trees.rs"]
 mod trees;
 
