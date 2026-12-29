@@ -182,6 +182,35 @@ leading and trailing spaces and uses a line feed for each paragraph boundary
 and explicit line break. To read just the first paragraph, append
 `/paragraph[1]` to the cell path, as in `/slide[3]/table[1]/tr[4]/tc[3]/paragraph[1]`.
 
+## Saving pictures and embedded files
+
+`File::extract` writes a `picture` or `ole` node to a file or an existing
+directory. A selector writes each match to a directory, creating it if
+needed. The returned paths follow document order.
+
+```rust,no_run
+use litchi::Overwrite;
+use std::path::Path;
+
+let doc = litchi::open("report.docx")?;
+let images = doc.extract("picture", Path::new("images"), Overwrite::Refuse)?;
+doc.extract("/body/p[1]/ole[1]", Path::new("budget.xlsx"), Overwrite::Refuse)?;
+# Ok::<(), litchi::Error>(())
+```
+
+- Pictures are available in DOCX, PPTX, XLSX, XLSB, DOC, PPT, XLS, RTF,
+  ODT, ODS and ODP. Extraction preserves the picture format.
+- DOCX, PPTX, PPT and ODP can expose embedded files as `ole` nodes. Office
+  files keep their bytes. Windows Package objects yield the enclosed file.
+  Other compound files use `.cfb` when their type is unknown. Links and
+  OpenDocument objects stored as directories have no single file to save.
+
+Use a private directory. Litchi strips folders from stored names and
+generates a name from the node path and detected type when needed.
+Repeated names get a numeric prefix. With `Overwrite::Replace`, files
+already in the directory can be replaced. Each file is saved separately,
+so earlier files remain if a later one fails.
+
 ## Views
 
 `view(mode)` renders the whole file as text in one of these modes;

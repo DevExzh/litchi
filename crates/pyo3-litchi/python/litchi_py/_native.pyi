@@ -9,6 +9,7 @@ written by ``scripts/generate_vocabulary.py``.
 
 import builtins as _builtins
 import datetime
+import pathlib
 from types import GenericAlias, TracebackType
 from typing import (
     Callable,
@@ -848,6 +849,11 @@ class File:
     def locked(self) -> bool:
         """Whether the File is encrypted and locked: it reads and writes
         nothing. False after ``close()``."""
+        ...
+    def extract(
+        self, target: str, output: StrPath, *, overwrite: bool = False
+    ) -> List[pathlib.Path]:
+        """Save one node or a selector's matches and return the output paths."""
         ...
     def get(
         self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None

@@ -92,6 +92,22 @@ three: the `File` holds its single-file form, and `save()` writes it back as
 a directory. The family classes below read iWork inputs through the same
 `File`.
 
+## Saving pictures and embedded files
+
+`File.extract(target, output, overwrite=False)` returns a list of
+`pathlib.Path` objects. Give a node path for a single file or a selector
+for a directory of matches. Pass `overwrite=True` to replace existing files.
+
+```python
+import litchi_py
+
+with litchi_py.open("report.docx") as doc:
+    images = doc.extract("picture", "images")
+    files = doc.extract("ole", "attachments")
+```
+
+See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
+
 ## Editing
 
 A `File` never changes: every write verb returns a new `File`, and the old one

@@ -280,6 +280,27 @@ impl File {
             .is_none()
     }
 
+    /// Save a picture or embedded file by path, or a selector's matches in a directory.
+    #[pyo3(signature = (target, output, *, overwrite = false))]
+    fn extract(
+        &self,
+        py: Python<'_>,
+        target: &str,
+        output: PathBuf,
+        overwrite: bool,
+    ) -> PyResult<Vec<PathBuf>> {
+        let file = self.handle()?;
+        let mode = if overwrite {
+            Overwrite::Replace
+        } else {
+            Overwrite::Refuse
+        };
+        Ok(py.detach(|| {
+            file.extract(target, &output, mode)
+                .map_err(|e| Failure::read(&e))
+        })?)
+    }
+
     /// The node view of the element at ``path``.
     ///
     /// The view is OfficeCLI's node shape, as a dict: ``path`` (canonical),
