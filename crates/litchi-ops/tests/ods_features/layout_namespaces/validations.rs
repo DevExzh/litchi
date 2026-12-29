@@ -119,35 +119,145 @@ fn overlaps_include_aliased_repeated_rows_and_cells() {
 }
 
 #[test]
-fn ambiguous_or_missing_rules_stop_the_edit() {
+fn a_bad_binding_does_not_prevent_other_validation_edits() {
     let xml = input("", "val1");
-    for bad in [
-        xml.replace("t:name=\"val1\"", ""),
-        xml.replace(
-            "<t:table-cell t:content-validation-name",
-            r#"<t:table-cell t:number-columns-repeated="16385" t:content-validation-name"#,
+    let other_sheet = r#"<t:table t:name="Other"><t:table-row><t:table-cell t:content-validation-name="val2"/></t:table-row></t:table>"#;
+    let sibling = r#"<t:content-validation t:name="other"/>"#;
+    for (source, preserved) in [
+        (
+            xml.replace(
+                "</o:spreadsheet>",
+                &format!("{other_sheet}</o:spreadsheet>"),
+            ),
+            other_sheet,
         ),
-        xml.replace(
-            "</t:content-validations>",
-            r#"<t:content-validation t:name="val1"/></t:content-validations>"#,
+        (
+            xml.replace(
+                "<t:table-cell t:number-columns",
+                r#"<t:table-cell t:content-validation-name="gone"/><t:table-cell t:number-columns"#,
+            ),
+            r#"t:content-validation-name="gone""#,
         ),
-        xml.replace(
-            "t:content-validation-name=\"val1\"",
-            "t:content-validation-name=\"missing\"",
+        (
+            xml.replace(
+                "<t:table-cell t:number-columns",
+                r#"<t:table-cell t:content-validation-name=""/><t:table-cell t:number-columns"#,
+            ),
+            r#"t:content-validation-name="""#,
+        ),
+        (
+            xml.replace(
+                "</t:content-validations>",
+                "<t:content-validation/></t:content-validations>",
+            ),
+            "<t:content-validation/>",
+        ),
+        (
+            xml.replace(
+                "</t:content-validations>",
+                &format!("{sibling}{sibling}</t:content-validations>"),
+            ),
+            sibling,
         ),
     ] {
-        let file = packed(&bad).must();
-        let before = file.to_bytes().must();
-        let e = file
-            .add("/S/C1", rule())
-            .expect_err("ambiguous bindings must be refused");
-        assert_eq!(e.property_wire(), Some("ref"), "{e}");
-        let e = file
-            .add("/S", rule().prop(Key::wire("SqReF"), "C1"))
-            .expect_err("unreadable validation");
-        assert_eq!(e.property_wire(), Some("SqReF"));
-        assert_eq!(file.to_bytes().must(), before);
+        let file = packed(&source).must();
+        let path = "/S/dataValidation[1]";
+        let added = file.add("/S/C1", rule()).must();
+        assert_eq!(
+            prop(&added.file, &added.path.to_string(), "ref").as_deref(),
+            Some("C1")
+        );
+        if preserved == other_sheet {
+            assert!(part(&added.file, "content.xml").contains(r#"table:name="val3""#));
+        }
+        for edited in [
+            added.file,
+            file.set(path, props! { Key::wire("formula1")=>"3" }).must(),
+            file.set(path, props! { Key::wire("ref")=>"D1" }).must(),
+            file.remove(path).must(),
+        ] {
+            let result = part(&edited, "content.xml");
+            check(&result);
+            assert_eq!(
+                result.matches(preserved).count(),
+                source.matches(preserved).count(),
+                "{result}"
+            );
+        }
     }
+}
+
+#[test]
+fn a_dangling_name_is_reserved_even_without_a_rule_block() {
+    let mut xml = input("", "val1");
+    let start = xml.find("<t:content-validations>").unwrap();
+    let end = xml.find("<t:table ").unwrap();
+    xml.replace_range(start..end, "");
+    let added = packed(&xml).must().add("/S/C1", rule()).must();
+    assert!(part(&added.file, "content.xml").contains(r#"table:name="val2""#));
+    assert_eq!(
+        prop(&added.file, "/S/dataValidation[1]", "ref").as_deref(),
+        Some("C1")
+    );
+}
+
+#[test]
+fn validation_edits_follow_the_owning_block_and_catalog_order() {
+    let xml = input("", "val1")
+        .replace("<t:table ", r#"<t:content-validations><t:content-validation t:name="val2"/></t:content-validations><t:table "#)
+        .replace("<t:table-cell t:number-columns", r#"<t:table-cell t:content-validation-name="val2"/><t:table-cell t:number-columns"#);
+    let file = packed(&xml).must();
+    let added = file.add("/S/C1", rule()).must();
+    assert_eq!(added.path.to_string(), "/sheet[1]/dataValidation[3]");
+    assert_eq!(
+        prop(&added.file, "/S/dataValidation[3]", "ref").as_deref(),
+        Some("C1")
+    );
+    let path = "/S/dataValidation[2]";
+    let edited = file
+        .set(path, props! { Key::wire("error")=>"Retry" })
+        .must();
+    assert_eq!(prop(&edited, path, "error").as_deref(), Some("Retry"));
+    let removed = file.remove(path).must();
+    original(&removed);
+    assert_eq!(
+        part(&removed, "content.xml")
+            .matches("<t:content-validations>")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn duplicate_definitions_only_block_edits_of_the_ambiguous_rule() {
+    let xml = input("", "val1").replace(
+        "</t:content-validations>",
+        r#"<t:content-validation t:name="val1"/></t:content-validations>"#,
+    );
+    let file = packed(&xml).must();
+    let added = file.add("/S/C1", rule()).must();
+    assert_eq!(
+        prop(&added.file, "/S/dataValidation[3]", "ref").as_deref(),
+        Some("C1")
+    );
+    let path = "/S/dataValidation[1]";
+    assert!(file.set(path, props! {Key::wire("ref")=>"D1"}).is_err());
+    assert!(file.remove(path).is_err());
+    assert_eq!(part(&file, "content.xml"), xml);
+}
+
+#[test]
+fn oversized_validation_spans_still_name_the_reference() {
+    let xml = input("", "val1").replace(
+        "<t:table-cell t:content-validation-name",
+        r#"<t:table-cell t:number-columns-repeated="16385" t:content-validation-name"#,
+    );
+    let file = packed(&xml).must();
+    let e = file
+        .add("/S", rule().prop(Key::wire("SqReF"), "C1"))
+        .expect_err("oversized validation");
+    assert_eq!(e.property_wire(), Some("SqReF"));
+    assert_eq!(part(&file, "content.xml"), xml);
 }
 
 #[test]

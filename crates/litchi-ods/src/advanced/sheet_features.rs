@@ -26,7 +26,6 @@ pub(crate) use content::splice_sheet;
 pub use maps::map_namespaces;
 pub mod runs;
 mod validations;
-use validations::definitions;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
 pub use litchi_core::selector::column_letters;
@@ -642,7 +641,7 @@ fn read_spans(
     if !bound.is_empty() {
         for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations")
         {
-            for definition in children(spans, container, TABLE, "content-validation") {
+            for definition in drawing::direct(spans, container, TABLE, "content-validation") {
                 let Some(name) = attributes::field(xml, spans, definition, "table:name")? else {
                     continue;
                 };
@@ -2182,12 +2181,7 @@ pub(crate) fn add_validation(
 ) -> Result<(Vec<u8>, usize)> {
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let (container, entries) = definitions(&xml, &spans)?;
-    let mut number = entries.len() + 1;
-    while entries.contains_key(&format!("val{number}")) {
-        number += 1;
-    }
-    let name = format!("val{number}");
+    let (container, name) = validations::next_rule(&xml, &spans)?;
     let markup = validation_markup(&name, sheet, spec);
     let mut edits = set_cell_attribute(
         &xml,
@@ -2251,11 +2245,7 @@ pub(crate) fn set_validation(
     let held = current
         .get(index)
         .ok_or_else(|| invalid_error("ODS validation is missing"))?;
-    let (_, entries) = definitions(&xml, &spans)?;
-    let definition = entries
-        .get(&held.name)
-        .copied()
-        .ok_or_else(|| invalid_error("ODS validation definition is missing"))?;
+    let definition = validations::definition(&xml, &spans, &held.name)?;
     if used_elsewhere(&xml, &spans, table, &held.name) {
         return Err(Error::Refused(litchi_core::edit::Refusal::new(
             litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -2315,7 +2305,7 @@ pub(crate) fn remove_validation(
     let held = current
         .get(index)
         .ok_or_else(|| invalid_error("ODS validation is missing"))?;
-    let (container, entries) = definitions(&xml, &spans)?;
+    let definition = validations::definition(&xml, &spans, &held.name)?;
     let mut edits = set_cell_attribute(
         &xml,
         &spans,
@@ -2325,15 +2315,11 @@ pub(crate) fn remove_validation(
         None,
     )?;
     if !used_elsewhere(&xml, &spans, table, &held.name) {
-        if let Some(definition) = entries.get(&held.name) {
-            let range = match container {
-                Some(container) if entries.len() == 1 => {
-                    spans[container].start..spans[container].end
-                },
-                _ => spans[*definition].start..spans[*definition].end,
-            };
-            edits.push((range, Vec::new()));
-        }
+        let removed = spans[definition]
+            .parent
+            .filter(|&parent| super::direct_children(&spans, parent).nth(1).is_none())
+            .unwrap_or(definition);
+        edits.push((spans[removed].start..spans[removed].end, Vec::new()));
     }
     splice_part(source, "content.xml", edits, max_output)
 }

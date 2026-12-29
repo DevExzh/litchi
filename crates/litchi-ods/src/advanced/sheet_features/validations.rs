@@ -1,45 +1,64 @@
-//! Validate the workbook-wide rule names before changing any bindings.
+//! Resolve rule names across the workbook without repairing unrelated bindings.
 use super::{
     OFFICE, Result, Span, TABLE, attributes::field, children, descendants_of, invalid,
-    invalid_error,
+    invalid_error, is_self_closing_span,
 };
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-pub(super) fn definitions(
-    xml: &str,
-    spans: &[Span],
-) -> Result<(Option<usize>, BTreeMap<String, usize>)> {
-    let containers = descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations");
-    if containers.len() > 1 {
-        return invalid("ambiguous ODS content-validations containers");
-    }
-    let container = containers.first().copied();
-    let mut entries = BTreeMap::new();
-    if let Some(parent) = container {
-        for i in children(spans, parent, TABLE, "content-validation") {
-            let name = field(xml, spans, i, "table:name")?
-                .filter(|name| !name.trim().is_empty())
-                .ok_or_else(|| invalid_error("ODS content-validation has no table:name"))?;
-            if entries.contains_key(&name) {
-                return invalid(format!("duplicate ODS validation rule '{name}'"));
+fn containers(spans: &[Span]) -> Vec<usize> {
+    descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations")
+}
+
+/// Append after the existing definitions so the returned catalog index
+/// still identifies the new rule when a producer wrote multiple blocks.
+pub(super) fn next_rule(xml: &str, spans: &[Span]) -> Result<(Option<usize>, String)> {
+    let mut parent = None;
+    let mut names = BTreeSet::new();
+    let mut number = 1usize;
+    for block in containers(spans) {
+        if parent.is_none() || !is_self_closing_span(xml, &spans[block])? {
+            parent = Some(block);
+        }
+        for i in super::drawing::direct(spans, block, TABLE, "content-validation") {
+            if let Some(name) = field(xml, spans, i, "table:name")? {
+                number += 1;
+                names.insert(name);
             }
-            entries.insert(name, i);
         }
     }
-    // Even an unbound definition reserves its name. A dangling reference
-    // on another sheet must not silently acquire the rule being added.
+    // A dangling binding must not silently acquire the new rule.
     if xml.contains("content-validation-name") {
         for (i, span) in spans.iter().enumerate() {
             if span.namespace.as_deref() == Some(TABLE)
                 && matches!(span.local.as_str(), "table-cell" | "covered-table-cell")
                 && let Some(name) = field(xml, spans, i, "table:content-validation-name")?
-                && !entries.contains_key(&name)
             {
-                return invalid(format!("missing ODS validation rule '{name}'"));
+                names.insert(name);
             }
         }
     }
-    Ok((container, entries))
+    loop {
+        let name = format!("val{number}");
+        if !names.contains(&name) {
+            return Ok((parent, name));
+        }
+        number += 1;
+    }
+}
+
+/// Only the edited rule needs an unambiguous definition.
+pub(super) fn definition(xml: &str, spans: &[Span], name: &str) -> Result<usize> {
+    let mut found = None;
+    for block in containers(spans) {
+        for i in super::drawing::direct(spans, block, TABLE, "content-validation") {
+            if field(xml, spans, i, "table:name")?.as_deref() == Some(name)
+                && found.replace(i).is_some()
+            {
+                return invalid(format!("duplicate ODS validation rule '{name}'"));
+            }
+        }
+    }
+    found.ok_or_else(|| invalid_error("ODS validation definition is missing"))
 }
 
 /// A producer may keep extensions on the rule or rich markup in its
