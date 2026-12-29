@@ -34,7 +34,7 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     /// # Errors
     ///
     /// Returns a typed refusal when the section has none of its own, or
-    /// when it holds a drawing or tracked text.
+    /// when it holds a drawing or the end of an anchored range.
     pub fn remove_header_footer(
         &mut self,
         section: Position,
@@ -269,8 +269,8 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     ///
     /// # Errors
     ///
-    /// Returns a typed refusal when there is no such note, or when it holds
-    /// tracked text or the end of another range.
+    /// Returns a typed refusal when there is no such note or its reference
+    /// cannot be removed safely.
     pub fn remove_note(&mut self, index: Position, endnote: bool) -> Result<()> {
         self.inner_mut()?
             .remove_note(index.get(), endnote)

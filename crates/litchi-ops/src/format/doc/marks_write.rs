@@ -852,20 +852,13 @@ impl Doc {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
-        let paragraphs = match node.item() {
-            Item::Story { story, .. } => story.paragraphs(),
-            Item::Paragraph(p) => std::slice::from_ref(p.as_ref()),
-            _ => &[],
-        };
-        if !self.parsed().deleted_ranges().is_empty()
-            && paragraphs
-                .iter()
-                .any(|p| p.cp_range().is_some_and(|r| self.has_deletion(r)))
+        if let Item::Paragraph(p) = node.item()
+            && p.cp_range().is_some_and(|r| self.has_deletion(r))
         {
-            return Err(unsupported(
-                "removing this DOC story or paragraph would discard tracked deletions",
-            )
-            .with_property_wire("text"));
+            return Err(
+                unsupported("removing this DOC paragraph would discard tracked deletions")
+                    .with_property_wire("text"),
+            );
         }
         if super::edit::story_text::holds(&node) {
             return super::edit::story_text::remove(&node, limits).map(Some);

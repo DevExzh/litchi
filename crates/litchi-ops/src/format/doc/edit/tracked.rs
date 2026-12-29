@@ -88,3 +88,20 @@ pub(super) fn read_only(node: &super::Node<'_>) -> Option<&'static str> {
         None
     }
 }
+
+pub(super) fn removal_error(doc: &Doc, run: &litchi_doc::Run, error: NativeError) -> crate::Error {
+    let error = crate::Error::from(error);
+    if error.code() == crate::Code::UnsupportedCapability
+        && doc.parsed().has_tracked_changes()
+        && run
+            .cp_range()
+            .is_some_and(|range| doc.parsed().text_in_range(range).contains('\u{2}'))
+    {
+        return crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            "remove the whole DOC footnote or endnote to include its tracked text",
+        )
+        .with_format(litchi_core::FileFormat::Doc);
+    }
+    error
+}

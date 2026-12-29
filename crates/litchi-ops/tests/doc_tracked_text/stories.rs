@@ -165,13 +165,35 @@ fn story_assignments_preserve_deletions() {
     }
 }
 
+fn checked_edit(original: &[u8], item: litchi_ops::BatchItem<'_>) -> litchi_ops::File {
+    let file = open_bytes(original.to_vec()).unwrap();
+    let single = file.apply(&item).unwrap();
+    let saved = single.file().to_bytes().unwrap();
+    assert_ne!(saved, original);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(std::slice::from_ref(&item), mode).unwrap();
+        assert_eq!(result.file().to_bytes().unwrap(), saved);
+        let undone = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), original);
+    }
+    open_bytes(saved).unwrap()
+}
+
 #[test]
-fn destructive_story_removal_names_the_deletion() {
-    let file = open_bytes(source("a", "b")).unwrap();
+fn remove_whole_stories_including_their_deletions() {
+    let original = source("a", "b");
+    let file = open_bytes(original.clone()).unwrap();
     for path in STORIES {
-        let err = file.remove(path).expect_err("a tracked story was removed");
-        assert!(err.message().contains("tracked"), "{path}: {err}");
-        assert_eq!(err.property_wire(), Some("text"));
+        let mut item = litchi_ops::BatchItem::new("remove");
+        item.path = Some(path.into());
+        let saved = checked_edit(&original, item);
+        assert!(saved.get(path).is_err(), "{path}");
+        assert_eq!(saved.query("revision").unwrap().count(), 6);
+        for other in STORIES {
+            if path != other {
+                assert_eq!(text(&saved, other), "ab");
+            }
+        }
         let p = format!("{path}/p[1]");
         let err = file.remove(p.as_str()).unwrap_err();
         assert!(err.message().contains("tracked"), "{p}: {err}");
@@ -304,4 +326,16 @@ fn each_story_revision_has_a_readable_path() {
             assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
         }
     }
+}
+
+const NOTE: &[u8] = include_bytes!(
+    "../../../../test-data/libreoffice-core/sw/qa/extras/ww8import/data/changes-in-footnote.doc"
+);
+
+#[test]
+fn removing_a_note_reference_run_names_the_tracked_text() {
+    let file = open_bytes(NOTE.to_vec()).unwrap();
+    let err = file.remove("/body/p[1]/r[2]").unwrap_err();
+    assert!(err.message().contains("tracked text"), "{err}");
+    assert_eq!(file.to_bytes().unwrap(), NOTE);
 }
