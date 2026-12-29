@@ -531,3 +531,31 @@ fn a_format_without_text_warns() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_jump_tip_is_readable_but_only_the_jump_can_be_replayed() {
+    use litchi_ppt::writer::{Builder, Hyperlink};
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_slide().unwrap();
+    writer.add_textbox(slide, 16, 28, 630, 26, "Link").unwrap();
+    let id = writer.add_hyperlink_with_tip(Hyperlink::next_slide(), Some("Next".into()));
+    writer.set_last_shape_hyperlink(slide, id).unwrap();
+    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    let path = "/slide[1]/shape[1]";
+    assert_eq!(value(&file, path, "tooltip").as_deref(), Some("Next"));
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("screen tips"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = created().batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            value(replay.file(), path, "link").as_deref(),
+            Some("nextslide")
+        );
+    }
+}

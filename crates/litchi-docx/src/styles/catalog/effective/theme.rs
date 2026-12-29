@@ -78,17 +78,15 @@ impl Theme {
     }
 
     pub(super) fn color(&self, color: Color) -> HexColor {
-        let Some(slot) = color.theme.and_then(|key| self.logical[key as usize]) else {
-            return color.value;
-        };
-        let Some(rgb) = self
-            .palette
-            .as_ref()
-            .and_then(|p| p.color(slot)?.effective_rgb())
-        else {
-            return color.value;
-        };
-        let channels = [rgb.red(), rgb.green(), rgb.blue()];
+        self.resolve(color).unwrap_or(color.value)
+    }
+
+    fn resolve(&self, color: Color) -> Option<HexColor> {
+        let slot = self.logical[color.theme? as usize]?;
+        let rgb = self.palette.as_ref()?.color(slot)?.effective_rgb()?;
+        Some(Self::transform([rgb.red(), rgb.green(), rgb.blue()], color))
+    }
+    fn transform(channels: [u8; 3], color: Color) -> HexColor {
         let Some(factor) = color.theme_tint.or(color.theme_shade) else {
             return HexColor::Rgb(channels);
         };
@@ -132,6 +130,13 @@ impl Theme {
             return color.value;
         }
         HexColor::Rgb(result)
+    }
+}
+
+impl super::Resolver {
+    /// Conversion needs to distinguish a missing theme from automatic colour.
+    pub(crate) fn theme_color(&self, color: Color) -> Option<HexColor> {
+        self.theme.resolve(color)
     }
 }
 
