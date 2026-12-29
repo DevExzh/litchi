@@ -55,10 +55,19 @@ pub(super) fn apply_item(
         // A mixed review can report its pending markers alongside the
         // published changes. If nothing could be reviewed, keep the
         // command a refusal unless the caller requested warning mode.
-        if !changed && !warnings.is_empty() {
-            return Err(warnings
-                .remove(0)
-                .with_warnings(warnings.into_boxed_slice()));
+        #[cfg(feature = "docx")]
+        if !warnings.is_empty() {
+            // The action is supported. Pending markers are a limitation of
+            // this document, distinct from an ignored chart default.
+            warnings = warnings
+                .into_iter()
+                .map(|issue| issue.caused_by_argument(Code::UnsupportedCapability))
+                .collect();
+            if !changed {
+                return Err(warnings
+                    .remove(0)
+                    .with_warnings(warnings.into_boxed_slice()));
+            }
         }
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         if warnings.is_empty() {

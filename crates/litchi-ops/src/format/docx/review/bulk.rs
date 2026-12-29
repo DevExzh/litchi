@@ -130,7 +130,7 @@ fn blocked_wrappers(
     use quick_xml::events::Event;
     let mut reader = quick_xml::NsReader::from_reader(xml);
     let origin = litchi_core::xml::ReaderOrigin::of(xml);
-    let mut records = records.iter().peekable();
+    let mut records = records;
     loop {
         match reader.read_event().map_err(super::bad_xml)? {
             Event::Start(tag) => {
@@ -144,14 +144,30 @@ fn blocked_wrappers(
                     let end = origin
                         .offset(span.end)
                         .ok_or_else(|| super::unsupported("invalid control end"))?;
-                    while let Some(&(at, kind)) = records.next_if(|&&(at, _)| at < end) {
-                        if at >= start && matches!(kind, R::Insert | R::Delete) {
-                            failed.insert(
-                                at,
-                                super::unsupported(
-                                    "the change is inside a field or content control",
-                                ),
-                            );
+                    records = &records[records.partition_point(|r| r.0 < start)..];
+                    let (inside, rest) = records.split_at(records.partition_point(|r| r.0 < end));
+                    records = rest;
+                    // Word uses the paragraph marks in a tracked cell to
+                    // restore its column. Keep these with the cell change.
+                    let cell = inside
+                        .iter()
+                        .any(|r| matches!(r.1, R::CellInsert | R::CellDelete));
+                    for &(at, kind) in inside {
+                        if matches!(kind, R::Insert | R::Delete)
+                            || cell
+                                && matches!(
+                                    kind,
+                                    R::CellInsert
+                                        | R::CellDelete
+                                        | R::ParagraphMarkInsert
+                                        | R::ParagraphMarkDelete
+                                )
+                        {
+                            failed.insert(at, super::unsupported(if cell {
+                                "the controlled cell and its paragraph marks must be reviewed together"
+                            } else {
+                                "the change is inside a field or content control"
+                            }));
                         }
                     }
                 }
