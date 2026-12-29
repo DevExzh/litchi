@@ -326,7 +326,7 @@ fn table_theme_colours_use_the_palette_instead_of_stale_literals() {
     let mut pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
     let uri = |name| litchi_opc::PackURI::new(name).unwrap();
     pkg.replace_part_payloads(vec![
-        (uri("/word/styles.xml"), styles.into_bytes()),
+        (uri("/word/styles.xml"), styles.as_bytes().to_vec()),
         (uri("/word/document.xml"), doc.into_bytes()),
         (
             uri("/word/theme/theme1.xml"),
@@ -382,6 +382,22 @@ fn table_theme_colours_use_the_palette_instead_of_stale_literals() {
         p.inlines[0].run_properties().unwrap().color,
         Some(Some(accent))
     );
+    for attr in ["themeTint", "themeFillShade", "themeShade"] {
+        let invalid = match attr {
+            "themeTint" => styles.replace(r#"w:themeTint="00""#, r#"w:themeTint="F""#),
+            "themeShade" => styles.replace(r#"w:themeShade="BF""#, r#"w:themeShade="B""#),
+            _ => styles.replace(
+                r#"w:themeFill="accent2""#,
+                r#"w:themeFill="accent2" w:themeFillShade="A""#,
+            ),
+        };
+        pkg.replace_part_payloads(vec![(uri("/word/styles.xml"), invalid.into_bytes())])
+            .unwrap();
+        let mut altered = Vec::new();
+        pkg.write_to(&mut altered).unwrap();
+        let (_, lost) = compose::read(&crate::Package::from_bytes(&altered).unwrap()).unwrap();
+        assert!(!lost.is_empty(), "{attr}");
+    }
 }
 
 #[test]

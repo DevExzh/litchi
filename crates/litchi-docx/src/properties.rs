@@ -245,10 +245,15 @@ fn parse_color(
                 raw => hex_color(raw?)?,
             },
             theme,
-            theme_tint: optional(tint.as_deref(), hex_byte)?,
-            theme_shade: optional(shade.as_deref(), hex_byte)?,
+            theme_tint: theme_transform(tint.as_deref())?,
+            theme_shade: theme_transform(shade.as_deref())?,
         })
     })())
+}
+
+/// An optional two-digit Word colour transformation.
+pub(crate) fn theme_transform(raw: Option<&str>) -> Option<Option<u8>> {
+    optional(raw, hex_byte)
 }
 
 /// `CT_Shd`; `None` when `w:val` is missing or any attribute is invalid.

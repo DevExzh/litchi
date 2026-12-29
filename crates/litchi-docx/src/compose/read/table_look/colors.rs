@@ -4,7 +4,7 @@ use super::super::{dom::Node, props};
 use super::TextResolver;
 use crate::color::Theme;
 use crate::compose::{Shading, ShadingPattern, TableBorders};
-use crate::properties::{Color, HexColor};
+use crate::properties::{Color, HexColor, theme_transform};
 use litchi_core::RGBColor;
 
 impl TextResolver<'_> {
@@ -19,14 +19,11 @@ impl TextResolver<'_> {
         let Some(name) = node.attr(theme).filter(|v| *v != "none") else {
             return raw.is_some() && props::color(raw).is_none();
         };
-        let byte = |key| {
-            node.attr(key)
-                .map(|v| u8::from_str_radix(v, 16))
-                .transpose()
-        };
-        let (Some(theme), Ok(theme_tint), Ok(theme_shade)) =
-            (Theme::parse(name), byte(tint), byte(shade))
-        else {
+        let (Some(theme), Some(theme_tint), Some(theme_shade)) = (
+            Theme::parse(name),
+            theme_transform(node.attr(tint)),
+            theme_transform(node.attr(shade)),
+        ) else {
             return true;
         };
         let value = color.map_or(HexColor::Auto, |c| HexColor::Rgb([c.r, c.g, c.b]));
