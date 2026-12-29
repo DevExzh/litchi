@@ -194,6 +194,9 @@ impl Input {
                             input.program = Some(id.to_owned());
                         },
                         (Field::Preview, Some(Scalar::Text(src))) => {
+                            if hints.source.is_none() {
+                                input.key = wire.to_owned();
+                            }
                             let bytes = picture::read_source(src, maximum)?;
                             let (mime, ext) = picture::classify(&bytes).ok_or_else(|| {
                                 error(Code::InvalidValue, "unrecognized preview image")
@@ -262,11 +265,12 @@ impl Input {
                 _ if change.description.is_some() => "alt",
                 _ => return unsupported_axis(&change.axes),
             };
-            error(
-                Code::UnsupportedProperty,
-                "the selected OLE object cannot store this property",
-            )
-            .with_property_wire(key)
+            let reason = if refusal.operation() == "add_shape" {
+                refusal.reason()
+            } else {
+                "the selected OLE object cannot store this property"
+            };
+            error(Code::UnsupportedProperty, reason).with_property_wire(key)
         })?;
         Ok(())
     }

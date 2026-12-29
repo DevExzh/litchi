@@ -305,6 +305,24 @@ impl Worksheet {
         Ok(has_tables(relationships(self)?))
     }
 
+    /// List the worksheet's embedded objects without reading the attached files.
+    ///
+    /// # Errors
+    /// Returns an error if the worksheet or its object metadata cannot be read.
+    pub fn attachments(&self) -> Result<Vec<crate::ole_objects::embedded::Attachment>> {
+        use crate::ole_objects::embedded;
+
+        let links = relationships(self)?;
+        if !embedded::present(links) {
+            return Ok(Vec::new());
+        }
+        embedded::attachments(
+            litchi_spreadsheet_drawing::chart::replay::Package::Eager(&self.owner.package),
+            links,
+            xml(self)?,
+        )
+    }
+
     /// Inspect the drawing's relationships without parsing drawing XML or loading images.
     ///
     /// # Errors
