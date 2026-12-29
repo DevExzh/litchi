@@ -285,6 +285,9 @@ impl Parser<'_> {
                                     capture.story_offset = result.len();
                                     capture.link_hidden = link.as_ref().map(links::Capture::hidden);
                                     self.parse_group()?;
+                                    if let Some(link) = &mut link {
+                                        link.drawing(self.current_field_drawing_capture_mut()?);
+                                    }
                                 },
                                 Token::OpenBrace
                                     if in_result

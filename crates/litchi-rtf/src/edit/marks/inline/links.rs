@@ -49,16 +49,16 @@ impl Package {
             if usize::from(*i) != index {
                 break;
             }
+            // Revision offsets refer to the native result, before any drawing
+            // text is inserted. Do not flatten a drawing across a deleted range.
+            if !field.result_events.is_empty() {
+                return None;
+            }
             text.push_str(result.get(at..range.start as usize)?);
             at = range.end as usize;
         }
         if at == 0 {
             return Some(field.hyperlink_text());
-        }
-        // Revision offsets refer to the native result, before any drawing
-        // text is inserted. Do not flatten a drawing across a deleted range.
-        if !field.result_events.is_empty() {
-            return None;
         }
         text.push_str(result.get(at..)?);
         Some(Cow::Owned(text))

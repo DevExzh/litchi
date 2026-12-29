@@ -136,6 +136,20 @@ impl Capture {
         false
     }
 
+    pub(super) fn drawing(&mut self, capture: &mut super::DrawingStoryCapture<'_>) {
+        if capture.link_deletion.is_some() || self.format.deleted {
+            // A drawing occupies a zero-width position in the cached text.
+            let at = capture.story_offset as u32;
+            self.deletions.push(at..at);
+        }
+        for token in [capture.link_deletion.take(), capture.link_insertion.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.loss.omit(token);
+        }
+    }
+
     pub(super) fn hidden(&self) -> bool {
         self.format.hidden || self.story == Story::Object
     }

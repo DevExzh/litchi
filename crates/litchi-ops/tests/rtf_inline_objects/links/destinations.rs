@@ -466,3 +466,25 @@ fn shape_text_belongs_at_the_drawing_offset_in_the_label() {
         }
     }
 }
+
+#[test]
+fn dump_never_turns_deleted_shape_text_into_plain_text() {
+    let shape = r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Gone}}}";
+    for result in [
+        format!(r"{{\deleted {shape}}}Tail"),
+        shape.replace("Gone", r"{\deleted Gone}{\revised New}"),
+    ] {
+        let raw = source(&result).replace(" tail\\par}", "\\par}");
+        let dump = open_bytes(raw.as_bytes()).unwrap().dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains(r"\deleted"))
+        );
+        let replay = litchi_ops::create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&replay.file().to_bytes().unwrap()).contains("Gone"));
+    }
+}

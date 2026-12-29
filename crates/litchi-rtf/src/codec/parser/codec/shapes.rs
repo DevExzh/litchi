@@ -629,6 +629,19 @@ impl<'a> Parser<'a> {
                     })? = Some(Self::required_character_value(*value, "cb", u16::MAX)?);
                     self.pos += 1;
                 },
+                Some(Token::Control(
+                    control @ (ControlWord::Deleted(true) | ControlWord::Revised(true)),
+                )) if link_hidden.is_some() => {
+                    let token = self.pos;
+                    let capture = self.current_field_drawing_capture_mut()?;
+                    if matches!(control, ControlWord::Deleted(_)) {
+                        capture.link_deletion = Some(token);
+                    } else {
+                        capture.link_insertion = Some(token);
+                    }
+                    self.mark_unknown_syntax()?;
+                    self.pos += 1;
+                },
                 Some(Token::Control(ControlWord::Hidden(hidden))) if link_hidden.is_some() => {
                     link_hidden = Some(*hidden);
                     self.pos += 1;
