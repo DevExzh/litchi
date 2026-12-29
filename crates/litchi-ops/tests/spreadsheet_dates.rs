@@ -95,13 +95,18 @@ fn iso_values_survive_add_batch_replay_and_repeat() {
             .unwrap()
             .file;
         for (at, value) in [(B, "2024-03-05T12:30:00.125"), (C, "12:30:00")] {
-            book = book.set(at, typed(value)).unwrap();
+            book = book
+                .set(at, typed(value))
+                .unwrap_or_else(|e| panic!("{format:?} {at} {e}"));
         }
         let book = open_bytes(book.to_bytes().unwrap()).unwrap();
-        if format != Ods {
-            assert_eq!(read(&book, B, "numberformat"), "yyyy-mm-dd hh:mm:ss");
-            assert_eq!(read(&book, C, "numberformat"), "hh:mm:ss");
-        }
+        assert_eq!(read(&book, A, "numberformat"), "yyyy-mm-dd", "{format:?}");
+        assert_eq!(
+            read(&book, B, "numberformat"),
+            "yyyy-mm-dd hh:mm:ss",
+            "{format:?}"
+        );
+        assert_eq!(read(&book, C, "numberformat"), "hh:mm:ss", "{format:?}");
         if format == Xlsx {
             assert_eq!(read(&book, A, "text"), "2024-03-05");
             assert_eq!(read(&book, A, "type"), "Date");
@@ -151,7 +156,7 @@ fn serials_use_the_workbook_calendar() {
 
 #[test]
 fn import_keeps_the_destination_format() {
-    for format in [Xlsx, Xlsb] {
+    for format in [Xlsx, Xlsb, Ods] {
         let book = create(format)
             .unwrap()
             .set(A, Props::from_wire([("numberformat", "0.00")]))
@@ -235,5 +240,60 @@ fn staged_dates_and_pivot_members_follow_the_workbook_calendar() {
             }
             assert_eq!(read(&file, "/Sheet1/E4", "text"), "43894");
         }
+    }
+}
+
+#[test]
+fn excel_reads_pre_epoch_dates_as_text() {
+    for (epoch, iso) in [(false, "1899-12-30"), (true, "1903-12-31T23:59:59")] {
+        let file = create(Xlsx)
+            .unwrap()
+            .set("/", Props::from_wire([("workbook.date1904", epoch)]))
+            .unwrap();
+        let book = file.set(A, typed(iso)).unwrap();
+        assert_eq!(read(&book, A, "text"), iso);
+        assert_eq!(read(&book, A, "type"), "SharedString");
+        assert_eq!(
+            book.set(A, typed(iso)).unwrap().to_bytes().unwrap(),
+            book.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn ods_dates_keep_a_numeric_override_and_other_cell_properties() {
+    let book = create(Ods)
+        .unwrap()
+        .set(
+            A,
+            Props::from_wire([("value", "label"), ("font.bold", "true")]),
+        )
+        .unwrap()
+        .set(
+            B,
+            Props::from_wire([("value", "label"), ("numberformat", "0.00")]),
+        )
+        .unwrap()
+        .set("/Sheet1/A1:B1", typed("2024-03-05"))
+        .unwrap();
+    let book = open_bytes(book.to_bytes().unwrap()).unwrap();
+    assert_eq!(read(&book, A, "numberformat"), "yyyy-mm-dd");
+    assert_eq!(read(&book, A, "font.bold"), "true");
+    assert_eq!(read(&book, B, "numberformat"), "0.00");
+    for reversed in [false, true] {
+        let mut pairs = [
+            ("type", "date"),
+            ("value", "14:25:00"),
+            ("numberformat", "0.00"),
+        ];
+        if reversed {
+            pairs.reverse();
+        }
+        let book = book.set(C, Props::from_wire(pairs)).unwrap();
+        assert_eq!(read(&book, C, "numberformat"), "0.00");
+        assert_eq!(
+            book.set(C, typed("14:25:00")).unwrap().to_bytes().unwrap(),
+            book.to_bytes().unwrap()
+        );
     }
 }

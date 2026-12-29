@@ -355,21 +355,24 @@ Use `sweep` on a larger range to remove every merge wholly inside it.
 Use `type=date` with `set` or `add` in XLSX, XLSB, XLS and ODS. Giving
 only the type converts the stored values in a cell or range.
 
-| Value | Default Excel number format |
+| Value | Default number format |
 |---|---|
 | `2024-03-05` | `yyyy-mm-dd` |
 | `14:30:15` | `hh:mm:ss` |
 | `2024-03-05T14:30:15.125` | `yyyy-mm-dd hh:mm:ss` |
 
-Each Excel cell keeps its existing format unless it is General. Give
+Each cell keeps its existing number format unless it is General. Give
 `numberformat` in the same command to override it. For example, use
-`numberformat=hh:mm:ss.000` to show milliseconds. XLSX and XLSB also
+`numberformat=hh:mm:ss.000` in Excel workbooks to show milliseconds.
+XLSX, XLSB and ODS also
 keep existing number formats when importing dates from CSV or TSV.
 
 XLSX retains the ISO date in the cell, so `get` returns the original
-date text. XLS and XLSB store serial numbers in the workbook's 1900
-or 1904 date system. Use `type=string` for dates before that system's
-first day. ODS stores native date and time values.
+date text. Dates before the first day of the workbook's 1900 or 1904
+calendar are kept as text in XLSX. XLS and XLSB store serial numbers
+and require `type=string` for earlier dates. ODS stores native date
+and time values. For dates before 1900 in an ODS file intended for
+Excel, use `type=string` to avoid an Excel error.
 
 ## XLS cell formats and dates
 
