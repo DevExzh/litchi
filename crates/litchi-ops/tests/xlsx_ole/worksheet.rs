@@ -289,3 +289,50 @@ fn renamed_workbook_uses_the_office_main_part() {
         .unwrap();
     assert_eq!(content(copy.file()), bytes);
 }
+
+#[test]
+fn dumps_of_native_encrypted_workbooks_select_the_package_handler() {
+    use litchi_opc::{OpcPackage, PackURI, constants::relationship_type::OLE_OBJECT};
+    let file = blank()
+        .add(
+            "/Sheet1",
+            NewNode::wire("ole").prop(
+                Key::wire("src"),
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../test-data/microsoft-office/excel/excel-links-objects.xlsx"
+                ),
+            ),
+        )
+        .unwrap()
+        .file;
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let name = PackURI::new(prop(&file, PATH, "partName")).unwrap();
+    let encrypted =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-encrypted.xlsx");
+    package
+        .get_part_mut(&name)
+        .unwrap()
+        .set_blob(encrypted.to_vec());
+    let rels = package
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap()
+        .rels_mut();
+    let id = prop(&file, PATH, "relId");
+    let old = rels.remove(&id).unwrap();
+    rels.add_relationship(
+        OLE_OBJECT.to_owned(),
+        old.target_ref().to_owned(),
+        id,
+        false,
+    );
+    let mut bytes = Vec::new();
+    package.write_to(Cursor::new(&mut bytes)).unwrap();
+    let old = litchi_ops::open_bytes(bytes).unwrap();
+    let dump = old.dump().unwrap();
+    let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(prop(replay.file(), PATH, "progId"), "Package");
+    let data = content(replay.file());
+    assert!(data.windows(encrypted.len()).any(|b| b == encrypted));
+}

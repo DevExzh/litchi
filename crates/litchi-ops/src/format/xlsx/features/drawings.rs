@@ -59,7 +59,7 @@ impl Node<'_> {
                     pictures = true;
                     continue;
                 }
-                let Some(src) = self.part_uri(&image.part, &eager, None) else {
+                let Some((src, _)) = self.part_uri(&image.part, &eager, None) else {
                     pictures = true;
                     continue;
                 };
@@ -123,17 +123,26 @@ impl Node<'_> {
                 let resource = |part: &Part, image: bool| {
                     self.part_uri(part.name.as_str(), &eager, Some((part, image)))
                 };
+                let (src, protected) = resource(content, false)?;
+                // Older workbooks can contain a native encrypted package.
+                // Replay wraps it, so let add infer the matching program.
                 let mut props = Props::new()
                     .with(Key::wire("anchor"), anchor.a1())
-                    .with(Key::wire("progId"), program.to_owned())
-                    .with(Key::wire("src"), resource(content, false)?)
+                    .with(Key::wire("src"), src)
                     .with(Key::wire("oleKind"), kind)
                     .with(Key::wire("embedExt"), content.name.ext().to_owned());
                 let mut skipped = omitted_properties(&item.object);
+                if protected {
+                    if program != "Package" {
+                        skipped.push("progId");
+                    }
+                } else {
+                    props.push(Key::wire("progId"), program.to_owned());
+                }
                 if shared {
                     skipped.push("shared preview");
                 } else {
-                    props.push(Key::wire("preview"), resource(image, true)?);
+                    props.push(Key::wire("preview"), resource(image, true)?.0);
                     media.insert(image.name.to_string());
                 }
                 *bytes += size;
@@ -154,9 +163,10 @@ impl Node<'_> {
         path: &str,
         eager: &OnceCell<OpcPackage>,
         attachment: Option<(&litchi_xlsx::ole_objects::embedded::Part, bool)>,
-    ) -> Option<String> {
-        let encode = |bytes: &[u8]| -> Option<String> {
+    ) -> Option<(String, bool)> {
+        let encode = |bytes: &[u8]| -> Option<(String, bool)> {
             use super::super::feature_write::{classify, ole};
+            let mut protected = false;
             let mime = match attachment {
                 None => classify(bytes)?.0,
                 Some((_, true)) => ole::preview(bytes)?.0,
@@ -165,12 +175,13 @@ impl Node<'_> {
                     {
                         return None;
                     }
+                    protected = crate::format::embedded::protected_office(part.name.ext(), bytes);
                     &part.content_type
                 },
             };
             let mut result = format!("data:{mime};base64,");
             STANDARD.encode_string(bytes, &mut result);
-            Some(result)
+            Some((result, protected))
         };
         let uri = PackURI::new(path).ok()?;
         match &self.file().0.owner {

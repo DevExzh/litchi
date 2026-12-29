@@ -1,7 +1,7 @@
 //! The file of an embedded object: how Word, Excel and PowerPoint store it.
 //!
-//! An Office Open XML file is stored as it is, and so is an older Office
-//! file, which is a compound file. Office wraps every other file in a compound
+//! Office files keep their native bytes. Excel needs an additional wrapper
+//! around encrypted Office Open XML. Other files also use a compound
 //! file whose `Ole10Native` stream ([MS-OLEDS] 2.3.6) holds its name and its
 //! bytes, and opens it with the program that Windows has for the name.
 
@@ -120,6 +120,12 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     store(source, bytes, hints, format).map(Some)
 }
 
+/// An Office type with a four-letter extension normally contains ZIP
+/// bytes. Excel needs a Package when that type contains a compound file.
+pub(super) fn protected_office(ext: &str, bytes: &[u8]) -> bool {
+    ext.len() == 4 && bytes.starts_with(OLE2_SIGNATURE)
+}
+
 fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {
     // A data URI states its type; a path has a name with an extension.
     let (name, stated) = match source.strip_prefix("data:") {
@@ -192,7 +198,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     // Excel opens a native encrypted OOXML storage but cannot save its
     // host workbook. A named Package preserves that storage intact.
     let protected =
-        format == FileFormat::Xlsx && compound && office.is_some_and(|o| o.0.len() == 4);
+        format == FileFormat::Xlsx && office.is_some_and(|o| protected_office(o.0, &bytes));
     if protected || (!package && !raw) {
         let suffix = extension
             .as_deref()
