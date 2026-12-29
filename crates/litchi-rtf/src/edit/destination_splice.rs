@@ -7,9 +7,8 @@
 //! the parser recorded for the destination story.  Every byte outside the
 //! selected stories is copied verbatim.
 //!
-//! The located range must contain only text-producing tokens at its own
-//! group depth and balanced character-formatting groups below it, so the
-//! splice cannot change parser state for following content.  The candidate is
+//! When text starts or ends inside a formatting group, retain its braces
+//! and controls so the edit cannot change the following state. The candidate is
 //! reparsed with the source's open policy and compared with the source on
 //! every retained story before it is published.
 
@@ -54,13 +53,11 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             "compressed RTF needs a transport-aware destination rewrite",
         ));
     }
-    if !source_bytes.is_ascii() {
-        return Err(Error::unsupported_source(
-            "exact destination editing requires an ASCII RTF transport",
-        ));
-    }
-    let input = std::str::from_utf8(source_bytes)
-        .map_err(|_error| Error::unsupported_source("destination source is not ASCII"))?;
+    let view = super::run_transport(source_bytes)?;
+    let input = match view.as_deref() {
+        Some(text) => text,
+        None => std::str::from_utf8(source_bytes).map_err(|_| Error::PatchConflict)?,
+    };
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
@@ -105,7 +102,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             "destination text has no exact source provenance",
         ))?;
         splices.push(locate(
-            source_bytes,
+            input.as_bytes(),
             &tokens,
             &spans,
             story,
@@ -124,6 +121,14 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         }
     }
 
+    if view.is_some() {
+        super::byte_offsets(
+            input,
+            &mut splices
+                .iter_mut()
+                .flat_map(|s| [&mut s.range.start, &mut s.range.end]),
+        )?;
+    }
     let removed = splices
         .iter()
         .map(|splice| splice.range.len())
@@ -201,17 +206,17 @@ fn locate(
             "destination provenance is outside the source",
         ));
     }
-    validate_range(source, tokens, spans, &range)?;
-
-    let mut bytes = Vec::new();
+    let (mut bytes, retained) = formatting(source, tokens, spans, &range)?;
+    let prefix = bytes.len();
     encode_text(after, paragraphs, &mut bytes)?;
-    if needs_delimiter(source, tokens, spans, range.start)
+    if needs_delimiter(source, tokens, spans, range.start + prefix)
         && bytes
-            .first()
+            .get(prefix)
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-'))
     {
-        bytes.insert(0, b' ');
+        bytes.insert(prefix, b' ');
     }
+    bytes.extend(retained);
     Ok(Splice { range, bytes })
 }
 
@@ -246,19 +251,18 @@ fn needs_delimiter(
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
 }
 
-/// Accept only text-producing tokens at the range's own depth and balanced
-/// character-formatting groups below it.
-fn validate_range(
+/// Leave every group and formatting control of a fragmented selection
+/// in its original order. Insert the new text at the first text token,
+/// inside any formatting groups that preceded that token.
+fn formatting(
     source: &[u8],
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
     range: &Range<usize>,
-) -> Result<(), Error> {
-    if range.is_empty() {
-        return Ok(());
-    }
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
     let first = first_token_at_or_after(spans, range.start);
-    let mut depth = 0usize;
+    let mut prefix = Vec::new();
+    let mut suffix = Vec::new();
     for (token, span) in tokens.iter().zip(spans).skip(first) {
         if span.start >= range.end {
             break;
@@ -268,41 +272,33 @@ fn validate_range(
                 "destination provenance splits a source token",
             ));
         }
-        let word = source.get(span.clone()).unwrap_or_default();
+        let word = source.get(span.clone()).ok_or(Error::PatchConflict)?;
         match token {
-            Token::Text(_) => {},
-            Token::OpenBrace => depth = depth.saturating_add(1),
-            Token::CloseBrace => {
-                depth = depth.checked_sub(1).ok_or(Error::unsupported_source(
-                    "destination text closes an enclosing group",
-                ))?;
-            },
+            Token::Text(_) => continue,
+            Token::OpenBrace | Token::CloseBrace => {},
             Token::Binary(_) => {
                 return Err(Error::unsupported_source(
                     "destination text contains binary data",
                 ));
             },
-            Token::Control(_) => {
-                let name = control_name(word);
-                let admitted = match name {
-                    None => true,
-                    Some(name) if is_text_control(name) => true,
-                    Some(name) => depth > 0 && is_character_format_control(name),
-                };
-                if word == br"\*" || !admitted {
+            Token::Control(_) => match control_name(word) {
+                None if word != br"\*" => continue,
+                Some(name) if is_text_control(name) => continue,
+                Some(name) if is_character_format_control(name) => {},
+                _ => {
                     return Err(Error::unsupported_source(
                         "destination text contains a structural or state-changing control",
                     ));
-                }
+                },
             },
         }
+        if span.start == range.start + prefix.len() {
+            prefix.extend_from_slice(word);
+        } else {
+            suffix.extend_from_slice(word);
+        }
     }
-    if depth != 0 {
-        return Err(Error::unsupported_source(
-            "destination text leaves a group open",
-        ));
-    }
-    Ok(())
+    Ok((prefix, suffix))
 }
 
 /// The letters of a control word, or `None` for a control symbol.

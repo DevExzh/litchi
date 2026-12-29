@@ -146,3 +146,58 @@ fn reordering_cannot_detach_bookmarked_text() {
     assert!(file.swap(first, "/body/p[1]/r[2]").is_err());
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn edits_keep_the_original_frame_type_and_undo_bytes() {
+    use litchi_rtf::transport::{CompressionLimits, DecompressionLimits, compress, decompress};
+    let input = b"{\\rtf1\\ansi\\ansicpg1252\\pard Caf\xe9{\\b One}\\par\\pard Tail\\par}";
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"set","path":"/body/p[1]/r[2]","props":{"text":"Two","italic":true}},
+        {"command":"swap","path":"/body/p[1]/r[1]","path2":"/body/p[1]/r[2]"},
+        {"command":"move","path":"/body/p[2]","index":0}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for lzfu in [false, true] {
+        let frame = compress(input, lzfu, CompressionLimits::default()).unwrap();
+        let file = open_bytes(frame.as_slice()).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch(&items, mode).unwrap();
+            let bytes = commit.file().to_bytes().unwrap();
+            assert_eq!(&bytes[8..12], &frame[8..12]);
+            let payload = decompress(&bytes, DecompressionLimits::default()).unwrap();
+            assert!(payload.windows(9).any(|x| x == br"\pard Tai"));
+            let reopened = open_bytes(bytes).unwrap();
+            assert_eq!(text(&reopened, "/body/p[2]"), "TwoCafé");
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&reopened)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                frame
+            );
+        }
+    }
+}
+
+#[test]
+fn destination_text_can_straddle_character_groups_on_an_eight_bit_source() {
+    let bytes=b"{\\rtf1\\ansi\\ansicpg1252{\\header {\\b H}{\\i ead}\\par}Caf\xe9{\\super\\chftn{\\footnote\\pard\\plain\\chftn {\\b N}{\\i ote}}}\\par\\trowd\\cellx1500\\pard\\intbl {\\b C}{\\i ell}\\cell\\row\\pard End\\par}";
+    for path in ["/body/tbl[1]/tr[1]/tc[1]", "/header[1]", "/footnote[1]"] {
+        let file = open_bytes(bytes.as_slice()).unwrap();
+        let changed = file.set(path, wire_props! {"text"=>"Changed"}).unwrap();
+        assert_eq!(text(&changed, path), "Changed");
+        let output = changed.to_bytes().unwrap();
+        assert!(output.windows(4).any(|s| s == b"Caf\xe9"));
+        assert!(
+            output.windows(17).any(|s| s == br"{\b Changed}{\i }"),
+            "{path} {}",
+            String::from_utf8_lossy(&output)
+        );
+    }
+}
