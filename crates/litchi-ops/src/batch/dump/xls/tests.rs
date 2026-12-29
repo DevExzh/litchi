@@ -420,3 +420,30 @@ fn optional_page_settings_yield_to_existing_commands() {
     );
     assert_eq!(out.warnings.len(), 1);
 }
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn page_text_does_not_trial_replay_formatted_cells() {
+    use super::super::trial::REPLAYS;
+    let values = with_values(1600);
+    let cells = crate::create(FileFormat::Xls)
+        .unwrap()
+        .batch(&values.items, crate::BatchMode::Atomic)
+        .unwrap();
+    let file = cells
+        .file()
+        .set(
+            "/sheet[1]/A1:A1600",
+            Props::new().with(Key::wire("font.bold"), true),
+        )
+        .unwrap()
+        .set(
+            "/sheet[1]",
+            Props::new().with(Key::wire("firstHeader.left"), "Test"),
+        )
+        .unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() >= 1600);
+    assert_eq!(REPLAYS.get(), 0);
+}
