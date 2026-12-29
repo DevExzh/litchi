@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 mod composition;
 mod destination_splice;
+mod frame;
 mod header;
 mod info;
 mod layout_source;
@@ -3928,7 +3929,6 @@ impl Edit {
             ));
         }
         self.ensure_operation_room_for(updates.len())?;
-        ensure_paragraph_layout_source(&self.source)?;
 
         let mut staged = Vec::new();
         staged.try_reserve_exact(updates.len()).map_err(|_error| {
@@ -4504,6 +4504,9 @@ impl Edit {
     /// Returns an error when the changed source is outside the supported
     /// closure or candidate validation/readback fails.
     pub fn commit(self) -> Result<Commit, Error> {
+        if self.needs_decoding() {
+            return self.edit_frame(&mut Self::commit);
+        }
         if !self.marks.is_empty() {
             return self.commit_marks();
         }
@@ -4730,6 +4733,8 @@ impl Edit {
     /// read back with every untouched paragraph unchanged and the changed
     /// ones with exactly their new format.
     fn commit_layout_rewrite(self) -> Result<Commit, Error> {
+        // Only the whole-body fallback needs every paragraph to be plain.
+        ensure_paragraph_layout_source(&self.source)?;
         let source = self.source.clone();
         let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",

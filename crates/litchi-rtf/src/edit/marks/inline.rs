@@ -205,6 +205,12 @@ impl Edit {
     /// Refuses places of another source, and a new bookmark whose name is in
     /// use in the package or occurs twice in the change.
     pub fn commit_inline(mut self, mut change: InlineChange<'_>) -> Result<Commit, Error> {
+        if let InlineChange::RemovePictures(indices) = &change
+            && self.framed()
+        {
+            return self
+                .edit_frame(&mut |edit| edit.commit_inline(InlineChange::RemovePictures(indices)));
+        }
         if !self.operations.is_empty() || !self.marks.is_empty() {
             return Err(Error::PatchConflict);
         }

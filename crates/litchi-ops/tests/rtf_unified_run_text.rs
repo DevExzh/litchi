@@ -426,16 +426,13 @@ fn exact_noops_bypass_changed_source_closure_after_target_validation() {
             )
             .unwrap();
         assert_eq!(changed.to_bytes().unwrap(), bytes);
-        assert_eq!(
-            source
-                .set(
-                    "/body/p[1]/r[1]",
-                    props! {litchi_ops::Key::wire("text")=>"changed"}
-                )
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
-        );
+        let updated = source
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text")=>"changed"},
+            )
+            .unwrap();
+        assert_eq!(text(&updated, "/body/p[1]/r[1]"), "changed");
         assert!(
             source
                 .set(

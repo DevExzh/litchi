@@ -239,6 +239,10 @@ impl Edit {
         positions: &[Position],
         patches: &[ParagraphAppearance],
     ) -> Result<Commit, Error> {
+        if self.framed() {
+            return self
+                .edit_frame(&mut |edit| edit.commit_paragraph_appearances(positions, patches));
+        }
         if patches.len() != 1 && patches.len() != positions.len() {
             return Err(Error::unsupported_operation(
                 "expected one RTF patch per paragraph",
@@ -298,9 +302,8 @@ impl Edit {
         let bytes = source
             .source_bytes()
             .ok_or(Error::unsupported_source("missing RTF source"))?;
-        let input = std::str::from_utf8(bytes).map_err(|_| {
-            Error::unsupported_source("RTF paragraph formatting requires ASCII or UTF-8 transport")
-        })?;
+        let view = super::syntax(bytes);
+        let input = view.as_ref();
         let arena = super::Bump::new();
         let mut lexer = super::Lexer::new_with_limits(input, &arena, source.limits())
             .for_document(source.options().leniency_value());

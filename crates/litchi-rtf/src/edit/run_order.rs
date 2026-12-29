@@ -41,6 +41,9 @@ impl Edit {
         to: usize,
         swap: bool,
     ) -> Result<Commit, Error> {
+        if self.framed() {
+            return self.edit_frame(&mut |edit| edit.reorder(paragraph, from, to, swap));
+        }
         if !self.operations.is_empty() || !self.marks.is_empty() {
             return Err(Error::PatchConflict);
         }
