@@ -101,6 +101,8 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
     let mut budget = BUDGET;
+    let mut links = Vec::new();
+    let mut snapshots = 1usize;
     // A best-effort replay keeps both endpoints of each individual edit.
     // Reserve space for the body and the growing prefix of inline objects.
     let mut history = SemanticLimits::default().max_snapshot_bytes();
@@ -115,9 +117,14 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         Package::new().ok()
     };
     let max = SemanticLimits::default().max_operations();
+    if !package.fields().is_empty() {
+        out.items
+            .reserve_exact(objects.len().min(max.saturating_sub(out.items.len())));
+    }
     for (i, paragraph) in package.body().paragraphs().enumerate() {
         let range = paragraph.text_range();
         let first = out.items.len();
+        let first_link = links.len();
         let mut runs = paragraph.runs().enumerate();
         let mut end = range.start;
         let mut previous = None;
@@ -157,7 +164,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None
             } else {
                 match object {
-                    Object::Field(i) => package.fields().get(i).and_then(|f| field(f, &mut exact)),
+                    Object::Field(i) => field(package, i, &mut exact),
                     Object::Bookmark(i) => raw
                         .bookmarks()
                         .bookmarks()
@@ -244,6 +251,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                     continue;
                 };
                 history = left;
+                snapshots += 1;
             }
             budget -= charge;
             let mut item = BatchItem::new("add");
@@ -253,6 +261,14 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None => format!("{path}/p[{}]", i + 1).into(),
             });
             item.index = (!at_end && run.is_none()).then_some(0);
+            if let Object::Field(field) = object
+                && package
+                    .fields()
+                    .get(field)
+                    .is_some_and(|f| f.field_type == litchi_rtf::field::FieldType::Hyperlink)
+            {
+                links.push((out.items.len(), field));
+            }
             item.props = Some(props);
             out.items.push(item);
         }
@@ -260,11 +276,45 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         let added = out.items.get_mut(first..).unwrap_or_default();
         let start = added.partition_point(|item| item.index.is_some());
         added[..start].reverse();
+        for (item, _) in links.iter_mut().skip(first_link) {
+            if *item < first + start {
+                *item = first + start - 1 - (*item - first);
+            }
+        }
+    }
+    // Reserve the entire replayable prefix before spending any space on
+    // link formatting. It shares each later history snapshot with the text.
+    // Each link already reserved 256 bytes beyond its operands and text.
+    // Keep 96 for the field and switches and use the rest for run controls.
+    budget = budget.min(history / (2 * snapshots)) + links.len() * 160;
+    let mut omitted = Vec::new();
+    for (item, field) in links {
+        if let Some(cmd) = out.items.get_mut(item) {
+            let props = cmd
+                .props
+                .as_mut()
+                .filter(|_| cmd.kind.as_deref() == Some("hyperlink"));
+            link_style(package, field, props, &mut budget, &mut omitted);
+        }
+    }
+    let mut losses = package.hyperlink_omissions().peekable();
+    if !omitted.is_empty() || losses.peek().is_some() {
+        let mut message = String::from("dump skipped RTF link formatting or embedded content");
+        for word in losses {
+            message.push_str(" \\");
+            message.push_str(word);
+        }
+        for key in omitted {
+            message.push(' ');
+            message.push_str(key);
+        }
+        out.warnings
+            .push(Error::new(Code::UnsupportedElement, message));
     }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, comments, breaks or notes with settings that replay cannot write, or those beyond its limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, link formatting, comments, breaks or notes with settings that replay cannot write, or those beyond its limits",
         ));
     }
 }
@@ -286,10 +336,19 @@ fn bookmark(name: &str) -> Option<Item> {
     Some((ElementKind::Bookmark, props))
 }
 
-fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
+fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
+    let field = package.fields().get(i)?;
     let code = field.instruction.trim();
-    let text = &field.result;
-    if !field.result_events.is_empty()
+    let text = if field.field_type == litchi_rtf::field::FieldType::Hyperlink {
+        package.hyperlink_replay_text(i)?
+    } else {
+        std::borrow::Cow::Borrowed(field.result.as_ref())
+    };
+    if field
+        .result_events
+        .iter()
+        .any(|&event| field.hyperlink_drawing(event).is_none())
+        || text.len() > litchi_rtf::field::MAX_RESULT_LEN
         || code.is_empty()
         || code.chars().any(char::is_control)
         || text.chars().any(|c| c.is_control() && c != '\t')
@@ -298,25 +357,111 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     }
     // The state bits, such as a lock, are lost.
     *exact &= field.status == Default::default();
-    let mut props = Props::new();
     // Only a link that `add` spells the same way is written as one.
-    let link = field.hyperlink().filter(|link| {
-        let (url, anchor) = (link.external_target(), link.bookmark());
-        url.is_some() != anchor.is_some()
-            && InlineObject::hyperlink(url, anchor, link.screen_tip(), "")
-                .is_ok_and(|object| object.instruction() == Some(code))
+    let link = field
+        .hyperlink()
+        .filter(|link| link.has_canonical_instruction());
+    // Allocate once, including any formatting filled in after budgeting.
+    let capacity = link.as_ref().map_or(2, |link| {
+        let n = usize::from(link.external_target().is_some())
+            + usize::from(link.bookmark().is_some())
+            + usize::from(link.screen_tip().is_some())
+            + usize::from(!text.is_empty());
+        n + package.hyperlink_replay_formats(i).next().map_or(0, |f| {
+            usize::from(f.bold().is_some())
+                + usize::from(f.italic().is_some())
+                + usize::from(f.size().is_some())
+                + usize::from(f.underline().is_some())
+                + usize::from(f.font_name(package).is_some())
+                + usize::from(f.foreground(package).is_some())
+        })
     });
+    let mut props = Props::with_capacity(capacity);
     let kind = if let Some(link) = link {
         push(&mut props, "url", link.external_target());
-        push(&mut props, "anchor", link.bookmark());
+        push(
+            &mut props,
+            if link.external_target().is_some() {
+                "docLocation"
+            } else {
+                "anchor"
+            },
+            link.bookmark(),
+        );
         push(&mut props, "tooltip", link.screen_tip());
         ElementKind::Hyperlink
     } else {
         push(&mut props, "instruction", Some(code));
         ElementKind::Field
     };
-    push(&mut props, "text", Some(text));
+    push(&mut props, "text", Some(&text));
+    if kind == ElementKind::Field && field.field_type == litchi_rtf::field::FieldType::Hyperlink {
+        *exact = false;
+    }
     Some((kind, props))
+}
+
+fn link_style(
+    package: &Package,
+    i: usize,
+    mut props: Option<&mut Props<'static>>,
+    budget: &mut usize,
+    omitted: &mut Vec<&'static str>,
+) {
+    use crate::format::rtf::links;
+    let mut formats = package.hyperlink_replay_formats(i);
+    let Some(first) = formats.next() else {
+        return;
+    };
+    let mut missing = |key| {
+        if !omitted.contains(&key) {
+            omitted.push(key);
+        }
+    };
+    for other in formats.filter(|f| *f != first) {
+        for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
+            if links::style(package, &other, j) != links::style(package, &first, j) {
+                missing(spec.name);
+            }
+        }
+    }
+    for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
+        if let Some(value) = links::style(package, &first, j) {
+            use crate::node::Value;
+            use crate::props::PropValue;
+            let Some(props) = props.as_deref_mut() else {
+                missing(spec.name);
+                continue;
+            };
+            let (cost, value) = match value {
+                Value::Text(name) if litchi_rtf::edit::RunTables::can_append_font(&name) => {
+                    // ASCII never needs a Unicode escape. Even a brace or
+                    // backslash costs only two bytes in the font table.
+                    let expansion = if name.is_ascii() { 2 } else { 8 };
+                    (
+                        name.len() * expansion + 48,
+                        PropValue::from(name.into_owned()),
+                    )
+                },
+                Value::Bool(flag) => (4, PropValue::Bool(flag)),
+                Value::Length(size) => (10, PropValue::Length(size)),
+                Value::Color(color) => (48, PropValue::Color(color)),
+                Value::Token(token) => (16, PropValue::from(token)),
+                _ => {
+                    missing(spec.name);
+                    continue;
+                },
+            };
+            if cost > *budget {
+                missing(spec.name);
+                continue;
+            }
+            *budget -= cost;
+            props.push(Key::wire(spec.name), value);
+        } else if spec.name == "underline" && first.underline().is_some() {
+            missing(spec.name);
+        }
+    }
 }
 
 fn picture(pic: &Picture<'_>) -> Option<Item> {
