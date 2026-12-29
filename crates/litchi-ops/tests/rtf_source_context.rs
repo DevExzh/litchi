@@ -251,3 +251,31 @@ fn moving_the_last_run_to_the_end_can_cross_a_line_break() {
         .unwrap();
     assert_eq!(text(&moved, "/body/p[1]"), "\nA");
 }
+
+#[test]
+fn removing_the_final_run_keeps_trailing_objects_in_the_paragraph() {
+    for tail in [
+        r"{\field{\*\fldinst PAGE}{\fldrslt 1}}",
+        r"{\pict\pngblip 89504e47}",
+        r"{\super\chftn{\footnote Note}}",
+        r"{\shp{\*\shpinst{\sp{\sn wzName}{\sv Logo}}}}",
+        r"{\*\vendor data}{\pict\pngblip 89504e47}",
+    ] {
+        let source = format!(r"{{\rtf1\ansi Top\par\pard Text{tail}}}");
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let path = "/body/p[2]/r[1]";
+        for result in [file.remove(path), file.set(path, wire_props! {"text"=>""})] {
+            let bytes = result.unwrap().to_bytes().unwrap();
+            let raw = std::str::from_utf8(&bytes).unwrap();
+            assert!(
+                raw.starts_with(&format!(r"{{\rtf1\ansi Top\par\pard {tail}")),
+                "{raw}"
+            );
+            let reopened = open_bytes(bytes).unwrap();
+            assert_eq!(reopened.query("p").unwrap().count(), 2);
+            if tail.contains("pict") {
+                assert_eq!(reopened.query("picture").unwrap().count(), 1);
+            }
+        }
+    }
+}

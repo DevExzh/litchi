@@ -6125,8 +6125,15 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_runs = run_fields::sources(&edit.source, false, None)?;
     let preserve_terminal_empty = terminal_paragraph_becomes_empty(&edit.source, &edit.operations);
+    let mut marks = Vec::new();
+    let source_runs = run_fields::sources(
+        &edit.source,
+        false,
+        preserve_terminal_empty.then_some(&mut marks),
+    )?;
+    let mark_after_objects =
+        preserve_terminal_empty && source_runs.last().is_some_and(|r| r.trailing);
     let terminal_run = edit
         .source
         .body()
@@ -6181,6 +6188,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
                 continue;
             }
             let encoded = if preserve_terminal_empty
+                && !mark_after_objects
                 && text_after.is_empty()
                 && *paragraph == edit.source.paragraph_count().saturating_sub(1)
                 && *run == terminal_run
@@ -6209,10 +6217,19 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
             ));
         }
     }
+    if mark_after_objects {
+        let at = *marks.last().ok_or(Error::PatchConflict)?;
+        replacements.push((at..at, PARAGRAPH_SPLIT_BYTES.to_vec()));
+    }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
-    validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
+    validate_opaque_anchors(
+        &edit.source,
+        &snapshot,
+        &edit.operations,
+        mark_after_objects,
+    )?;
     run_fields::verify(&edit.source, &snapshot)?;
     validate_run_text_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
@@ -12093,6 +12110,15 @@ fn validate_opaque_preservation(
     target: &Package,
     operations: &[Operation],
 ) -> Result<(), Error> {
+    validate_opaque_anchors(source, target, operations, false)
+}
+
+fn validate_opaque_anchors(
+    source: &Package,
+    target: &Package,
+    operations: &[Operation],
+    mark_after_objects: bool,
+) -> Result<(), Error> {
     let source_nodes = source
         .opaque()
         .iter()
@@ -12160,7 +12186,14 @@ fn validate_opaque_preservation(
             let changes = position_changes.as_ref().ok_or(Error::unsupported_source(
                 "body position changes are unavailable",
             ))?;
-            project_base_position_from_changes(source_position, changes)?
+            let projected = project_base_position_from_changes(source_position, changes)?;
+            // The extra paragraph mark normally replaces the last run. When
+            // objects follow it, all their anchors precede the new mark.
+            if mark_after_objects && source_position == source.body().len() {
+                projected.checked_sub(1).ok_or(Error::PatchConflict)?
+            } else {
+                projected
+            }
         };
         if target_position != projected_position
             || target_node.kind() != source_node.kind()
