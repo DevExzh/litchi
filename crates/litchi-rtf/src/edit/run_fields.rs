@@ -2,6 +2,7 @@
 //! including the instruction and result, when mapping the editable text.
 
 use super::{Error, OrdinaryRunSource, Package, mapped_run_sources};
+use crate::lexer::{ControlWord as C, Token};
 
 pub(super) const CHANGES_TEXT: &str =
     "this edit would change other text or formatting, choose a different run";
@@ -71,8 +72,7 @@ pub(super) struct CellScope {
 }
 
 impl CellScope {
-    pub(super) fn skip(&mut self, token: &crate::lexer::Token<'_>) -> bool {
-        use crate::lexer::{ControlWord as C, Token};
+    pub(super) fn skip(&mut self, token: &Token<'_>) -> bool {
         match token {
             Token::Control(C::Pard) => *self = Self::default(),
             Token::Control(C::InTable) => self.in_table = true,
@@ -123,46 +123,121 @@ pub(super) fn verify(before: &Package, after: &Package) -> Result<(), Error> {
     Ok(())
 }
 
-/// Some producers leave a result group outside its field. The reader
-/// exposes that text on the ordinary run axis. Count it for addressing,
-/// but never let a run replacement span it.
-#[derive(Default)]
-pub(super) struct Detached {
-    depth: Option<usize>,
-    touched: bool,
+/// A visible run can belong to a destination. Count its text for addressing,
+/// but never replace the destination or insert body text into it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Protection {
+    #[default]
+    None,
+    FieldResult,
+    WholeEntry,
+    InsideEntry,
 }
 
-impl Detached {
-    pub(super) fn opens(
+pub(super) const IN_ENTRY: &str =
+    "choose a body run outside the RTF index or table of contents entry";
+
+impl Protection {
+    pub(super) fn check(self, replace: bool) -> Result<(), Error> {
+        match self {
+            Self::None => Ok(()),
+            Self::FieldResult => Err(Error::unsupported_source(
+                "the RTF run contains a detached field result",
+            )),
+            Self::WholeEntry if !replace => Ok(()),
+            Self::WholeEntry | Self::InsideEntry => Err(blocked_text(IN_ENTRY)),
+        }
+    }
+}
+
+fn blocked_text(reason: &'static str) -> Error {
+    Error::Refused(super::Refusal::new(
+        super::RefusalKind::UnsupportedContent,
+        "text",
+        reason,
+    ))
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Scope {
+    pub(super) protection: Protection,
+    pub(super) navigation: bool,
+    pub(super) hidden: bool,
+}
+
+pub(super) fn entry(control: &C<'_>) -> bool {
+    matches!(
+        control,
+        C::IndexEntry
+            | C::TableOfContentsEntry
+            | C::TableOfContentsEntryNoPage
+            | C::IndexReplacementText
+            | C::IndexBookmarkRange
+    )
+}
+
+impl Scope {
+    pub(super) fn skip_group(
         &mut self,
-        tokens: &[crate::lexer::Token<'_>],
+        tokens: &[Token<'_>],
         open: usize,
-        depth: usize,
+        after: Option<&[u8]>,
     ) -> bool {
-        if matches!(
-            tokens.get(open + 1),
-            Some(crate::lexer::Token::Control(
-                crate::lexer::ControlWord::FieldResult
-            ))
-        ) {
-            self.depth.get_or_insert(depth);
-            return true;
+        match tokens.get(open + 1) {
+            Some(Token::Control(C::FieldResult)) => self.protection = Protection::FieldResult,
+            Some(Token::Control(
+                C::IndexEntry | C::TableOfContentsEntry | C::TableOfContentsEntryNoPage,
+            )) => {
+                self.navigation = true;
+                self.protection = Protection::InsideEntry;
+            },
+            // Only subdestinations of an index entry are page references.
+            Some(Token::Control(C::IndexReplacementText | C::IndexBookmarkRange))
+                if self.navigation =>
+            {
+                return true;
+            },
+            Some(Token::Control(C::IndexReplacementText | C::IndexBookmarkRange)) => {
+                self.protection = Protection::InsideEntry;
+            },
+            // Unstarred versions are ordinary text to the reader.
+            Some(Token::Control(C::BookmarkStart | C::BookmarkEnd | C::AnnotationInitials)) => {},
+            _ => {
+                return super::ordinary_run_group_is_destination(tokens, open)
+                    || super::marks::inline::holds_no_text(after);
+            },
         }
         false
     }
 
-    pub(super) fn close(&mut self, depth: usize) {
-        if self.depth == Some(depth) {
-            self.depth = None;
+    pub(super) fn control(&mut self, control: &C<'_>) {
+        match control {
+            C::Hidden(on) => self.hidden = *on,
+            C::Plain => self.hidden = false,
+            // An entry after a formatting prefix is read as ordinary text.
+            c if entry(c) => self.protection = Protection::InsideEntry,
+            _ => {},
         }
     }
 
-    pub(super) fn text(&mut self) {
-        self.touched |= self.depth.is_some();
-    }
-
-    pub(super) fn take(&mut self) -> bool {
-        std::mem::take(&mut self.touched)
+    /// A group holding one run can be formatted or used as an insertion
+    /// boundary from outside, without touching even its nested controls.
+    pub(super) fn close(
+        self,
+        parent: Self,
+        range: std::ops::Range<usize>,
+        runs: &mut [OrdinaryRunSource],
+    ) {
+        if self.protection == Protection::InsideEntry
+            && parent.protection == Protection::None
+            && let [run] = runs
+            && run.protection == Protection::InsideEntry
+            && range.start <= run.source.start
+            && run.source.end <= range.end
+        {
+            run.source = range;
+            run.protection = Protection::WholeEntry;
+        }
     }
 }
 

@@ -435,3 +435,115 @@ fn a_line_after_the_table_is_not_a_table_separator() {
         "\nNext"
     );
 }
+
+#[test]
+fn visible_entries_keep_the_addresses_of_surrounding_runs() {
+    for (entry, after) in [
+        (r"{\xe idx}", 3),
+        (r"{\tc Head}", 3),
+        (r"{\txe see}", 3),
+        (r"{\xe {\rtlch idx}}", 3),
+        (r"{\tc {Head}\tcl2}", 3),
+        (r"{\tcn Head}", 3),
+        (r"{\xe idx{\txe see}}", 3),
+        (r"{\xe idx{\rxe bm}}", 3),
+        (r"{\xe Head\par Body}", 5),
+        (r"{\tc Head\line Body}", 5),
+        (r"{\xe \u945?idx}", 3),
+        (r"{\tc {\b Alpha}Beta}", 4),
+        (r"{\xe {\v hide}{\v0 show}}", 3),
+        (r"{\v {\xe {\v idx}}}", 2),
+        (r"{\*\xe idx}", 2),
+        (r"{\pard\plain \xe idx}", 3),
+        (r"{\atnid id}", 3),
+        (r"{\bkmkstart b}", 3),
+        (r"{\bkmkend b}", 3),
+    ] {
+        let input = format!(r"{{\rtf1\ansi\pard One\par z{entry}Tail\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        let last = format!("/body/p[2]/r[{after}]");
+        assert_eq!(text(&file, &last), "Tail", "{entry}");
+        for changed in [
+            file.set(path, wire_props! {"text"=>"New"}),
+            file.set(path, wire_props! {"bold"=>true}),
+            file.remove(path),
+            file.add("/body/p[1]", add_run()).map(|a| a.file),
+            file.set(&last, wire_props! {"text"=>"New"}),
+            file.set("/body/p[2]/r[1]", wire_props! {"italic"=>true}),
+        ] {
+            let edited = changed.unwrap_or_else(|e| panic!("{entry} {e}"));
+            let bytes = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+            assert!(bytes.contains(entry), "{bytes}");
+        }
+    }
+}
+
+#[test]
+fn run_text_and_insertions_never_write_inside_an_entry() {
+    use litchi_ops::Placement;
+    for entry in [
+        r"{\xe idx}",
+        r"{\tc Head}",
+        r"{\txe see}",
+        r"{\tcn {Head}\tcl2}",
+        r"{\xe {\rtlch idx}}",
+        r"{\pard\plain \xe idx}",
+        r"{\xe idx{\txe see}}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\pard z{entry}\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let path = "/body/p[1]/r[2]";
+        let first = "/body/p[1]/r[1]";
+        assert!(
+            file.set(path, wire_props! {"text"=>"New"}).is_err(),
+            "{entry}"
+        );
+        assert!(file.remove(path).is_err(), "{entry}");
+        assert!(file.swap(first, path).is_err(), "{entry}");
+        for node in [
+            add_run(),
+            add_run().at(Placement::before(path).unwrap()),
+            add_run().at(Placement::after(first).unwrap()),
+        ] {
+            let added = file
+                .add("/body/p[1]", node)
+                .unwrap_or_else(|e| panic!("{entry} {e}"));
+            let bytes = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+            assert!(bytes.contains(entry), "{bytes}");
+        }
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn formatting_the_only_visible_run_wraps_the_entry() {
+    let input = br"{\rtf1\ansi\pard {\xe idx}Tail\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let bold = file
+        .set("/body/p[1]/r[1]", wire_props! {"bold"=>true})
+        .unwrap();
+    let bytes = String::from_utf8(bold.to_bytes().unwrap()).unwrap();
+    assert!(bytes.contains(r"{\xe idx}"), "{bytes}");
+    assert_eq!(text(&bold, "/body/p[1]"), "idxTail");
+    let same = file
+        .set("/body/p[1]/r[1]", wire_props! {"text"=>"idx","bold"=>true})
+        .unwrap();
+    assert!(
+        String::from_utf8(same.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"{\xe idx}")
+    );
+}
+
+#[test]
+fn paragraph_text_cannot_replace_an_entry_after_formatting_controls() {
+    for entry in [r"{\tcn Head}", r"{\pard\plain \xe idx}", r"{\rxe x}"] {
+        let input = format!(r"{{\rtf1\ansi\pard {entry}\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        assert!(
+            file.set("/body/p[1]", wire_props! {"text"=>"New"}).is_err(),
+            "{entry}"
+        );
+    }
+}

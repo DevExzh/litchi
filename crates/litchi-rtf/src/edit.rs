@@ -5861,13 +5861,10 @@ fn commit_body_run_formats(
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
-        if source_run.detached_result {
-            return Err(Error::unsupported_source(
-                "the RTF run contains a detached field result",
-            ));
-        }
+        source_run.protection.check(false)?;
         let changed = RunFormatPatch::changed_from(*before, *after);
-        if changed.font.is_some()
+        if source_run.protection == run_fields::Protection::WholeEntry
+            || changed.font.is_some()
             || changed.color.is_some()
             || changed.highlight.is_some()
             || changed.underline_color.is_some()
@@ -5983,14 +5980,19 @@ fn ordinary_run_insertion_source_offsets(
                     run: *run,
                     count: run_count,
                 })?;
+            let outside = candidate.protection == run_fields::Protection::WholeEntry;
             if *run < run_count {
-                (candidate.source.start, false)
+                if candidate.protection == run_fields::Protection::InsideEntry {
+                    return Err(Error::unsupported_source(run_fields::IN_ENTRY));
+                }
+                (candidate.source.start, outside)
             } else if (!adjacent && candidate.trailing)
                 || (candidate.revised && !candidate.trailing)
+                || candidate.protection == run_fields::Protection::InsideEntry
             {
                 (mark()?, true)
             } else {
-                (candidate.source.end, false)
+                (candidate.source.end, outside)
             }
         };
         offsets.push(source_offset);
@@ -6185,11 +6187,10 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
-        if source_run.detached_result {
-            return Err(Error::unsupported_source(
-                "the RTF run contains a detached field result",
-            ));
-        }
+        let text_after = text_after.as_ref().filter(|_| {
+            source_run.protection == run_fields::Protection::None || text_before != text_after
+        });
+        source_run.protection.check(text_after.is_some())?;
         let changed = RunFormatPatch::changed_from(*before, *after);
         if let Some(text_after) = text_after {
             let original = text_before.as_deref().ok_or(Error::Internal(
@@ -6209,7 +6210,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
                 encoded_run_text_replacement(text_after, changed, edit.source.limits())?
             };
             replacements.push((source_run.source.clone(), encoded));
-        } else {
+        } else if !changed.is_empty() {
             replacements.push((
                 source_run.source.start..source_run.source.start,
                 encoded_run_format_boundary_controls(
@@ -8134,7 +8135,7 @@ fn ordinary_paragraph_source_map_inner(
 struct OrdinaryRunSource {
     revised: bool,
     trailing: bool,
-    detached_result: bool,
+    protection: run_fields::Protection,
     ambiguous_anchor: bool,
     paragraph: usize,
     run: usize,
@@ -8388,7 +8389,8 @@ fn scan_run_sources(
     let mut encoding = crate::codec::parser::SourceTextEncoding::default();
     let mut text_state_stack = Vec::new();
     let mut ignored_group_depth = 0usize;
-    let mut detached = run_fields::Detached::default();
+    let mut scope = run_fields::Scope::default();
+    let mut protection = run_fields::Protection::None;
     let mut revised = false;
     let mut text_offset = 0usize;
     let mut suffix_start = None;
@@ -8403,20 +8405,32 @@ fn scan_run_sources(
         let ignored_before = ignored_group_depth;
         match token {
             crate::lexer::Token::OpenBrace => {
-                text_state_stack.push((unicode_skip, encoding, cell, revised));
+                text_state_stack.push((
+                    unicode_skip,
+                    encoding,
+                    cell,
+                    revised,
+                    scope,
+                    absolute_span.start,
+                    result.len(),
+                ));
                 if ignored_before != 0
-                    || ((ordinary_run_group_is_destination(&tokens, token_index)
-                        || marks::inline::holds_no_text(source_bytes.get(absolute_span.end..)))
-                        && !detached.opens(&tokens, token_index, text_state_stack.len()))
+                    || scope.skip_group(&tokens, token_index, source_bytes.get(absolute_span.end..))
                 {
                     ignored_group_depth = ignored_group_depth.saturating_add(1);
                 }
             },
             crate::lexer::Token::CloseBrace => {
-                detached.close(text_state_stack.len());
-                (unicode_skip, encoding, cell, revised) = text_state_stack
+                let inner = scope;
+                let (start, first);
+                (unicode_skip, encoding, cell, revised, scope, start, first) = text_state_stack
                     .pop()
                     .ok_or(Error::unsupported_source(run_fields::UNMAPPED))?;
+                inner.close(
+                    scope,
+                    start..absolute_span.end,
+                    result.get_mut(first..).ok_or(Error::PatchConflict)?,
+                );
                 if ignored_before != 0 {
                     ignored_group_depth = ignored_group_depth.saturating_sub(1);
                 }
@@ -8613,6 +8627,11 @@ fn scan_run_sources(
                     fallback_cursor.saturating_sub(1)
                 };
             },
+            crate::lexer::Token::Control(
+                crate::lexer::ControlWord::Par | crate::lexer::ControlWord::Line,
+            ) if scope.navigation => {
+                visible = Some("\n".to_owned());
+            },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Par) => {
                 let selected_paragraph = paragraph_runs
                     .get(paragraph)
@@ -8652,6 +8671,7 @@ fn scan_run_sources(
                 visible = Some("\t".to_owned());
             },
             crate::lexer::Token::Control(control) => {
+                scope.control(control);
                 encoding = encoding
                     .with_control(control)
                     .map_err(run_fields::uneditable)?;
@@ -8691,7 +8711,9 @@ fn scan_run_sources(
                 ));
             },
         }
-        if let Some(value) = visible {
+        if let Some(value) = visible
+            && !(scope.navigation && scope.hidden)
+        {
             let value = value.as_str();
             if value.is_empty() {
                 token_index = token_index.saturating_add(1);
@@ -8714,7 +8736,9 @@ fn scan_run_sources(
             if value.len() > remaining.len() {
                 return Err(Error::unsupported_source(run_fields::UNMAPPED));
             }
-            detached.text();
+            if scope.protection != run_fields::Protection::None {
+                protection = scope.protection;
+            }
             run_source_start.get_or_insert(visible_span.start);
             run_offset = run_offset.saturating_add(value.len());
             if run_offset == expected.len() {
@@ -8737,7 +8761,7 @@ fn scan_run_sources(
                     trailing: boundaries.is_some()
                         && run + 1 == selected_paragraph.len()
                         && run_boundary::has_trailing_content(&tokens, token_index + 1),
-                    detached_result: detached.take(),
+                    protection: std::mem::take(&mut protection),
                     ambiguous_anchor: anchor.is_none(),
                     paragraph,
                     run,

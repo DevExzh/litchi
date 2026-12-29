@@ -214,7 +214,7 @@ impl InlinePlaces {
                         return None;
                     }
                     position += r.text().len();
-                    if source.detached_result || source.ambiguous_anchor {
+                    if source.protection.check(true).is_err() || source.ambiguous_anchor {
                         continue;
                     }
                     let end = source.source.end;

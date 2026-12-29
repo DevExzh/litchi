@@ -2219,6 +2219,13 @@ fn plan_segment_text(
                 false
             },
             _ if inside_kept => false,
+            Token::Control(c) if super::run_fields::entry(c) => {
+                // A producer can put character controls before the entry.
+                if let Some(group) = kept.last_mut() {
+                    *group = true;
+                }
+                false
+            },
             Token::Text(value) => !value.chars().all(|c| matches!(c, '\r' | '\n')),
             Token::Control(ControlWord::Par) => {
                 last_par = Some(Placement {

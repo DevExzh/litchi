@@ -136,12 +136,12 @@ impl Edit {
         }
         self.admit_replacement(first.text().len() + if swap { second.text().len() } else { 0 })?;
         let range = |run: usize| {
-            map.get(offset + run)
-                .filter(|r| r.paragraph == paragraph && r.run == run && !r.detached_result)
-                .map(|r| r.source.clone())
-                .ok_or(Error::unsupported_source(
-                    "choose a body run outside a detached field result",
-                ))
+            let selected = map
+                .get(offset + run)
+                .filter(|r| r.paragraph == paragraph && r.run == run)
+                .ok_or(Error::PatchConflict)?;
+            selected.protection.check(true)?;
+            Ok::<_, Error>(selected.source.clone())
         };
         let left = range(from)?;
         let right = range(to)?;
