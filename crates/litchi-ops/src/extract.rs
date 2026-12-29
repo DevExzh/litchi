@@ -123,6 +123,7 @@ fn publish(path: &Path, data: &[u8], overwrite: Overwrite) -> Result<()> {
 pub(crate) struct Content {
     bytes: Vec<u8>,
     name: Option<String>,
+    kind: Option<&'static str>,
 }
 
 impl Content {
@@ -130,6 +131,7 @@ impl Content {
         Self {
             bytes,
             name: name.map(str::to_owned),
+            kind: None,
         }
     }
 
@@ -139,7 +141,7 @@ impl Content {
         }
         let path = node.path().to_string();
         let stem = path.trim_start_matches('/').replace('/', "-");
-        let ext = extension(&self.bytes);
+        let ext = self.kind.unwrap_or_else(|| extension(&self.bytes));
         format!("{}.{ext}", basename(&stem).as_deref().unwrap_or("embedded"))
     }
 }
@@ -175,15 +177,13 @@ fn extension(bytes: &[u8]) -> &'static str {
         _ if bytes.get(40..44) == Some(b" EMF") => "emf",
         _ if bytes.starts_with(b"%PDF-") => "pdf",
         _ if bytes.starts_with(b"<svg") => "svg",
-        _ => crate::detect::functions::detect_file_format_from_bytes(bytes, &Default::default())
-            .map(crate::schema::format_name)
-            .unwrap_or(
-                if bytes.starts_with(litchi_core::detection::utils::OLE2_SIGNATURE) {
-                    "cfb"
-                } else {
-                    "bin"
-                },
-            ),
+        #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+        _ if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) => {
+            crate::detect::ooxml::detect_zip_format(bytes, &Default::default())
+                .map(crate::schema::format_name)
+                .unwrap_or("zip")
+        },
+        _ => "bin",
     }
 }
 

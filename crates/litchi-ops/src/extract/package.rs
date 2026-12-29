@@ -30,14 +30,33 @@ pub(super) fn unpack(mut data: Content) -> Result<Content> {
             )
         });
     }
-    // An Office Open XML file embedded in a legacy document has a Package
-    // stream instead of a part of its own.
+    // Identify the host in the directory we already have. A stream named
+    // Package in a native Office document belongs to that document.
+    #[cfg(any(feature = "doc", feature = "ppt", feature = "xls"))]
+    if let Some(format) = crate::detect::ole2::classify_host_stream(|name| ole.exists(&[name])) {
+        data.kind = Some(crate::schema::format_name(format));
+        return Ok(data);
+    }
     if ole.exists(&["Package"]) {
         let bytes = ole.open_stream(&["Package"]).map_err(super::damaged)?;
+        #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+        if let Some(format) = crate::detect::ooxml::detect_zip_format(&bytes, &Default::default()) {
+            return Ok(Content {
+                bytes,
+                name: None,
+                kind: Some(crate::schema::format_name(format)),
+            });
+        }
+        #[cfg(not(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb")))]
         if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
-            return Ok(Content::new(bytes, None));
+            return Ok(Content {
+                bytes,
+                name: None,
+                kind: Some("zip"),
+            });
         }
     }
+    data.kind = Some("cfb");
     Ok(data)
 }
 
