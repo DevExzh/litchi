@@ -55,7 +55,7 @@ pub(in crate::batch::dump::odt) fn settle_tail(
     // When the document settings or earlier marks already need checking,
     // include the outline in the same trial, even for a large body.
     let earlier_trial = settings.is_some() || (required < outline && budget.prefix < outline);
-    if !earlier_trial && budget.publications > REPLAY_WINDOW {
+    if !earlier_trial && (budget.publications > REPLAY_WINDOW || out.items.len() == limit) {
         out.items.truncate(outline.max(budget.prefix));
         return;
     }
@@ -153,7 +153,9 @@ fn estimate(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> Estimate {
         let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
         let (mut rows, mut cols) = (0usize, 0usize);
         let mut payload = 0usize;
+        let mut attributes = 0;
         for (key, value) in props {
+            attributes += usize::from(key.as_str() != "text");
             let bytes = match (key.as_str(), value) {
                 ("rows", PropValue::Int(n)) => {
                     rows = *n as usize;
@@ -178,23 +180,16 @@ fn estimate(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> Estimate {
             // Charge even repeated tags in full, plus one byte for packing.
             // This covers publishing every run separately as well as groups.
             Some("paragraph") if empty => "<text:p></text:p>".len() + 1,
-            Some("paragraph") if group.is_some() && count == 1 && props[0].0.as_str() == "text" => {
-                32
-            },
-            Some("paragraph") if group.is_some() => 256 + 64 * count,
+            // The text payload is inside the paragraph or span. Only
+            // formatting keys add attributes to the automatic style.
+            Some("paragraph" | "run") if group.is_some() && attributes > 0 => 256 + 64 * attributes,
+            Some("paragraph") if group.is_some() => 32,
             Some("paragraph") => 96 + 64 * count,
             Some("run")
                 if matches!(props, [(key, PropValue::Text(text))]
                 if key.as_str() == "text" && !text.ends_with(' ') && super::super::literal(text)) =>
             {
                 "<text:span></text:span>".len() + 1
-            },
-            // A run carries its text and may name a shared automatic style.
-            Some("run")
-                if group.is_some()
-                    && (count > 1 || props.first().is_some_and(|(k, _)| k.as_str() != "text")) =>
-            {
-                256 + 64 * count
             },
             Some("footnote" | "endnote") if group.is_some() => 256 + 96 * count,
             Some("run") => 32 + 48 * count.saturating_sub(1),

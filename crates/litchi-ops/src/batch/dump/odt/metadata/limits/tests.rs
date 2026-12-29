@@ -352,6 +352,26 @@ fn outline_replay_charges_its_publications_without_trials() {
     }
 }
 
+fn formatted_outline(n: usize, paragraph: &str) -> crate::batch::Dump {
+    use crate::batch::dump::trial::REPLAYS;
+    let blocks = format!(r#"<text:h text:outline-level="1">Head</text:h>{paragraph}"#).repeat(n);
+    let xml = format!(
+        r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <office:styles/><office:automatic-styles>
+        <style:style style:name="C" style:family="text"><style:text-properties fo:color="#ff0000" fo:font-size="14pt"/></style:style>
+        <style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style>
+        </office:automatic-styles><office:body><office:text>{blocks}</office:text></office:body></office:document>"##
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    let mut add = crate::BatchItem::new("add");
+    add.kind = Some("toc".into());
+    add.parent = Some("/body".into());
+    add.index = Some(0);
+    let source = file.apply(add).unwrap();
+    REPLAYS.set(0);
+    source.file().dump().unwrap()
+}
+
 #[test]
 fn formatted_outlines_share_the_replay_budget() {
     use crate::batch::dump::trial::REPLAYS;
@@ -373,23 +393,7 @@ fn formatted_outlines_share_the_replay_budget() {
             "paragraph",
         ),
     ] {
-        let blocks =
-            format!(r#"<text:h text:outline-level="1">Head</text:h>{paragraph}"#).repeat(n);
-        let xml = format!(
-            r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
-            <office:styles/><office:automatic-styles>
-            <style:style style:name="C" style:family="text"><style:text-properties fo:color="#ff0000" fo:font-size="14pt"/></style:style>
-            <style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style>
-            </office:automatic-styles><office:body><office:text>{blocks}</office:text></office:body></office:document>"##
-        );
-        let file = crate::open_bytes(xml.into_bytes()).unwrap();
-        let mut add = crate::BatchItem::new("add");
-        add.kind = Some("toc".into());
-        add.parent = Some("/body".into());
-        add.index = Some(0);
-        let source = file.apply(add).unwrap();
-        REPLAYS.set(0);
-        let dump = source.file().dump().unwrap();
+        let dump = formatted_outline(n, paragraph);
         assert_eq!(REPLAYS.get(), 0, "{expected}");
         let count = |kind| {
             dump.items()
@@ -461,4 +465,15 @@ fn styled_paragraphs_fit_even_without_cached_links() {
         dump.items(),
         "empty index",
     );
+}
+
+#[test]
+fn a_full_batch_of_coloured_centred_text_needs_no_trial() {
+    use crate::batch::dump::trial::REPLAYS;
+    let paragraph = r#"<text:p text:style-name="P">t <text:span text:style-name="C">red</text:span> u<text:note text:note-class="footnote"><text:note-body><text:p>NT</text:p></text:note-body></text:note></text:p>"#;
+    let dump = formatted_outline(3000, paragraph);
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(certainly_fits(dump.items()));
+    assert_eq!(dump.items().len(), 10000);
+    check_charge(&create(FileFormat::Odt).unwrap(), dump.items(), "full");
 }
