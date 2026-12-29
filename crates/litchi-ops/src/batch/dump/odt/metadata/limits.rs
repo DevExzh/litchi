@@ -52,13 +52,14 @@ pub(in crate::batch::dump::odt) fn settle_tail(
     if budget.prefix == out.items.len() && settings.is_none() {
         return;
     }
-    if budget.publications > REPLAY_WINDOW {
+    // When the document settings or earlier marks already need checking,
+    // include the outline in the same trial, even for a large body.
+    let earlier_trial = settings.is_some() || (required < outline && budget.prefix < outline);
+    if !earlier_trial && budget.publications > REPLAY_WINDOW {
         out.items.truncate(outline.max(budget.prefix));
-    }
-    let keep = required.max(budget.prefix);
-    if keep >= out.items.len() && settings.is_none() {
         return;
     }
+    let keep = required.max(budget.prefix);
     let mut ranks = vec![0; keep];
     let mut removed = None;
     if let Some((at, _)) = settings {

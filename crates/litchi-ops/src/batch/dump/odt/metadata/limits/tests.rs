@@ -409,12 +409,19 @@ fn formatted_outlines_share_the_replay_budget() {
 fn an_uncertain_comment_and_outline_share_the_trial_budget() {
     use crate::batch::dump::trial::REPLAYS;
     let blank = create(FileFormat::Odt).unwrap();
-    let commands = json!([
+    let mut commands = json!([
         {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Body"}},
         {"command":"add","parent":"/body/p[1]","type":"comment","props":{"text":"&".repeat(80_000)}},
         {"command":"add","parent":"/body","type":"heading","props":{"text":"Header","level":1}},
         {"command":"add","parent":"/body","type":"toc","props":{"title":"Contents"}}
     ]);
+    // More than a window of individual rewrites. The comment already
+    // needs a trial, so its two replays can check the outline too.
+    let p = json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"a".repeat(1030)}});
+    commands
+        .as_array_mut()
+        .unwrap()
+        .extend(std::iter::repeat_n(p, 130));
     let wire = serde_json::to_vec(&commands).unwrap();
     let items = from_bytes(&wire, &SourceLimits::default()).unwrap();
     let file = blank.batch(&items, BatchMode::Atomic).unwrap().into_file();
