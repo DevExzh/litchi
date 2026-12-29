@@ -123,87 +123,97 @@ impl Docx {
                         })?;
                     selected.insert(at, raw.revision_type());
                 }
-                let mut formats = HashSet::new();
-                let mut content = Vec::new();
-                let mut moves = false;
-                for (&at, &kind) in &selected {
-                    match kind {
-                        R::Insert
-                        | R::Delete
-                        | R::MoveFrom
-                        | R::MoveTo
-                        | R::ParagraphMarkMoveFrom
-                        | R::ParagraphMarkMoveTo => {
-                            content.push(at);
-                            moves |= !matches!(kind, R::Insert | R::Delete);
-                        },
-                        R::FormatChange
-                        | R::SectionPropertiesChange
-                        | R::RowPropertiesChange
-                        | R::CellPropertiesChange
-                        | R::TablePropertiesChange
-                        | R::TablePropertyExceptionsChange
-                        | R::TableGridChange => {
-                            formats.insert(at);
-                        },
-                        R::Unknown => return Err(unsupported_kind(kind, "unknown revision owner")),
-                        _ => {},
-                    }
-                }
-                let mut edits = Vec::new();
-                if !content.is_empty() {
-                    let action = if accept {
-                        Disposition::Accept
-                    } else {
-                        Disposition::Reject
-                    };
-                    let result = content_splices(
-                        before,
-                        &content,
-                        moves,
-                        action,
-                        limits.tracked_revisions_value(),
-                    );
-                    let owner = if moves {
-                        "tracked move"
-                    } else if selected.values().any(|r| *r == R::Delete)
-                        && selected.values().any(|r| *r == R::Insert)
-                    {
-                        "content insert/delete"
-                    } else if selected.values().any(|r| *r == R::Delete) {
-                        "content deletion"
-                    } else {
-                        "content insertion"
-                    };
-                    edits.extend(result.map_err(|error| {
-                        match error {
-                            litchi_docx::Error::InvalidFormat(reason) => Error::new(
-                                Code::UnsupportedCapability,
-                                format!("cannot review {owner}: {reason}"),
-                            )
-                            .with_format(litchi_core::FileFormat::Docx),
-                            other => Error::from(other),
-                        }
-                    })?);
-                }
-                // Keeping every wrapper's children cannot split a field or a
-                // paired range. Only structural or content-removing dispositions
-                // need the paragraph/table boundary scan.
-                if selected.iter().all(|(at, kind)| {
-                    formats.contains(at)
-                        || matches!((kind, accept), (R::Insert, true) | (R::Delete, false))
-                }) {
-                    edits.extend(properties::property_edits(
-                        before,
-                        &formats,
-                        accept,
-                        &HashMap::new(),
-                    )?);
-                    return splice(before, edits, budget);
-                }
-                structural::apply(self, before, &selected, &formats, accept, edits, budget)
+                self.review_xml(before, limits, &selected, accept, budget)
             },
         )
+    }
+
+    fn review_xml(
+        &self,
+        before: &Arc<Vec<u8>>,
+        limits: &litchi_docx::SemanticLimits,
+        selected: &HashMap<usize, R>,
+        accept: bool,
+        budget: usize,
+    ) -> Result<Arc<Vec<u8>>> {
+        let mut formats = HashSet::new();
+        let mut content = Vec::new();
+        let mut moves = false;
+        for (&at, &kind) in selected {
+            match kind {
+                R::Insert
+                | R::Delete
+                | R::MoveFrom
+                | R::MoveTo
+                | R::ParagraphMarkMoveFrom
+                | R::ParagraphMarkMoveTo => {
+                    content.push(at);
+                    moves |= !matches!(kind, R::Insert | R::Delete);
+                },
+                R::FormatChange
+                | R::SectionPropertiesChange
+                | R::RowPropertiesChange
+                | R::CellPropertiesChange
+                | R::TablePropertiesChange
+                | R::TablePropertyExceptionsChange
+                | R::TableGridChange => {
+                    formats.insert(at);
+                },
+                R::Unknown => return Err(unsupported_kind(kind, "unknown revision owner")),
+                _ => {},
+            }
+        }
+        let mut edits = Vec::new();
+        if !content.is_empty() {
+            let action = if accept {
+                Disposition::Accept
+            } else {
+                Disposition::Reject
+            };
+            let result = content_splices(
+                before,
+                &content,
+                moves,
+                action,
+                limits.tracked_revisions_value(),
+            );
+            let owner = if moves {
+                "tracked move"
+            } else if selected.values().any(|r| *r == R::Delete)
+                && selected.values().any(|r| *r == R::Insert)
+            {
+                "content insert/delete"
+            } else if selected.values().any(|r| *r == R::Delete) {
+                "content deletion"
+            } else {
+                "content insertion"
+            };
+            edits.extend(result.map_err(|error| {
+                match error {
+                    litchi_docx::Error::InvalidFormat(reason) => Error::new(
+                        Code::UnsupportedCapability,
+                        format!("cannot review {owner}: {reason}"),
+                    )
+                    .with_format(litchi_core::FileFormat::Docx),
+                    other => Error::from(other),
+                }
+            })?);
+        }
+        // Keeping every wrapper's children cannot split a field or a
+        // paired range. Only structural or content-removing dispositions
+        // need the paragraph/table boundary scan.
+        if selected.iter().all(|(at, kind)| {
+            formats.contains(at) || matches!((kind, accept), (R::Insert, true) | (R::Delete, false))
+        }) {
+            edits.extend(properties::property_edits(
+                before,
+                &formats,
+                accept,
+                &HashMap::new(),
+            )?);
+            return splice(before, edits, budget);
+        }
+        structural::apply(self, before, selected, &formats, accept, edits, budget)
     }
 }
 
