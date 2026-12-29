@@ -32,6 +32,11 @@ impl Index<'_> {
             }
             let outer = self.tag(t.parent).parent;
             let whole = whole
+                || (self.tag(outer).name == b"p:seq"
+                    && self.attr(t.parent, b"nodeType") == Some(b"interactiveSeq")
+                    && self.children(t.parent).all(|j| {
+                        j == i || matches!(self.tag(j).name, b"p:stCondLst" | b"p:endSync")
+                    }))
                 || (self.tag(outer).name == b"p:par"
                     && self
                         .children(t.parent)
@@ -42,6 +47,26 @@ impl Index<'_> {
 
     fn all_dropped(&self, drop: &[bool], i: usize) -> bool {
         self.children(i).any(|j| drop[j]) && self.children(i).all(|j| drop[j])
+    }
+
+    // The first group starts when the shape is clicked. Later groups
+    // wait for another click. Promote the next group if the first left.
+    fn first_click(&self, edits: &mut Edits, drop: &[bool]) -> Plan<()> {
+        for (i, tag) in self.tags.iter().enumerate() {
+            if tag.name != b"p:childTnLst"
+                || !self.children(i).next().is_some_and(|j| drop[j])
+                || self.attr(tag.parent, b"nodeType") != Some(b"interactiveSeq")
+            {
+                continue;
+            }
+            if let Some(group) = self.children(i).find(|&j| !drop[j]) {
+                let cond = self.condition(self.child(group, b"p:cTn")?)?;
+                if self.attr(cond, b"delay") == Some(b"indefinite") {
+                    self.set(edits, cond, "delay", "0".into());
+                }
+            }
+        }
+        Ok(())
     }
 
     #[inline(never)]
@@ -197,12 +222,18 @@ impl Index<'_> {
         let (mut start, mut end, mut last) = (0u64, 0u64, 0);
         let mut regroup = false;
         let mut dirty = false;
+        let mut removed_interactive = false;
         let mut lost = 0;
         for (k, &i) in self.effects.iter().enumerate() {
             let p = &old[k];
             let keep = next.next_if(|q| q.timing.order == p.timing.order);
+            let remove_click = keep.is_none()
+                && matches!(
+                    p.timing.sequence_context,
+                    animations::SequenceContext::Interactive { .. }
+                );
             if keep != Some(p)
-                && (!self.in_main(i)
+                && ((!self.in_main(i) && !remove_click)
                     || self.is_command(p, media)
                     || self.tag(self.tag(i).parent).name != b"p:par")
             {
@@ -213,6 +244,10 @@ impl Index<'_> {
                     return Err(Issue::Structure);
                 }
                 drop[self.tag(i).parent] = true;
+                if remove_click {
+                    removed_interactive = true;
+                    continue;
+                }
                 dirty = true;
                 lost = lost.max(rank(p));
                 continue;
@@ -265,6 +300,9 @@ impl Index<'_> {
             return Err(Issue::Structure);
         }
         self.remove_empty(&mut drop, !added.is_empty());
+        if removed_interactive {
+            self.first_click(&mut edits, &drop)?;
+        }
         self.builds(&mut edits, &mut drop, old, kept, added)?;
         if self.drop_timing(&mut drop) {
             return Ok(Vec::new());

@@ -133,6 +133,30 @@ fn paragraph_builds_and_ranges_are_not_coerced_to_the_wrong_target() {
 }
 
 #[test]
+fn removing_click_effects_releases_only_their_own_trigger() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/pptx/trigger.pptx");
+    let original = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let next = original.remove(FIRST).unwrap();
+    assert_eq!(get(&next, FIRST, "shapeId"), "4");
+    assert!(!xml(&next).contains(r#"<p:cond delay="indefinite"/>"#));
+    let trigger = "/slide[1]/shape[4]";
+    assert!(next.remove(trigger).is_err());
+    let single = next.remove(FIRST).unwrap();
+    assert_eq!(get(&single, FIRST, "shapeId"), "7");
+    assert_eq!(xml(&single).matches("interactiveSeq").count(), 1);
+    assert!(single.remove(trigger).is_ok());
+    assert!(!xml(&single.remove(FIRST).unwrap()).contains("<p:timing"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(FIRST.into());
+        let batch = original.batch([remove.clone(), remove], mode).unwrap();
+        assert_eq!(xml(batch.file()), xml(&single));
+        let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert!(undo.to_bytes().unwrap() == bytes.as_slice());
+    }
+}
+
+#[test]
 fn add_a_main_sequence_beside_interactive_effects() {
     let bytes = include_bytes!("../../../../test-data/ooxml/pptx/trigger.pptx");
     let original = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
