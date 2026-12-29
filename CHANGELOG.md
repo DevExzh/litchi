@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Batches can run `get`, `query`, `view`, `raw`, `validate` and `dump` between edits. Each read returns the standalone JSON value for the document at that point.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
