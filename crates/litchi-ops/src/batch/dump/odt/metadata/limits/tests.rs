@@ -530,3 +530,27 @@ fn a_large_table_report_keeps_its_outline() {
     assert_eq!(count("table"), 200);
     assert!(REPLAYS.get() <= 2);
 }
+
+#[test]
+fn outline_headings_take_precedence_over_cached_links() {
+    let dump = formatted_outline(3330, "<text:p>Body text</text:p>");
+    let count = |kind| {
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some(kind))
+            .count()
+    };
+    assert_eq!(count("heading"), 3330);
+    assert_eq!(count("toc"), 1);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("cached entries") && w.message().contains("/toc[1]"))
+    );
+    assert!(dump.items().len() <= 10000);
+    check_charge(
+        &create(FileFormat::Odt).unwrap(),
+        dump.items(),
+        "near limit",
+    );
+}

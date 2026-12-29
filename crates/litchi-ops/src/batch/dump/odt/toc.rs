@@ -34,17 +34,23 @@ fn item(kind: &'static str, props: Props<'static>) -> BatchItem<'static> {
 fn needs_body_room(body: litchi_odt::body::Body<'_>, limit: usize) -> bool {
     let mut packed = 1; // dump declaration
     let mut required = 1;
-    for p in body
-        .root()
-        .children()
-        .filter(|p| p.kind() == Kind::Paragraph)
-    {
+    let mut outline = 1 + body.contents_ranges().len();
+    for p in body.root().children() {
+        if p.kind() == Kind::Heading {
+            outline += 1;
+            continue;
+        }
+        if p.kind() != Kind::Paragraph {
+            continue;
+        }
+        outline += 1;
         packed += 1;
         required += 1;
         for (i, child) in p.children().enumerate() {
             match child.kind() {
                 Kind::Hyperlink | Kind::Text | Kind::Span => {
                     required += 1;
+                    outline += usize::from(child.kind() == Kind::Hyperlink);
                     if i != 0 || child.kind() != Kind::Text {
                         packed += 1;
                     }
@@ -53,11 +59,10 @@ fn needs_body_room(body: litchi_odt::body::Body<'_>, limit: usize) -> bool {
                 _ => {},
             }
         }
-        if packed > limit && required > limit {
-            return true;
-        }
     }
-    false
+    // Keep room for the headings even when the cached links alone
+    // would leave just a handful of commands.
+    required > limit && packed.max(outline) > limit
 }
 
 impl Plan {
