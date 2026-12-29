@@ -1,4 +1,4 @@
-//! The file of an embedded object: how Word and PowerPoint store it.
+//! The file of an embedded object: how Word, Excel and PowerPoint store it.
 //!
 //! An Office Open XML file is stored as it is, and so is an older Office
 //! file, which is a compound file. Office wraps every other file in a compound
@@ -52,7 +52,7 @@ static OFFICE: &[Office] = &[
 /// type that its extension and content type say, and with a directory that
 /// can be read. Like there, what the file holds is its owner's business; Word
 /// does not load it with the document. Files with macros stay out.
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "docx", feature = "xlsx"))]
 pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
     let known = if ext == "bin" {
         content_type == OBJECT_TYPE
@@ -145,13 +145,16 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     let zip = bytes.starts_with(ZIP_SIGNATURE);
     // A ZIP signature alone also matches OpenDocument and ordinary archives.
     // Check for an Office main part even when the file has been renamed.
-    let probe = format == FileFormat::Pptx && zip && hints.package != Some(true);
+    let probe = zip
+        && (format == FileFormat::Xlsx
+            || (format == FileFormat::Pptx && hints.package != Some(true)));
     let (bytes, package) = if probe {
         slide_archive(bytes)
     } else {
-        let package = hints
-            .package
-            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
+        let package = !(format == FileFormat::Xlsx && compound)
+            && hints
+                .package
+                .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
         (bytes, package)
     };
     if package && !compound && !zip {

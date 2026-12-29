@@ -164,6 +164,7 @@ xls     = [
 ]
 xlsx    = [
     "dep:base64",
+    "dep:litchi-cfb",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
     "dep:litchi-sheet",

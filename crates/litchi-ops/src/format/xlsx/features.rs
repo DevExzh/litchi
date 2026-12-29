@@ -53,7 +53,7 @@ use crate::value::{Color, Length};
 use crate::format::workbook::objects::{self, Object};
 
 /// The feature kinds of a worksheet, in listing order.
-pub(super) const KINDS: [Kind; 14] = [
+pub(super) const KINDS: [Kind; 15] = [
     Kind::MergeCell,
     Kind::PivotTable,
     Kind::Slicer,
@@ -68,6 +68,7 @@ pub(super) const KINDS: [Kind; 14] = [
     Kind::RowBreak,
     Kind::ColBreak,
     Kind::Equation,
+    Kind::Ole,
 ];
 
 /// Whether `kind` is a worksheet feature this module lists.
@@ -99,6 +100,7 @@ pub(crate) enum Data {
     Validation(Box<xlsx::data_validation::Validation>),
     Autofilter(Box<xlsx::auto_filter::Definition>),
     Break(xlsx::page_breaks::Break),
+    Ole(Box<xlsx::ole_objects::embedded::Attachment>),
     Equation(Box<xlsx::drawing::math::Equation>),
     /// An OLE equation object (MathType or Equation Editor 3.0).
     #[cfg(feature = "equation")]
@@ -158,6 +160,7 @@ impl Feature {
             Data::Validation(validation) => Cow::Owned(sqref(validation)),
             Data::Autofilter(filter) => Cow::Borrowed(filter.reference()?.as_str()),
             Data::Break(_) => return None,
+            Data::Ole(item) => Cow::Borrowed(item.object.program_id.as_deref()?),
             Data::Equation(equation) => Cow::Borrowed(equation.text()),
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => ole_text(object),
@@ -183,6 +186,7 @@ impl Feature {
             Data::Validation(validation) => Cow::Owned(sqref(validation)),
             Data::Autofilter(filter) => Cow::Borrowed(filter.reference()?.as_str()),
             Data::Break(item) => Cow::Owned(item.id().to_string()),
+            Data::Ole(item) => Cow::Borrowed(item.object.program_id.as_deref()?),
             Data::Equation(equation) => Cow::Borrowed(equation.text()),
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => Cow::Borrowed(object.prog_id()),
@@ -223,6 +227,7 @@ impl Feature {
                 AutofilterKey::Criteria => None,
             },
             Data::Break(item) => break_value(self.kind, *item, *BREAK_KEYS.get(index)?),
+            Data::Ole(item) => super::feature_write::ole::value(item, index),
             Data::Equation(equation) => equation_value(equation, *EQUATION_KEYS.get(index)?),
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => ole_equation_value(object, *EQUATION_KEYS.get(index)?),
@@ -245,6 +250,7 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
         Kind::DataValidation => "dataValidation",
         Kind::Autofilter => "autofilter",
         Kind::RowBreak => "rowbreak",
+        Kind::Ole => "ole",
         Kind::Equation => "equation",
         _ => "colbreak",
     }
@@ -266,6 +272,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
         Kind::DataValidation => VALIDATION_PROPS,
         Kind::Autofilter => AUTOFILTER_PROPS,
         Kind::RowBreak => ROW_BREAK_PROPS,
+        Kind::Ole => super::feature_write::ole::PROPS,
         Kind::Equation => EQUATION_PROPS,
         _ => COL_BREAK_PROPS,
     }
@@ -558,6 +565,13 @@ impl SheetHandle {
         })
     }
 
+    fn attachments(&self) -> Result<Vec<xlsx::ole_objects::embedded::Attachment>> {
+        Ok(match self {
+            Self::Source { sheet } => sheet.attachments()?,
+            Self::Eager { sheet, .. } => sheet.attachments()?,
+        })
+    }
+
     /// The worksheet's OLE equation objects.
     #[cfg(feature = "equation")]
     pub(super) fn equation_objects(&self) -> Result<Vec<xlsx::equation_objects::EquationObject>> {
@@ -670,6 +684,11 @@ pub(super) fn list_with(
                 .collect()
         },
         Kind::PivotTable => return pivots(handle, labels)?.collect(),
+        Kind::Ole => handle
+            .attachments()?
+            .into_iter()
+            .map(|a| Data::Ole(Box::new(a)))
+            .collect(),
         Kind::Slicer => {
             let controls = match handle {
                 SheetHandle::Source { sheet } => sheet.slicer_controls()?,
@@ -1748,6 +1767,7 @@ pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "namedrange",
     "pivottable",
     "slicer",
+    "ole",
     "sparkline",
     "comment",
     "hyperlink",

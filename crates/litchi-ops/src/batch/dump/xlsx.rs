@@ -51,6 +51,22 @@ pub(super) struct Drawings {
 }
 
 impl Drawings {
+    pub(super) fn attachments(
+        &mut self,
+        node: &crate::format::xlsx::Node<'_>,
+        index: usize,
+    ) -> bool {
+        let mut full = false;
+        let skipped = node.dump_attachments(&mut self.media, &mut self.bytes, &mut |props| {
+            if self.items.len() < SemanticLimits::default().max_operations() {
+                self.items.push((index, ElementKind::Ole, props));
+            } else {
+                full = true;
+            }
+        });
+        skipped || full
+    }
+
     pub(super) fn collect(
         &mut self,
         node: &crate::format::xlsx::Node<'_>,
@@ -590,10 +606,10 @@ impl Sheets {
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,
-                if kind == ElementKind::Picture {
-                    "pictures"
-                } else {
-                    "shapes"
+                match kind {
+                    ElementKind::Picture => "pictures",
+                    ElementKind::Ole => "embedded objects",
+                    _ => "shapes",
                 },
                 kind,
                 props,
@@ -908,6 +924,7 @@ fn number(tags: Vec<u32>, labels: &[Label], used: &[bool]) -> (Vec<u32>, Vec<usi
         HIDDEN => 16,
         LINKED | RULES | PREFIX | EXTENSION => 17,
         "pictures" | "shapes" => 18,
+        "embedded objects" => 19,
         _ => 5,
     };
     let mut by_rank: Vec<_> = (0..labels.len()).collect();

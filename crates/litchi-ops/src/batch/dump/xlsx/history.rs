@@ -439,6 +439,12 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                     // The cache has at most one button per source row.
                     // The frame, view and links have fixed overhead too.
                     Some("slicer") => n += 8192 + growth / 4 + 4 * len,
+                    // VML, drawing, worksheet, image and payload, their
+                    // relationships and content type declarations.
+                    Some("ole") => {
+                        n += 16384 + len;
+                        additional += 4 * edit + 8 * PART;
+                    },
                     Some("comment") => n += 2048 + 8 * len,
                     Some("chart") => {
                         // The chart, its style and colour parts and the frame.

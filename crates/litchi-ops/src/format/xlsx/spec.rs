@@ -1482,10 +1482,7 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
     feature(19, crate::format::workbook::objects::MERGE),
     feature(20, super::features::PICTURE_PROPS),
     feature(21, super::features::SHAPE_PROPS),
-    with_props(
-        &workbook::SPEC.elements[22],
-        workbook::SPEC.elements[22].props,
-    ),
+    feature(22, super::feature_write::ole::PROPS),
     feature(23, super::features::ROW_BREAK_PROPS),
     feature(24, super::features::COL_BREAK_PROPS),
     // Rich-text runs of a cell.

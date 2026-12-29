@@ -378,3 +378,23 @@ fn charts_and_slicers_share_the_formatted_grid_budget() {
         assert_eq!(replay.file().query("chart").unwrap().count(), 1);
     }
 }
+
+#[test]
+fn attachment_beside_formatted_cells_needs_no_trial() {
+    let sheet = workbook(1600, 8, |_, _| true, 0);
+    let added = sheet
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("ole").prop(Key::wire("src"), "data:text/plain;base64,SGVsbG8="),
+        )
+        .unwrap();
+    trial::REPLAYS.set(0);
+    let dump = added.file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("ole"))
+    );
+    check_charge(dump.items(), false);
+}

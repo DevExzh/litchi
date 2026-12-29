@@ -57,7 +57,7 @@ impl Node<'_> {
                     pictures = true;
                     continue;
                 }
-                let Some(src) = self.image_uri(&image.part, &eager) else {
+                let Some(src) = self.part_uri(&image.part, &eager, None) else {
                     pictures = true;
                     continue;
                 };
@@ -75,13 +75,89 @@ impl Node<'_> {
         Some((pictures, shapes))
     }
 
-    fn image_uri(&self, path: &str, eager: &OnceCell<OpcPackage>) -> Option<String> {
-        fn encode(bytes: &[u8]) -> Option<String> {
-            let (mime, _) = super::super::feature_write::classify(bytes)?;
+    pub(crate) fn dump_attachments(
+        &self,
+        media: &mut HashSet<String>,
+        bytes: &mut usize,
+        add: &mut dyn FnMut(Props<'static>),
+    ) -> bool {
+        use super::super::feature_write::ole;
+        use litchi_xlsx::ole_objects::embedded::Part;
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        if !sheet.handle.is_grid() {
+            return false;
+        }
+        let Ok(objects) = sheet.handle.attachments() else {
+            return true;
+        };
+        let eager = OnceCell::new();
+        let mut omitted = false;
+        let mut resource = |part: &Part, image: bool| {
+            let size = usize::try_from(part.size).ok()?;
+            if size.saturating_add(*bytes) > 4 * 1024 * 1024 || !media.insert(part.name.to_string())
+            {
+                return None;
+            }
+            *bytes += size;
+            self.part_uri(part.name.as_str(), &eager, Some((part, image)))
+        };
+        for item in objects {
+            let props = (|| {
+                let content = item.content.as_ref()?;
+                let anchor = ole::area(&item)?;
+                let program = item.object.program_id.as_deref()?;
+                let kind = ole::value(&item, 3)?.to_string();
+                let mut props = Props::new()
+                    .with(Key::wire("anchor"), anchor.a1())
+                    .with(Key::wire("progId"), program.to_owned())
+                    .with(Key::wire("src"), resource(content, false)?)
+                    .with(Key::wire("oleKind"), kind)
+                    .with(Key::wire("embedExt"), content.name.ext().to_owned());
+                if let Some(image) = &item.preview {
+                    if let Some(uri) = resource(image, true) {
+                        props.push(Key::wire("preview"), uri);
+                    } else {
+                        omitted = true;
+                    }
+                } else {
+                    omitted = true;
+                }
+                Some(props)
+            })();
+            if let Some(props) = props {
+                add(props);
+            } else {
+                omitted = true;
+            }
+        }
+        omitted
+    }
+
+    fn part_uri(
+        &self,
+        path: &str,
+        eager: &OnceCell<OpcPackage>,
+        attachment: Option<(&litchi_xlsx::ole_objects::embedded::Part, bool)>,
+    ) -> Option<String> {
+        let encode = |bytes: &[u8]| -> Option<String> {
+            use super::super::feature_write::{classify, ole};
+            let mime = match attachment {
+                None => classify(bytes)?.0,
+                Some((_, true)) => ole::preview(bytes)?.0,
+                Some((part, false)) => {
+                    if !crate::format::embedded::admits(part.name.ext(), &part.content_type, bytes)
+                    {
+                        return None;
+                    }
+                    &part.content_type
+                },
+            };
             let mut result = format!("data:{mime};base64,");
             STANDARD.encode_string(bytes, &mut result);
             Some(result)
-        }
+        };
         let uri = PackURI::new(path).ok()?;
         match &self.file().0.owner {
             XlsxOwner::Source(book) => encode(
