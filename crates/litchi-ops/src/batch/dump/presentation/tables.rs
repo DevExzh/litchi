@@ -4,6 +4,7 @@ use super::{Command, ElementKind, FileFormat, Node, Out, Props, Result, children
 use crate::batch::dump::{BatchItem, trial};
 use crate::format::pptx::{TextLoss, fits_attribute, has_least_height, paragraph_props};
 use crate::{BatchMode, Key};
+use litchi_ooxml_common::mce::InScopeNamespaces;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use std::cmp::Reverse;
@@ -18,7 +19,7 @@ pub(super) struct Tables(Vec<Entry>, Option<PlainGrid>);
 /// projection, but inherited namespace bindings must agree as well.
 struct PlainGrid {
     xml: Vec<u8>,
-    scope: quick_xml::name::NamespaceResolver,
+    scope: InScopeNamespaces,
     props: Props<'static>,
 }
 
@@ -349,14 +350,23 @@ fn write(
     let Some(table) = node.as_pptx() else {
         return Ok(false);
     };
-    let Some(grid) = table.dump_table_index() else {
-        return Ok(false);
-    };
-    let reader = grid.frame_reader()?;
-    let xml = *reader.get_ref();
-    if let Some(last) = previous
-        && last.xml == xml
-        && reader.resolver().bindings().eq(last.scope.bindings())
+    // Bound both the cached bytes and the walk to the frame. A later
+    // table must never scan all preceding shapes just to test for reuse.
+    let source = table.shape().and_then(|shape| {
+        let frame = shape.view();
+        let xml = frame.xml().ok()?;
+        let offset = frame.span().ok()?.start() as usize;
+        if !(64 * 1024..=1024 * 1024).contains(&xml.len()) || offset > 64 * 1024 {
+            return None;
+        }
+        let scene = shape.scene();
+        let owner = litchi_pptx::shape::owned::raw::xml(&scene);
+        let scope = InScopeNamespaces::at_offset(owner, offset, &Default::default()).ok()?;
+        Some((xml, scope))
+    });
+    if let (Some(last), Some((xml, scope))) = (previous.as_ref(), source.as_ref())
+        && last.xml == *xml
+        && last.scope == *scope
     {
         out.add(slide, ElementKind::Table, last.props.clone());
         return Ok(true);
@@ -381,7 +391,10 @@ fn write(
         return Ok(false);
     };
     let mut data = String::new();
-    let plain = flags.inspect(reader, &mut data, cols);
+    let Some(grid) = table.dump_table_index() else {
+        return Ok(false);
+    };
+    let plain = flags.inspect(grid.frame_reader()?, &mut data, cols);
     let loss = &mut flags.text;
     if let Some(shape) = table.shape() {
         let frame = shape.view();
@@ -432,7 +445,7 @@ fn write(
         add.push(Key::wire("data"), data);
         if exact
             && plain == Some(false)
-            && (64 * 1024..=1024 * 1024).contains(&xml.len())
+            && let Some((xml, scope)) = source
             && out.items.len() == start
             && warnings == out.warnings.len()
             && !flags.frame
@@ -441,7 +454,7 @@ fn write(
         {
             *previous = Some(PlainGrid {
                 xml: xml.to_vec(),
-                scope: grid.frame_reader()?.resolver().clone(),
+                scope,
                 props: add.clone(),
             });
         }
