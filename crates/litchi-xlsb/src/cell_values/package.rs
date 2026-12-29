@@ -711,10 +711,14 @@ impl Edit {
         self.raw_mut()?.set_formula_string_cache(reference, value)
     }
 
-    /// The current cell XF, read from the same draft as the scalar.
+    /// The effective XF and whether it came from a row or column default.
     #[doc(hidden)]
-    pub fn current_style(&mut self, at: Reference) -> Result<Option<StyleIndex>> {
-        Ok(self.raw_mut()?.current_cell(at)?.map(|cell| cell.style()))
+    pub fn current_style(&mut self, at: Reference) -> Result<(StyleIndex, bool)> {
+        let sheet = self.raw_mut()?;
+        Ok(match sheet.current_cell(at)? {
+            Some(cell) => (cell.style(), false),
+            None => (sheet.inherited_style(at)?, true),
+        })
     }
 
     /// Change the cell-XF style index of an existing cell.

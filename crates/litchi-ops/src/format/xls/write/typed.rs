@@ -123,6 +123,36 @@ pub(super) fn convert(
     Ok(())
 }
 
+/// A new cell has no XF of its own. Consult the cached layout in the
+/// same order that Excel resolves the number format.
+pub(super) fn inherit(
+    file: &Xls,
+    sheet: usize,
+    at: Reference,
+    change: &mut CellAppearance,
+) -> Result<()> {
+    let Some(handle) = super::super::owner::SheetHandle::at(file, sheet)? else {
+        return Ok(());
+    };
+    let source = handle.eager_worksheet()?;
+    if let Some(xf) = source
+        .row_layout(at.row())
+        .and_then(|row| row.format_index())
+        .or_else(|| {
+            source
+                .column_layout(at.column())
+                .map(|col| col.format_index())
+        })
+    {
+        let styles = super::super::node::styles(file)?;
+        let code = crate::view::sheet::display::xls(styles.formatting, xf);
+        if !code.eq_ignore_ascii_case("General") {
+            change.number_format = Some(code.to_owned());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn text_format(file: &Xls, xf: u16) -> bool {
     super::super::node::styles(file)
         .is_ok_and(|styles| crate::view::sheet::display::xls(styles.formatting, xf) == "@")

@@ -502,3 +502,33 @@ fn xlsx_new_dates_prefer_a_formatted_row_to_the_column() {
         "dd/mm/yyyy"
     );
 }
+
+#[test]
+fn new_dates_inherit_the_column_number_format() {
+    for fmt in [Xlsb, Xls] {
+        let file = create(fmt)
+            .unwrap()
+            .set(
+                "/Sheet1/column[1]",
+                Props::from_wire([("numberformat", "0.00")]),
+            )
+            .unwrap();
+        let added = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), "A1")
+                    .prop(Key::wire("type"), "date")
+                    .prop(Key::wire("value"), "2024-03-05"),
+            )
+            .unwrap();
+        assert_eq!(read(&added.file, A, "numberformat"), "0.00", "{fmt:?} add");
+        if fmt == Xlsb {
+            let imported = file.import(A, b"2024-03-05", &Options::csv()).unwrap();
+            assert_eq!(read(imported.file(), A, "numberformat"), "0.00");
+        }
+        let file = file.set("/Sheet1/A1:B1", typed("2024-03-05")).unwrap();
+        assert_eq!(read(&file, A, "numberformat"), "0.00", "{fmt:?}");
+        assert_eq!(read(&file, B, "numberformat"), "yyyy-mm-dd");
+    }
+}

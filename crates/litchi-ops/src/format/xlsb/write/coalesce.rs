@@ -59,7 +59,7 @@ impl Plan {
             Action::Set(value, date) => {
                 let at = self.target.reference;
                 let code = match date {
-                    Some(kind) => kind.default_for(super::date::current_code(source, edit, at)?),
+                    Some(kind) => super::date::resolve(source, edit, at, *kind)?.apply,
                     None => None,
                 };
                 let mut changed = edit
@@ -357,8 +357,7 @@ impl Run {
         let code = if let Some(kind) = date
             && headers.holds(at)
         {
-            let current = super::date::current_code(&self.source, &mut self.edit, at)?;
-            Some(kind.default_for(current).unwrap_or(current))
+            Some(super::date::resolve(&self.source, &mut self.edit, at, kind)?.display)
         } else {
             None
         };

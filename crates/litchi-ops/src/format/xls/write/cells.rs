@@ -329,7 +329,11 @@ pub(super) fn set_cells_with_limits(
                 crate::view::sheet::display::xls(styles.formatting, xf)
                     .eq_ignore_ascii_case("General")
             };
-            if apply {
+            if !explicit && !target.present {
+                let mut inherited = change.clone();
+                typed::inherit(file, target.sheet, target.reference, &mut inherited)?;
+                styled.push((target.sheet, target.reference), &inherited);
+            } else if apply {
                 styled.push((target.sheet, target.reference), change);
             }
         }

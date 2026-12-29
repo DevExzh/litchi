@@ -39,23 +39,33 @@ pub(super) fn convert(
 
 /// Look up the original XF before writing. A worksheet too large for the
 /// semantic cache would otherwise be parsed again at every coordinate.
-pub(super) fn current_code<'a>(
+pub(super) fn resolve<'a>(
     package: &'a litchi_xlsb::Package,
     edit: &mut super::NativeCellEdit,
     at: Reference,
-) -> Result<&'a str> {
-    let xf = edit
-        .current_style(at)
-        .map_err(super::native_error)?
-        .map_or(0, |style| style.get() as usize);
+    kind: DateFormat,
+) -> Result<Format<'a>> {
+    let (xf, inherited) = edit.current_style(at).map_err(super::native_error)?;
     let styles = super::super::projection(package)?.styles();
-    Ok(match styles.get_cell_format(xf) {
+    let code = match styles.get_cell_format(xf.get() as usize) {
         Some(xf) if xf.num_fmt_id != 0 => styles
             .get_num_fmt(xf.num_fmt_id)
             .or_else(|| litchi_sheet::number_format::builtin(xf.num_fmt_id))
             .unwrap_or(""),
         _ => "General",
+    };
+    let apply = kind
+        .default_for(code)
+        .or_else(|| (inherited && !code.is_empty()).then_some(code));
+    Ok(Format {
+        display: apply.unwrap_or(code),
+        apply,
     })
+}
+
+pub(super) struct Format<'a> {
+    pub display: &'a str,
+    pub apply: Option<&'a str>,
 }
 
 #[cfg(test)]
