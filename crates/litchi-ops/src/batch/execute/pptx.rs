@@ -237,7 +237,10 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> Option<Group> {
             return None;
         }
         if kind.eq_ignore_ascii_case("shape") || kind.eq_ignore_ascii_case("textbox") {
-            Some(Group::Shapes)
+            // A positioned add depends on the drawings left by earlier items.
+            // The append splice cannot decide its placement or its refusal.
+            (item.index.is_none() && item.before.is_none() && item.after.is_none())
+                .then_some(Group::Shapes)
         } else if crate::format::pptx::animation::kind(kind) {
             Some(Group::Animations)
         } else if crate::format::pptx::zoom::kind(kind) {

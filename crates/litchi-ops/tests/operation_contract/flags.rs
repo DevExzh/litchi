@@ -398,6 +398,13 @@ impl Checks {
         );
         if self.format == Xlsx {
             self.check(
+                "ole",
+                f,
+                TAB,
+                &["src=data:text/plain;base64,TGl0Y2hp", "anchor=B2:E7"],
+                "anchor=C3:F8",
+            );
+            self.check(
                 "slicer",
                 &pivot,
                 TAB,
@@ -456,6 +463,7 @@ impl Checks {
             "background=FF0000",
         );
         self.check("theme", &deck, "/theme", &[], "accent1=123456");
+        let grid = self.check("table", &deck, S, &["rows=2", "cols=2"], "width=4in");
         if self.format == Ppt {
             let other = fixture("poi/test-data/slideshow/bug61881.ppt");
             self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
@@ -486,7 +494,6 @@ impl Checks {
                 "x=1in",
             );
             let elements = fixture("unified-ops/acceptance-fixtures/elements.ppt");
-            self.check("table", &elements, GRID, &[], "width=4in");
             self.check("tr", &elements, GRID, &[], "c1=New");
             self.check("col", &elements, GRID, &[], "");
             self.check(
@@ -551,7 +558,6 @@ impl Checks {
             &[],
             "",
         );
-        let grid = self.check("table", &deck, S, &["rows=2", "cols=2"], "width=4in");
         self.check("tr", &grid, GRID, &[], "height=36pt");
         self.check("col", &grid, GRID, &[], "width=2in");
         self.check(

@@ -22,6 +22,7 @@ pub use model::{
     ChainPart, HARD_MAX_GRAPH_PARTS, HARD_MAX_PART_BYTES, HARD_MAX_RECORDS, HARD_MAX_RELATIONSHIPS,
     SemanticLimits,
 };
+pub(crate) use package::present;
 pub use package::{CONTENT_TYPE, RELATIONSHIP_TYPE};
 pub use patch::{Commit, Patch};
 pub use snapshot::Snapshot;
@@ -60,4 +61,18 @@ impl std::fmt::Display for LimitKind {
             Self::SourceBytes => "Calculation Chain source closure bytes",
         })
     }
+}
+
+/// Discard the optional calculation order on a detached edit candidate.
+/// Check exclusive ownership before removing either the relation or its part.
+pub(crate) fn invalidate(
+    package: &mut litchi_opc::OpcPackage,
+    limits: SemanticLimits,
+) -> Result<()> {
+    if let Some(graph) = package::discover_graph_with_probe(package, limits, None)? {
+        let source =
+            snapshot::SourceState::capture(package, &graph.workbook_name, Some(&graph), limits)?;
+        patch::remove_owner(package, &source, limits)?;
+    }
+    Ok(())
 }

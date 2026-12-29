@@ -23,7 +23,7 @@ impl Grid<'_> {
             if matches!(change, Change::Drop) {
                 self.allow(self.leftovers(xml, &spans, true, &mut styles)?)?;
             } else {
-                self.tags(xml, &spans, change, None, &mut styles)?;
+                self.tags(xml, &spans, change, None, &mut styles, &[])?;
             }
             if !styles.is_empty() {
                 parts.push(sf::publication(
