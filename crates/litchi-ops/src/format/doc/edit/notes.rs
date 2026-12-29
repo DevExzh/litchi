@@ -12,7 +12,6 @@ use crate::transaction::{LimitKind, SemanticLimits};
 use crate::{Code, Error};
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
-use litchi_doc::CpRange;
 use litchi_doc::body_text::StoryParagraph;
 
 fn error(code: Code, message: &'static str) -> Error {
@@ -149,13 +148,7 @@ pub(super) fn stage(
             "the DOC note has text in several paragraphs; set the text of one of them",
         ));
     };
-    let marks = first.text()?.chars().take_while(|&c| c == '\u{2}').count() as u32;
-    let content = first
-        .content_cp_range()
-        .and_then(|range| CpRange::new(range.start() + marks, range.end()))
-        .ok_or_else(|| unsupported("text", "the DOC note has no text"))?;
-    edit.replace_story_text(content, text)
-        .map_err(|e| story_text::named(e.into(), "text"))
+    story_text::replace(node, edit, first, text, props)
 }
 
 pub(in crate::format::doc) fn remove(

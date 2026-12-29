@@ -95,11 +95,9 @@ impl Edit {
         let mut candidate = self.working.clone();
         crate::package::signature::refuse_signed_change(&candidate)?;
         let shape_limits = self.semantic_limits().shape();
-        let scene = crate::shape::Scene::read(
-            candidate.get_part(&selected.part_name)?.blob(),
-            shape_limits,
-        )?;
-        let shape_id = next_shape_id(&scene, "SmartArt")?;
+        let xml = candidate.get_part(&selected.part_name)?.blob();
+        let scene = crate::shape::Scene::read(xml, shape_limits)?;
+        let shape_id = next_shape_id(&scene, xml, "SmartArt")?;
         let number = free_diagram_number(&candidate)?;
         let part_name = |stem: &str| {
             PackURI::new(format!("/ppt/diagrams/{stem}{number}.xml")).map_err(crate::Error::Uri)
