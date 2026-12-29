@@ -623,6 +623,17 @@ fn released_ids(
     exists: &dyn Fn(&PackURI) -> Result<bool>,
 ) -> Result<Vec<String>> {
     let edges = super::topology_admission::parse_edges(package, slide, relationships, false)?;
+    released_edges(&edges, before, after, read, exists)
+}
+
+/// Include implicit SmartArt and VML edges in both native editors.
+pub(super) fn released_edges(
+    edges: &[(String, String, Option<PackURI>, String)],
+    before: &[u8],
+    after: &[u8],
+    read: &dyn Fn(&PackURI) -> Result<Option<Vec<u8>>>,
+    exists: &dyn Fn(&PackURI) -> Result<bool>,
+) -> Result<Vec<String>> {
     let ids: HashSet<&str> = edges.iter().map(|edge| edge.0.as_str()).collect();
     let named_before = named_identifiers(before, &ids)?;
     let mut named_after = named_identifiers(after, &ids)?;
@@ -635,7 +646,7 @@ fn released_ids(
         .difference(&named_after)
         .map(|id| (*id).to_owned())
         .collect();
-    for (id, kind, part, _) in &edges {
+    for (id, kind, part, _) in edges {
         let Some(part) = part else { continue };
         if !kind.ends_with("/diagramData") || !released.contains(id) {
             continue;
@@ -659,7 +670,7 @@ fn released_ids(
         .filter(|spid| !spids_after.contains(spid))
         .collect();
     if !removed_spids.is_empty() {
-        for (id, kind, part, _) in &edges {
+        for (id, kind, part, _) in edges {
             let Some(part) = part else { continue };
             if !kind.ends_with("/vmlDrawing")
                 || named_after.contains(id.as_str())
@@ -3304,6 +3315,16 @@ fn validate_changes_against_effective(
                 }
                 let semantic =
                     crate::open_options::selected(package.owner.semantic_limits.as_ref());
+                if local_only
+                    && super::topology_admission::mixed_slide(
+                        package,
+                        &change.key,
+                        &before.xml,
+                        &after.xml,
+                    )?
+                {
+                    continue;
+                }
                 super::durable::validate_pair_with_limits(
                     before.xml.as_slice(),
                     after.xml.as_slice(),

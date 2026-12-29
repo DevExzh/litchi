@@ -14,6 +14,7 @@ mod retained;
 mod shape_batch;
 pub mod svg;
 mod topology;
+pub(crate) use topology_admission::release_mixed;
 mod topology_admission;
 mod topology_digest;
 mod topology_wire;

@@ -1617,16 +1617,8 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let blob = owner.blob();
         let shape_limits = self.semantic_limits().shape();
-        let span = super::xml::shape_removal_span_with_limits(blob, key, shape_limits)?;
-        let mut removed_relationships =
-            shape_relationship_ids(super::xml::span_bytes(blob, span.clone())?, owner.rels())?;
-        // A SmartArt's cached drawing is related by the slide but named only
-        // by its data model, so it leaves with the frame.
-        let drawings: Vec<String> = removed_relationships
-            .iter()
-            .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
-            .collect();
-        removed_relationships.extend(drawings);
+        let mixed = memchr::memmem::find(blob, b"AlternateContent").is_some()
+            && litchi_ooxml_common::mce::mentions_namespace(blob);
         let (xml, _) = super::xml::stage_shape_removal_from(
             blob,
             key,
@@ -1641,6 +1633,26 @@ impl Edit {
         let xml =
             xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;
         let has_timing = memchr::memmem::rfind(blob, b"timing").is_some();
+        if mixed {
+            let mut candidate = self.working.clone();
+            crate::source::release_mixed(&mut candidate, &selected.part_name, blob, &xml)?;
+            candidate.get_part_mut(&selected.part_name)?.set_blob(xml);
+            self.working = candidate;
+            // The last block can disappear. Its removal is still an exact
+            // splice, including the whitespace outside the slide root.
+            self.preserve_timing(&selected.part_name);
+            return Ok(true);
+        }
+        let span = super::xml::shape_removal_span_with_limits(blob, key, shape_limits)?;
+        let mut removed_relationships =
+            shape_relationship_ids(super::xml::span_bytes(blob, span.clone())?, owner.rels())?;
+        // A SmartArt's cached drawing is related by the slide but named only
+        // by its data model, so it leaves with the frame.
+        let drawings: Vec<String> = removed_relationships
+            .iter()
+            .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
+            .collect();
+        removed_relationships.extend(drawings);
         let retained_relationships = shape_relationship_ids(&xml, owner.rels())?;
         let mut candidate = self.working.clone();
         let mut dependency_roots = Vec::new();
@@ -3440,14 +3452,14 @@ fn chart_frame(
 pub(crate) fn next_shape_id(
     scene: &crate::shape::Scene<'_>,
     xml: &[u8],
-    label: &str,
+    _label: &str,
 ) -> Result<u32> {
     if scene.is_rewritten() {
         super::mixed::require_direct_tree(xml)?;
     }
     shape_id_floor(scene, xml)?
         .checked_add(1)
-        .ok_or_else(|| invalid(format!("opened-presentation {label} shape ID overflow")))
+        .ok_or_else(super::mixed::exhausted)
 }
 
 fn shape_id_floor(scene: &crate::shape::Scene<'_>, xml: &[u8]) -> Result<u32> {
