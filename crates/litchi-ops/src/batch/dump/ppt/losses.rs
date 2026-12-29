@@ -21,10 +21,11 @@ pub(super) enum Loss {
     Timing,
     Comments,
     Footers,
+    Tables,
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 15] = [
+static MESSAGES: [&str; 16] = [
     "PPT dump leaves out pictures, tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
@@ -40,6 +41,7 @@ static MESSAGES: [&str; 15] = [
     "PPT dump leaves out transitions, animations, timings and hidden slides",
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
+    "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
 ];
 
 /// The `set` commands that follow the slides, in the order of the dump.

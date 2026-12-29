@@ -47,6 +47,14 @@ impl Default for History {
 const SLIDE: usize = 768;
 
 impl History {
+    pub(super) fn retained(&self) -> usize {
+        if self.slides > 0 {
+            self.total()
+        } else {
+            self.past
+        }
+    }
+
     /// The bytes held when the revision under way is complete.
     fn total(&self) -> usize {
         self.past + 2 * (self.file + self.list)
