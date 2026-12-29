@@ -490,7 +490,7 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
             )
         })
         .count();
-    assert_eq!(creation_gaps, 3);
+    assert_eq!(creation_gaps, 2);
 
     for (verb, element, context) in [
         ("set", "cell", "non-scalar-properties"),

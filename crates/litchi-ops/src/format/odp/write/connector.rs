@@ -2,7 +2,7 @@
 use super::super::connector::{IDS, SITES, bounds, glue_points, points, rectangle, reverse, route};
 use super::{Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit};
 use crate::{
-    Code, Error, Placement, Props, Result,
+    Code, Error, Props, Result,
     format::odf_units::odf_length,
     value::{Length, Scalar},
 };
@@ -543,14 +543,8 @@ pub(super) fn add(
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    if !matches!(node.placement(), None | Some(Placement::End)) {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "connectors require end placement",
-        ));
-    }
     let (change, z) = insertion(file, page, node, limits)?;
-    super::stack::add(parent, page, Kind::Connector, &[change], z, None, limits)
+    super::stack::add(parent, node, Kind::Connector, &[change], z, None, limits)
 }
 
 #[inline(never)]

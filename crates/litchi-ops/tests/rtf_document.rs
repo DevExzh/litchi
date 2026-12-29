@@ -305,3 +305,32 @@ fn word_revision_boundary_limits_writes_but_not_reads() {
         }
     }
 }
+
+#[test]
+fn oversized_properties_warn_once_in_dump_and_keep_the_rest() {
+    let huge = "a".repeat(65_537);
+    for extra in [
+        String::new(),
+        r"\!".repeat(litchi_rtf::leniency::MAX_RECORDED_DEFECTS + 1),
+    ] {
+        let input = format!(
+            r"{{\rtf1{{\info{{\upr{{\title ANSI}}{{\*\ud{{\title {huge}}}}}}}{{\author {huge}}}{{\subject Good}}}}Body{extra}}}"
+        );
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|e| e.message().contains("RTF document properties"))
+                .count(),
+            1
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(root(replay.file()), serde_json::json!({"subject":"Good"}));
+        }
+    }
+}
