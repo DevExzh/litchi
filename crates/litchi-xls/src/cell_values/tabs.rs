@@ -55,6 +55,7 @@ const WINDOW2_PAGED: u16 = 0x0400;
 #[derive(Debug, Clone)]
 pub(super) struct TabChange {
     pub(super) kind: TabChangeKind,
+    pub(super) caches: super::structural::Caches,
     /// Catalog names in source order, retained for semantic preconditions.
     pub(super) source_names: Vec<String>,
     /// Catalog names in candidate order, verified after publication.
