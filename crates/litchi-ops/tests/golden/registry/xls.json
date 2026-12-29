@@ -4209,7 +4209,7 @@
       "context": "header-column-predicates",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "legacy XLS does not yet bind row predicate names to header columns"
+      "reason": "Row predicates cannot use header names, so query cells by column instead."
     },
     {
       "subject": "operation",
@@ -4218,16 +4218,7 @@
       "context": "non-worksheet-tab",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "chart and macro tabs retain catalog positions but do not expose ordinary worksheet cells"
-    },
-    {
-      "subject": "operation",
-      "verb": "view",
-      "element": "workbook",
-      "context": "non-worksheet-content",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected"
+      "reason": "Chart and macro tabs have no worksheet grid, so select an ordinary worksheet to read cells."
     },
     {
       "subject": "operation",
@@ -4236,7 +4227,7 @@
       "context": "template",
       "code": "unsupported_capability",
       "followUp": "use Flavor::Document; XLS template creation",
-      "reason": "the XLS creator currently authors ordinary workbooks and refuses template requests"
+      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",
@@ -4245,7 +4236,7 @@
       "context": "strict-conformance",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::conformance(Conformance::Transitional)",
-      "reason": "the XLS creator emits binary BIFF8 workbooks and refuses Strict requests"
+      "reason": "Strict conformance is unavailable for this format, so use the default conformance."
     },
     {
       "subject": "operation",
@@ -4254,34 +4245,34 @@
       "context": "unrepresentable-initial-metadata",
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (OLE property sets)",
-      "reason": "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped"
+      "reason": "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "conditionalFormatting",
       "context": "rule-formulas",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a cell reference or a defined name for the rule operand.",
-      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+      "reason": "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule."
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "dataValidation",
       "context": "rule-formulas",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "Use a cell reference or a defined name for the rule operand.",
-      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+      "reason": "Use a cell reference or a defined name instead of an array constant or a reference operation that Excel rejects in a rule."
     },
     {
       "subject": "operation",
       "verb": "get",
       "element": "metadata",
       "context": "path-read",
-      "code": "unsupported_capability",
-      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-      "reason": "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()"
+      "code": "path_not_found",
+      "followUp": "File::metadata()",
+      "reason": "Use File::metadata() to read properties because get treats /metadata as a sheet name."
     },
     {
       "subject": "operation",
@@ -4290,16 +4281,16 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-complete cell removal",
-      "reason": "formula cells and unrepresented range or drawing dependencies remain refused"
+      "reason": "A formula cell cannot be removed independently, so replace its value or edit the formula in Excel."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "non-scalar-properties",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "XLS extended cell formatting",
-      "reason": "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette."
+      "reason": "Font colors outside the workbook palette cannot be applied, so choose a palette color."
     },
     {
       "subject": "operation",
@@ -4308,7 +4299,7 @@
       "context": "existing-formula-cells",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-aware formula replacement",
-      "reason": "shared, array and data-table formula members require a group edit; new formulas use the BIFF8 cell formula tokenizer"
+      "reason": "Shared, array and data table formulas cannot be edited one cell at a time, so change the whole group in Excel."
     },
     {
       "subject": "operation",
@@ -4317,7 +4308,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-complete scalar replacement",
-      "reason": "scalar replacements require an unambiguous cell and a supported row-block layout"
+      "reason": "Cells on a tab without a worksheet grid cannot be changed, so select an ordinary worksheet."
     },
     {
       "subject": "operation",
@@ -4326,25 +4317,25 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-closing tab removal",
-      "reason": "one ordinary worksheet per call; tabs that an internal 3-D reference range, a sheet-scoped name, a pivot data connection, a drawing or a pivot view still uses are refused, as are the last tab, the last visible tab, chart/macro tabs and macro-bearing or structure-protected workbooks"
+      "reason": "A sheet that a name, formula or drawing uses or has used cannot be removed, so hide it instead."
     },
     {
       "subject": "operation",
       "verb": "move",
       "element": "sheet",
       "context": "native-dependency-closure",
-      "code": "unsupported_capability",
+      "code": "document_protected",
       "followUp": "XLS 3-D range rewriting",
-      "reason": "tab order changes that would make an internal 3-D reference range noncontiguous, or that a protected or shared workbook structure forbids, are refused; cells, rows and columns do not move"
+      "reason": "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first."
     },
     {
       "subject": "operation",
       "verb": "set",
       "element": "row",
       "context": "layout-defaults",
-      "code": "unsupported_capability",
+      "code": "invalid_value",
       "followUp": "XLS default-layout setters",
-      "reason": "clearing a custom size and setting worksheet default sizes are unsupported"
+      "reason": "Automatic row height cannot be restored this way, so specify a numeric height."
     },
     {
       "subject": "operation",
@@ -4353,7 +4344,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS formula and name rewriting for axis shifts",
-      "reason": "workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
+      "reason": "Row insertion cannot shift every formula or internal link, so remove dependent links or insert the row in Excel."
     },
     {
       "subject": "view",
