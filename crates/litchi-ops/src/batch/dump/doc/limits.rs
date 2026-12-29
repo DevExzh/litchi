@@ -130,7 +130,7 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
 }
 
 /// The byte and operation limits apart from the history.
-fn within_limits(items: &[BatchItem<'static>], limits: SemanticLimits) -> bool {
+pub(super) fn within_limits(items: &[BatchItem<'static>], limits: SemanticLimits) -> bool {
     let assigned = |item: &BatchItem<'_>| targets(item) * item.props.as_ref().map_or(1, Props::len);
     items.iter().map(assigned).sum::<usize>() <= limits.max_operations()
         && items.iter().map(text).sum::<usize>() <= limits.max_staged_bytes()
@@ -310,7 +310,7 @@ fn targets(item: &BatchItem<'_>) -> usize {
 }
 
 /// The bytes that the text of a command takes in the file at most.
-fn text(item: &BatchItem<'_>) -> usize {
+pub(super) fn text(item: &BatchItem<'_>) -> usize {
     let values = item.props.iter().flat_map(Props::iter);
     let values = values.map(|(_, value)| match value {
         PropValue::List(values) => values.iter().map(String::len).sum(),

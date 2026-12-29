@@ -7,6 +7,7 @@ use litchi_doc::parts::{chp::CharacterProperties, pap::ParagraphProperties};
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Tables {
+    pub(super) pictures: super::pictures::Pictures,
     pending: Vec<BatchItem<'static>>,
     bytes: usize,
     exhausted: bool,
@@ -180,6 +181,12 @@ impl Tables {
             let mut cleared = 0;
             for (c, cell) in row.cells().ok()?.iter().enumerate() {
                 let value = crate::format::doc::cell_text(node.doc(), cell).ok()?;
+                let pictures = value.contains('\u{1}');
+                let value = if pictures {
+                    std::borrow::Cow::Owned(value.replace('\u{1}', ""))
+                } else {
+                    value
+                };
                 if cell.direct_paragraph_indices().count()
                     != cell.paragraphs_including_nested().len()
                     || value.contains([',', ';', '\u{fffc}'])
@@ -225,6 +232,10 @@ impl Tables {
                     self.paragraph(node, para, &mut edits);
                 }
                 self.cell_edit(edits, r, c);
+                if pictures {
+                    let para = cell.paragraphs_including_nested().first()?;
+                    self.cell_pictures(node, para, r, c);
+                }
             }
             // Check the inline formatting page with the actual writer if
             // the grid or the added border modifiers could crowd it out.
@@ -431,6 +442,50 @@ impl Tables {
         }
     }
 
+    fn cell_pictures(&mut self, node: &Node<'_>, para: &litchi_doc::Paragraph, r: usize, c: usize) {
+        let parent = format!(
+            "/body/tbl[{}]/tr[{}]/tc[{}]/p[1]",
+            self.pending.len() + 1,
+            r + 1,
+            c + 1
+        );
+        let start = self.formatting.len();
+        let mut prefix = start;
+        let mut text = false;
+        let mut remaining = para
+            .text()
+            .unwrap_or_default()
+            .trim_end_matches('\u{1}')
+            .len();
+        for run in para.iter_runs() {
+            let content = run.text().unwrap_or_default();
+            remaining = remaining.saturating_sub(content.len());
+            if !content.contains('\u{1}') {
+                text |= !content.is_empty();
+                continue;
+            }
+            if text && remaining != 0 || !self.room_for_cell() {
+                self.omit("cell picture");
+                continue;
+            }
+            let Some(props) = self.pictures.props(node.doc().parsed(), run) else {
+                self.omit("cell picture");
+                continue;
+            };
+            let mut item = BatchItem::new("add");
+            item.parent = Some(parent.clone().into());
+            item.kind = Some("picture".into());
+            item.props = Some(props);
+            if !text {
+                item.index = Some(0);
+                prefix += 1;
+            }
+            self.formatting.push(item);
+        }
+        // Insertions before all text replay in reverse order.
+        self.formatting[start..prefix].reverse();
+    }
+
     fn cell_edit(&mut self, props: Props<'static>, r: usize, c: usize) {
         if props.is_empty() {
             return;
@@ -465,7 +520,7 @@ impl Tables {
             if out.items.len() > start + count && !fits {
                 out.items.truncate(start + count);
                 fits = super::limits::tables_fit(&out.items);
-                self.omit("cell borders or character formatting");
+                self.omit("cell borders, pictures or character formatting");
             }
             if self.check_layout || !fits {
                 // Insert backwards to preserve paragraph positions. Keep earlier

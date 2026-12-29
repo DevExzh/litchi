@@ -408,3 +408,25 @@ fn history_bounds_cover_doc_fixtures() {
     }
     assert!(checked > 100, "{checked} replays");
 }
+
+#[test]
+fn a_picture_after_plain_paragraphs_needs_no_trial() {
+    let mut writer = litchi_doc::Builder::new();
+    for _ in 0..700 {
+        writer.add_paragraph("word").unwrap();
+    }
+    let bytes =
+        include_bytes!("../../../../../../../test-data/officecli/examples/word/pictures-logo.png");
+    writer
+        .insert_picture(litchi_doc::writer::Picture::new(bytes.to_vec()).unwrap())
+        .unwrap();
+    let file = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+}

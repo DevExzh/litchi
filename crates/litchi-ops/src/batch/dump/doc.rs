@@ -9,6 +9,7 @@ pub(super) mod limits;
 pub(super) mod lists;
 pub(super) mod marks;
 mod paragraphs;
+mod pictures;
 pub(super) mod runs;
 mod tables;
 

@@ -417,6 +417,17 @@ fn pieces(
                         pieces.push(Piece::Note(index));
                     }
                 },
+                '\u{1}' if nested.is_empty() => {
+                    match out
+                        .doc_marks
+                        .tables
+                        .pictures
+                        .props(paragraph.doc().parsed(), run)
+                    {
+                        Some(props) => pieces.push(Piece::Add("picture", props)),
+                        None => out.doc_marks.lost |= OBJECT,
+                    }
+                },
                 '\u{1}' | '\u{5}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
                 _ => {
                     let Some(c) = plain(c) else { continue };
@@ -735,7 +746,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
     if marks.skip {
         warn(
             out,
-            "dump skipped DOC fields, links, notes, paragraph marks, breaks, headers and footers, which cannot replay with this body",
+            "dump skipped DOC pictures, fields, links, notes, paragraph marks, breaks, headers and footers, which cannot replay with this body",
         );
         return true;
     }
@@ -781,6 +792,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         return false;
     }
     marks.paragraphs.emit(out, start, appended);
+    if marks.tables.pictures.any() {
+        super::pictures::settle(out);
+    }
     marks.tables.finish(out);
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {
