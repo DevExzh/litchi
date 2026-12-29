@@ -7,6 +7,8 @@ use litchi_ops::{
     BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, open_bytes, wire_props,
 };
 
+#[path = "rtf_inline_objects/bookmarks.rs"]
+mod bookmarks;
 #[path = "rtf_inline_objects/fields.rs"]
 mod fields;
 #[path = "rtf_inline_objects/links.rs"]

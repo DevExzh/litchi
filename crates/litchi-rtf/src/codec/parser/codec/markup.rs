@@ -1,6 +1,6 @@
 use super::ceiling;
 use super::{
-    BookmarkSpan, ControlWord, Cow, CustomXmlSpan, Destination, OpenBookmark, OpenCustomXmlTag,
+    BookmarkSpan, ControlWord, Cow, CustomXmlSpan, Destination, OpenCustomXmlTag,
     ParsedBodyStoryEvent, Parser, Token, control_symbol_text,
 };
 
@@ -55,6 +55,7 @@ fn require_body_markup(parser: &Parser<'_>, vocabulary: &str) -> crate::Result<(
 impl Parser<'_> {
     pub(super) fn parse_bookmark_destination(&mut self) -> crate::Result<()> {
         self.text_provenance.cell_marks |= self.current_state().is_ok_and(|s| s.in_table);
+        let marker = u32::try_from(self.token_offset(self.pos + 1)).unwrap_or_default();
         self.pos += 1; // ignorable-destination marker
         let is_start = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::BookmarkStart)) => true,
@@ -120,53 +121,40 @@ impl Parser<'_> {
         }
 
         if is_start {
-            ceiling::BOOKMARK_COUNT.check(self.next_bookmark_order + 1)?;
-            let bookmark = OpenBookmark {
+            let index = self.bookmark_spans.len();
+            ceiling::BOOKMARK_COUNT.check(index + 1)?;
+            self.bookmark_spans.push(BookmarkSpan {
                 name: bookmark_name.clone(),
                 position: self.body_text_len,
                 first_column,
                 last_column,
                 is_public,
-                order: self.next_bookmark_order,
-            };
+                end: None,
+                markers: (marker, 0),
+            });
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                crate::BodyStoryEvent::BookmarkStart(self.next_bookmark_order),
+                crate::BodyStoryEvent::BookmarkStart(index),
             ));
-            self.next_bookmark_order += 1;
             self.open_bookmarks
                 .entry(bookmark_name)
                 .or_default()
-                .push(bookmark);
-        } else if let Some(open) = self
+                .push(index);
+        } else if let Some(index) = self
             .open_bookmarks
             .get_mut(&bookmark_name)
             .and_then(Vec::pop)
+            && let Some(span) = self.bookmark_spans.get_mut(index)
         {
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                crate::BodyStoryEvent::BookmarkEnd(open.order),
+                crate::BodyStoryEvent::BookmarkEnd(index),
             ));
-            self.bookmark_spans.push(BookmarkSpan {
-                bookmark: open,
-                end: self.body_text_len,
-            });
+            span.end = Some(self.body_text_len);
+            span.markers.1 = marker;
         }
         Ok(())
     }
 
     pub(super) fn finalize_bookmarks(&mut self) -> crate::Result<()> {
-        for bookmarks in self.open_bookmarks.values_mut() {
-            for bookmark in bookmarks.drain(..) {
-                self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-                    crate::BodyStoryEvent::BookmarkEnd(bookmark.order),
-                ));
-                self.bookmark_spans.push(BookmarkSpan {
-                    bookmark,
-                    end: self.body_text_len,
-                });
-            }
-        }
-        self.bookmark_spans
-            .sort_unstable_by_key(|span| span.bookmark.order);
         if self.bookmark_spans.is_empty() {
             return Ok(());
         }
@@ -175,17 +163,27 @@ impl Parser<'_> {
         for block in &self.blocks {
             body.push_str(block.text.as_ref());
         }
-        for span in self.bookmark_spans.drain(..) {
-            let content = body.get(span.bookmark.position..span.end).ok_or_else(|| {
-                crate::Error::MalformedDocument("bookmark does not align to body text".to_string())
-            })?;
+        for (index, span) in self.bookmark_spans.drain(..).enumerate() {
+            if span.end.is_none() {
+                self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
+                    crate::BodyStoryEvent::BookmarkEnd(index),
+                ));
+            }
+            self.bookmarks.markers.push(span.markers);
+            let content = body
+                .get(span.position..span.end.unwrap_or(self.body_text_len))
+                .ok_or_else(|| {
+                    crate::Error::MalformedDocument(
+                        "bookmark does not align to body text".to_string(),
+                    )
+                })?;
             self.bookmarks.add(super::super::super::bookmark::Bookmark {
-                name: Cow::Owned(span.bookmark.name),
-                position: span.bookmark.position,
+                name: Cow::Owned(span.name),
+                position: span.position,
                 content: Cow::Owned(content.to_string()),
-                first_column: span.bookmark.first_column,
-                last_column: span.bookmark.last_column,
-                is_public: span.bookmark.is_public,
+                first_column: span.first_column,
+                last_column: span.last_column,
+                is_public: span.is_public,
             });
         }
         Ok(())

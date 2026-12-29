@@ -249,8 +249,11 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
         },
         Mark::BookmarkName { bookmark, name } => {
             let bookmarks = model.bookmarks().bookmarks();
-            if bookmarks.get(*bookmark).is_none() {
-                return Err(Error::DestinationOutOfRange("bookmark"));
+            let current = bookmarks
+                .get(*bookmark)
+                .ok_or(Error::DestinationOutOfRange("bookmark"))?;
+            if current.name == *name {
+                return Ok(());
             }
             check_name(name)?;
             if bookmarks
@@ -609,62 +612,8 @@ fn bookmark_starts<'a>(source: &'a Source<'_>) -> Vec<&'a Group> {
         .collect()
 }
 
-/// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
-fn bookmark_groups<'a>(
-    source: &'a Source<'_>,
-    package: &Package,
-    bookmark: usize,
-) -> Result<(&'a Group, Option<&'a Group>), Error> {
-    let bookmarks = package.model().bookmarks().bookmarks();
-    let name = bookmarks
-        .get(bookmark)
-        .ok_or(Error::DestinationOutOfRange("bookmark"))?
-        .name
-        .to_string();
-    let missing = Error::unsupported_source(
-        "the RTF bookmark's \\bkmkstart group is not found in the source",
-    );
-    let starts = bookmark_starts(source);
-    let start = if starts.len() == bookmarks.len() {
-        starts.get(bookmark).copied()
-    } else {
-        let occurrence = bookmarks
-            .iter()
-            .take(bookmark)
-            .filter(|held| held.name == name.as_str())
-            .count();
-        starts
-            .into_iter()
-            .filter(|group| source.group_text(group).trim() == name)
-            .nth(occurrence)
-    }
-    .ok_or(missing)?;
-    // The raw spelling also matches names with escaped characters.
-    let end = source.groups_named(b"bkmkend").find(|group| {
-        group.range.start > start.range.start
-            && (source.payload(group) == source.payload(start)
-                || source.group_text(group).trim() == name)
-    });
-    Ok((start, end))
-}
-
-/// The splice that replaces a destination group's text after its control
-/// word with `text`.
-fn rename(source: &Source<'_>, group: &Group, text: &str) -> Splice {
-    let content_start = group.word_span.end;
-    let content_end = group.range.end.saturating_sub(1);
-    let separator = if source.bytes().get(content_start.wrapping_sub(1)) == Some(&b' ')
-        || source.bytes().get(content_start) == Some(&b' ')
-    {
-        ""
-    } else {
-        " "
-    };
-    Splice {
-        range: content_start..content_end,
-        bytes: format!("{separator}{}", escape(text)),
-    }
-}
+mod bookmarks;
+use bookmarks::{bookmark_groups, rename};
 
 /// The source range of each body paragraph.
 fn paragraph_ranges(package: &Package, input: &str) -> Result<Vec<Range<usize>>, Error> {
@@ -820,9 +769,26 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
             Mark::BookmarkName { bookmark, name } => {
                 let (start, end) = bookmark_groups(&source, package, *bookmark)?;
-                splices.push(rename(&source, start, name));
+                if package
+                    .model()
+                    .bookmarks()
+                    .bookmarks()
+                    .get(*bookmark)
+                    .is_some_and(|b| b.name == *name)
+                {
+                    continue;
+                }
+                if source
+                    .groups_named(b"bkmkstart")
+                    .any(|g| g.range != start.range && source.payload(g) == name.as_bytes())
+                {
+                    return Err(Error::unsupported_source(
+                        "another RTF bookmark already has this name",
+                    ));
+                }
+                splices.push(rename(&source, start, name)?);
                 if let Some(end) = end {
-                    splices.push(rename(&source, end, name));
+                    splices.push(rename(&source, end, name)?);
                 }
             },
             Mark::RemoveBookmark { bookmark } => {
@@ -1002,50 +968,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             },
         }
     }
-    // Bookmarks: renamed, removed and inserted as staged.
-    let mut expected: Vec<(String, usize)> = source
-        .model()
-        .bookmarks()
-        .bookmarks()
-        .iter()
-        .map(|bookmark| (bookmark.name.to_string(), bookmark.position))
-        .collect();
-    let mut removed: Vec<usize> = Vec::new();
-    let mut inserted: Vec<&str> = Vec::new();
-    for mark in marks {
-        match mark {
-            Mark::BookmarkName { bookmark, name } => {
-                if let Some(entry) = expected.get_mut(*bookmark) {
-                    entry.0.clone_from(name);
-                }
-            },
-            Mark::RemoveBookmark { bookmark } => removed.push(*bookmark),
-            Mark::InsertBookmark { name, .. } => inserted.push(name),
-            _ => {},
-        }
-    }
-    let kept: Vec<(String, usize)> = expected
-        .into_iter()
-        .enumerate()
-        .filter(|(index, _)| !removed.contains(index))
-        .map(|(_, entry)| entry)
-        .collect();
-    let observed: Vec<(String, usize)> = candidate
-        .model()
-        .bookmarks()
-        .bookmarks()
-        .iter()
-        .filter(|bookmark| !inserted.contains(&bookmark.name.as_ref()))
-        .map(|bookmark| (bookmark.name.to_string(), bookmark.position))
-        .collect();
-    if kept != observed {
-        return refuse("the RTF bookmarks do not read back as staged");
-    }
-    for name in inserted {
-        if !candidate.model().bookmarks().contains(name) {
-            return refuse("an inserted RTF bookmark does not read back");
-        }
-    }
+    bookmarks::verify(source, candidate, marks)?;
     let same_tables = source.tables().len() == candidate.tables().len()
         && source
             .tables()
@@ -1081,10 +1004,12 @@ pub(super) fn commit(
             "RTF mark edits refuse compressed RTF",
         ));
     }
-    let view = if marks
-        .iter()
-        .all(|m| matches!(m, Mark::SectionValues { .. }))
-    {
+    let view = if marks.iter().all(|m| {
+        matches!(
+            m,
+            Mark::SectionValues { .. } | Mark::BookmarkName { .. } | Mark::RemoveBookmark { .. }
+        )
+    }) {
         super::run_transport(source_bytes)?
     } else {
         None

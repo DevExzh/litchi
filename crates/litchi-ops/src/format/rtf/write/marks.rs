@@ -402,9 +402,23 @@ pub(super) fn set(
             section::publish(file, plans, &[], limits)
         },
         Some(Target::Bookmark(_)) => {
-            admit_keys(props, spec::BOOKMARK_PROPS, false)?;
-            let name = text(props, "name")?
-                .ok_or_else(|| invalid("name", "an RTF bookmark name is text"))?;
+            let mut value = None;
+            for (key, field) in props.iter() {
+                let key = key.as_str();
+                if !key.eq_ignore_ascii_case("name") {
+                    return Err(super::update::unsupported(
+                        key,
+                        "only the name of an RTF bookmark is writable",
+                    ));
+                }
+                if value.replace((key, field)).is_some() {
+                    return Err(invalid(key, "repeated RTF bookmark name"));
+                }
+            }
+            let (key, field) = value.ok_or_else(|| invalid("name", "a bookmark needs its name"))?;
+            let name = field
+                .as_text()
+                .ok_or_else(|| invalid(key, "an RTF bookmark name is text"))?;
             if targets.len() > 1 {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -413,16 +427,18 @@ pub(super) fn set(
                 .with_format(FileFormat::Rtf));
             }
             let bookmarks = package.raw().bookmarks().bookmarks();
+            if let [Target::Bookmark(index)] = targets
+                && bookmarks.get(*index).is_some_and(|b| b.name == name)
+            {
+                return publish(file, 0, limits, &|_| Ok(()));
+            }
             if targets.iter().any(|target| {
                 bookmarks
                     .iter()
                     .enumerate()
                     .any(|(index, held)| *target != Target::Bookmark(index) && held.name == name)
             }) {
-                return Err(invalid(
-                    "name",
-                    "another RTF bookmark already has this name",
-                ));
+                return Err(invalid(key, "another RTF bookmark already has this name"));
             }
             publish(file, 1, limits, &|edit| {
                 for target in targets {

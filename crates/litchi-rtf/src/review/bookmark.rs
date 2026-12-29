@@ -57,6 +57,8 @@ impl<'a> Bookmark<'a> {
 pub struct BookmarkTable<'a> {
     /// All bookmarks in the document
     bookmarks: Vec<Bookmark<'a>>,
+    /// Offsets of the paired control words in the lexer view. Zero means no source marker.
+    pub(crate) markers: Vec<(u32, u32)>,
 }
 
 impl<'a> BookmarkTable<'a> {
@@ -66,6 +68,25 @@ impl<'a> BookmarkTable<'a> {
     pub fn new() -> Self {
         Self {
             bookmarks: Vec::new(),
+            markers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn into_owned(self) -> BookmarkTable<'static> {
+        BookmarkTable {
+            markers: self.markers,
+            bookmarks: self
+                .bookmarks
+                .into_iter()
+                .map(|mark| Bookmark {
+                    name: Cow::Owned(mark.name.into_owned()),
+                    content: Cow::Owned(mark.content.into_owned()),
+                    position: mark.position,
+                    first_column: mark.first_column,
+                    last_column: mark.last_column,
+                    is_public: mark.is_public,
+                })
+                .collect(),
         }
     }
 
