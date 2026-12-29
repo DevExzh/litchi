@@ -316,6 +316,12 @@ impl Steps {
                 // A later step can cancel the edits that filled the source batch.
                 let resumed =
                     self.count > 1 && matches!(&last.after, File::Pptx(after) if after.resumed());
+                // Removing the last alternate drawing can return a promoted
+                // presentation to a fresh source. Its archive has a different
+                // identity even when that removal cancels the preceding add.
+                if resumed && matches!(&last.after, File::Pptx(after) if after.is_source_backed()) {
+                    return Ok(!super::same_content(&last.before, &last.after)?);
+                }
                 Ok(!pair.source.same_content(&pair.target, resumed)?)
             },
             #[cfg(feature = "docx")]

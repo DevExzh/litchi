@@ -467,3 +467,34 @@ fn removing_an_equation_shape_removes_both_representations() {
     add.props = Some(Props::from_wire([("width", "2in"), ("height", "1in")]));
     check_commands(&bytes, &[remove("/slide[3]/equation[1]"), add]);
 }
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn deleting_the_just_added_equation_shape_cancels_the_add() {
+    let deck = litchi_ops::create(litchi_core::FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), "data:image/png;base64,iVBORw0KGgo="),
+        )
+        .unwrap()
+        .file;
+    let bytes = deck.to_bytes().unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/slide[1]".into());
+    add.kind = Some("equation".into());
+    add.props = Some(Props::from_wire([("formula", "x^2")]));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file.batch(&[add.clone(), remove(SHAPE)], mode).unwrap();
+        assert!(batch.file().to_bytes().unwrap() == bytes);
+        assert!(batch.patch().is_noop());
+        assert!(!batch.diagnostics().changed());
+    }
+}

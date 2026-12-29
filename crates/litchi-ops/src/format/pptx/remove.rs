@@ -221,7 +221,7 @@ impl Pptx {
             options,
         )
         .ok()?;
-        let next = self.adopt_owner(super::PptxOwner::Source(target), false);
+        let next = self.adopt_owner(super::PptxOwner::Source(target), true);
         let target = next.editable_owner().ok()?;
         Some(Commit::new(
             next,
