@@ -869,7 +869,12 @@ fn render_keys(registry: &Registry) -> String {
         for (name, property) in scoped_properties {
             // keys::LOCKED already names the write-only spelling. Preserve
             // keys::cell::LOCKED for reading and writing protection.locked.
-            if (element == "cell" && name == "locked") || cell_shortcut(element, name) {
+            // Numbered point keys already live in keys::point1 and its peers.
+            // Keep keys::chart::COLOR bound to series1.color.
+            if (element == "cell" && name == "locked")
+                || cell_shortcut(element, name)
+                || (element == "chart" && name.starts_with("point"))
+            {
                 continue;
             }
             let ty = scoped_rust_type(
@@ -1077,6 +1082,12 @@ fn the_deprecated_line_width_key_keeps_its_type() {
         litchi_ops::keys::chart::LINE_WIDTH.name(),
         litchi_ops::keys::LINE_WIDTH.name()
     );
+}
+
+#[test]
+fn chart_color_keeps_its_series_target() {
+    assert_eq!(litchi_ops::keys::chart::COLOR.name(), "series1.color");
+    assert_eq!(litchi_ops::keys::point1::COLOR.name(), "point1.color");
 }
 
 #[test]

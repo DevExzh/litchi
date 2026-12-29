@@ -9544,6 +9544,108 @@ pub mod plot_area {
     pub const Y: PropKey<f64> = PropKey::new("plotArea.y");
 }
 
+/// The `point1.*` properties.
+pub mod point1 {
+    use super::*;
+
+    /// `point1.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("point1.color");
+
+    /// `point1.explosion` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("point1.explosion");
+
+    /// `point1.line` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("point1.line");
+
+    /// `point1.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("point1.marker");
+}
+
+/// The `point2.*` properties.
+pub mod point2 {
+    use super::*;
+
+    /// `point2.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("point2.color");
+
+    /// `point2.explosion` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("point2.explosion");
+
+    /// `point2.line` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("point2.line");
+
+    /// `point2.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("point2.marker");
+}
+
+/// The `point3.*` properties.
+pub mod point3 {
+    use super::*;
+
+    /// `point3.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("point3.color");
+
+    /// `point3.explosion` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("point3.explosion");
+
+    /// `point3.line` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("point3.line");
+
+    /// `point3.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("point3.marker");
+}
+
+/// The `point4.*` properties.
+pub mod point4 {
+    use super::*;
+
+    /// `point4.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("point4.color");
+
+    /// `point4.explosion` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("point4.explosion");
+
+    /// `point4.line` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("point4.line");
+
+    /// `point4.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("point4.marker");
+}
+
+/// The `point5.*` properties.
+pub mod point5 {
+    use super::*;
+
+    /// `point5.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("point5.color");
+
+    /// `point5.explosion` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("point5.explosion");
+
+    /// `point5.line` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("point5.line");
+
+    /// `point5.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("point5.marker");
+}
+
+/// The `point6.*` properties.
+pub mod point6 {
+    use super::*;
+
+    /// `point6.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("point6.color");
+
+    /// `point6.explosion` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("point6.explosion");
+
+    /// `point6.line` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("point6.line");
+
+    /// `point6.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("point6.marker");
+}
+
 /// The `presentation.*` properties.
 pub mod presentation {
     use super::*;
@@ -11274,6 +11376,9 @@ pub mod series1 {
     /// `series1.color` (string): chart in docx, ods, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series1.color");
 
+    /// `series1.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("series1.marker");
+
     /// `series1.name` (string): chart in docx, ods, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series1.name");
 
@@ -11428,6 +11533,9 @@ pub mod series2 {
     /// `series2.color` (string): chart in docx, ods, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series2.color");
 
+    /// `series2.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("series2.marker");
+
     /// `series2.name` (string): chart in docx, ods, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series2.name");
 
@@ -11455,6 +11563,9 @@ pub mod series3 {
 
     /// `series3.color` (string): chart in docx, ods, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series3.color");
+
+    /// `series3.marker` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("series3.marker");
 
     /// `series3.name` (string): chart in docx, ods, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series3.name");
