@@ -1,6 +1,7 @@
 //! PPT OLE2 package and stream assembly.
 
 mod document;
+mod link_cache;
 
 use super::super::escher::{
     ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
@@ -47,6 +48,7 @@ fn group_shape(
         }
     };
     let mut result = GroupShape::nested(0, anchor, group.coordinate_space);
+    result.frame.clone_from(&group.frame);
     for child in &group.children {
         match child {
             WritableGroupChild::Shape(shape) => {
@@ -763,6 +765,17 @@ impl Builder {
                 build_summary_information_stream(),
                 build_document_summary_information_stream(),
             ),
+        };
+
+        self.hyperlinks.cache_omitted = false;
+        let doc_summary = if !encrypted && self.hyperlinks.slide_ids && !self.hyperlinks.is_empty()
+        {
+            link_cache::with_links(&doc_summary, &self.hyperlinks).unwrap_or_else(|_| {
+                self.hyperlinks.cache_omitted = true;
+                doc_summary
+            })
+        } else {
+            doc_summary
         };
 
         #[cfg(feature = "encryption")]
