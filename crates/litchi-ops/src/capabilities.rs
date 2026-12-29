@@ -1860,11 +1860,8 @@ const _: () = {
     }
 };
 
-/// DOC structural and batch contexts outside the deliberately narrow body
-/// paragraph text setter. `batch` remains supported for atomic text sets;
-/// structural commands are listed here so the report does not overclaim it.
 #[cfg(feature = "doc")]
-static DOC_WRITE_GAPS: [GapSpec; 6] = [
+static DOC_WRITE_GAPS: [GapSpec; 1] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -1874,56 +1871,6 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
         code: Code::UnsupportedCapability,
         follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
         reason: "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not add elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not remove elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not move elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not reorder elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Batch,
-            element: ElementKind::Body,
-            context: "non-text-command",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural batch commands",
-        reason: "DOC atomic batches currently admit paragraph text sets only; structural and read commands remain refused",
     },
 ];
 
@@ -2275,18 +2222,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
     },
 ];
 
-#[cfg(feature = "xlsx")]
-static XLSX_MANAGED_PUBLICATION_GAP: GapSpec = GapSpec {
-    subject: Subject::Operation {
-        verb: Verb::Save,
-        element: ElementKind::Workbook,
-        context: "execution-context-budgeting",
-    },
-    code: Code::UnsupportedCapability,
-    follow_up: "managed OOXML open and publication",
-    reason: "OpenOptions::execution checks open-boundary cancellation only; unified opens do not yet retain a managed owner for publication budgeting",
-};
-
 #[cfg(all(feature = "xlsx", feature = "encryption"))]
 static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 6] = [
     encrypted_xlsx_edit_gap(Verb::Set),
@@ -2411,7 +2346,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 18] = [
+static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2516,16 +2451,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Cell,
-            context: "border-color-projection",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX complete scalar border color projection",
-        reason: "ordinary border color readback follows OfficeCLI RGB projection; native theme, indexed, automatic colors and tints remain available through Node::cell_format",
-    },
-    GapSpec {
-        subject: Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
             context: "border-native-only-edges",
@@ -2533,16 +2458,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSX logical and interior border property vocabulary",
         reason: "the native border editor supports Strict start/end edges, interior edges and outline; the unified OfficeCLI vocabulary currently exposes physical left/right, top/bottom and diagonal edges only",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
-            context: "style-resource-compaction",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX generated style resource lifecycle",
-        reason: "cell formatting edits reuse matching resources and retain existing stylesheet records; reverting formatting across separate commits can retain unused generated records",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2579,11 +2494,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 6] = [
-    batch_gap(
-        "text-paragraph-and-soft-breaks",
-        "full text-output parity remains incomplete; paragraph addition splits normalized LF into paragraphs with VT inline breaks; run setters update the first literal text node and mark the owning same-paragraph cached field dirty; run addition and paragraph setters normalize controls to inline breaks",
-    ),
+static DOCX_BATCH_GAPS: [GapSpec; 5] = [
     batch_gap(
         "read-and-extended-commands",
         "get, query, view, raw, raw-set, add-part, validate and import are not integrated into batch item results",
@@ -3890,7 +3801,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 17] = [
+static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -4013,32 +3924,12 @@ static PPTX_WRITE_GAPS: [GapSpec; 17] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,
-            element: ElementKind::Table,
-            context: "merged-table-dividers",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX merged cell formatting",
-        reason: "A table-wide interior border requires unmerged cells on both sides of each divider.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
             element: ElementKind::Tc,
             context: "merged-cell-formatting",
         },
         code: Code::UnsupportedType,
         follow_up: "PPTX merged cell formatting",
         reason: "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Presentation,
-            context: "managed-signature-removal",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX managed source-preserving signature removal",
-        reason: "explicit signature removal requires native eager materialization, which managed sources refuse",
     },
 ];
 
@@ -4083,10 +3974,7 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
         if let Some(gap) = XLSX_CREATION_OPTION_GAPS.get(index) {
             return Some(Some(gap));
         }
-        if index == XLSX_CREATION_OPTION_GAPS.len() {
-            return Some(Some(&XLSX_MANAGED_PUBLICATION_GAP));
-        }
-        let index = index.saturating_sub(XLSX_CREATION_OPTION_GAPS.len() + 1);
+        let index = index.saturating_sub(XLSX_CREATION_OPTION_GAPS.len());
         if let Some(gap) = XLSX_WRITE_GAPS.get(index) {
             return Some(Some(gap));
         }

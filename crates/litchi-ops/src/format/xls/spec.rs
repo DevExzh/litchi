@@ -451,16 +451,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "not supported yet",
             reason: "chart and macro tabs retain catalog positions but do not expose ordinary worksheet cells",
         },
-        GapSpec {
-            subject: Subject::OperationWire {
-                verb: "view",
-                element: "workbook",
-                context: "non-worksheet-content",
-            },
-            code: Code::UnsupportedCapability,
-            follow_up: "not supported yet",
-            reason: "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected",
-        },
     ],
 };
 

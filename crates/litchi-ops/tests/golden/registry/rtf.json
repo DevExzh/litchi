@@ -3983,15 +3983,6 @@
     },
     {
       "subject": "operation",
-      "verb": "get",
-      "element": "body",
-      "context": "table-order",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "the native model keeps tables apart from the paragraph flow, so `/body` lists paragraphs before tables rather than in source order"
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "nested-table-cells",

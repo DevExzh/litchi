@@ -87,24 +87,13 @@ fn catalog(file: &File, fruit: &str) {
             .as_deref(),
         Some("Merged summary\nTABLE_END")
     );
-    for subject in [
-        Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Body,
-            context: "table-order",
-        },
-        Subject::Operation {
+    assert!(file.get("/body").is_ok());
+    assert!(file.capabilities().gaps().any(|gap| gap.subject()
+        == Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
             context: "nested-table-cells",
-        },
-    ] {
-        assert!(
-            file.capabilities()
-                .gaps()
-                .any(|gap| gap.subject() == subject)
-        );
-    }
+        }));
 }
 
 #[test]

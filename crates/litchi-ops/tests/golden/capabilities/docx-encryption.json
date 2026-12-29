@@ -11907,28 +11907,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the formatting transaction has not proven edit admission and publication for execution-context-managed DOCX owners; the read projection remains available"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "paragraph/run",
       "context": "complex-leaf-content",
       "code": "unsupported_capability",
       "followUp": "text-box stories",
       "reason": "fields and other nested or unmodeled run content lack a proven raw ownership and address mapping for leaf edits; markup-compatibility alternate content in a run is one opaque object, so a text set over one whose branches hold text (a text box) is refused"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "structural insertion uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven"
     },
     {
       "subject": "operation",
@@ -11952,15 +11934,6 @@
       "subject": "operation",
       "verb": "remove",
       "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "structural removal uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "paragraph/run",
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
@@ -11979,15 +11952,6 @@
       "subject": "operation",
       "verb": "move",
       "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "paragraph and direct-run movement use the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven"
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "paragraph/run",
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
@@ -12001,15 +11965,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "paragraph and direct-run movement preserves exact source fragments but refuses open ranges, field interiors, namespace changes, tracked changes and unmodeled dependencies"
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "paragraph/run",
-      "context": "managed-transaction",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "paragraph and direct-run swapping compose unmanaged fragment moves; execution-context-managed owners refuse the leaf splice until managed admission is proven"
     },
     {
       "subject": "operation",
@@ -12046,15 +12001,6 @@
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (DOCX core properties)",
       "reason": "initial metadata outside the DOCX core-properties part is not representable by the creator and is refused rather than dropped"
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "text-paragraph-and-soft-breaks",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "full text-output parity remains incomplete; paragraph addition splits normalized LF into paragraphs with VT inline breaks; run setters update the first literal text node and mark the owning same-paragraph cached field dirty; run addition and paragraph setters normalize controls to inline breaks"
     },
     {
       "subject": "operation",

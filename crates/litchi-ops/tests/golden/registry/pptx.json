@@ -9937,29 +9937,11 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "table",
-      "context": "merged-table-dividers",
-      "code": "unsupported_type",
-      "followUp": "PPTX merged cell formatting",
-      "reason": "A table-wide interior border requires unmerged cells on both sides of each divider."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "tc",
       "context": "merged-cell-formatting",
       "code": "unsupported_type",
       "followUp": "PPTX merged cell formatting",
       "reason": "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "presentation",
-      "context": "managed-signature-removal",
-      "code": "unsupported_capability",
-      "followUp": "PPTX managed source-preserving signature removal",
-      "reason": "explicit signature removal requires native eager materialization, which managed sources refuse"
     },
     {
       "subject": "view",

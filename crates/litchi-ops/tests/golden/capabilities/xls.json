@@ -3865,15 +3865,6 @@
     },
     {
       "subject": "operation",
-      "verb": "view",
-      "element": "workbook",
-      "context": "non-worksheet-content",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected"
-    },
-    {
-      "subject": "operation",
       "verb": "create",
       "element": "workbook",
       "context": "template",

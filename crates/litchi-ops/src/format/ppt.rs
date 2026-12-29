@@ -276,16 +276,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "set",
-            element: "picture",
-            context: "media-frame-name",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Set the description with alt",
-        reason: "Media frame names are replaced on import, including when selected as pictures.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "add",
             element: "ole",
             context: "object-storage",
@@ -463,16 +453,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested shape and dependent text edits",
         reason: "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "batch",
-            element: "presentation",
-            context: "native-write-coalescing",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPT broader native edit runs and performance qualification",
-        reason: "distinct direct shape text/geometry sets share native transactions; selectors, repeated shapes, reads and structural edits close the run; broader coalescing and frozen-harness qualification remain open",
     },
 ];
 

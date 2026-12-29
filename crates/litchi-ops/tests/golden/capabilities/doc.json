@@ -7270,51 +7270,6 @@
       "reason": "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()"
     },
     {
-      "subject": "operation",
-      "verb": "add",
-      "element": "body",
-      "context": "structural-edit",
-      "code": "unsupported_capability",
-      "followUp": "DOC structural body editing",
-      "reason": "the DOC write adapter currently replaces existing ordinary paragraph text and does not add elements"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "body",
-      "context": "structural-edit",
-      "code": "unsupported_capability",
-      "followUp": "DOC structural body editing",
-      "reason": "the DOC write adapter currently replaces existing ordinary paragraph text and does not remove elements"
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "body",
-      "context": "structural-edit",
-      "code": "unsupported_capability",
-      "followUp": "DOC structural body editing",
-      "reason": "the DOC write adapter currently replaces existing ordinary paragraph text and does not move elements"
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "body",
-      "context": "structural-edit",
-      "code": "unsupported_capability",
-      "followUp": "DOC structural body editing",
-      "reason": "the DOC write adapter currently replaces existing ordinary paragraph text and does not reorder elements"
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "body",
-      "context": "non-text-command",
-      "code": "unsupported_capability",
-      "followUp": "DOC structural batch commands",
-      "reason": "DOC atomic batches currently admit paragraph text sets only; structural and read commands remain refused"
-    },
-    {
       "subject": "view",
       "mode": "html",
       "code": "unsupported_capability",

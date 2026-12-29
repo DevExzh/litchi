@@ -1660,7 +1660,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 22] = [
     operation_gap(
         "get",
         "metadata",
@@ -1807,13 +1807,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "native-list-editor",
         LIST_EDITOR,
         "the native RTF editor cannot add or remove lists",
-    ),
-    operation_gap(
-        "get",
-        "body",
-        "table-order",
-        TABLE_EDITOR,
-        "the native model keeps tables apart from the paragraph flow, so `/body` lists paragraphs before tables rather than in source order",
     ),
     operation_gap(
         "set",
