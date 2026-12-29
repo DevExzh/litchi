@@ -804,7 +804,7 @@ fn docx_write_context_gaps_are_explicit() {
         .collect();
     assert_eq!(
         operation_gaps.len(),
-        25 + if cfg!(feature = "encryption") { 8 } else { 0 }
+        20 + if cfg!(feature = "encryption") { 8 } else { 0 }
     );
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
@@ -827,17 +827,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
-            context: "managed-transaction",
-        },
-        Subject::OperationWire {
-            verb: "set",
-            element: "paragraph/run",
             context: "complex-leaf-content",
-        },
-        Subject::OperationWire {
-            verb: "add",
-            element: "paragraph/run",
-            context: "managed-transaction",
         },
         Subject::OperationWire {
             verb: "add",
@@ -852,11 +842,6 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "remove",
             element: "paragraph/run",
-            context: "managed-transaction",
-        },
-        Subject::OperationWire {
-            verb: "remove",
-            element: "paragraph/run",
             context: "wrapped-or-unproven-selection",
         },
         Subject::OperationWire {
@@ -867,22 +852,12 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
-            context: "managed-transaction",
-        },
-        Subject::OperationWire {
-            verb: "move",
-            element: "paragraph/run",
             context: "wrapped-or-unproven-selection",
         },
         Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
             context: "complex-leaf-content",
-        },
-        Subject::OperationWire {
-            verb: "swap",
-            element: "paragraph/run",
-            context: "managed-transaction",
         },
         Subject::OperationWire {
             verb: "swap",

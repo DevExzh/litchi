@@ -9,6 +9,8 @@
 mod add_paths;
 #[path = "docx_unified_nested/controls.rs"]
 mod controls;
+#[path = "docx_unified_nested/execution.rs"]
+mod execution;
 
 use std::io::{Cursor, Read as _, Write as _};
 
