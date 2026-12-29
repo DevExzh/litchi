@@ -582,10 +582,41 @@ fn ordinary_formula_removal_drops_the_complete_record() {
     }
     let after = edit.commit().expect("commit").into_package();
     let workbook = after.workbook().expect("workbook");
+    assert!(workbook.calc().has(litchi_xlsb::calc::Opts::FULL_ON_LOAD));
     let cells = workbook.cell_values(0).expect("read");
     for reference in [a1(), b1(), c1()] {
         assert!(cells.cell(reference).expect("lookup").is_none());
     }
+}
+
+#[test]
+fn formula_removal_inserts_missing_calculation_settings_and_undo_removes_them() {
+    let mut opc = package_with_ordinary_formula().into_opc();
+    let book = opc.main_document_part().unwrap();
+    let uri = book.partname().clone();
+    let mut bytes = Vec::new();
+    let limits = litchi_xlsb::raw::Limits::DEFAULT;
+    for record in Records::new(book.blob(), limits) {
+        let record = record.unwrap();
+        if record.kind() != kind::CALC_PROP {
+            Encoder::new(&mut bytes, limits)
+                .write_record(record.kind(), record.payload())
+                .unwrap();
+        }
+    }
+    opc.get_part_mut(&uri).unwrap().set_blob(bytes);
+    let source = Package::from_opc(opc).unwrap();
+    let before = source.to_bytes().unwrap();
+    let mut edit = source.edit_cell_values(0).unwrap();
+    assert!(edit.remove(a1()).unwrap());
+    let commit = edit.commit().unwrap();
+    let bytes = commit.package().to_bytes().unwrap();
+    let read = Package::from_bytes(&bytes).unwrap();
+    let calc = read.workbook().unwrap().calc();
+    assert!(calc.has(litchi_xlsb::calc::Opts::FULL_ON_LOAD));
+    assert_eq!(commit.package().workbook().unwrap().calc(), calc);
+    let undo = read.apply_cell_values(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
 }
 
 #[test]

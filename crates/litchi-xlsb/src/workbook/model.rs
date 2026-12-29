@@ -592,6 +592,26 @@ impl Workbook {
         &self.calc
     }
 
+    /// Keep a detached candidate's calculation policy and workbook stream in sync.
+    pub(crate) fn request_full_calculation(&mut self) -> crate::package::error::Result<()> {
+        use crate::calc::Opts;
+        if self.calc.has(Opts::FULL_ON_LOAD) {
+            return Ok(());
+        }
+        let calc = self.calc.clone().with_opt(Opts::FULL_ON_LOAD, true)?;
+        let book = self.package.main_document_part()?;
+        let uri = book.partname().clone();
+        let bytes = crate::sheet::settings::Edit::workbook_settings_bytes(
+            book.blob(),
+            self.raw_limits,
+            None,
+            Some(&calc),
+        )?;
+        self.package.get_part_mut(&uri)?.set_blob(bytes);
+        self.calc = calc;
+        Ok(())
+    }
+
     /// Return the primary workbook view's physical sheet-catalog position.
     #[must_use]
     pub fn active_catalog_position(&self) -> Option<usize> {

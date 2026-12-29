@@ -837,21 +837,20 @@ impl Edit {
         let (package, after) = match applied {
             Applied::Unchanged => (self.base.clone(), Arc::clone(&before)),
             Applied::Published { workbook, .. } => {
-                let mut workbook = if shared_string_delta(raw_commit.patch().changes()) != 0 {
-                    super::scalar_sst::reconcile_with_limits(
-                        *workbook,
-                        worksheet_limits,
-                        shared_string_delta(raw_commit.patch().changes()),
-                    )?
+                let (strings, formula_removed) = workbook_effects(raw_commit.patch().changes());
+                let mut workbook = if strings != 0 {
+                    super::scalar_sst::reconcile_with_limits(*workbook, worksheet_limits, strings)?
                 } else {
                     *workbook
                 };
-                if self.chain_present()? && raw_commit.patch().changes().iter().any(removed_formula)
-                {
-                    crate::calculation_chain::invalidate(
-                        &mut workbook.package,
-                        self.base.semantic_limits().calculation_chain_value(),
-                    )?;
+                if formula_removed {
+                    workbook.request_full_calculation()?;
+                    if self.chain_present()? {
+                        crate::calculation_chain::invalidate(
+                            &mut workbook.package,
+                            self.base.semantic_limits().calculation_chain_value(),
+                        )?;
+                    }
                 }
                 let remaining = remaining_image_budget(
                     retained.saturating_add(before.len()),
@@ -1131,16 +1130,17 @@ fn removed_formula(change: &Change) -> bool {
     change.before().is_some_and(formula) && !change.after().is_some_and(formula)
 }
 
-fn shared_string_delta(changes: &[Change]) -> i64 {
-    changes.iter().fold(0_i64, |delta, change| {
-        let before = change
-            .before()
-            .is_some_and(|cell| matches!(cell.value(), Value::SharedStringIndex(_)));
-        let after = change
-            .after()
-            .is_some_and(|cell| matches!(cell.value(), Value::SharedStringIndex(_)));
-        delta + if after { 1 } else { 0 } - if before { 1 } else { 0 }
-    })
+fn workbook_effects(changes: &[Change]) -> (i64, bool) {
+    let shared =
+        |cell: &super::worksheet::StoredCell| matches!(cell.value(), Value::SharedStringIndex(_));
+    let mut strings = 0;
+    let mut formula_removed = false;
+    for change in changes {
+        strings += i64::from(change.after().is_some_and(shared))
+            - i64::from(change.before().is_some_and(shared));
+        formula_removed |= removed_formula(change);
+    }
+    (strings, formula_removed)
 }
 
 fn publish_validated_workbook(

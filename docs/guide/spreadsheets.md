@@ -241,8 +241,10 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 ## Editing sheets and formulas in XLSB
 
 Adding, moving, swapping or removing a sheet and deleting an ordinary
-formula cell discard Excel’s optional calculation chain. Excel can rebuild
-it when it opens the workbook. Deleting a value cell keeps the chain.
+formula cell discard Excel’s optional calculation chain. Rebuilding the chain
+alone does not recalculate cached results. Deleting a formula also requests
+a full calculation when Excel next opens the workbook, even if it had no
+chain. Deleting a value cell keeps the chain.
 Shared formulas, array formulas and data tables still block cell removal.
 
 Moving or swapping sheets preserves VBA modules. To add or remove a sheet
