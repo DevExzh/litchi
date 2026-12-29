@@ -5,6 +5,7 @@ pub(super) mod animation;
 mod background;
 mod comments;
 mod copy;
+mod disconnect;
 mod drawing_order;
 #[cfg(feature = "equation")]
 mod equation;

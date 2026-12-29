@@ -51,7 +51,10 @@ fn direct_edits_use_source_spans_and_reserve_both_branch_ids() {
         let trimmed = after.remove(THIRD).unwrap();
         assert!(slide_xml(&trimmed).contains(&block));
         assert!(trimmed.get(THIRD).is_err());
-        assert!(trimmed.remove(SECOND).is_err(), "connector endpoint");
+        let detached = trimmed.remove(SECOND).unwrap();
+        assert!(slide_xml(&detached).contains(&block));
+        assert!(!slide_xml(&detached).contains("endCxn"));
+        assert!(slide_xml(&detached).contains("stCxn"));
         assert!(
             edit.patch()
                 .inverse()

@@ -32,6 +32,8 @@ impl Index<'_> {
             }
             let outer = self.tag(t.parent).parent;
             let whole = whole
+                || (self.tag(outer).name == b"p:seq"
+                    && self.attr(t.parent, b"nodeType") == Some(b"interactiveSeq"))
                 || (self.tag(outer).name == b"p:par"
                     && self
                         .children(t.parent)
@@ -201,8 +203,12 @@ impl Index<'_> {
         for (k, &i) in self.effects.iter().enumerate() {
             let p = &old[k];
             let keep = next.next_if(|q| q.timing.order == p.timing.order);
+            let interactive = matches!(
+                p.timing.sequence_context,
+                animations::SequenceContext::Interactive { .. }
+            );
             if keep != Some(p)
-                && (!self.in_main(i)
+                && (!(self.in_main(i) || (interactive && keep.is_none()))
                     || self.is_command(p, media)
                     || self.tag(self.tag(i).parent).name != b"p:par")
             {
@@ -213,6 +219,11 @@ impl Index<'_> {
                     return Err(Issue::Structure);
                 }
                 drop[self.tag(i).parent] = true;
+                // A click sequence has its own clock. Removing its effects
+                // must not retime the next step in the main sequence.
+                if interactive {
+                    continue;
+                }
                 dirty = true;
                 lost = lost.max(rank(p));
                 continue;

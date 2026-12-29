@@ -83,6 +83,7 @@ pub(crate) struct Commit {
     pub(crate) target: Editable,
     pub(crate) proof: Proof,
     pub(crate) operations: usize,
+    pub(crate) warnings: Box<[String]>,
     pub(crate) snapshot_bytes: usize,
     /// Retained native patch size is cached per commit and must not be
     /// recomputed by each facade limit check. In particular, direct unsigned
@@ -117,6 +118,7 @@ impl Commit {
             proof,
             operations,
             snapshot_bytes,
+            warnings: Box::default(),
             retained_cache: OnceLock::from(snapshot_bytes),
         }
     }
@@ -767,6 +769,7 @@ impl Pptx {
             proof,
             operations,
             snapshot_bytes,
+            warnings: Box::default(),
             retained_cache: OnceLock::new(),
         })
     }
@@ -800,6 +803,7 @@ pub(super) fn canonical_noop(
                 proof: Proof::Source(patch),
                 operations,
                 snapshot_bytes,
+                warnings: Box::default(),
                 retained_cache: OnceLock::from(snapshot_bytes),
             })
         },

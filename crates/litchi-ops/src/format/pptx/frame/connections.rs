@@ -82,7 +82,11 @@ impl Connections {
             let invalid = || {
                 error(
                     Code::InvalidValue,
-                    "expected a drawing in the connector's parent",
+                    if group.is_some() {
+                        "expected a drawing in the connector's group"
+                    } else {
+                        "expected a top-level drawing on the connector's slide"
+                    },
                 )
                 .with_property_wire(["from", "to"][i])
             };

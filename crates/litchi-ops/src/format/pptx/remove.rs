@@ -5,6 +5,8 @@
 //! editor remains the authority for relationship ownership, dependency checks,
 //! and the immutable publication proof.
 
+mod dependencies;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -94,8 +96,9 @@ impl Pptx {
         let operations = positions.len();
         let source = self.editable_owner()?;
         let native_limit = native_snapshot_budget(limits);
+        let plan = dependencies::Dependencies::collect(self, &positions)?;
         let (target, proof, changed) = match &source {
-            Editable::Source(package) => {
+            Editable::Source(package) if plan.connectors.is_empty() => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
@@ -125,7 +128,9 @@ impl Pptx {
                                         .eager_base(&source)?
                                         .edit_with_options(opened_edit_options(native_limit))?;
                                     native.remove_shape(Position::new(slide), position)?;
-                                    return self.commit_native(source, native);
+                                    let mut commit = self.commit_native(source, native)?;
+                                    commit.warnings = plan.warnings.into_boxed_slice();
+                                    return Ok(commit);
                                 }
                                 return Err(err.into());
                             }
@@ -136,10 +141,11 @@ impl Pptx {
                 let changed = !patch.is_noop();
                 (Editable::Source(target), Proof::Source(patch), changed)
             },
-            Editable::Eager(package) => {
-                let mut edit = package
-                    .edit_with_options(opened_edit_options(native_limit))
-                    .map_err(super::write::native_error)?;
+            _ => {
+                let mut edit = self.native_edit(&source, limits)?;
+                for (slide, ends) in plan.connectors {
+                    edit.detach_connectors(slide, &ends)?;
+                }
                 for position in positions.iter().rev().copied() {
                     match position {
                         Target::Slide(slide) => {
@@ -167,7 +173,9 @@ impl Pptx {
         } else {
             self.clone()
         };
-        Ok(Commit::new(after, source, target, proof, operations))
+        let mut commit = Commit::new(after, source, target, proof, operations);
+        commit.warnings = plan.warnings.into_boxed_slice();
+        Ok(commit)
     }
 
     fn admit_remove_owner(&self) -> Result<()> {

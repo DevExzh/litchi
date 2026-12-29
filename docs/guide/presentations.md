@@ -299,6 +299,11 @@ the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
 
+Removing a drawing leaves attached connectors in place and detaches only
+the ends bound to that drawing. Its animations and the effects triggered
+by clicking it are removed too. The command reports these changes as
+warnings, including the slide and the affected connectors or animations.
+
 PowerPoint shows no text on a connector, so `text` is refused there. Put a
 text box beside the line for a label.
 

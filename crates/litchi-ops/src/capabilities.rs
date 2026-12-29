@@ -3803,7 +3803,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 13] = [
+static PPTX_WRITE_GAPS: [GapSpec; 12] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3878,16 +3878,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 13] = [
         code: Code::UnsupportedCapability,
         follow_up: "PPTX equivalent relationship-target spellings",
         reason: "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Shape,
-            context: "dependency-topology",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX dependency-aware shape removal",
-        reason: "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::Operation {

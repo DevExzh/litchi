@@ -8430,15 +8430,6 @@
       "subject": "operation",
       "verb": "remove",
       "element": "shape",
-      "context": "dependency-topology",
-      "code": "unsupported_type",
-      "followUp": "PPTX dependency-aware shape removal",
-      "reason": "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "shape",
       "context": "master-or-layout",
       "code": "unsupported_capability",
       "followUp": "PPTX master and layout shape removal",
