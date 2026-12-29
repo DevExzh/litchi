@@ -168,3 +168,15 @@ fn locked_calculations_ask_for_the_workbook_password() {
         }
     }
 }
+
+#[test]
+fn missing_data_spaces_explains_compatibility() {
+    let source = locked_fixture("Encrypted_LO_Standard_");
+    let result = fixture_command(&source, "get")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(5));
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(message.contains("LibreOffice") && message.contains("DataSpaces"));
+}

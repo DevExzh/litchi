@@ -112,6 +112,11 @@ an unencrypted copy. That copy contains only the inner package and omits
 all outer compound-file streams and storages. A dump contains readable
 document content and omits the password. Protect it as you would a plaintext copy.
 
+Some older LibreOffice files omit the DataSpaces storage. The CLI cannot
+unlock those files. Open the file in LibreOffice and save it again with
+a password. Rust callers can opt into this compatibility mode with
+`OpenOptions::ooxml_encryption_limits` and `allow_missing_data_spaces`.
+
 ## iWork packages
 
 For Pages, Numbers and Keynote, `validate` reports structural errors found by

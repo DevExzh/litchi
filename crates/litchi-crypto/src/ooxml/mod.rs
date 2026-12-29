@@ -662,6 +662,12 @@ pub fn open_encrypted(bytes: &[u8], password: &str, limits: &Limits) -> Result<O
         validated,
         IntegrityPolicy::RequireAuthenticated,
     )
+    .map_err(|error| match error {
+        Error::Malformed(reason) if reason == container::MISSING_DATA_SPACES => Error::Unsupported(
+            "missing DataSpaces storage, as in some older LibreOffice files. Open the file in LibreOffice and save it again with a password".into(),
+        ),
+        other => other,
+    })
 }
 
 fn decrypt(

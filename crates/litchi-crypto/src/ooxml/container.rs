@@ -16,6 +16,8 @@ use super::{Error, Limits, Mode, Result, malformed};
 
 const DATA_SPACE: &str = "StrongEncryptionDataSpace";
 const TRANSFORM: &str = "StrongEncryptionTransform";
+pub(super) const MISSING_DATA_SPACES: &str =
+    "encrypted OOXML container is missing the required DataSpaces graph";
 
 /// A `Write + Seek` sink that refuses growth before allocation.
 struct Bounded {
@@ -283,11 +285,7 @@ pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> 
     {
         Some(graph) => validate_graph(&graph, mode)?,
         None if limits.allow_missing_data_spaces => {},
-        None => {
-            return Err(malformed(
-                "encrypted OOXML container is missing the required DataSpaces graph",
-            ));
-        },
+        None => return Err(malformed(MISSING_DATA_SPACES)),
     }
 
     let encrypted_len = ole
