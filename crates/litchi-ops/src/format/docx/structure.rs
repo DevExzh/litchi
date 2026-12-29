@@ -777,9 +777,12 @@ pub(super) fn new_paragraph_with_list(
             result.map_err(|error| property_error(error, key))?;
             continue;
         }
-        let (_, entry) = RUN_REGISTRY
-            .resolve(key.as_str())
-            .map_err(|error| property_error(error, key))?;
+        let (_, entry) = RUN_REGISTRY.resolve(key.as_str()).map_err(|error| {
+            property_error(
+                super::effective::refusal(Kind::Paragraph, key.as_str(), error),
+                key,
+            )
+        })?;
         prepare_run_entry(entry, value, &mut run, &mut has_run)
             .map_err(|error| property_error(error, key))?;
     }
@@ -816,9 +819,12 @@ pub(super) fn new_run(props: &Props<'_>, covers_fill: bool) -> Result<NewRun> {
     let mut has_text = false;
     super::setters::character::check(props, crate::ElementKind::Run)?;
     for (key, value) in ordered(props, covers_fill) {
-        let (_, entry) = RUN_REGISTRY
-            .resolve(key.as_str())
-            .map_err(|error| property_error(error, key))?;
+        let (_, entry) = RUN_REGISTRY.resolve(key.as_str()).map_err(|error| {
+            property_error(
+                super::effective::refusal(Kind::Run, key.as_str(), error),
+                key,
+            )
+        })?;
         prepare_run_entry(entry, value, &mut run, &mut has_text)
             .map_err(|error| property_error(error, key))?;
     }

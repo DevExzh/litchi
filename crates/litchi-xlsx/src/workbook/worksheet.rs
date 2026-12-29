@@ -312,6 +312,24 @@ impl Worksheet {
                 .visit(rels, true, spent, visit)?,
         )
     }
+
+    /// Visit extended and ordinary charts within the remaining dump budget and return
+    /// the total number of chart frames, including those skipped.
+    ///
+    /// # Errors
+    /// Returns an error when the worksheet drawing cannot be read.
+    pub fn visit_layouts_for_dump(
+        &self,
+        spent: &mut usize,
+        ordinary: &mut usize,
+        visit: &mut litchi_spreadsheet_drawing::chart::replay::Visitor<'_>,
+    ) -> Result<usize> {
+        let rels = relationships(self)?;
+        Ok(
+            litchi_spreadsheet_drawing::chart::replay::Package::Eager(&self.owner.package)
+                .visit_layouts(rels, spent, ordinary, visit)?,
+        )
+    }
 }
 
 /// Parse the worksheet's direct auto-filter declaration.

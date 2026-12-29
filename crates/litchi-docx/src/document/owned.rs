@@ -24,7 +24,7 @@ mod numbering;
 mod orphans;
 mod paragraphs;
 mod picture;
-mod settings;
+pub(crate) mod settings;
 mod smartart;
 mod stories;
 mod story_edit;

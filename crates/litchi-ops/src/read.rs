@@ -279,7 +279,7 @@ impl File {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {
                 let path = path.into_path()?;
-                handle.get_path(&path).map(Node::Docx)
+                handle.get_path(&path).map(|n| Node::Docx(n.direct()))
             },
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
@@ -372,7 +372,9 @@ impl File {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {
                 let path = path.into_path()?;
-                handle.find_path(&path).map(|node| node.map(Node::Docx))
+                handle
+                    .find_path(&path)
+                    .map(|node| node.map(|n| Node::Docx(n.direct())))
             },
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
