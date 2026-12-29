@@ -1,5 +1,7 @@
 //! Exact cell states and sparse borrowed traversal.
 
+mod date;
+
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::mem::{size_of, size_of_val};
@@ -210,7 +212,11 @@ impl Value {
 
     /// Construct an explicitly typed, checked ISO 8601 date lexical value.
     pub fn date(value: impl Into<Text>) -> Result<Self> {
-        Date::new(value).map(Self::Date)
+        let mut date = Date::new(value)?;
+        if let std::borrow::Cow::Owned(text) = date.excel_text()? {
+            date.0 = text.into();
+        }
+        Ok(Self::Date(date))
     }
 
     pub(crate) fn validate_for_write(&self) -> Result<()> {
@@ -1268,6 +1274,7 @@ pub(crate) struct Store {
     columns: Box<[column::Stored]>,
     defaults: Option<Defaults>,
     merges: merge::Index,
+    pub(crate) arrays: Option<Box<std::sync::OnceLock<merge::Index>>>,
     extents: Extents,
     /// Repairs made while this store was built; see `crate::leniency`.
     tolerance: ToleranceReport,
@@ -1367,6 +1374,7 @@ impl Store {
         let mut content = Bounds::default();
         let mut styled = Bounds::default();
         let mut cell_rows = Vec::new();
+        let mut has_arrays = false;
         for (index, entry) in cells.iter().enumerate() {
             if index == 0 || cells[index - 1].address.row() != entry.address.row() {
                 cell_rows
@@ -1377,6 +1385,8 @@ impl Store {
                     start: index,
                 });
             }
+            has_arrays |=
+                matches!(&entry.cell, Cell::Formula(f) if matches!(f.kind(), Kind::Array { .. }));
             stored.push(entry.address);
             if !matches!(entry.cell, Cell::Empty) {
                 content.push(entry.address);
@@ -1393,6 +1403,7 @@ impl Store {
             columns,
             defaults,
             merges,
+            arrays: has_arrays.then(Box::default),
             extents: Extents {
                 declared,
                 stored: stored.finish()?,
@@ -1680,6 +1691,9 @@ impl Store {
             ),
         ];
         let mut weight = size_of::<Self>().saturating_add(self.merges.weight_bytes());
+        if let Some(index) = self.arrays.as_ref().and_then(|a| a.get()) {
+            weight = weight.saturating_add(index.weight_bytes());
+        }
         for (count, size) in arrays {
             weight = weight.saturating_add(count.saturating_mul(size));
         }
@@ -1822,6 +1836,12 @@ pub struct Cells<'a> {
 }
 
 impl<'a> Cells<'a> {
+    /// Whether any record in this selection has cell metadata.
+    #[doc(hidden)]
+    pub fn has_cell_metadata(mut self) -> bool {
+        self.entries.any(|entry| entry.cell_metadata.is_some())
+    }
+
     /// The same traversal, with each record's position in its grid's
     /// row-major record order, which reads the record again in O(1)
     /// ([`crate::workbook::source::Grid::record`], [`crate::Worksheet::record`]).

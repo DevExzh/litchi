@@ -330,10 +330,7 @@ impl fmt::Display for Subject {
 pub(crate) struct GapSpec {
     /// What is missing.
     pub(crate) subject: Subject,
-    /// [`Code::UnsupportedPath`] when the format lacks the concept,
-    /// [`Code::UnsupportedCapability`] when the leaf has no model yet, or
-    /// [`Code::DocumentProtected`] when the operation would violate file
-    /// protection.
+    /// The code returned when the request reaches this gap.
     pub(crate) code: Code,
     /// What closes the gap: the missing capability, or `not supported yet`.
     pub(crate) follow_up: &'static str,
@@ -469,7 +466,12 @@ pub(crate) const fn gap_valid(gap: &GapSpec) -> bool {
     };
     let code_valid = match gap.code {
         Code::UnsupportedPath | Code::UnsupportedCapability => true,
-        Code::DocumentProtected => matches!(
+        Code::DocumentProtected
+        | Code::InvalidPath
+        | Code::PathNotFound
+        | Code::InvalidValue
+        | Code::UnsupportedProperty
+        | Code::UnsupportedType => matches!(
             gap.subject,
             Subject::Operation { .. } | Subject::OperationWire { .. }
         ),

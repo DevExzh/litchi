@@ -88,12 +88,11 @@ impl File {
                 })?;
                 let verb = Verb::for_file(self, &item);
                 #[cfg(feature = "odp")]
-                if !coalesce
-                    && matches!(self, File::Odp(_))
+                if matches!(self, File::Odp(_))
                     && edit.supports_coalesced_add()
-                    && super::odp::candidate(&item)
+                    && let Some(group) = super::odp::starts(&item, coalesce, edit.odp_replay)
                 {
-                    super::odp::adds(&mut items, item, edit, options, results)?;
+                    super::odp::apply_group(group, &mut items, item, edit, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "ods")]
@@ -478,6 +477,16 @@ impl File {
                 #[cfg(feature = "docx")]
                 {
                     edit.wire_item = Some(index);
+                }
+                #[cfg(all(feature = "xlsx", feature = "eval"))]
+                if matches!(self, File::Xlsx(_))
+                    && let Some(formula) = item
+                        .props
+                        .as_ref()
+                        .and_then(|p| p.get(crate::Key::wire("arrayformula")))
+                        .and_then(crate::PropValue::as_text)
+                {
+                    edit.array_cache_budget(items.array_budget(formula, limits));
                 }
                 match apply_item(self.format(), edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))

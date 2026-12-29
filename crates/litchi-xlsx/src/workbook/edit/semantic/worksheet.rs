@@ -1,5 +1,7 @@
 //! Transaction-scoped worksheet and workbook-tab editors.
 
+mod dates;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -50,6 +52,7 @@ use super::transaction::{
     border_staged_entry_bytes, enforce_style_staged_memory, hyperlink_action_retained_bytes,
 };
 
+mod array;
 mod removal;
 
 /// Transaction-scoped state editor for any workbook sheet tab.
@@ -782,7 +785,11 @@ impl Sheet<'_> {
         // payload.  A bounded endpoint-only allowance must accept a genuine
         // no-op, while an unbounded edit keeps its historical fast path and
         // does not perform this source census.
-        if self.edit.capture_budgeted() && source_same && !source_has_rich_text {
+        if self.edit.capture_budgeted()
+            && source_same
+            && !source_has_rich_text
+            && !self.array_member(address)?
+        {
             let mut remove_action = false;
             let mut remove_all_capture = false;
             if let Some(action) = self
@@ -860,7 +867,7 @@ impl Sheet<'_> {
             // free of source storage and rich-run scans.
             false
         };
-        if source_same {
+        if source_same && !self.array_member(address)? {
             let mut remove_action = false;
             let mut remove_all_capture = false;
             if let Some(action) = self
@@ -979,7 +986,9 @@ impl Sheet<'_> {
             .get(&self.position)
             .and_then(|actions| actions.cells.get(&address))
             .and_then(Action::payload)
-            .is_some_and(|payload| matches!(payload, Payload::Cache(cached) if cached == &value));
+            .is_some_and(
+                |payload| matches!(payload, Payload::Cache(Some(cached)) if cached == &value),
+            );
         let pending_remove = self
             .edit
             .sheets
@@ -1033,7 +1042,7 @@ impl Sheet<'_> {
             Entry::Vacant(entry) => {
                 entry.insert(Action::cache(value));
             },
-            Entry::Occupied(mut entry) => entry.get_mut().set_payload(Payload::Cache(value)),
+            Entry::Occupied(mut entry) => entry.get_mut().set_payload(Payload::Cache(Some(value))),
         }
         Ok(self)
     }
@@ -1042,7 +1051,7 @@ impl Sheet<'_> {
     /// local style, metadata, comments, and unknown non-payload children.
     pub fn clear<'a>(&mut self, at: impl Into<At<'a>>) -> Result<&mut Self> {
         let address = at.into().resolve()?;
-        let source = if self.edit.capture_budgeted() {
+        let source = if self.edit.capture_budgeted() && !self.array_member(address)? {
             Some(self.source_cell(address)?)
         } else {
             None
@@ -1921,7 +1930,7 @@ impl Sheet<'_> {
 
     fn remove_at<const MIXED: bool>(&mut self, address: Address) -> Result<&mut Self> {
         let source_exists = if self.edit.capture_budgeted() {
-            self.source_cell(address)?.is_some()
+            self.source_cell(address)?.is_some() || self.array_member(address)?
         } else {
             true
         };

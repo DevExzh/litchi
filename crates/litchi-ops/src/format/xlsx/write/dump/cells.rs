@@ -1,8 +1,8 @@
 //! Replay a sparse worksheet block in one native edit. The keys are
 //! ordinary cell properties qualified with the cell's A1 address.
 use super::super::{
-    CellOperation, CellTarget, Commit, Xlsx, admit_properties_with_limits, apply_operation,
-    edit_with_snapshot_limit, expanded_target_limit, import, native_error, per_target_charge,
+    CellOperation, CellTarget, Commit, Xlsx, apply_operation, edit_with_snapshot_limit,
+    expanded_target_limit, for_workbook, import, native_error, per_target_charge,
     prepare_border_change, prepare_fill_changes, staged_bytes_limit,
 };
 use crate::{
@@ -91,6 +91,10 @@ fn write(
     let budget = limits.max_snapshot_bytes();
     let source = file.editor_with_snapshot_limit(budget)?;
     let mut edit = edit_with_snapshot_limit(&source, budget)?;
+    let sheet = source
+        .workbook_ref()
+        .sheet(origin.sheet)?
+        .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?;
     let mut staged = 0usize;
     let mut seen = HashSet::new();
     for group in props
@@ -124,8 +128,7 @@ fn write(
             let (_, key) = k.as_str().split_once('.').expect("address checked");
             fields.push(Key::wire(key), v.reborrow());
         }
-        let op =
-            admit_properties_with_limits(&fields, limits).map_err(|e| qualify(e, group, props))?;
+        let op = for_workbook(file, &fields, limits).map_err(|e| qualify(e, group, props))?;
         staged = staged.saturating_add(per_target_charge(&op, limits)?);
         if staged > limits.max_staged_bytes() {
             return Err(staged_bytes_limit(staged, limits.max_staged_bytes()));
@@ -134,6 +137,31 @@ fn write(
             sheet: origin.sheet,
             address: at,
         }];
+        // Sparse blocks have no range owner. Never turn an array
+        // expression into a scalar or hide an equal partial assignment.
+        if let Some(key) = super::super::array::key(&fields) {
+            return Err(qualify(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "use a separate arrayformula set for the whole output range",
+                )
+                .with_property_wire(key),
+                group,
+                props,
+            ));
+        }
+        if op.payload.is_some()
+            && let Some(area) = sheet.array_at(at)?
+        {
+            return Err(qualify(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("edit the entire array {area}"),
+                ),
+                group,
+                props,
+            ));
+        }
         let fill =
             prepare_fill_changes(file, &target, &op).map_err(|e| qualify(e, group, props))?;
         let border = prepare_border_change(file, &target, &op).map_err(|e| {
@@ -146,7 +174,7 @@ fn write(
             };
             qualify(e, group, props)
         })?;
-        apply_operation(&mut edit, &target, &op, &fill, &border).map_err(|mut e| {
+        apply_operation(file, &mut edit, &target, &op, &fill, &border).map_err(|mut e| {
             // Admission already checked the type and any supplied value.
             // Only the stored content can refuse this conversion now.
             if matches!(op.payload, Some(CellOperation::Retype(_)))
