@@ -380,6 +380,56 @@ fn charts_and_slicers_share_the_formatted_grid_budget() {
 }
 
 #[test]
+fn attachment_beside_formatted_cells_needs_no_trial() {
+    let sheet = workbook(1600, 8, |_, _| true, 0);
+    let added = sheet
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("ole").prop(Key::wire("src"), "data:text/plain;base64,SGVsbG8="),
+        )
+        .unwrap();
+    trial::REPLAYS.set(0);
+    let dump = added.file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("ole"))
+    );
+    check_charge(dump.items(), false);
+}
+
+#[test]
+fn attachment_cannot_displace_large_import_formats() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    let mut fields = Props::new();
+    for row in 1..=160 {
+        fields.push(Key::wire(format!("A{row}.value")), "t".repeat(32_000));
+        fields.push(Key::wire(format!("A{row}.numberformat")), "0.00");
+    }
+    let mut block = BatchItem::new("import");
+    block.kind = Some("cells".into());
+    block.path = Some("/sheet[1]".into());
+    block.props = Some(fields);
+    out.items.push(super::super::meta());
+    out.items.push(block);
+    let before = out.items.clone();
+    out.xlsx_drawings.attachments.push((
+        1,
+        Props::new().with(Key::wire("src"), "data:text/plain;base64,SGVsbG8="),
+    ));
+    super::Drawings::emit_attachments(&mut out);
+    assert!(out.items.starts_with(&before));
+    assert!(
+        out.items.len() > before.len()
+            || out
+                .warnings
+                .iter()
+                .any(|w| w.message().contains("embedded objects"))
+    );
+}
+
+#[test]
 fn a_column_number_format_beside_formatted_cells_needs_no_trial() {
     let file = workbook(1600, 8, |_, _| true, 0)
         .set(
