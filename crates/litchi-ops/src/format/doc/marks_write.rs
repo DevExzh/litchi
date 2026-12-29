@@ -10,6 +10,7 @@
 mod breaks;
 pub(crate) mod contents;
 pub(super) mod field;
+mod picture;
 mod review;
 pub(crate) mod section;
 pub(super) mod table;
@@ -517,6 +518,12 @@ impl Doc {
                 return Err(unsupported("add a DOC table directly under the body"));
             }
             return table::add(self, node, limits).map(Some);
+        }
+        if ["picture", "img", "image"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+        {
+            return self.add_picture(parent, node, limits).map(Some);
         }
         if let Some(added) = self.add_break(parent, node, limits)? {
             return Ok(Some(added));

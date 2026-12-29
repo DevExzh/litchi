@@ -17,6 +17,7 @@ pub(crate) struct Picture {
     /// still listed so sibling addresses stay stable.
     extension: Option<&'static str>,
     alt: Option<String>,
+    crop: [i32; 4],
     extent: Option<(i32, i32)>,
     /// The object's program identifier when the picture is the cached
     /// preview in an `EMBED` or `LINK` field result.
@@ -77,7 +78,10 @@ pub(super) fn pictures<'f>(
                 // example a drawn-object placeholder in a SHAPE field result)
                 // reads without a payload instead of failing the query.
                 let extension = doc.image_data(&image).ok().map(|file| file.extension());
-                let alt = doc.image_description(&image).ok().flatten();
+                let (alt, crop) = match (image.drawing_shape_id(), doc.data_stream()) {
+                    (None, Some(data)) => image.inline_attributes(data).unwrap_or_default(),
+                    _ => (doc.image_description(&image).ok().flatten(), [0; 4]),
+                };
                 let extent = match image.drawing_shape_id() {
                     Some(id) => doc
                         .shape_positions()
@@ -121,6 +125,7 @@ pub(super) fn pictures<'f>(
                     image,
                     extension,
                     alt,
+                    crop,
                     extent,
                 };
                 nodes.push(parent.child(
@@ -134,6 +139,15 @@ pub(super) fn pictures<'f>(
     Ok(nodes)
 }
 
+/// A thousandth of a percent is finer than one OfficeArt crop unit.
+pub(crate) fn crop_text(crop: [i32; 4]) -> String {
+    crop.map(|edge| {
+        let n = (i64::from(edge) * 100_000 + i64::from(edge.signum()) * 32768) / 65536;
+        (n as f64 / 1000.0).to_string()
+    })
+    .join(",")
+}
+
 pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
     match index {
         0 => pic.extent.map(|v| Value::Length(Length::from_twips(v.0))),
@@ -142,6 +156,7 @@ pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
         3 => pic.extension.map(|v| Value::Text(Cow::Borrowed(v))),
         4 => Some(Value::Bool(pic.image.drawing_shape_id().is_some())),
         5 => Some(Value::Int(i64::from(pic.cp))),
+        8 if pic.crop != [0; 4] => Some(Value::Text(Cow::Owned(crop_text(pic.crop)))),
         7 => pic
             .prog_id
             .as_deref()

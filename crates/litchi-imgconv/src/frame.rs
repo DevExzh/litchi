@@ -1,4 +1,4 @@
-//! Header and frame checks for embedded raster pictures without pixel buffers.
+//! Frame checks and preparation of embedded raster pictures.
 
 mod jpeg;
 
@@ -76,6 +76,57 @@ fn gif_end(data: &[u8]) -> Option<()> {
             }
         }
     }
+}
+
+/// Prepare a bitmap for an OfficeArt host. PNG and JPEG retain their
+/// encoding, BMP loses its file header and GIF contributes its first frame
+/// as PNG. Validate TIFF strips before returning the original TIFF.
+/// Returns `None` for an unreadable image or a limit violation.
+#[must_use]
+pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    let limits = crate::Limits::default();
+    if data.len() > maximum.min(limits.max_encoded_bytes) {
+        return None;
+    }
+    let format = if gif(data) {
+        complete(data).then_some(image::ImageFormat::Gif)?
+    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        image::ImageFormat::Tiff
+    } else if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") {
+        return (dimensions(data).is_some() && complete(data)).then_some(Cow::Borrowed(data));
+    } else {
+        let bare = if data.starts_with(b"BM") {
+            data.get(14..)?
+        } else {
+            data
+        };
+        let dib = crate::dib::Dib::parse(bare, Default::default()).ok()?;
+        if bare.len() != data.len() {
+            let offset = u32::from_le_bytes(data.get(10..14)?.try_into().ok()?) as usize;
+            if offset != 14 + dib.bitmap_info().len() {
+                return None;
+            }
+        }
+        return Some(Cow::Borrowed(bare));
+    };
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    let mut bound = image::Limits::default();
+    bound.max_alloc = Some(limits.max_pixels * 4);
+    bound.max_image_width = Some(limits.max_width);
+    bound.max_image_height = Some(limits.max_height);
+    reader.limits(bound);
+    let bitmap = reader.decode().ok()?;
+    if format == image::ImageFormat::Tiff {
+        return Some(Cow::Borrowed(data));
+    }
+    crate::codec::encode(
+        &bitmap,
+        image::ImageFormat::Png,
+        maximum.min(limits.max_output_bytes),
+    )
+    .ok()
+    .map(Cow::Owned)
 }
 
 #[cfg(test)]

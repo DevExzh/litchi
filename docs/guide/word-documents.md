@@ -692,6 +692,24 @@ an end marker without its start.
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
 
+## Inline pictures in binary Word documents
+
+Add a `picture` to a paragraph in the body, a table cell, a header, a footer
+or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG,
+BMP and TIFF are embedded as bitmaps. A GIF contributes its first frame as PNG.
+
+```sh
+litchi add report.doc '/header[1]/p[1]' --type picture --prop src=logo.png --prop width=3cm --prop alt="Company logo"
+```
+
+Set both `width` and `height` to choose the display size, or one to keep the
+aspect ratio. The default is 96 pixels per inch. Each dimension must fit
+in 1 to 32,767 twips. Use `crop=5` to trim 5% on every side or
+`crop=10,0,5,0` for separate left, top, right and bottom percentages.
+You can also specify individual edges with `cropLeft`, `cropTop`,
+`cropRight` and `cropBottom`. Read the result at a path such as
+`/header[1]/p[1]/picture[1]`.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`

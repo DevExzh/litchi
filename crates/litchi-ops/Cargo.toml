@@ -117,6 +117,8 @@ doc     = [
     "dep:litchi-cfb",
     "dep:litchi-crypto",
     "dep:litchi-doc",
+    "dep:litchi-drawingml",
+    "dep:litchi-imgconv",
     "dep:litchi-ole-common",
     "dep:litchi-sign",
     "dep:litchi-vba",

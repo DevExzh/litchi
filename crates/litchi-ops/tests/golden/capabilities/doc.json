@@ -6926,7 +6926,7 @@
         "img"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -6940,19 +6940,19 @@
       "properties": {
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -6976,7 +6976,7 @@
         },
         "src": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -6985,6 +6985,36 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "cropTop": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "cropRight": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "cropBottom": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

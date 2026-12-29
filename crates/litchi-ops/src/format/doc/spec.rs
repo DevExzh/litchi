@@ -872,14 +872,19 @@ const HYPERLINK: ElementSpec<Kind> = element(
 );
 
 pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
-    read("width", ValueType::Length(LengthSpec::EXTENT)),
-    read("height", ValueType::Length(LengthSpec::EXTENT)),
-    read("alt", ValueType::Text),
+    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_ADD),
+    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_ADD),
+    prop("alt", ValueType::Text, READ_ADD),
     read("format", ValueType::Text),
     read("floating", ValueType::Bool),
     read("start", ValueType::Int),
-    prop("src", ValueType::Text, SET_ONLY),
+    prop("src", ValueType::Text, SET_ADD_ONLY),
     read("progId", ValueType::Text),
+    prop("crop", ValueType::Text, READ_ADD),
+    prop("cropLeft", ValueType::Text, ADD_ONLY),
+    prop("cropTop", ValueType::Text, ADD_ONLY),
+    prop("cropRight", ValueType::Text, ADD_ONLY),
+    prop("cropBottom", ValueType::Text, ADD_ONLY),
 ];
 pub(crate) const FORM_PROPS: &[PropSpec] = &[
     read("type", ValueType::Text),
@@ -1189,6 +1194,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "picture",
     "tbl",
     "section",
     "footnote",
