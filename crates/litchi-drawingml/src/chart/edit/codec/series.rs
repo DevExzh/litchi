@@ -646,6 +646,15 @@ impl Update<'_> {
                 } else {
                     element(prefix, tag, &attributes, &body)
                 };
+                // Excel draws automatic markers at nine points, but uses
+                // five for a newly specified symbol without a size.
+                if tag == "symbol"
+                    && !matches!(value.as_str(), "none" | "auto")
+                    && matches!(change, F::SeriesMarker(..) | F::PointMarker(..))
+                    && (p.local != b"marker" || self.find(parent, "size", Chart).is_none())
+                {
+                    body.push_str(&c("size", "9"));
+                }
             }
             if let Some((index, before, negative_fill)) = new_point {
                 let mut point = c("idx", &index.to_string());
