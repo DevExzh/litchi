@@ -93,3 +93,19 @@ fn repeated_controls_do_not_hide_safe_changes_later_in_the_document() {
     assert_eq!(xml.matches(">old<").count(), 120);
     assert_eq!(result.value().warnings.len(), 240);
 }
+
+#[test]
+fn a_bookmark_at_the_start_of_the_cell_does_not_expand_to_cover_joined_text() {
+    let start = r#"<w:bookmarkStart w:id="2" w:name="cell"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="2"/>"#;
+    for (kind, verb) in [("del", "accept"), ("ins", "reject")] {
+        let body = format!(
+            r#"<w:p><w:pPr><w:rPr><w:{kind} w:id="1" w:author="A"/></w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:tcPr/>{start}<w:p><w:r><w:t>B</w:t></w:r>{end}</w:p></w:tc></w:tr></w:tbl>"#
+        );
+        let reviewed = open(&body, false).apply(action(verb)).unwrap();
+        assert!(reviewed.value().warnings.is_empty());
+        assert!(doc_xml(reviewed.file()).contains(&format!(
+            "<w:tcPr/><w:p><w:r><w:t>A</w:t></w:r>{start}<w:r><w:t>B</w:t></w:r>{end}</w:p>"
+        )));
+    }
+}
