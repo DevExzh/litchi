@@ -9,6 +9,7 @@
 
 pub(crate) mod add_shape;
 pub(crate) mod add_slide;
+pub(crate) mod add_table;
 mod chart;
 mod connector;
 mod presentation;
@@ -750,6 +751,7 @@ pub(crate) fn add_with_limits(
         return add_shape(file, &parent, &node, limits);
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
         Some(Kind::Run) => return elements::add_run(file, &parent, &node, limits),
         Some(Kind::Paragraph) => return paragraph::add(file, &parent, &node, limits),
         _ => {},

@@ -46,6 +46,7 @@ mod sorts;
     feature = "docx",
     feature = "odt",
     feature = "ods",
+    feature = "ppt",
     feature = "pptx",
     feature = "odp",
     feature = "xlsx"
