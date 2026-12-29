@@ -183,7 +183,11 @@ fn shared_media_and_fallback_order_survive_both_batch_modes() {
     let mut shape = BatchItem::new("add");
     shape.parent = Some(SLIDE.into());
     shape.kind = Some("shape".into());
-    shape.props = Some(Props::from_wire([("text", "Caption")]));
+    shape.props = Some(Props::from_wire([
+        ("text", "Caption"),
+        ("width", "4cm"),
+        ("height", "2cm"),
+    ]));
     for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
         let mut items = vec![model(); 8];
         items.insert(1, shape.clone());
@@ -214,5 +218,50 @@ fn shared_media_and_fallback_order_survive_both_batch_modes() {
         let one_less = changed.remove(FIRST).unwrap();
         assert_eq!(one_less.query("model3d").unwrap().count(), 7);
         assert_eq!(get(&one_less, FIRST, "rotation"), "0,50,0");
+    }
+}
+
+fn rewrite_slide(file: &File, change: impl FnOnce(&str) -> String) -> File {
+    use litchi_opc::{OpcPackage, PackURI};
+    let bytes = file.to_bytes().unwrap();
+    let mut package = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    part.set_blob(change(std::str::from_utf8(part.blob()).unwrap()).into_bytes());
+    let mut bytes = vec![];
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+#[test]
+fn omitted_angles_and_a_damaged_raster_do_not_hide_a_later_model() {
+    let file = new()
+        .batch([model(), model()], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let damaged = rewrite_slide(&file, |s| {
+        let from = s.find("<m:rot ").unwrap();
+        let to = s[from..].find("/>").unwrap() + from + 2;
+        let mut xml = s.to_owned();
+        xml.replace_range(from..to, "");
+        xml.replacen("<m:blip r:embed=", "<m:blip data=", 1)
+    });
+    assert_eq!(get(&damaged, FIRST, "rotation"), "0,0,0");
+    let changed = damaged.set(FIRST, wire_entries(["roty=10"])).unwrap();
+    assert_eq!(get(&changed, FIRST, "rotation"), "0,10,0");
+    let dump = changed.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("model3d"))
+    );
+    let items = dump.into_items();
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap();
+        assert_eq!(get(replay.file(), FIRST, "rotation"), "15,50,0");
     }
 }

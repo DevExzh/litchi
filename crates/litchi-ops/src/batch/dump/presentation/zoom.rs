@@ -7,6 +7,7 @@ use crate::{Key, batch::dump::trial};
 struct Slide {
     original: usize,
     omitted: bool,
+    model_omitted: bool,
     order_lost: bool,
     first_table: usize,
     end_table: usize,
@@ -18,7 +19,7 @@ struct Slide {
 
 struct Frame {
     source: usize,
-    target: usize,
+    target: Option<usize>,
     props: Props<'static>,
     before: usize,
     placeholders: usize,
@@ -28,6 +29,7 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Zooms {
     slides: Vec<Slide>,
+    media: crate::format::pptx::Pictures,
     frames: Vec<Frame>,
     tables: usize,
 }
@@ -57,13 +59,23 @@ impl Zooms {
     }
 
     pub(super) fn capture(&mut self, node: &Node<'_>, placeholders: usize, added: usize) -> bool {
-        let Some(frame) = node
-            .as_pptx()
-            .filter(|s| s.shape().is_some_and(|h| h.zoom().is_some()))
-        else {
+        let Some(frame) = node.as_pptx() else {
             return false;
         };
-        if let Ok(Some((target, props))) = frame.replay_zoom() {
+        let Some(h) = frame.shape() else { return false };
+        let model = h.model3d().is_some();
+        let replay = if model {
+            frame.replay_model(&mut self.media).map(|p| (None, p))
+        } else if h.zoom().is_some() {
+            frame
+                .replay_zoom()
+                .ok()
+                .flatten()
+                .map(|(t, p)| (Some(t), p))
+        } else {
+            return false;
+        };
+        if let Some((target, props)) = replay {
             self.frames.push(Frame {
                 source: self.slides.len(),
                 target,
@@ -76,7 +88,11 @@ impl Zooms {
         } else {
             // Section and summary zooms can still have a replayable fallback.
             if let Some(slide) = self.slides.last_mut() {
-                slide.omitted = true;
+                if model {
+                    slide.model_omitted = true;
+                } else {
+                    slide.omitted = true;
+                }
             }
             false
         }
@@ -100,16 +116,21 @@ impl Zooms {
             tables,
         } in self.frames
         {
-            let Some(&destination) = written
-                .numbers
-                .get(target.wrapping_sub(1))
-                .filter(|&&n| n != 0)
-            else {
-                self.slides[source - 1].omitted = true;
-                continue;
+            let kind = if let Some(target) = target {
+                let Some(&destination) = written
+                    .numbers
+                    .get(target.wrapping_sub(1))
+                    .filter(|&&n| n != 0)
+                else {
+                    self.slides[source - 1].omitted = true;
+                    continue;
+                };
+                props.push(Key::wire("target"), destination as i64);
+                ElementKind::Zoom
+            } else {
+                ElementKind::Model3d
             };
-            props.push(Key::wire("target"), destination as i64);
-            out.add(&format!("/slide[{source}]"), ElementKind::Zoom, props);
+            out.add(&format!("/slide[{source}]"), kind, props);
             // Replay lists the fallback pictures in zoom order. Moving each
             // to the left in that same order preserves every picture ordinal.
             let slide = &mut self.slides[source - 1];
@@ -150,7 +171,11 @@ impl Zooms {
                 &history::weigh,
                 &mut |_, _, item| {
                     if let Some(n) = item.parent.as_deref().and_then(history::slide_number) {
-                        self.slides[n - 1].omitted = true;
+                        if item.kind.as_deref() == Some("model3d") {
+                            self.slides[n - 1].model_omitted = true;
+                        } else {
+                            self.slides[n - 1].omitted = true;
+                        }
                     } else if let Some(n) = item.path.as_deref().and_then(history::slide_number) {
                         self.slides[n - 1].order_lost = true;
                     }
@@ -163,11 +188,16 @@ impl Zooms {
                 out.warnings.push(
                     Error::new(
                         Code::UnsupportedProperty,
-                        format!("dump could not preserve zoom drawing order on /slide[{source}]"),
+                        format!("dump could not preserve frame drawing order on /slide[{source}]"),
                     )
                     .with_format(FileFormat::Pptx)
                     .with_property_wire("zorder"),
                 );
+            }
+            if slide.model_omitted {
+                out.warnings.push(Error::new(Code::UnsupportedElement,
+                    format!("dump omitted 3D models on /slide[{source}] with incomplete frames, unavailable media or insufficient replay space"))
+                    .with_format(FileFormat::Pptx).with_property_wire("model3d"));
             }
             if !slide.omitted {
                 continue;
@@ -194,7 +224,16 @@ mod tests {
         boxes_then_zoom(2500, "Text Box");
     }
 
+    #[test]
+    fn one_model_after_seven_hundred_boxes_needs_no_trial() {
+        boxes_then_frame(700, "Caption", "model3d");
+    }
+
     fn boxes_then_zoom(count: usize, name: &str) {
+        boxes_then_frame(count, name, "zoom");
+    }
+
+    fn boxes_then_frame(count: usize, name: &str, kind: &'static str) {
         let blank = create(FileFormat::Pptx).unwrap();
         let mut slide = BatchItem::new("add");
         slide.parent = Some("/".into());
@@ -218,18 +257,33 @@ mod tests {
         }
         let mut zoom = BatchItem::new("add");
         zoom.parent = Some("/slide[1]".into());
-        zoom.kind = Some("zoom".into());
-        zoom.props = Some(Props::from_wire([("target", 1)]));
+        zoom.kind = Some(kind.into());
+        zoom.props = Some(if kind == "zoom" {
+            Props::from_wire([("target", 1)])
+        } else {
+            Props::from_wire([(
+                "src",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../test-data/microsoft-office/assets/colored-triangle-007.glb"
+                ),
+            )])
+        });
         items.push(zoom);
         let deck = blank.batch(items, BatchMode::Atomic).unwrap();
         trial::REPLAYS.set(0);
         let dump = deck.file().dump().unwrap();
         assert_eq!(trial::REPLAYS.get(), 0);
         let items = dump.into_items();
-        assert_eq!(items.last().unwrap().kind.as_deref(), Some("zoom"));
+        assert_eq!(items.last().unwrap().kind.as_deref(), Some(kind));
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let result = blank.batch(&items, mode).unwrap();
-            assert!(result.file().get("/slide[1]/zoom[1]").is_ok());
+            assert!(
+                result
+                    .file()
+                    .get(format!("/slide[1]/{kind}[1]").as_str())
+                    .is_ok()
+            );
             let last = format!("/slide[1]/shape[{count}]");
             let extra = format!("/slide[1]/shape[{}]", count + 1);
             assert!(result.file().get(&extra).is_err());

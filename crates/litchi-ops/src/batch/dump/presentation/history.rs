@@ -309,6 +309,7 @@ fn shares(
     let mut joined = None;
     let mut animated = 0;
     let mut preview = false;
+    let mut model_parts = 0;
     for item in items {
         let join = group(item).filter(|_| joins);
         let before = if join.is_some() && joined == join {
@@ -317,6 +318,15 @@ fn shares(
             2
         };
         joined = join;
+        if item.kind.as_deref() == Some("model3d") {
+            let items_count = slides.len();
+            if let Some(n) = item.parent.as_deref().and_then(slide_number)
+                && let Some(slide) = slides.get_mut(n.wrapping_sub(1))
+            {
+                model(slide, item, &mut model_parts, items_count);
+            }
+            continue;
+        }
         let mut added = size(item, &mut repeated);
         let kind = item.kind.as_deref();
         if zooms
@@ -412,6 +422,33 @@ fn plain_strings(item: &BatchItem<'_>) -> Option<usize> {
         }
     }
     line.then_some(bytes)
+}
+
+/// Include both representations, two media relationships, their payloads,
+/// and both snapshots of the growing content type list.
+fn model(slide: &mut Share, item: &BatchItem<'_>, parts: &mut usize, count: usize) {
+    let name = property(item, "name")
+        .and_then(|v| v.as_text())
+        .map_or(0, |s| s.len() * 12);
+    let mut bytes = 2 * slide.size.xml + 4 * slide.relationships + 3 * PATCH + 6400 + name;
+    for key in ["src", "preview"] {
+        if let Some(data) = property(item, key).and_then(|v| v.as_text())
+            && !data.starts_with("cid:")
+        {
+            bytes += data.len();
+            *parts += 1;
+            slide.parts += 1;
+        }
+    }
+    slide.parts += 1;
+    slide.items += 1;
+    slide.relationships += 600;
+    slide.size.xml += 3200 + name;
+    slide.size.strings += 8000 + name;
+    slide.read = slide.read.max(slide.size.strings);
+    slide.history = slide
+        .history
+        .saturating_add(bytes + 2 * (CONTENT_TYPES + CONTENT_TYPE * count + 220 * *parts));
 }
 
 /// A slide zoom adds the frame and its picture fallback to the source,
