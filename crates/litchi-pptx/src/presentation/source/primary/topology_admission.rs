@@ -5,6 +5,46 @@ use crate::{Error, Result, SlideRemovalRefusal};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{PackURI, PreparedTopology, Relationships};
 
+/// A local patch already matched its exact preimage and proved any
+/// relationship changes. Check the slide images under the recipient's
+/// limits. A previous removal may have taken the last block with it.
+pub(super) fn mixed_slide(
+    package: &Package,
+    key: &StableSlideKey,
+    before: &[u8],
+    after: &[u8],
+) -> Result<bool> {
+    use crate::presentation::transition::{SlideMce, admit_source_with_limits};
+
+    let original = package.topology.as_ref().and_then(|revision| {
+        let changes = &revision.data.changes;
+        let index = changes
+            .binary_search_by(|change| change.key.part_uri.as_str().cmp(key.part_uri.as_str()))
+            .ok()?;
+        let change = &changes[index];
+        change.before.as_ref().filter(|_| &change.key == key)
+    });
+    let has_block = |xml: &[u8]| memchr::memmem::find(xml, b"AlternateContent").is_some();
+    if !has_block(before)
+        && !has_block(after)
+        && !original.is_some_and(|image| has_block(&image.xml))
+    {
+        return Ok(false);
+    }
+    let semantic = crate::open_options::selected(package.owner.semantic_limits.as_ref());
+    let admit =
+        |xml| admit_source_with_limits(xml, "apply", semantic.shape(), semantic.transition());
+    let mut mixed = false;
+    for xml in [before, after] {
+        crate::source_limits::validate_xml_limits(xml, package.owner.limits)?;
+        mixed |= admit(xml)? != SlideMce::Plain;
+    }
+    if !mixed && let Some(image) = original {
+        mixed = admit(&image.xml)? != SlideMce::Plain;
+    }
+    Ok(mixed)
+}
+
 pub(super) fn validate(
     package: &Package,
     prepared: &PreparedTopology,
@@ -434,5 +474,81 @@ fn canonical_edge(owner: &PackURI, relationship: &litchi_opc::Relationship) -> R
             "primary durable removal requires canonical owner-relative relationship targets",
         );
     }
+    Ok(())
+}
+
+/// Use the same ownership rules after an eager edit as on a fresh source.
+/// A relationship may be used only by the inactive branch of a drawing.
+pub(crate) fn release_mixed(
+    package: &mut litchi_opc::OpcPackage,
+    slide: &PackURI,
+    before: &[u8],
+    after: &[u8],
+) -> Result<()> {
+    use crate::presentation::owned_parts::Graph;
+    use crate::presentation::source_removal::relationship_scan_limit;
+
+    let limits = package.read_limits();
+    let mut edges = Vec::new();
+    for rel in package.get_part(slide)?.rels().iter() {
+        let target = if rel.is_external() {
+            None
+        } else {
+            Some(rel.target_partname()?)
+        };
+        edges.push((
+            rel.r_id().to_owned(),
+            rel.reltype().to_owned(),
+            target,
+            rel.target_ref().to_owned(),
+        ));
+    }
+    let released = super::topology::released_edges(
+        &edges,
+        before,
+        after,
+        &|part| match package.get_part(part) {
+            Ok(part) => Ok(Some(part.blob().to_vec())),
+            Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
+            Err(err) => Err(err.into()),
+        },
+        &|part| Ok(package.part_metadata(part).is_some()),
+    )?;
+    if released.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = released.iter().map(String::as_str).collect();
+    let rels = package.source_relationships(slide, limits)?;
+    let reduced = rels.without_relationships(&ids, limits.max_relationship_xml_bytes())?;
+
+    let mut targets = Vec::new();
+    for (id, _, target, _) in &edges {
+        if let Some(target) = target
+            && released.contains(id)
+            && !edges.iter().any(|(other, _, part, _)| {
+                !released.contains(other)
+                    && part
+                        .as_ref()
+                        .is_some_and(|part| part.is_equivalent_to(target))
+            })
+        {
+            targets.push(target.clone());
+        }
+    }
+    if !targets.is_empty() {
+        let graph = Graph::from_opc(package, relationship_scan_limit(limits)?)?;
+        let owned = graph.released_by(slide, &targets)?;
+        // A shared image or a link to another slide can release a
+        // relationship without changing the package's content types.
+        if !owned.parts().is_empty() {
+            let types = package.source_content_types(limits)?;
+            let reduced = types.without_parts(owned.parts(), limits.max_content_types_bytes())?;
+            package.try_replace_content_types(types.bytes(), &reduced, limits)?;
+            for part in owned.parts() {
+                package.remove_part(part);
+            }
+        }
+    }
+    package.try_replace_relationships(&rels, &reduced, limits)?;
     Ok(())
 }

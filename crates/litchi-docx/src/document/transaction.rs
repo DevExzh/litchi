@@ -188,7 +188,7 @@ pub enum Refusal {
     /// Removing the content would orphan the comment, footnote or endnote
     /// its reference anchors, or one side of a tracked move.
     StoryReference,
-    /// The insertion point lies inside a complex field.
+    /// The edit would cut through a complex field.
     FieldInterior,
     /// The body block an insertion or move is anchored to does not exist;
     /// the error's position is the block's own position.
@@ -335,7 +335,7 @@ impl std::fmt::Display for Refusal {
             Self::StoryReference => {
                 "removal would orphan a comment, note, or tracked move the content anchors"
             },
-            Self::FieldInterior => "insertion point lies inside a complex field",
+            Self::FieldInterior => "the edit would split a complex field. Select the whole field or edit outside it",
             Self::BlockNotFound => "anchor block was not found",
             Self::DrawingAlternateContent => "drawing edits require one Word shape choice without nested alternatives, groups, charts or ink",
             Self::DrawingHyperlink => "cannot edit a drawing inside a hyperlink",

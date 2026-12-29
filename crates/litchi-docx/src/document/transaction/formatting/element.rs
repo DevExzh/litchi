@@ -45,6 +45,7 @@ mod cell_text;
 mod embedded_object;
 mod equation;
 mod equation_object;
+mod fragment;
 mod grid;
 mod inline;
 pub mod marks;
