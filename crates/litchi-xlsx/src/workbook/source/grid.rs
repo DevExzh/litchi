@@ -55,6 +55,12 @@ impl Grid {
         &self.store
     }
 
+    /// The array owning a cell, even if the cell has no stored record.
+    #[doc(hidden)]
+    pub fn array_at(&self, at: Address) -> Result<Option<crate::Rect>> {
+        self.store.array_at(at)
+    }
+
     /// Look up one exact logical cell state by A1 reference or zero-based
     /// coordinate, in O(log n).
     ///

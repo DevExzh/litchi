@@ -78,8 +78,8 @@ pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 /// `areafill` (string): chart in docx, pptx, xlsb, xlsx.
 pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
 
-/// `arrayformula` (bool, read only): cell in xls, xlsb, xlsx.
-pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
+/// `arrayformula` (bool | string): cell, range in xls, xlsb, xlsx.
+pub const ARRAYFORMULA: PropKey<FormulaFlag> = PropKey::new("arrayformula");
 
 /// `arrayref` (string, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
@@ -2902,9 +2902,9 @@ pub mod cell {
     /// Declared by docx, odm, odt, oth.
     pub const ALIGN: PropKey<tokens::cell::Align> = PropKey::new("align");
 
-    /// `arrayformula` (bool, read only), scoped to the `cell` element.
+    /// `arrayformula` (bool | string), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
+    pub const ARRAYFORMULA: PropKey<FormulaFlag> = PropKey::new("arrayformula");
 
     /// `arrayref` (string, read only), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
@@ -9924,6 +9924,10 @@ pub mod query {
 pub mod range {
     use super::*;
 
+    /// `arrayformula` (string), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const ARRAYFORMULA: PropKey<Text> = PropKey::new("arrayformula");
+
     /// `border` (enum), scoped to the `range` element.
     /// Declared by xlsx.
     pub const BORDER: PropKey<tokens::range::BorderStyle> = PropKey::new("border");
@@ -9960,7 +9964,7 @@ pub mod range {
     /// Declared by xlsx.
     pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
-    /// `ref` (string, read only), scoped to the `range` element.
+    /// `ref` (string), scoped to the `range` element.
     /// Declared by xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
@@ -15704,6 +15708,9 @@ pub mod rtf {
 pub mod xls {
     pub mod cell {
         use super::super::*;
+        /// `arrayformula` in `xls`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
         /// `cachedValue` in `xls`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
@@ -15746,6 +15753,9 @@ pub mod xls {
 pub mod xlsb {
     pub mod cell {
         use super::super::*;
+        /// `arrayformula` in `xlsb`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
         /// `cachedValue` in `xlsb`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");

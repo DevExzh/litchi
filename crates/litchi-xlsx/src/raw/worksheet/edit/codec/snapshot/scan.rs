@@ -1642,11 +1642,17 @@ impl Scanner {
             .iter()
             .any(|formula| formula.kind.as_ref() == "shared");
         let mut formula_ranges = Vec::new();
+        let mut arrays = Vec::new();
         let mut shared = HashMap::<u32, SelectionRange>::new();
         for formula in &self.formulas {
             match formula.kind.as_ref() {
                 "array" | "dataTable" => {
-                    formula_ranges.push(formula.range.unwrap_or(SelectionRange {
+                    let ranges = if formula.kind.as_ref() == "array" {
+                        &mut arrays
+                    } else {
+                        &mut formula_ranges
+                    };
+                    ranges.push(formula.range.unwrap_or(SelectionRange {
                         first_row: formula.address.row().get(),
                         first_column: formula.address.column().get(),
                         last_row: formula.address.row().get(),
@@ -1676,6 +1682,8 @@ impl Scanner {
                 );
             }
         }
+        let array_start = formula_ranges.len();
+        formula_ranges.extend(arrays);
         let merge_count = self
             .merge_cells
             .as_ref()
@@ -1709,6 +1717,7 @@ impl Scanner {
             merged: merged.into_boxed_slice(),
             validations: self.validations.into_boxed_slice(),
             extended_validation: self.extended_validation,
+            array_start,
             formula_ranges: formula_ranges.into_boxed_slice(),
             shared_formulas: shared_formulas.into_boxed_slice(),
             has_shared_formulas,
