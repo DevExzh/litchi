@@ -148,6 +148,20 @@ pub(super) fn table_value(table: &litchi_doc::Table, index: usize) -> Option<Val
     }
 }
 
+pub(super) fn column_width(table: &litchi_doc::Table, c: usize) -> Option<Value<'_>> {
+    let width = uniform(table, |p| {
+        if let Some(w) = p.cell_properties.get(c)?.preferred_width {
+            return Some(w);
+        }
+        let edges = p.cell_boundaries.get(c..=c + 1)?;
+        Some(litchi_doc::parts::tap::TableWidth {
+            width_type: litchi_doc::parts::tap::WidthType::Twips,
+            value: edges[1].checked_sub(edges[0])?,
+        })
+    })?;
+    Some(width_value(width))
+}
+
 pub(super) fn row_value(row: &litchi_doc::Row, index: usize) -> Option<Value<'_>> {
     match index {
         0 => Some(Value::Bool(row.is_header())),

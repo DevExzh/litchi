@@ -67,6 +67,14 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if format == Some(FileFormat::Doc)
+        && ["cell", "tc", "column", "col"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // The DOC cell writer names the text property when refusing a break.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if format == Some(FileFormat::Doc)
         && ["field", "hyperlink", "link"]
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))
