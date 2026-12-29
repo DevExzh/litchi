@@ -1145,7 +1145,7 @@ fn reserve_one<T>(values: &mut Vec<T>, resource: &'static str) -> Result<()> {
         .map_err(|source| Error::Allocation { resource, source })
 }
 
-fn is_model_record(value: u16) -> bool {
+pub(crate) fn is_model_record(value: u16) -> bool {
     value == kind::BEGIN_DATA_MODEL.get()
         || value == kind::END_DATA_MODEL.get()
         || value == kind::BEGIN_MODEL_TABLES.get()

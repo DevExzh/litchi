@@ -11,6 +11,21 @@ pub const CONTENT_TYPE: &str = "application/vnd.ms-excel.calcChain";
 pub const RELATIONSHIP_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain";
 
+fn is_chain(reltype: &str) -> bool {
+    matches!(
+        reltype,
+        RELATIONSHIP_TYPE | litchi_opc::constants::relationship_type::STRICT_CALC_CHAIN
+    )
+}
+
+pub(crate) fn present(package: &OpcPackage) -> Result<bool> {
+    Ok(package
+        .main_document_part()?
+        .rels()
+        .iter()
+        .any(|rel| is_chain(rel.reltype())))
+}
+
 /// The Workbook relationship and target part which own one opaque stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Graph {
@@ -48,7 +63,7 @@ pub(crate) fn discover_graph_with_probe(
     let mut matches = workbook
         .rels()
         .iter()
-        .filter(|relationship| relationship.reltype() == RELATIONSHIP_TYPE);
+        .filter(|relationship| is_chain(relationship.reltype()));
     let Some(relationship) = matches.next() else {
         scan_relationship_graph(package, workbook_name, probe_target, None, None, limits)?;
         return Ok(None);
@@ -377,7 +392,7 @@ fn scan_relationship_graph(
     let mut part_count = 0usize;
     for relationship in package.rels().iter() {
         relationship_count = checked_relationship_count(relationship_count, limits)?;
-        if relationship.reltype() == RELATIONSHIP_TYPE {
+        if is_chain(relationship.reltype()) {
             return Err(invalid(
                 "Calculation Chain relationship cannot originate at the package root",
             ));
@@ -403,7 +418,7 @@ fn scan_relationship_graph(
         }
         for relationship in source.rels().iter() {
             relationship_count = checked_relationship_count(relationship_count, limits)?;
-            if relationship.reltype() == RELATIONSHIP_TYPE
+            if is_chain(relationship.reltype())
                 && !source.partname().is_equivalent_to(workbook_name)
             {
                 return Err(invalid(
