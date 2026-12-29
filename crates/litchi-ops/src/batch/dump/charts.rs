@@ -157,7 +157,9 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
                 return;
             }
             let links = node.dump_drawing_links();
-            let (pictures, objects, attachments) = out.xlsx_drawings.collect(node, index, links);
+            let (pictures, objects, attachments) =
+                out.xlsx_drawings
+                    .collect(node, index, links, &mut out.warnings);
             if attachments {
                 out.warnings.push(Error::new(
                     Code::UnsupportedElement,

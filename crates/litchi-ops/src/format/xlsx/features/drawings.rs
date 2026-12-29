@@ -82,7 +82,7 @@ impl Node<'_> {
         media: &mut HashSet<String>,
         bytes: &mut usize,
         shapes: &mut HashSet<u32>,
-        add: &mut dyn FnMut(Props<'static>),
+        add: &mut dyn FnMut(usize, Props<'static>, Vec<&'static str>),
     ) -> bool {
         use super::super::feature_write::ole;
         use litchi_xlsx::ole_objects::embedded::Part;
@@ -106,7 +106,7 @@ impl Node<'_> {
             *bytes += size;
             self.part_uri(part.name.as_str(), &eager, Some((part, image)))
         };
-        for item in objects {
+        for (position, item) in objects.into_iter().enumerate() {
             shapes.insert(item.object.shape_id);
             let props = (|| {
                 let content = item.content.as_ref()?;
@@ -127,7 +127,7 @@ impl Node<'_> {
                 Some(props)
             })();
             if let Some(props) = props {
-                add(props);
+                add(position + 1, props, omitted_properties(&item.object));
             } else {
                 omitted = true;
             }
@@ -178,6 +178,43 @@ impl Node<'_> {
             ),
         }
     }
+}
+
+// Keep the file when add cannot reproduce every worksheet attribute.
+// Compare explicit values with the ones the new worksheet entry writes.
+fn omitted_properties(object: &litchi_xlsx::ole_objects::OleObject) -> Vec<&'static str> {
+    use litchi_xlsx::ole_objects::Aspect;
+    let mut names = Vec::new();
+    let mut note = |name, skip| {
+        if skip {
+            names.push(name)
+        }
+    };
+    note("dvAspect", object.data_or_view_aspect == Some(Aspect::Icon));
+    note("link", object.link.is_some());
+    note("oleUpdate", object.update.is_some());
+    note("autoLoad", object.auto_load == Some(true));
+    if let Some(p) = &object.properties {
+        note("macro", p.macro_name.is_some());
+        note("altText", p.alt_text.is_some());
+        note("print", p.print == Some(false));
+        note("disabled", p.disabled == Some(true));
+        note("defaultSize", p.default_size != Some(false));
+        note("uiObject", p.ui_object.is_some());
+        note("autoFill", p.auto_fill.is_some());
+        note("autoLine", p.auto_line.is_some());
+        note("autoPict", p.auto_pict.is_some());
+        note("dde", p.dde.is_some());
+        note("moveWithCells", p.anchor.move_with_cells != Some(true));
+        note("sizeWithCells", p.anchor.size_with_cells == Some(true));
+        if [p.anchor.from, p.anchor.to]
+            .iter()
+            .any(|m| m.column_offset != 0 || m.row_offset != 0)
+        {
+            names.push("anchor offsets");
+        }
+    }
+    names
 }
 
 fn project(e: &Element, pic: bool, skipped: &mut bool) -> Option<Props<'static>> {

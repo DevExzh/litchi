@@ -121,3 +121,35 @@ fn protected_ooxml_is_a_named_package_while_legacy_files_remain_native() {
         }
     }
 }
+
+#[test]
+fn dump_identifies_unrepresentable_object_attributes() {
+    let book = run(&blank(), &format!("[{ADD},{ADD}]"), BatchMode::Atomic);
+    for (tag, attr) in [
+        ("oleObject ", r#"dvAspect="DVASPECT_ICON""#),
+        ("objectPr ", r#"macro="Button""#),
+        ("objectPr ", r#"altText="Attachment""#),
+        ("objectPr ", r#"print="0""#),
+        ("objectPr ", r#"disabled="1""#),
+    ] {
+        let file = change_part(&book, SHEET, |s| {
+            s.replacen(tag, &format!("{tag}{attr} "), 1)
+        });
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("/sheet[1]/ole[1]")
+                    && w.message().contains(attr.split_once('=').unwrap().0)),
+            "{attr}: {:?}",
+            dump.warnings()
+        );
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("ole"))
+                .count(),
+            2
+        );
+    }
+}

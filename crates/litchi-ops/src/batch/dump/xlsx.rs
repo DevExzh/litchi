@@ -58,17 +58,31 @@ impl Drawings {
         node: &crate::format::xlsx::Node<'_>,
         index: usize,
         links: litchi_xlsx::drawing::DrawingLinks,
+        warnings: &mut Vec<crate::Error>,
     ) -> (bool, bool, bool) {
         let mut ids = std::collections::HashSet::new();
         let mut full = false;
-        let skipped =
-            node.dump_attachments(&mut self.media, &mut self.bytes, &mut ids, &mut |props| {
+        let skipped = node.dump_attachments(
+            &mut self.media,
+            &mut self.bytes,
+            &mut ids,
+            &mut |number, props, omitted| {
                 if self.attachments.len() < SemanticLimits::default().max_operations() {
+                    if !omitted.is_empty() {
+                        warnings.push(crate::Error::new(
+                            crate::Code::UnsupportedProperty,
+                            format!(
+                                "dump skipped {} on /sheet[{index}]/ole[{number}]",
+                                omitted.join(", ")
+                            ),
+                        ));
+                    }
                     self.attachments.push((index, props));
                 } else {
                     full = true;
                 }
-            });
+            },
+        );
         if !links.present {
             return (false, false, skipped || full);
         }
