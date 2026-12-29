@@ -1,9 +1,8 @@
 //! The file of an embedded object: how Word and PowerPoint store it.
 //!
-//! An Office Open XML file is stored as it is, and so is an older Office
-//! file, which is a compound file. Office wraps every other file in a compound
-//! file whose `Ole10Native` stream ([MS-OLEDS] 2.3.6) holds its name and its
-//! bytes, and opens it with the program that Windows has for the name.
+//! Office documents normally keep their native storage. Word needs a
+//! Windows Package for compound files with an Office Open XML type.
+//! Its `Ole10Native` stream holds the file name and the original bytes.
 
 use litchi_core::FileFormat;
 use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
@@ -40,6 +39,8 @@ pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
 #[derive(Default)]
 pub(super) struct Hints {
     pub(super) source: Option<String>,
+    #[cfg(feature = "docx")]
+    pub(super) word_program: Option<String>,
     pub(super) content_type: Option<String>,
     pub(super) extension: Option<String>,
     pub(super) package: Option<bool>,
@@ -79,38 +80,38 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     let Some(source) = &hints.source else {
         return Ok(None);
     };
-    let bytes = super::picture_source::read(source, limit, format)?.0;
+    let input = super::picture_source::read(source, limit, format)?;
+    let bytes = input.0;
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
     }
-    let word_compound = format == FileFormat::Docx && bytes.starts_with(OLE2_SIGNATURE);
-    // Word uses the same storage rules as PowerPoint, including the
-    // Office catalog probe for ZIP inputs. Source errors above retain
-    // the format of the host document.
-    let stored = store(source, bytes, hints, FileFormat::Pptx)?;
-    // Word recognizes the Office ProgID of a protected file, but discards
-    // its compound storage on save. A named Package keeps the original
-    // encrypted file intact and lets Windows open it with its application.
-    if word_compound {
-        let payload = stored.content.bytes();
-        let file = litchi_cfb::OleFile::open_slice(payload, Default::default())?;
-        if file.exists(&["EncryptionInfo"]) && file.exists(&["EncryptedPackage"]) {
-            let name = if source.starts_with("data:") {
-                format!("embedded.{}", stored.content.extension())
-            } else {
-                std::path::Path::new(source)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            };
+    // Decide before validating a native file. Word can carry even a damaged
+    // compound file as an opaque attachment.
+    #[cfg(feature = "docx")]
+    if format == FileFormat::Docx && bytes.starts_with(OLE2_SIGNATURE) {
+        let name = (!source.starts_with("data:"))
+            .then(|| std::path::Path::new(source).file_name())
+            .flatten()
+            .and_then(|name| name.to_str());
+        if let Some(content) = litchi_docx::object::package_compound_file(
+            &bytes,
+            name,
+            hints.extension.as_deref().unwrap_or_default(),
+            hints
+                .content_type
+                .as_deref()
+                .or(input.1)
+                .unwrap_or_default(),
+            hints.word_program.as_deref().unwrap_or_default(),
+        )? {
             return Ok(Some(Content {
-                content: ObjectContent::compound_file(wrap(&name, payload)?, OBJECT_TYPE, "bin"),
+                content,
                 prog_id: PACKAGE,
             }));
         }
     }
-    Ok(Some(stored))
+    // Both hosts use PowerPoint's Office archive probe for ZIP inputs.
+    store(source, bytes, hints, FileFormat::Pptx).map(Some)
 }
 
 fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {

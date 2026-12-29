@@ -459,10 +459,16 @@ fn with_markup(file: &Document, change: impl Fn(&str) -> String) -> Document {
 }
 
 fn with_xml(file: &Document, part: &str, change: impl Fn(&str) -> String) -> Document {
+    with_part(file, part, |bytes| {
+        change(std::str::from_utf8(bytes).unwrap()).into_bytes()
+    })
+}
+
+fn with_part(file: &Document, part: &str, change: impl Fn(&[u8]) -> Vec<u8>) -> Document {
     let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, mut bytes) in parts(file) {
         if name == part {
-            bytes = change(std::str::from_utf8(&bytes).unwrap()).into_bytes();
+            bytes = change(&bytes);
         }
         target
             .start_file(name, zip::write::SimpleFileOptions::default())
@@ -604,14 +610,15 @@ fn office_containers_determine_the_relationship_on_add_and_replacement() {
         assert_eq!(payloads[0].1, bytes);
     };
     check(&file, "package", &workbook());
-    file.set(&path, &[("src", &binary)]).unwrap();
-    check(&file.reopen(), "oleObject", &compound());
-
-    // A previous writer attached these same compound bytes as a package.
-    let old = with_xml(&file, "word/_rels/document.xml.rels", |s| {
-        s.replace("/oleObject\"", "/package\"")
-    });
+    // An older writer attached the raw compound file as a ZIP package.
+    let old = with_part(
+        &file,
+        "word/embeddings/Microsoft_Excel_Worksheet.xlsx",
+        |_| compound(),
+    );
     check(&old, "package", &compound());
+    file.set(&path, &[("src", &binary)]).unwrap();
+    check_package(&file.reopen(), &path, "embedded.xlsx", &compound());
     let before = old.0.to_bytes().unwrap();
     let command = |src: &str| {
         let mut item = litchi_ops::BatchItem::new("set");
@@ -624,7 +631,7 @@ fn office_containers_determine_the_relationship_on_add_and_replacement() {
             let steps: Vec<_> = sources.into_iter().map(|s| command(s)).collect();
             let edit = old.0.batch(&steps, mode).unwrap();
             let mut changed = Document(edit.file().clone());
-            check(&changed, "oleObject", &compound());
+            check_package(&changed, &path, "embedded.xlsx", &compound());
             assert!(
                 edit.patch()
                     .inverse()
@@ -744,27 +751,90 @@ fn word_keeps_protected_office_files_in_named_packages() {
                 file.set(&target, &[("src", src)]).unwrap();
             }
             file = file.reopen();
-            assert_eq!(
-                property(&file, &target, "progId").as_deref(),
-                Some("Package")
-            );
-            assert_eq!(
-                property(&file, &target, "contentType").as_deref(),
-                Some(OBJECT)
-            );
-            let payload = parts(&file)
-                .into_iter()
-                .find(|(n, _)| n.starts_with("word/embeddings/"))
-                .unwrap()
-                .1;
-            let mut ole = litchi_cfb::OleFile::open_slice(&payload, Default::default()).unwrap();
-            let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
-            assert!(stream[6..].starts_with(format!("{name}\0").as_bytes()));
-            let start = 6 + 3 * (name.len() + 1) + 12;
-            assert!(stream[start..start + bytes.len()] == bytes);
+            check_package(&file, &target, name, &bytes);
             let before = file.0.to_bytes().unwrap();
             file.set(&target, &[("src", src)]).unwrap();
             assert!(file.0.to_bytes().unwrap() == before);
         }
+    }
+}
+
+fn check_package(file: &Document, target: &str, name: &str, bytes: &[u8]) {
+    assert!(part(file, "word/_rels/document.xml.rels").contains("relationships/oleObject\""));
+    assert_eq!(property(file, target, "progId").as_deref(), Some("Package"));
+    assert_eq!(
+        property(file, target, "contentType").as_deref(),
+        Some(OBJECT)
+    );
+    let payload = parts(file)
+        .into_iter()
+        .find(|(n, _)| n.starts_with("word/embeddings/"))
+        .unwrap()
+        .1;
+    let mut ole = litchi_cfb::OleFile::open_slice(&payload, Default::default()).unwrap();
+    let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+    assert!(stream[6..].starts_with(format!("{name}\0").as_bytes()));
+    let start = 6 + 3 * (name.len() + 1) + 12;
+    assert!(stream[start..start + bytes.len()] == *bytes);
+}
+
+#[test]
+fn word_packages_mistyped_and_rights_managed_workbooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rights = litchi_cfb::OleWriter::new();
+    rights
+        .create_stream(&["EncryptedPackage"], &[0; 5000])
+        .unwrap();
+    let mut output = Cursor::new(Vec::new());
+    rights.write_to(&mut output).unwrap();
+    for (name, bytes) in [
+        ("old.xlsx", compound()),
+        ("rights.XLSX", output.into_inner()),
+        ("broken.xlsx", compound()[..16].to_vec()),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        let src = path.to_str().unwrap();
+        let mut file = blank();
+        let target = file.add("/body", object(&[("src", src)])).unwrap();
+        check_package(&file, &target, name, &bytes);
+        file.set(&target, &[("src", &data(SHEET, &workbook()))])
+            .unwrap();
+        file.set(&target, &[("src", src)]).unwrap();
+        check_package(&file.reopen(), &target, name, &bytes);
+    }
+}
+
+#[test]
+fn office_type_hints_do_not_label_a_package_as_a_native_workbook() {
+    let bytes = compound();
+    let src = data("application/vnd.ms-excel", &bytes);
+    for (key, value) in [
+        ("contentType", SHEET),
+        ("embedExt", "xlsx"),
+        ("progId", "Excel.Sheet.12"),
+    ] {
+        let mut pairs = [("src", src.as_str()), (key, value)];
+        for _ in 0..2 {
+            let mut file = blank();
+            let target = file.add("/body", object(&pairs)).unwrap();
+            check_package(&file, &target, "embedded.xlsx", &bytes);
+            pairs.reverse();
+        }
+    }
+    let mut file = blank();
+    let target = file
+        .add("/body", object(&[("src", &src), ("oleKind", "package")]))
+        .unwrap();
+    assert_eq!(
+        property(&file, &target, "progId").as_deref(),
+        Some("Excel.Sheet.8")
+    );
+    for props in [
+        [("progId", "Excel.Sheet.12"), ("src", src.as_str())],
+        [("src", src.as_str()), ("progId", "Excel.Sheet.12")],
+    ] {
+        file.set(&target, &props).unwrap();
+        check_package(&file, &target, "embedded.xlsx", &bytes);
     }
 }
