@@ -27,6 +27,17 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         if !key.eq_ignore_ascii_case(entry.spec.name) {
             aliases |= mask;
         }
+        if seen & aliases & mask != 0
+            && entry.spec.name != "fill"
+            && !matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(Setter::TableLayout(
+                    super::super::setters::LayoutKey::Flag(_)
+                ))
+            )
+        {
+            return Err(super::super::aliases::duplicate(key.as_str()));
+        }
         let overlaps = match (kind, entry.spec.name) {
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
@@ -60,10 +71,6 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
                 ) | (Kind::Cell, "cnfStyle" | "hmerge" | "vmerge" | "width")
             )
         {
-            if aliases & mask != 0 {
-                return Err(Error::new(Code::InvalidValue, "repeated table property")
-                    .with_property_wire(key.as_str()));
-            }
             continue;
         }
         if claimed & (mask | overlaps) != 0 {

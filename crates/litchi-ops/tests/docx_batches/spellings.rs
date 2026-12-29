@@ -486,3 +486,44 @@ fn invalid_alias_values_keep_other_edits_in_a_joined_set() {
         );
     }
 }
+
+#[test]
+fn warning_mode_cannot_hide_duplicate_spellings() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let doc = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(
+            items(
+                r#"[
+            {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
+            {"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":42}}
+        ]"#,
+            ),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    for (path, key, alias, value) in [
+        (
+            "/numbering/abstractNum[@id=42]/level[1]",
+            "justification",
+            "jc",
+            "left",
+        ),
+        ("/body/tbl[1]", "direction", "dir", "rtl"),
+        ("/body/tbl[1]/tr[1]/tc[1]", "align", "alignment", "center"),
+    ] {
+        for v in [value, "invalid"] {
+            for ((k1, x), (k2, y)) in [((alias, v), (key, value)), ((key, value), (alias, v))] {
+                let json = format!(
+                    r#"[{{"command":"set","path":"{path}","props":{{"{k1}":"{x}","{k2}":"{y}"}}}}]"#
+                );
+                let err = doc.apply_with(&items(&json)[0], &opts).unwrap_err();
+                assert_eq!(err.code(), Code::InvalidValue);
+                assert_eq!(err.property_wire(), Some(k2));
+                assert!(err.message().contains("one spelling"));
+            }
+        }
+    }
+}

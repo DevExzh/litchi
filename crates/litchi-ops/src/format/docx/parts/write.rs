@@ -158,26 +158,30 @@ fn admit_parts<'p, 'v, 'r>(
         ) {
             assigned.record(index, entry.spec.name, key.as_str())?;
         }
-        // Coerce and check the value now; the staged write repeats it.
-        if entry.spec.name != "direction" {
-            super::super::aliases::check_text(entry.spec.name, key.as_str(), value)?;
-        }
-        entry
-            .prepare(operation, value, |_, _| Ok(()))
-            .map_err(|error| {
-                if entry.spec.name == "direction" {
-                    error
-                        .with_property_wire(key.as_str())
-                        .with_format(FileFormat::Docx)
-                } else {
-                    super::super::structure::property_error(error, key)
-                }
-            })?;
         admitted.push(Assignment {
             key: key.as_str(),
             entry: *entry,
             value,
         });
+    }
+    // Check the names first. Otherwise an invalid value could be
+    // skipped in warning mode before its duplicate is seen.
+    for assignment in &admitted {
+        let Assignment { key, entry, value } = *assignment;
+        let direction = entry.spec.name == "direction";
+        if !direction {
+            super::super::aliases::check_text(entry.spec.name, key, value)?;
+        }
+        entry
+            .prepare(operation, value, |_, _| Ok(()))
+            .map_err(|error| {
+                let error = if direction {
+                    error
+                } else {
+                    super::super::aliases::value_error(error, key)
+                };
+                error.with_property_wire(key).with_format(FileFormat::Docx)
+            })?;
     }
     Ok(admitted)
 }

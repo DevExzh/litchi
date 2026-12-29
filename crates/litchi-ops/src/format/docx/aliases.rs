@@ -161,15 +161,19 @@ impl Assigned {
             self.aliases[slot] |= mask;
         }
         if self.seen[slot] & self.aliases[slot] & mask != 0 {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "use only one spelling of each DOCX formatting property",
-            )
-            .with_property_wire(wire));
+            return Err(duplicate(wire));
         }
         self.seen[slot] |= mask;
         Ok(())
     }
+}
+
+pub(super) fn duplicate(wire: &str) -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "use only one spelling of each DOCX formatting property",
+    )
+    .with_property_wire(wire)
 }
 
 /// Check conflicts on resolved names without cloning text or formatting values.
