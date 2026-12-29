@@ -180,7 +180,7 @@ fn bookmarks_rename_and_remove() {
             props! { litchi_ops::Key::wire("name") => "Second" },
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::InvalidValue, "{error}");
+    assert_eq!(error.code(), Code::DuplicateName, "{error}");
     let removed = reopen(&file.remove("/bookmark[@name=Second]").unwrap());
     assert_eq!(count(&removed, "bookmark"), 1);
     assert_eq!(text(&removed, "/body/p[4]"), text(&file, "/body/p[4]"));
@@ -383,7 +383,7 @@ fn bookmark_rename_finds_an_escaped_name_by_its_place() {
             let expected = input.replace(r"T\u97?rget", name);
             assert_eq!(bytes, expected.as_bytes());
         } else {
-            assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
+            assert_eq!(result.unwrap_err().code(), Code::DuplicateName);
         }
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }

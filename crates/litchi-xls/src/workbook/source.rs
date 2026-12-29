@@ -494,6 +494,7 @@ struct SheetEntry {
     /// The span of merge, hyperlink and tooltip records.
     /// Unset means unscanned. A cached None means the sheet has none of these records.
     link_span: OnceLock<Option<(u64, u64)>>,
+    has_tables: OnceLock<bool>,
 }
 
 /// The dynamic source identity retained when a deferred target is handed to
@@ -3477,6 +3478,7 @@ fn parse_globals(
             start: u64::from(sheet.position),
             end: stream_len,
             link_span: OnceLock::new(),
+            has_tables: OnceLock::new(),
         });
     }
     Ok(ParsedGlobals {
@@ -4747,6 +4749,7 @@ fn scan_worksheet_from<S: CellSink>(
     sink.started(&sheet_chain);
     let mut first = resume.is_none();
     let mut link_span: Option<(u64, u64)> = None;
+    let mut has_tables = false;
     loop {
         if pending_formula.is_none() && placeholder_formula.is_none() && sink.stop() {
             finish_scan(owner, execution)?;
@@ -4797,6 +4800,7 @@ fn scan_worksheet_from<S: CellSink>(
             // establish the bounds. Never publish a partial cursor batch.
             if resume.is_none() {
                 let _ = sheet.link_span.set(link_span);
+                let _ = sheet.has_tables.set(has_tables);
             }
             return Ok(None);
         }
@@ -5027,6 +5031,10 @@ fn scan_worksheet_from<S: CellSink>(
                 })
                 .map_err(SourceBackedError::Parse)?;
                 processing?;
+            },
+            crate::list_object::FEAT_HDR11_RECORD_TYPE => {
+                has_tables = true;
+                scan.skip_payload(&frame)?;
             },
             crate::merged_cells::RECORD_TYPE
             | crate::hyperlinks::RECORD_TYPE

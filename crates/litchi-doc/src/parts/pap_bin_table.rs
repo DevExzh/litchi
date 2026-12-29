@@ -526,7 +526,7 @@ impl PapBinTable {
     /// limit is checked by the recursive entry point before it parses, so a
     /// chain that is too deep is still reported as such rather than as whatever
     /// its innermost `grpprl` happens to be.
-    fn expand_parsed_indirections(
+    pub(crate) fn expand_parsed_indirections(
         grpprl: &[u8],
         sprms: Grpprl<'_>,
         data_stream: &[u8],
