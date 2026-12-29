@@ -304,6 +304,7 @@ impl Change {
 
 pub(super) struct Ancestors {
     pub(super) adding: bool,
+    pub(super) structural: bool,
     pub(super) bound: bool,
 }
 
@@ -312,7 +313,21 @@ impl Ancestors {
         &mut self,
         parent: &litchi_docx::document::BlockContentControl,
     ) -> Result<()> {
-        self.bound |= parent.details()?.bound;
+        let details = parent.details()?;
+        self.bound |= details.bound;
+        if self.structural
+            && (self.bound
+                || details.showing_placeholder
+                || parent.lock()?.locks_content()
+                || !matches!(
+                    parent.kind()?,
+                    Kind::RichText | Kind::Group | Kind::RepeatingItem
+                ))
+        {
+            return Err(refusal(
+                "the enclosing control restricts its content, edit the control itself",
+            ));
+        }
         if self.adding
             && (self.bound
                 || matches!(
