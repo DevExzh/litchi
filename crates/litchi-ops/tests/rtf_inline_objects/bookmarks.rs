@@ -172,3 +172,55 @@ fn a_skipped_label_never_reorders_text() {
         }
     }
 }
+
+#[test]
+fn dump_preserves_the_resolved_font_of_each_label() {
+    for font in ["Calibri", "Times New Roman", "Courier New"] {
+        let source = format!(
+            r"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {font};}}{{\f1 Arial;}}}}\pard Head {{\*\bkmkstart A}}label{{\*\bkmkend A}}\par {{\*\bkmkstart B}}Next{{\*\bkmkend B}} tail\par}}"
+        );
+        let original = open_bytes(source.into_bytes()).unwrap();
+        let dump = original.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            let bytes = replay.file().to_bytes().unwrap();
+            let parsed = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+            for run in parsed.body().runs() {
+                assert_eq!(
+                    run.format().font().map(|f| f.name()),
+                    Some(font),
+                    "{}",
+                    run.text()
+                );
+            }
+            assert_eq!(text(replay.file(), P), "Head label");
+            assert_eq!(text(replay.file(), "/body/p[2]"), "Next tail");
+            assert!(!dump.warnings().is_empty());
+        }
+    }
+}
+
+#[test]
+fn label_replay_requires_matching_inherited_values() {
+    for header in [
+        r"\deflang1031",
+        r"{\*\defchp\fs32}",
+        r"{\stylesheet{\s0\b Normal;}}",
+    ] {
+        let source = format!(
+            r"{{\rtf1\ansi{header}\pard Head {{\*\bkmkstart A}}label{{\*\bkmkend A}}\par}}"
+        );
+        let dump = open_bytes(source.into_bytes()).unwrap().dump().unwrap();
+        assert!(
+            !dump
+                .items()
+                .iter()
+                .any(|i| i.kind.as_deref() == Some("bookmark")),
+            "{header}"
+        );
+        assert!(!dump.warnings().is_empty());
+    }
+}

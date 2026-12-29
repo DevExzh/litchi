@@ -9,7 +9,12 @@ impl InlineObject {
     /// Whether replaying a run as a plain bookmark label keeps its formatting.
     #[must_use]
     pub fn plain_bookmark_run(run: crate::text::Run<'_>) -> bool {
-        run.format().raw() == &crate::types::Formatting::default()
+        // The blank replay target has no named font. Slot zero in the
+        // source can nevertheless have an explicit name or RGB colour.
+        let format = run.format();
+        format.raw() == &crate::types::Formatting::default()
+            && format.font().is_none()
+            && format.foreground_color().is_none()
     }
 
     /// Create a bookmark that marks a position.

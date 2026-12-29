@@ -140,7 +140,10 @@ fn plain(package: &Package, start: usize, len: usize) -> bool {
     let mut at = p.text_range().start;
     for run in p.runs() {
         let end = at + run.text().len();
-        if end > start && at < start + len && !super::InlineObject::plain_bookmark_run(run) {
+        if end > start
+            && at < start + len
+            && run.format().raw() != &crate::types::Formatting::default()
+        {
             return false;
         }
         at = end;

@@ -33,6 +33,23 @@ pub(in crate::batch::dump) fn record(out: &mut Out, node: &Node<'_>, first: usiz
     if !chunk.iter().any(|m| !m.content.is_empty()) || !node.file().breaks().is_empty() {
         return;
     }
+    // A replay starts with no styles or language defaults and primary
+    // font zero. Keep the ordinary run commands if inheritance could differ.
+    let raw = package.raw();
+    let defaults = raw.default_formatting();
+    let mut fonts = defaults.fonts;
+    if fonts.primary.take().unwrap_or_default() != 0
+        || fonts != Default::default()
+        || defaults.character().is_some()
+        || defaults.paragraph().is_some()
+        || *raw.language_defaults() != Default::default()
+        || !raw.theme_languages().is_empty()
+        || raw.theme().is_some()
+        || raw.document_direction().is_some()
+        || !raw.stylesheet().styles().is_empty()
+    {
+        return;
+    }
     let mut suffix = range.end;
     for mark in chunk.iter().rev() {
         if mark.position + mark.content.len() == suffix {
