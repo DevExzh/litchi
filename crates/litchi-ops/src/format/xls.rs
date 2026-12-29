@@ -108,6 +108,7 @@ pub(crate) struct XlsState {
     /// The sheet step of the last cell `get` ([`nav::SheetStep`]).
     sheet_step: nav::SheetStep,
     links: links::Links,
+    table_rows: OnceLock<write::table_cells::Rows>,
     // Skip even the grid lookup on cell views of a plain workbook.
     has_runs: bool,
 }
@@ -121,6 +122,7 @@ impl XlsState {
             source_styles: OnceLock::new(),
             sheet_step: nav::SheetStep::default(),
             links: links::Links::default(),
+            table_rows: OnceLock::new(),
         }
     }
 }

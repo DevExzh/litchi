@@ -510,6 +510,7 @@ check_format_spec!(SPEC);
 /// Elements whose properties the unified XLS writer sets (the worksheet
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
+    "table",
     "workbook",
     "chart",
     "series",
@@ -535,6 +536,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified XLS writer adds.
 pub(crate) const ADDABLE: &[&str] = &[
+    "table",
     "cell",
     "namedrange",
     "sheet",
@@ -555,6 +557,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified XLS writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "table",
     "namedrange",
     "cell",
     "pivottable",

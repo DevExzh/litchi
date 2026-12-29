@@ -30,6 +30,15 @@ impl ListObjectColumn {
     /// # Errors
     ///
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
+    pub fn with_name(mut self, name: String) -> Result<Self> {
+        validate_column_name(&name)?;
+        self.name = name;
+        Ok(self)
+    }
+    /// Set the totals function of this column.
+    ///
+    /// # Errors
+    /// Refuses an aggregation incompatible with the stored total.
     pub fn with_total_aggregation(mut self, value: ListTotalAggregation) -> Result<Self> {
         self.aggregation = value;
         self.validate_totals()?;
@@ -102,7 +111,8 @@ impl ListObjectColumn {
         self.total_string.as_deref()
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Excel stores an empty List12 style name for a table with no style.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListObjectStyleOptions {
     pub(in crate::list_object) name: String,
     pub(in crate::list_object) first: bool,
@@ -175,5 +185,23 @@ impl ListObjectStyleOptions {
     #[must_use]
     pub const fn is_default_style(&self) -> bool {
         self.default_style
+    }
+}
+
+impl ListObjectStyleOptions {
+    /// Whether the name identifies an Excel built-in worksheet table style.
+    #[must_use]
+    pub fn is_builtin(name: &str) -> bool {
+        [
+            ("TableStyleLight", 21u16),
+            ("TableStyleMedium", 28),
+            ("TableStyleDark", 11),
+        ]
+        .iter()
+        .any(|(prefix, maximum)| {
+            name.strip_prefix(prefix)
+                .and_then(|suffix| suffix.parse::<u16>().ok())
+                .is_some_and(|value| (1..=*maximum).contains(&value))
+        })
     }
 }

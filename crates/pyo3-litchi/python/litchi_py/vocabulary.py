@@ -3604,6 +3604,7 @@ HyperlinkProps = TypedDict(
         "bold": bool,
         "color": Union[str, RGBColor],
         "display": str,
+        "docLocation": str,
         "font": str,
         "italic": bool,
         "link": str,
@@ -4910,6 +4911,7 @@ TableProps = TypedDict(
     {
         "align": str,
         "autoExpand": bool,
+        "autoFilter": bool,
         "bandCol": bool,
         "bandCols": bool,
         "bandRow": bool,
