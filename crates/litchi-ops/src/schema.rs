@@ -245,6 +245,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Pptx {
         return match canonical {
             "presentation" => crate::format::pptx::SETTINGS_ALIASES,
+            "zoom" => const { &crate::format::pptx::zoom::TABLE.prop_aliases() },
             "shape" | "placeholder" => crate::format::pptx::SHAPE_PROP_ALIASES,
             "ole" => crate::format::pptx::OLE_ALIASES,
             "paragraph" => crate::format::pptx::PARAGRAPH_PROP_ALIASES,
