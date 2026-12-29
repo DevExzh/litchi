@@ -275,6 +275,53 @@ fn strict_mutable_roots_reject_duplicate_wrong_wire_and_noncanonical_fields() {
 }
 
 #[test]
+fn row_index_can_follow_other_fields_in_headers_and_tiles() {
+    let bucket = |index| {
+        let mut row = Vec::new();
+        field_varint(&mut row, 3, 0);
+        field_fixed32(&mut row, 2, 8.0f32.to_bits());
+        field_varint(&mut row, 1, index);
+        field_varint(&mut row, 4, 1);
+        let mut source = Vec::new();
+        field_varint(&mut source, 1, 7);
+        field_bytes(&mut source, 2, &row);
+        source
+    };
+    let source = bucket(32);
+    let plan = plan_header_storage_bucket_rows(&source, 256, &[], options()).unwrap();
+    let (unchanged, report) = execute_header_storage_bucket_rows(plan, options()).unwrap();
+    assert_eq!(unchanged, source);
+    assert_eq!(report.changed_records(), 0);
+    let moved =
+        rewrite_header_storage_bucket_rows(&source, 256, &[RowMove::new(32, 128)], options())
+            .unwrap();
+    assert_eq!(moved.0, bucket(128));
+    assert_eq!(moved.1.changed_records(), 1);
+
+    let tile = |index| {
+        let mut row = Vec::new();
+        field_varint(&mut row, 2, 1);
+        field_bytes(&mut row, 3, b"a");
+        field_varint(&mut row, 1, index);
+        field_bytes(&mut row, 4, &[0, 0]);
+        let mut source = Vec::new();
+        field_varint(&mut source, 1, 3);
+        field_varint(&mut source, 2, 255);
+        field_varint(&mut source, 3, 1);
+        field_varint(&mut source, 4, index + 1);
+        field_bytes(&mut source, 5, &row);
+        source
+    };
+    let source = tile(32);
+    let (unchanged, report) = rewrite_tile_rows(&source, 256, &[], options()).unwrap();
+    assert_eq!(unchanged, source);
+    assert_eq!(report.changed_records(), 0);
+    let moved = rewrite_tile_rows(&source, 256, &[RowMove::new(32, 128)], options()).unwrap();
+    assert_eq!(moved.0, tile(128));
+    assert_eq!(moved.1.changed_records(), 1);
+}
+
+#[test]
 fn unknown_mutable_fields_are_preserved_for_no_ops_and_rejected_for_rewrites() {
     let tile_source = tile();
     let tile_root_unknown = field_bytes_vec(90, b"tile-root-unknown");
