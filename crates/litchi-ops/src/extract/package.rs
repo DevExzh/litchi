@@ -85,10 +85,9 @@ fn native(mut stream: &[u8]) -> Option<Content> {
             )
         })
     }
-    let n = length(&mut stream)?;
-    if n != stream.len() {
-        return None;
-    }
+    // Some producers include padding in the stream length. The inner file
+    // length is checked against the actual stream before copying any bytes.
+    length(&mut stream)?;
     let mut body = stream.strip_prefix(&[2, 0])?;
     let label = string(&mut body)?;
     string(&mut body)?; // The original path need never leave the document.
@@ -102,7 +101,12 @@ fn native(mut stream: &[u8]) -> Option<Content> {
     let name = wide(&mut body)
         .and_then(|_| wide(&mut body))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| String::from_utf8_lossy(label).into_owned());
+        .unwrap_or_else(|| {
+            std::str::from_utf8(label).map_or_else(
+                |_| litchi_core::binary::parse_windows1252_string(label),
+                str::to_owned,
+            )
+        });
     Some(Content::new(bytes.to_vec(), Some(&name)))
 }
 
@@ -123,4 +127,18 @@ mod tests {
         assert_eq!(extracted.kind, Some("xlsm"));
         assert!(extracted.bytes == book.as_slice());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_display_name_and_outer_padding() {
+    let body = b"\x02\0caf\xe9.txt\0c:\\old\0\0\0\x03\0\x02\0\0\0a\0\x03\0\0\0abc";
+    let mut stream = (body.len() as u32).to_le_bytes().to_vec();
+    stream.extend_from_slice(body);
+    let data = native(&stream).unwrap();
+    assert_eq!(data.name.as_deref(), Some("café.txt"));
+    stream.extend_from_slice(&[0; 16]);
+    assert_eq!(native(&stream).unwrap().bytes, b"abc");
+    stream.truncate(4 + body.len() - 1);
+    assert!(native(&stream).is_none());
 }
