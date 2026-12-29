@@ -153,7 +153,11 @@ impl<'a> Planner<'a> {
 
     /// Derive one automatic style per formatted node, point the node at
     /// it, and insert the new styles into `office:automatic-styles`.
-    pub(super) fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
+    pub(super) fn finish_formats(
+        &mut self,
+        changes: &[Change],
+        unchanged: &mut Vec<usize>,
+    ) -> Result<()> {
         let formats = std::mem::take(&mut self.formats).ordered;
         let mut definitions = self
             .roles
@@ -195,7 +199,7 @@ impl<'a> Planner<'a> {
             }
         }
         // Pages and objects share the same XML style-name references.
-        let pages = super::page::Pages::plan(self, &styles, &mut targets)?;
+        let pages = super::page::Pages::plan(self, &styles, &mut targets, unchanged)?;
         // Do not shadow common styles referenced from the content. Count
         // graphic references and reserve generated names in the same pass.
         let mut used: Vec<usize> = taken

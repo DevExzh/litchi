@@ -241,14 +241,17 @@ impl<'a> Pages<'a> {
         planner: &Planner<'a>,
         styles: &'a AutomaticStyles,
         owners: &mut HashMap<&'a str, GraphicEdit<'a>>,
+        unchanged: &mut Vec<usize>,
     ) -> Result<Self> {
         let mut pages = Self::default();
         for change in &planner.drawings {
             if let Change::SetPageSettings { page, settings } = change {
-                let page = planner.page(*page)?;
+                let index = *page;
+                let page = planner.page(index)?;
                 let (old, master) = planner.scene.settings_and_master(planner.xml, styles, page);
                 let changes = planner.page_overrides(settings, old, master)?;
                 if changes.is_empty() {
+                    unchanged.push(index);
                     continue;
                 }
                 let base = page.style_name().and_then(|n| styles.get(FAMILY, n));
