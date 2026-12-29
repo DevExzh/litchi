@@ -210,7 +210,7 @@ impl SourceBackedPresentationEditor {
         {
             return Err(Error::PatchConflict);
         }
-        validate_view_content_type(&presentation, ct::PML_PRESENTATION_MAIN)?;
+        crate::parts::validate_slide_edit_main(presentation.content_type())?;
         let presentation_xml = self._presentation.source_data().as_bytes();
         if presentation.data()?.as_bytes() != presentation_xml {
             return Err(Error::PatchConflict);
@@ -737,7 +737,6 @@ fn has_macro_infrastructure(package: &SourceBackedPackage) -> bool {
                 part.content_type(),
                 ct::PML_PRES_MACRO_MAIN
                     | ct::PML_SLIDESHOW_MACRO_MAIN
-                    | ct::PML_TEMPLATE_MACRO_MAIN
                     | ct::OFC_VBA_PROJECT
                     | ct::OFC_VBA_PROJECT_SIGNATURE
                     | ct::OFC_VBA_PROJECT_SIGNATURE_AGILE

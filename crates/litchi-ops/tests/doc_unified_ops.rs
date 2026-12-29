@@ -508,7 +508,7 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
         .element_named("comment")
         .expect("DOC read element");
     assert!(comment.operations().get && !comment.operations().set);
-    assert!(capabilities.gaps().any(|gap| {
+    assert!(!capabilities.gaps().any(|gap| {
         gap.subject()
             == Subject::Operation {
                 verb: Verb::Create,
@@ -591,9 +591,9 @@ fn signed_doc_requires_explicit_unsign_before_text_write() {
 fn doc_creation_options_and_save_policy_fail_without_side_effects() {
     let template = create_with(
         FileFormat::Doc,
-        &CreateOptions::new().flavor(Flavor::Template),
+        &CreateOptions::new().flavor(Flavor::MacroTemplate),
     )
-    .expect_err("DOC template creation");
+    .expect_err("macro-enabled OOXML request for binary DOC");
     assert_eq!(template.code(), Code::UnsupportedCapability);
     let strict = create_with(
         FileFormat::Doc,
