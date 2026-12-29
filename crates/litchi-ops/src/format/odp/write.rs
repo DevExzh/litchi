@@ -475,6 +475,11 @@ fn commit_scene(
     commit_reporting(file, cell_text, changes, limits, &mut Vec::new())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SCENE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn commit_reporting(
     file: &Odp,
     cell_text: &[Change],
@@ -482,6 +487,8 @@ fn commit_reporting(
     limits: &SemanticLimits,
     unchanged: &mut Vec<usize>,
 ) -> Result<WriteCommit> {
+    #[cfg(test)]
+    SCENE_WRITES.set(SCENE_WRITES.get() + 1);
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package
