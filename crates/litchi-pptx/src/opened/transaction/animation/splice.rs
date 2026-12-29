@@ -64,6 +64,18 @@ impl Index<'_> {
                 if self.attr(cond, b"delay") == Some(b"indefinite") {
                     self.set(edits, cond, "delay", "0".into());
                 }
+            } else {
+                // The sequence's click navigation belongs to it. Other
+                // siblings may carry data that has no surviving owner.
+                let seq = self.tag(tag.parent).parent;
+                if !drop[seq]
+                    || self.children(seq).any(|j| {
+                        j != tag.parent
+                            && !matches!(self.tag(j).name, b"p:prevCondLst" | b"p:nextCondLst")
+                    })
+                {
+                    return Err(Issue::Structure);
+                }
             }
         }
         Ok(())

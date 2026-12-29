@@ -139,6 +139,17 @@ fn removing_click_effects_releases_only_their_own_trigger() {
     let next = original.remove(FIRST).unwrap();
     assert_eq!(get(&next, FIRST, "shapeId"), "4");
     assert!(!xml(&next).contains(r#"<p:cond delay="indefinite"/>"#));
+    let custom = rewrite(&next, |s| {
+        s.replacen(
+            "</p:seq>",
+            r#"<p:extLst><p:ext uri="keep"/></p:extLst></p:seq>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        custom.remove(FIRST).unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
     let trigger = "/slide[1]/shape[4]";
     assert!(next.remove(trigger).is_err());
     let single = next.remove(FIRST).unwrap();
