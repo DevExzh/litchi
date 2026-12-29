@@ -952,7 +952,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. Unrelated `OFFSET` formulas keep their stored results.
+- Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - ODF formulas open when the body of a MathML `lambda` is an interval with two endpoints.
 - Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes, note paragraphs and symbols. DOC keeps notes attached to their text in and after nested tables, and RTF conversions retain symbol fonts inside notes. Strict conversion checks note symbols across tabs and line breaks and reports each lost reference separately from unused note definitions. DOC conversions keep paragraph mark formatting separate from footnote, endnote and comment references, even when a comment is the only reference. ODT tables share the space left after indentation among columns without widths. Conversion reports flag misplaced comments and replaced custom note marks.
 - Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
