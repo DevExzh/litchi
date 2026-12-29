@@ -1048,6 +1048,37 @@ Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
 
+## Hyperlinks in RTF documents
+
+Add a `hyperlink` under a body paragraph. Use `url` for a file or web
+address and `docLocation` for a place inside that document. For a link
+within the current document, use `anchor` on add. RTF uses the same
+location for both, so setting `docLocation` also updates `anchor`.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type hyperlink --prop url=https://example.org/report --prop docLocation=Summary --prop text=Details
+litchi set report.rtf '/body/p[1]/hyperlink[1]' --prop 'color=#123456' --prop underline=double
+litchi query report.rtf 'hyperlink[docLocation=Summary]'
+```
+
+Use `text` for the displayed label. Read and set `font`, `size`, `bold`,
+`italic`, `color` and `underline` on the link. Sizes use half-point
+increments. Colors accept opaque RGB or `auto`. Reads show the first
+displayed run. Formatting changes apply to all displayed runs. Replacing
+a mixed label with `text` uses the first displayed run’s formatting for
+the entire new label. Bookmarks, notes and comments inside the link
+keep their original groups. You can change the target of a link whose
+label contains an equation, object result, shape, nested field or Unicode
+alternative. Edit the label itself in Word to preserve those parts.
+A dump warns about mixed formatting, extra field switches and tracked
+changes. It omits hidden and deleted text and skips links where a drawing
+and a deletion cannot be separated.
+
+Changing the displayed label leaves hidden text in the link intact.
+DOCX, DOC and ODT conversions keep the text and its visibility.
+Markdown includes the full cached label as plain text, so hidden
+characters can appear in the exported Markdown.
+
 ## Headers and footers in RTF documents
 
 Add a `header` or `footer` at `/` for the last section or at `/section[N]`

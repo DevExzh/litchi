@@ -1,3 +1,4 @@
+pub(super) mod links;
 use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, DrawingStoryCapture, FormFieldBuilder, ParsedBodyStoryEvent,
@@ -66,10 +67,13 @@ impl Parser<'_> {
         let mut instruction = SmallVec::<[u8; 128]>::new();
         let mut result = SmallVec::<[u8; 128]>::new();
         let mut line_breaks = Vec::new();
+        let mut link: Option<links::Capture> = None;
+        let mut keyword = 0;
         self.field_drawing_captures
             .push(DrawingStoryCapture::default());
         let mut form_field = None;
         let mut data_field = None;
+        let mut data_range = None;
         let mut in_instruction;
         let mut in_result;
 
@@ -173,6 +177,9 @@ impl Parser<'_> {
                             self.pos += 1;
                             in_instruction = false;
                             in_result = true;
+                            if let Some(link) = &mut link {
+                                link.start(self, field_format)?;
+                            }
                             if let Some(state) = self.states.last_mut() {
                                 state.destination = Destination::FieldResult;
                             }
@@ -187,8 +194,20 @@ impl Parser<'_> {
                         // do not change the field-code text and must not discard it.
                         let mut nested_depth = 0usize;
                         while let Some(token) = self.tokens.get(self.pos) {
+                            let start = self.pos;
+                            let before = if in_result {
+                                result.len()
+                            } else {
+                                instruction.len()
+                            };
                             match token {
                                 Token::CloseBrace if nested_depth == 0 => {
+                                    if in_result
+                                        && let Some(link) = &mut link
+                                        && link.empty_label(result.len())
+                                    {
+                                        link.empty(self.token_offset(self.pos));
+                                    }
                                     self.pos += 1;
                                     break;
                                 },
@@ -261,26 +280,26 @@ impl Parser<'_> {
                                     }
                                     self.pos += 1;
                                 },
-                                Token::OpenBrace if self.is_custom_xml_markup_group() => {
-                                    return Err(crate::Error::MalformedDocument(
-                                        "RTF custom XML markup destinations are supported only in the main body story"
-                                            .to_string(),
-                                    ));
-                                },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {
-                                    self.current_field_drawing_capture_mut()?.story_offset =
-                                        result.len();
+                                    let capture = self.current_field_drawing_capture_mut()?;
+                                    capture.story_offset = result.len();
+                                    capture.link_hidden = link.as_ref().map(links::Capture::hidden);
                                     self.parse_group()?;
+                                    if let Some(link) = &mut link {
+                                        link.drawing(self.current_field_drawing_capture_mut()?);
+                                    }
                                 },
                                 Token::OpenBrace
                                     if in_result
-                                        && matches!(
+                                        && (matches!(
                                             self.tokens.get(self.pos + 1),
                                             Some(Token::Control(ControlWord::Picture))
-                                        ) =>
+                                        ) || link
+                                            .as_mut()
+                                            .is_some_and(|l| l.skip_group(self))) =>
                                 {
-                                    // A picture's hex data is not cached field text, but a
-                                    // rewrite must still know about its unknown controls.
+                                    // The destination has its own text. Retain its unknown
+                                    // controls without giving the label any of its ranges.
                                     self.text_provenance.discarded_field_result_controls = true;
                                     let start = self.pos;
                                     self.skip_group()?;
@@ -295,6 +314,12 @@ impl Parser<'_> {
                                             )?;
                                         }
                                     }
+                                },
+                                Token::OpenBrace if self.is_custom_xml_markup_group() => {
+                                    return Err(crate::Error::MalformedDocument(
+                                        "RTF custom XML markup destinations are supported only in the main body story"
+                                            .to_string(),
+                                    ));
                                 },
                                 Token::OpenBrace if in_instruction => {
                                     let destination = match (
@@ -348,6 +373,7 @@ impl Parser<'_> {
                                                 ));
                                             }
                                             data_field = Some(self.parse_data_field_destination()?);
+                                            data_range = self.token_bytes(&(start..self.pos));
                                         },
                                         Some(ControlWord::Unknown(_, _))
                                             if matches!(
@@ -381,7 +407,18 @@ impl Parser<'_> {
                                     self.current_field_drawing_capture_mut()?.story_offset =
                                         result.len();
                                     self.pos += 1;
+                                    // The nested field inherits the label run at its
+                                    // position, which may have reset the outer \v.
+                                    let state = self.current_state_mut()?;
+                                    let saved =
+                                        (state.formatting.hidden, state.explicit_visibility);
+                                    if let Some(link) = &link {
+                                        state.formatting.hidden = link.hidden();
+                                        state.explicit_visibility = true;
+                                    }
                                     self.parse_field()?;
+                                    let state = self.current_state_mut()?;
+                                    (state.formatting.hidden, state.explicit_visibility) = saved;
                                     self.skip_until_close_brace()?;
                                 },
                                 Token::OpenBrace => {
@@ -396,6 +433,27 @@ impl Parser<'_> {
                                         in_result;
                                     self.pos += 1;
                                 },
+                            }
+                            if in_instruction && keyword < 9 {
+                                links::keyword(
+                                    &mut keyword,
+                                    &mut link,
+                                    instruction.get(before..).unwrap_or_default(),
+                                );
+                            }
+                            if let Some(link) = &mut link {
+                                let after = if in_result {
+                                    result.len()
+                                } else {
+                                    instruction.len()
+                                };
+                                link.observe(self, start, in_result, before, after);
+                                if in_result && after > before && link.object_metadata() {
+                                    result.truncate(before);
+                                    if line_breaks.last() == Some(&before) {
+                                        line_breaks.pop();
+                                    }
+                                }
                             }
                             let longest = instruction.len().max(result.len());
                             ceiling::FORM_FIELD_INSTRUCTION_OR_RESULT_BYTES.check(longest)?;
@@ -423,7 +481,8 @@ impl Parser<'_> {
             let inst_alloc = self.arena.alloc_str(inst_str);
 
             // Parse field type from allocated instruction
-            let mut field = super::super::super::field::Field::parse_instruction(inst_alloc);
+            let parsed = crate::field::parse_field_code(inst_alloc);
+            let mut field = crate::Field::from_instruction(inst_alloc, &parsed);
             field.instruction = Cow::Borrowed(inst_alloc);
             field.status = field_status;
 
@@ -446,10 +505,23 @@ impl Parser<'_> {
             field.position = field_position;
             field.range_end = field_position;
             field.validate()?;
-            let field_safety = crate::validation::classify_field(&field);
+            let field_safety = match &parsed {
+                crate::field::ParsedFieldCode::Hyperlink(code) => {
+                    crate::validation::classify_link(code)
+                },
+                _ => crate::validation::classify_field(&field),
+            };
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
+            if let crate::field::ParsedFieldCode::Hyperlink(code) = &parsed
+                && let Some(mut link) = link
+            {
+                if let Some((range, data)) = data_range.zip(data_field.as_deref()) {
+                    link.cache(range, data, code);
+                }
+                link.finish(field_index, self, field.owner);
+            }
             if field_format != Default::default() {
                 self.text_provenance
                     .field_formats

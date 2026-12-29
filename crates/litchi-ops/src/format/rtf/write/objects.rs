@@ -359,7 +359,17 @@ impl Objects {
             Kind::Comment => (super::comments::create(node.props())?, false),
             Kind::Break => (super::super::breaks::parse(node)?.object(), false),
             Kind::Bookmark => (self.bookmark(node.props())?, false),
-            Kind::Field | Kind::Hyperlink => field::create(node)?,
+            Kind::Field => field::create(node)?,
+            Kind::Hyperlink => (
+                self.tables
+                    .try_stage(|tables| {
+                        super::links::create(&self.file, node.props(), tables).map(Some)
+                    })?
+                    .ok_or_else(|| {
+                        refusal(Code::UnsupportedCapability, "could not stage the RTF link")
+                    })?,
+                true,
+            ),
             Kind::Note => (
                 self.tables
                     .try_stage(|tables| note::create(&self.file, node, footnote, tables).map(Some))?
