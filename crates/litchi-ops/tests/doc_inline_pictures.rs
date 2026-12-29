@@ -225,3 +225,39 @@ fn oversized_defaults_fit_the_printable_page_in_both_directions() {
     assert_eq!(value(&file, PATHS[0], "width"), "20.32cm");
     assert_eq!(value(&file, PATHS[0], "height"), "10.16cm");
 }
+
+#[test]
+fn refusals_explain_picture_placement_and_values() {
+    let doc = create(FileFormat::Doc).unwrap();
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    for (key, input, hint) in [
+        ("height", "1twip", "pt"),
+        ("width", "wrong", "cm"),
+        ("crop", "1,2", "left"),
+        ("cropTop", "-1", "100"),
+    ] {
+        let err = doc
+            .add(PATHS[0], picture().prop(Key::wire(key), input))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(key));
+        assert!(err.message().contains(hint), "{key}: {err}");
+    }
+    let field = doc
+        .add(
+            PATHS[0],
+            NewNode::wire("field").prop(Key::wire("fieldType"), "page"),
+        )
+        .unwrap();
+    let err = field
+        .file
+        .add(
+            PATHS[0],
+            picture().at(litchi_ops::Placement::Position(litchi_core::Position::new(
+                1,
+            ))),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("field"), "{err}");
+}

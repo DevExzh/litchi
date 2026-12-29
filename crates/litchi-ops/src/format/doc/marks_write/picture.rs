@@ -93,7 +93,18 @@ fn parse<'a>(
                     "a DOC inline picture takes src, width, height, alt and crop",
                 )
             })?;
-        let bad = || invalid("invalid DOC picture value", key);
+        let bad = || {
+            invalid(
+                match index {
+                    2 => "DOC picture alt text cannot contain a NUL character",
+                    8 => {
+                        "use one crop percentage from 0 to 100 or four percentages in left,top,right,bottom order"
+                    },
+                    _ => "use a crop percentage from 0 to 100",
+                },
+                key,
+            )
+        };
         let mask = if index == 8 { 15 << 9 } else { 1 << index };
         let mut scratch = crate::props::CoerceScratch::new();
         let edge = if index >= 8 {
@@ -106,7 +117,12 @@ fn parse<'a>(
         };
         match index {
             0 | 1 => {
-                let n = twips(value, LengthSpec::EXTENT, key)?;
+                let n = twips(value, LengthSpec::EXTENT, key).map_err(|_| {
+                    invalid(
+                        "use a picture length such as 36pt, 2cm or 1in, or an integer in EMUs",
+                        key,
+                    )
+                })?;
                 if !(1..=32767).contains(&n) {
                     return Err(invalid("DOC picture lengths must be 1 to 32767 twips", key));
                 }
@@ -215,7 +231,14 @@ impl Doc {
         let at = story_text::run_place(self, parent, node.placement())?;
         let (picture, alt, crop) = parse(self, at, node.props(), limits.max_staged_bytes())?;
         let mut edit = self.native_edit(limits)?;
-        edit.insert_inline_picture(at, &picture, alt, crop)?;
+        edit.insert_inline_picture(at, &picture, alt, crop).map_err(|err| {
+            use litchi_doc::body_text::{Error as Body, Refusal};
+            match err {
+                litchi_doc::package::edit::Error::Body(Body::Refused(Refusal::ComplexField)) =>
+                    super::unsupported("place the DOC picture before or after the field, outside its instruction and result"),
+                _ => err.into(),
+            }
+        })?;
         let commit = self.publish(edit, 1, limits)?;
         let path = Path::from_steps(
             parent
