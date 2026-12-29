@@ -1,5 +1,6 @@
 //! Rewrite the wrappers of one worksheet axis without interpreting cell contents.
 
+use super::super::attributes::{grid_markup, scope};
 use super::super::{
     MAX_COLUMNS, MAX_ROWS, Result, TABLE, after_rows, column_runs, content, invalid,
     is_self_closing_span, row_runs, select_sheet, set_attr, splice_sheet, tag_parts,
@@ -311,7 +312,11 @@ pub(crate) fn set(
     // in the gaps between runs. Never join adjacent physical rows.
     remove.sort_by_key(|r| r.start);
     let mut remove = remove.into_iter().peekable();
-    let mut next = events.into_iter().peekable();
+    let bindings = scope(&xml, &spans, table)?;
+    let mut next = events
+        .into_iter()
+        .map(|(i, tags)| (i, grid_markup(&bindings, tags)))
+        .peekable();
     let mut pos = start;
     let mut out = String::new();
     let mut at = 0_u32;
@@ -330,14 +335,12 @@ pub(crate) fn set(
             }
     });
     if rows && !has_other_axis {
-        out.push_str("<table:table-column/>");
+        out.push_str(&grid_markup(&bindings, "<table:table-column/>".into()));
     }
 
-    for line in runs
-        .iter()
-        .map(|r| Some((&spans[r.span], r.repeat)))
-        .chain([None])
-    {
+    let tail = grid_markup(&bindings, tail.to_owned());
+    for run in runs.iter().map(Some).chain([None]) {
+        let line = run.map(|r| (&spans[r.span], r.repeat));
         // A soft page break belongs inside the new wrapper with its row.
         if let Some((_, tags)) = next.next_if(|(i, _)| *i == at) {
             out.push_str(&tags);
@@ -356,7 +359,7 @@ pub(crate) fn set(
                 at + count,
             )
         } else {
-            (blank, tail, u32::MAX)
+            (blank, tail.as_str(), u32::MAX)
         };
         let first = at;
         loop {
@@ -371,11 +374,13 @@ pub(crate) fn set(
                 out.push_str(tag);
             } else {
                 let n = until - at;
-                out.push_str(&set_attr(
-                    tag,
-                    repeat,
-                    (n > 1).then(|| n.to_string()).as_deref(),
-                )?);
+                let value = (n > 1).then(|| n.to_string());
+                let new = if let Some(run) = run {
+                    scope(&xml, &spans, run.span)?.set(tag, TABLE, repeat, value.as_deref())?
+                } else {
+                    grid_markup(&bindings, set_attr(tag, repeat, value.as_deref())?)
+                };
+                out.push_str(&new);
             }
             if out.len().saturating_add(body.len()) > max {
                 return invalid("ODS outline exceeds the package limit");
@@ -388,7 +393,10 @@ pub(crate) fn set(
         }
     }
     if !rows && !has_other_axis {
-        out.push_str("<table:table-row><table:table-cell/></table:table-row>");
+        out.push_str(&grid_markup(
+            &bindings,
+            "<table:table-row><table:table-cell/></table:table-row>".into(),
+        ));
     }
     let range = if is_self_closing_span(&xml, root)? {
         let name = super::super::super::start_qname(&xml, root)?;
