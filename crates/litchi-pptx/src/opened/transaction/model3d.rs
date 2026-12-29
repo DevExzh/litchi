@@ -61,12 +61,21 @@ pub(super) fn attach(
     };
     let name = match source {
         Source::Part(name) => {
+            let bad_reference = || {
+                Error::ModelInput {
+                property: if model {"src"}else{"preview"},
+                reason:"the media reference must name an existing embedded resource of the correct type".into()
+            }
+            };
+            if package.part_metadata(name).is_none() {
+                return Err(bad_reference());
+            }
             let part = package.get_part(name)?;
             if model {
                 crate::model3d::glb::document(part.blob())?;
             }
             if !valid(part.content_type()) {
-                return Err(invalid("incorrect model resource content type"));
+                return Err(bad_reference());
             }
             name.clone()
         },
