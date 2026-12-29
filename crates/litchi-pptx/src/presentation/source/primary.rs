@@ -2617,7 +2617,7 @@ impl Edit {
             Ok(false) => {},
         }
         if current.mce == SlideMce::Enclosed
-            || (memchr::memmem::find(current.xml.as_bytes(), b"AlternateContent").is_some()
+            || (litchi_ooxml_common::mce::mentions_namespace(current.xml.as_bytes())
                 && crate::shape::Scene::read(current.xml.as_bytes(), semantic.shape())?
                     .is_rewritten())
         {
