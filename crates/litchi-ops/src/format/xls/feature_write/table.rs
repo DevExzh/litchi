@@ -14,6 +14,7 @@ use litchi_core::{
     Position,
     sheet::{Cell as _, CellValue, WorkbookTrait as _},
 };
+use litchi_xls::sheet_name::key as folded;
 use litchi_xls::{
     ListColumnId, ListObject, ListObjectColumn, ListObjectId, ListObjectRange,
     ListObjectStyleOptions as Style,
@@ -179,16 +180,16 @@ fn headings(
         if caption.is_empty() {
             caption = format!("Column{}", i + 1);
         }
-        if !taken.insert(caption.to_lowercase()) {
+        if !taken.insert(folded(&caption)) {
             if requested.is_some() {
                 return Err(invalid(column_key, "expected distinct table headings"));
             }
             let base = caption;
-            let count = duplicates.entry(base.to_lowercase()).or_insert(1);
+            let count = duplicates.entry(folded(&base)).or_insert(1);
             loop {
                 *count += 1;
                 caption = format!("{base}{count}");
-                if taken.insert(caption.to_lowercase()) {
+                if taken.insert(folded(&caption)) {
                     break;
                 }
             }
@@ -244,11 +245,11 @@ impl Xls {
                     continue;
                 }
                 id = id.max(t.id().value());
-                names.insert(t.name().to_lowercase());
+                names.insert(folded(t.name()));
             }
         }
         for n in book.defined_names() {
-            names.insert(n.name.to_lowercase());
+            names.insert(folded(&n.name));
         }
         let id = match old {
             Some(t) => t.id(),
@@ -256,7 +257,7 @@ impl Xls {
                 .map_err(|_| unsupported(key, "no free table identifier"))?,
         };
         if let Some(s) = name {
-            if names.contains(&s.to_lowercase()) {
+            if names.contains(&folded(s)) {
                 return Err(unsupported(key, "table name already in use"));
             }
             return Ok((id, s.to_owned()));

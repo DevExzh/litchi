@@ -90,7 +90,7 @@ pub(in crate::batch::dump) fn emit(
             reader
                 .defined_names()
                 .iter()
-                .map(|n| n.name.to_lowercase())
+                .map(|n| litchi_xls::sheet_name::key(&n.name))
                 .collect::<std::collections::HashSet<_>>()
         });
         let path = format!("/sheet[{}]", sheet + 1);
@@ -110,7 +110,7 @@ pub(in crate::batch::dump) fn emit(
                 continue;
             }
             if let Some(props) = properties(grid, t)
-                && names.insert(t.name().to_lowercase())
+                && names.insert(litchi_xls::sheet_name::key(t.name()))
             {
                 growth += 4096
                     + t.columns()

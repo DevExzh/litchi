@@ -403,3 +403,25 @@ fn a_range_change_cannot_detach_a_totals_formula() {
         .unwrap_err();
     assert_eq!(error.property_wire(), Some("rAnge"));
 }
+
+#[test]
+fn table_and_defined_name_collisions_use_the_same_case_folding_in_both_orders() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Straße")
+                .prop(Key::wire("ref"), "Sheet1!$A$1"),
+        )
+        .unwrap();
+    let error = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("table")
+                .prop(Key::wire("name"), "STRASSE")
+                .prop(Key::wire("ref"), "A1:B4"),
+        )
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("name"));
+}
