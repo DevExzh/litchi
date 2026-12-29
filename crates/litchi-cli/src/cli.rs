@@ -234,6 +234,11 @@ pub(crate) struct Create {
     /// The document type (docx, xlsx, pptx, ...); defaults to the extension.
     #[arg(long = "type", value_name = "TYPE")]
     pub(crate) kind: Option<String>,
+    /// Initial document properties, using the same keys as set on /metadata.
+    #[arg(long = "prop", value_name = "KEY=VALUE")]
+    pub(crate) props: Vec<String>,
+    #[command(flatten)]
+    pub(crate) policy: Policy,
     /// Replace an existing file instead of refusing it.
     #[arg(long)]
     pub(crate) force: bool,

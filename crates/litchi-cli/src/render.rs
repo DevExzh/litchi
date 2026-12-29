@@ -198,7 +198,7 @@ pub(crate) fn node_text(out: &mut impl Write, view: &View<'_, '_>, indent: usize
         )
         .map_err(|error| io(&error))?;
     }
-    if let litchi_ops::node::Node::Metadata(node) = view.node() {
+    if let Node::Metadata(node) = view.node() {
         for (key, value) in node.custom_properties() {
             writeln!(out, "{:width$}{key}={value}", "", width = indent + 2).map_err(|e| io(&e))?;
         }
@@ -307,7 +307,7 @@ pub(crate) fn warnings(warnings: &[Error]) {
 
 /// OfficeCLI's `ErrorResult`, plus the item and property Litchi reports.
 #[derive(Serialize)]
-struct ErrorJson<'a> {
+pub(crate) struct ErrorJson<'a> {
     error: &'a str,
     code: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,7 +323,7 @@ struct ErrorJson<'a> {
 }
 
 impl<'a> ErrorJson<'a> {
-    fn of(error: &'a Error) -> Self {
+    pub(crate) fn of(error: &'a Error) -> Self {
         Self {
             error: error.message(),
             code: error.code().as_str(),
