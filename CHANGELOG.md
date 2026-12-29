@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. XLSX also accepts physical column widths and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
+- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. XLSX accepts column widths in cm, mm, in, pt or px with supported default fonts and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
 - DOC users can accept or reject changes across stories by position, author or type, identify notes with deleted references, and remove whole headers, footers and notes with their tracked text.
 - XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
 - PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Changing a zoom’s target replaces the old slide preview with a neutral tile and preserves custom covers.
