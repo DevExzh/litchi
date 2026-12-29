@@ -310,6 +310,27 @@ pub(super) fn border(
     ))
 }
 
+fn dimension(len: Length) -> Result<i32> {
+    i32::try_from(super::write::master_from_emu(len.emu(), "table")?)
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(invalid)
+}
+
+pub(super) fn band_sizes(s: &str) -> Result<Vec<i32>> {
+    let mut widths = Vec::new();
+    for width in s.split([',', ';']) {
+        if widths.len() >= litchi_ppt::writer::MAX_TABLE_DIMENSION {
+            return Err(invalid());
+        }
+        widths.push(dimension(
+            Length::parse_in(width.trim(), crate::value::LengthContext::Emu)
+                .map_err(|_| invalid())?,
+        )?);
+    }
+    Ok(widths)
+}
+
 pub(super) fn admit(
     changes: &mut Vec<Change>,
     key: &str,
@@ -317,27 +338,9 @@ pub(super) fn admit(
     limit: usize,
 ) -> Result<()> {
     use Change::*;
-    let dimension = |len: Length| {
-        i32::try_from(super::write::master_from_emu(len.emu(), "table")?)
-            .ok()
-            .filter(|&n| n > 0)
-            .ok_or_else(invalid)
-    };
     let next = match (key, value.ok_or_else(invalid)?) {
         ("rowHeight", crate::value::Scalar::Length(len)) => RowHeight(dimension(len)?),
-        ("colWidths", crate::value::Scalar::Text(s)) => {
-            let mut widths = Vec::new();
-            for width in s.split([',', ';']) {
-                if widths.len() >= litchi_ppt::writer::MAX_TABLE_DIMENSION {
-                    return Err(invalid());
-                }
-                widths.push(dimension(
-                    Length::parse_in(width.trim(), crate::value::LengthContext::Emu)
-                        .map_err(|_| invalid())?,
-                )?);
-            }
-            ColumnWidths(widths)
-        },
+        ("colWidths", crate::value::Scalar::Text(s)) => ColumnWidths(band_sizes(s)?),
         ("name", crate::value::Scalar::Text(s)) => Name(s.to_owned()),
         ("alt", crate::value::Scalar::Text(s)) => Description(s.to_owned()),
         ("hidden", crate::value::Scalar::Bool(b)) => Hidden(b),

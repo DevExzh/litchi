@@ -8,6 +8,7 @@
 
 mod chart;
 mod connector;
+mod table;
 use crate::Code;
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
@@ -18,6 +19,7 @@ use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
 pub(super) use chart::CHART_FRAME;
 use chart::{CHART_PROPS, SERIES_PROPS};
 pub(super) use connector::CONNECTOR_FRAME;
+pub(super) use table::TABLE_FRAME;
 
 /// A node kind in a legacy PowerPoint presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2124,21 +2126,6 @@ const fn borders(entries: &mut [crate::registry::Entry<ShapeSetter>], start: usi
         i += 1;
     }
 }
-
-const TABLE_WRITE_COUNT: usize = TABLE_PROPS.len() + BORDERS.len() + 2;
-pub(super) static TABLE_FRAME: crate::registry::Table<ShapeSetter, TABLE_WRITE_COUNT, 0> = {
-    let mut entries = shape_write_entries::<TABLE_WRITE_COUNT>(TABLE_PROPS, Kind::Table);
-    borders(&mut entries, TABLE_PROPS.len(), BORDERS.len());
-    entries[TABLE_WRITE_COUNT - 2] = set_only(
-        PropSpec::new("colWidths", ValueType::Text),
-        ShapeSetter::Drawing,
-    );
-    entries[TABLE_WRITE_COUNT - 1] = set_only(
-        length("rowHeight", LengthSpec::EXTENT),
-        ShapeSetter::Drawing,
-    );
-    crate::registry::Table::new(entries, [])
-};
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 5 + 1;
 const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUNT] {
