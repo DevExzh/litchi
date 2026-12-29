@@ -401,14 +401,26 @@ fn table_theme_colours_use_the_palette_instead_of_stale_literals() {
 }
 
 #[test]
-fn broken_table_ancestry_is_not_silently_treated_as_a_complete_style() {
+fn only_circular_table_ancestry_is_reported() {
+    let look = r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="00FF00"/></w:tcPr></w:tblStylePr>"#;
     let row = "<w:tr><w:tc><w:p/></w:tc></w:tr>";
-    let (_, notices) = table(
-        r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="00FF00"/></w:tcPr></w:tblStylePr>"#,
-        r#"<w:tblStyle w:val="Unknown"/>"#,
-        row,
-    );
-    assert!(!notices.is_empty());
+    let (_, notices) = table(look, r#"<w:tblStyle w:val="Unknown"/>"#, row);
+    assert!(notices.is_empty(), "{notices:?}");
+    for (parent, reported) in [("Missing", false), ("A", true), ("B", true)] {
+        let styles = format!(
+            r#"<w:styles {NAMESPACE}><w:style w:type="table" w:styleId="A"><w:basedOn w:val="{parent}"/>{look}</w:style>
+            <w:style w:type="table" w:styleId="B"><w:basedOn w:val="A"/></w:style></w:styles>"#
+        );
+        let doc = format!(
+            r#"<w:document {NAMESPACE}><w:body><w:tbl><w:tblPr><w:tblStyle w:val="A"/></w:tblPr>{row}</w:tbl><w:p/></w:body></w:document>"#
+        );
+        let package = with_parts(
+            &sample(),
+            &[("/word/styles.xml", styles), ("/word/document.xml", doc)],
+        );
+        let (_, notices) = compose::read(&package).unwrap();
+        assert_eq!(!notices.is_empty(), reported, "{parent}: {notices:?}");
+    }
 }
 
 #[test]

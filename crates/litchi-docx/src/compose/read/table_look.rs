@@ -164,7 +164,8 @@ impl Regions {
 
 #[derive(Default)]
 struct Definition {
-    has_parent: bool,
+    // The style names itself as its parent.
+    own_parent: bool,
     own: Regions,
     resolved: Option<Regions>,
 }
@@ -188,7 +189,9 @@ impl Styles {
             self.default.get_or_insert(index);
         }
         let mut entry = Box::<Definition>::default();
-        entry.has_parent = node.child("basedOn").is_some();
+        entry.own_parent = node
+            .child_val("basedOn")
+            .is_some_and(|id| node.attr("styleId") == Some(id));
         let own = &mut entry.own;
         own.bands.read(node.child("tblPr"));
         let mut root = Format::read(node, false, context);
@@ -228,7 +231,7 @@ impl Styles {
                 }
                 chain.push(i);
                 next = styles[i].based_on;
-                if next.is_none() && self.entries[i].as_ref()?.has_parent {
+                if self.entries[i].as_ref()?.own_parent {
                     result.unknown = true;
                 }
             }
@@ -318,11 +321,13 @@ impl Reader<'_, '_> {
         nodes: &[Node<'_>],
         rows: &mut [Row],
     ) {
+        // Word shows no formatting for a style the document does not hold, so
+        // nothing is lost there.
         if properties.is_some_and(|p| p.child("tblStyle").is_some())
             && table
                 .style
                 .and_then(|i| self.model.styles.get(i))
-                .is_none_or(|style| style.table.is_none())
+                .is_some_and(|style| style.table.is_none())
         {
             self.ids
                 .unread
