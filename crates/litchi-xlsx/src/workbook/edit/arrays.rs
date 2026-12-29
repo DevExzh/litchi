@@ -42,7 +42,46 @@ pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, catalog: bool) -> R
     if !catalog && hidden.is_empty() && !edits.values().any(|s| s.cells.values().any(input)) {
         return Ok(false);
     }
-    let stale = stale(book, edits, Event::Values, &hidden)?;
+    let tables = std::cell::OnceCell::new();
+    let column = |name: &str, column: &str| {
+        let tables = tables.get_or_init(|| {
+            let mut found = Vec::new();
+            for sheet in book
+                .sheets()
+                .filter(|s| s.kind() == WorksheetKind::Worksheet)
+            {
+                for part in sheet.tables().ok()? {
+                    found.push((sheet.position(), part));
+                }
+            }
+            Some(found)
+        });
+        let mut matching = tables
+            .as_ref()?
+            .iter()
+            .filter(|(_, part)| crate::sheet::equivalent(&part.table().display_name, name));
+        let (tab, part) = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        let table = part.table();
+        let range = table.range().ok()?;
+        let offset = table
+            .columns
+            .iter()
+            .position(|c| crate::sheet::equivalent(&c.name, column))?;
+        let col = range.start().column().get() + offset as u32;
+        Some((
+            *tab,
+            Rect::at(range.start().row().get(), col, range.end().0, col + 1).ok()?,
+        ))
+    };
+    let event = if catalog {
+        Event::Values
+    } else {
+        Event::Cells(&column)
+    };
+    let stale = stale(book, edits, event, &hidden)?;
     let mut changed = false;
     for (position, cells) in stale.sheets {
         let targets = &mut edits.entry(position).or_default().cells;
@@ -156,6 +195,16 @@ fn scan(
         if let Some(area) = formula.kind().result_range() {
             graph.array(position, area);
         }
+        if matches!(formula.kind(), Kind::DataTable { .. }) && matches!(event, Event::Cells(_)) {
+            // What-if tables read local input cells and local formulas,
+            // which can themselves depend on another worksheet.
+            graph.reads((position, entry.address), position, Rect::ALL);
+            continue;
+        }
+        if matches!(formula.kind(), Kind::Unknown(_) | Kind::DataTable { .. }) {
+            graph.change((position, entry.address));
+            continue;
+        }
         event.scan(
             graph,
             (position, entry.address),
@@ -177,7 +226,7 @@ impl Stale {
                 matches!(formula.cached().map(Cache::value), Some(Value::Text(_)));
             self.sheets.entry(position).or_default().push(at);
         }
-        if matches!(formula.kind(), Kind::Array { .. })
+        if matches!(formula.kind(), Kind::Array { .. } | Kind::DataTable { .. })
             && let Some(area) = formula.kind().result_range()
             && area.start() == at
         {
@@ -257,12 +306,7 @@ pub(crate) fn source_edits(
     plans: &mut BTreeMap<usize, BTreeMap<Address, Action>>,
 ) {
     let mut graph = Dependencies::default();
-    let resolve = |name: &str| {
-        snapshots
-            .iter()
-            .find(|s| crate::sheet::equivalent(s.sheet_name(), name))
-            .map(|s| s.sheet_position())
-    };
+    let resolve = |name: &str| snapshots.first()?.input_sheet(name);
     for sheet in snapshots {
         if has_formula(sheet.source_xml()) {
             scan(

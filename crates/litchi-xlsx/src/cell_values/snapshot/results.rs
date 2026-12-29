@@ -9,6 +9,15 @@ use crate::workbook::edit::arrays;
 use crate::{Address, Result, SourceBackedWorkbook, WorksheetKind};
 use std::collections::BTreeMap;
 
+impl Snapshot {
+    pub(crate) fn input_sheet(&self, name: &str) -> Option<usize> {
+        self.source
+            .graph
+            .iter()
+            .position(|s| crate::sheet::equivalent(&s.name, name))
+    }
+}
+
 impl MultiSnapshot {
     pub(in crate::cell_values) fn invalidate(
         self,
@@ -41,10 +50,13 @@ impl MultiSnapshot {
             }
             package.check_execution()?;
             // Preserve an uneditable owner as on the selected-only path.
-            if package
-                .part(&part.uri)?
-                .data()
-                .is_ok_and(|d| arrays::has_formula(d.as_bytes()))
+            let source = package.part(&part.uri)?;
+            if source.declared_uncompressed_size()? > remaining as u64 {
+                continue;
+            }
+            let mut xml = Vec::new();
+            if source.stream_to(&mut xml).is_ok()
+                && arrays::has_formula(&xml)
                 && let Ok(snapshot) =
                     Snapshot::from_source_selected(package, i, &capture, remaining)
             {

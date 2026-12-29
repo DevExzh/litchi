@@ -39,7 +39,27 @@ impl crate::Workbook {
         if !inputs {
             return Ok(());
         }
-        let outdated = self.readers(graph, Event::Values, &[], &authored)?;
+        let column = |name: &str, column: &str| {
+            let table = self
+                .tables()
+                .iter()
+                .find(|t| excel_name_eq(t.display_name(), name))?;
+            let (_, list) = self
+                .structured_tables()
+                .iter()
+                .find(|(_, t)| t.id == table.table_id())?;
+            let offset = table
+                .columns()
+                .iter()
+                .position(|s| excel_name_eq(s, column))?;
+            let range = list.range;
+            let col = range.first_column + offset as u32;
+            Some((
+                table.sheet_index(),
+                litchi_sheet::Rect::at(range.first_row, col, range.last_row + 1, col + 1).ok()?,
+            ))
+        };
+        let outdated = self.readers(graph, Event::Cells(&column), &[], &authored)?;
         if outdated.is_empty() {
             return Ok(());
         }

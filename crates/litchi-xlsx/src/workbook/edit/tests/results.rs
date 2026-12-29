@@ -246,3 +246,23 @@ fn a_whole_array_shift_discards_its_old_row_number() {
         .into_package();
     assert!(!cached(&after, 0, "B2"));
 }
+
+#[test]
+fn a_structured_column_uses_its_own_cells() {
+    let source = Package::from_bytes(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsx"
+    )))
+    .unwrap();
+    for (cell, changed) in [("C2", false), ("B2", true)] {
+        let mut edit = source.edit().unwrap();
+        edit.sheet("Sheet1")
+            .unwrap()
+            .unwrap()
+            .set(cell, 12)
+            .unwrap();
+        let after = edit.commit().unwrap().into_package();
+        assert_eq!(cached(&after, 2, "B4"), !changed);
+        assert!(!cached(&after, 2, "B3"));
+    }
+}

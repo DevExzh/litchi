@@ -43,12 +43,17 @@ fn changing_a_price_marks_the_product_total_and_link_on_another_sheet() {
             let c = ws.get_cell(row, col).unwrap();
             assert!(c.is_formula());
             assert_eq!(c.formula_flags().unwrap() & 2, 2);
-            assert!(!matches!(c.cached_value(), Some(CellValue::Float(_))));
+            assert_eq!(c.cached_value(), None);
         }
         let sheet = book.worksheet_by_name("Sheet1").unwrap();
         assert_eq!(
             sheet.get_cell(2, 3).unwrap().cached_value(),
             Some(&CellValue::Float(12.5))
+        );
+        let linked = book.worksheet_by_name("Sheet2").unwrap();
+        assert_eq!(
+            linked.get_cell(3, 1).unwrap().cached_value(),
+            Some(&CellValue::Float(14.0))
         );
         let undo = after.apply_cell_values(&commit.patch().inverse()).unwrap();
         assert_eq!(undo.package().to_bytes().unwrap(), bytes);
