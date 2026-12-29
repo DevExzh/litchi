@@ -203,3 +203,35 @@ fn a_picture_beside_a_long_body_needs_no_trial_replay() {
             .any(|i| i.kind.as_deref() == Some("picture"))
     );
 }
+
+#[test]
+fn a_picture_on_the_first_rejected_slide_has_no_replay_command() {
+    let package = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../../../../test-data/ole/ppt/ppt_with_png.ppt"
+    ))
+    .unwrap();
+    let reader = package.presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let picture = page
+        .shapes()
+        .unwrap()
+        .iter()
+        .find(|s| s.as_picture().is_some())
+        .unwrap();
+    let mut out = Out::new(FileFormat::Ppt);
+    out.items.push(super::super::meta());
+    let mut history = History::default();
+    let text = "x".repeat(65_534);
+    let large = Props::from_wire([("text", text.as_str())]);
+    // Charge full text atoms without retaining hundreds of copies in the test.
+    while history.admits(&large) {
+        out.add("/", ElementKind::Slide, Props::new());
+    }
+    let required = out.items.len();
+    let mut pictures = Pictures::default();
+    let mut losses = Losses::default();
+    pictures.collect(required, picture, None, &mut losses);
+    assert_eq!(pictures.0.len(), 1);
+    pictures.write(&reader, &mut out, &mut history, &mut losses);
+    assert_eq!(out.items.len(), required);
+}
