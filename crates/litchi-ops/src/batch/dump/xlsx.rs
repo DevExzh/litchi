@@ -117,6 +117,10 @@ impl Band {
 
     #[cold]
     fn command(self) -> BatchItem<'static> {
+        #[cfg(test)]
+        if self.format.is_some() {
+            formats::COMMANDS.set(formats::COMMANDS.get() + 1);
+        }
         let path = self.path();
         let mut props = Props::with_capacity(1);
         if let Some(w) = self.width {

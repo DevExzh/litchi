@@ -55,6 +55,70 @@ impl Formats {
         self.replacements.clear();
     }
 
+    /// Count only short XML records and the endpoints of separate edits.
+    /// The full estimate charges every column in a span, even when the
+    /// replay can store it as one element. Here each span costs one.
+    fn too_large(&self, items: &[BatchItem<'_>], extra: usize, selected: &[Vec<bool>]) -> bool {
+        const COLUMN: usize = r#"<col min="1" max="1" width="1" style="1" customWidth="1"/>"#.len();
+        const CELL: usize = r#"<c r="A1"><v/></c>"#.len();
+        const START: usize = 5 * 1024;
+        let limit = SemanticLimits::default().max_snapshot_bytes();
+        // Even if every command were a styled column on the same sheet,
+        // the cheap count could not reach the limit on a small dump.
+        let n = items.len() + extra;
+        if n.saturating_mul(2 * START + 2 * COLUMN * n) <= limit {
+            return false;
+        }
+        let mut pages = vec![0; selected.len()];
+        let mut book = START;
+        let mut history = 0usize;
+        for item in items {
+            if item.kind.is_some() {
+                continue;
+            }
+            let Some(path) = item.path.as_deref() else {
+                continue;
+            };
+            let Some(sheet) = sheet_number(path) else {
+                continue;
+            };
+            let Some(page) = pages.get_mut(sheet) else {
+                continue;
+            };
+            let mut add = |size: usize, separate: bool| {
+                if separate {
+                    history = history.saturating_add(2 * (book + *page));
+                }
+                *page += size;
+                book += size;
+            };
+            if let Some((_, at)) = path.rsplit_once('/')
+                && let Ok(cell) = litchi_sheet::Cell::from_a1(at)
+                && let Some(props) = item.props.as_ref()
+            {
+                let payload = props
+                    .as_slice()
+                    .last()
+                    .is_some_and(|(k, _)| matches!(k.as_str(), "value" | "formula"));
+                if payload {
+                    add(
+                        CELL,
+                        props.len() > 1
+                            || selected[sheet].get(cell.column().get() as usize) == Some(&true),
+                    );
+                }
+            } else if let Some(parts) = self.replacements.get(path) {
+                for _ in parts.iter().filter(|p| p.format.is_some()) {
+                    add(COLUMN, true);
+                }
+            }
+            if history > limit {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Price the complete plan, including charts and controls. Leave the
     /// original commands intact if the final additions cannot be certified.
     pub(in crate::batch::dump) fn apply(
@@ -64,15 +128,6 @@ impl Formats {
         verify: bool,
     ) -> bool {
         if self.replacements.is_empty() {
-            self.omitted.emit(out);
-            return false;
-        }
-        // A complete grid far beyond the replay budget already needs
-        // the ordinary reduction pass. A trial with more edits would
-        // pay for the same grid twice. Count each column span as one
-        // command here, even when it reaches the end of the worksheet.
-        let limit = SemanticLimits::default().max_snapshot_bytes();
-        if verify && trial::far(super::order::history(&mut out.items.iter()), limit) {
             self.omitted.emit(out);
             return false;
         }
@@ -95,7 +150,25 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
-        let mut selected = HashMap::<usize, Vec<bool>>::new();
+        let mut selected = Vec::<Vec<bool>>::new();
+        for part in self
+            .replacements
+            .values()
+            .flatten()
+            .filter(|p| p.format.is_some())
+        {
+            if part.sheet >= selected.len() {
+                selected.resize_with(part.sheet + 1, Vec::new);
+            }
+            let mask = &mut selected[part.sheet];
+            let end = part.last.get() as usize + 1;
+            mask.resize(mask.len().max(end), false);
+            mask[part.first.get() as usize..end].fill(true);
+        }
+        if self.too_large(&out.items, extra, &selected) {
+            self.omitted.emit(out);
+            return false;
+        }
         let mut old = Vec::new();
         let mut result = Vec::with_capacity(out.items.len() + extra);
         for item in std::mem::take(&mut out.items) {
@@ -104,14 +177,6 @@ impl Formats {
                 .as_deref()
                 .and_then(|path| self.replacements.remove(path))
             {
-                for part in &parts {
-                    if part.format.is_some() {
-                        let mask = selected.entry(part.sheet).or_default();
-                        let end = part.last.get() as usize + 1;
-                        mask.resize(mask.len().max(end), false);
-                        mask[part.first.get() as usize..end].fill(true);
-                    }
-                }
                 old.push((result.len(), parts.len(), item));
                 result.extend(parts.into_iter().map(Band::command));
             } else {
@@ -192,10 +257,7 @@ pub(super) fn push(
 /// A missing numberformat on a stored cell denotes General. Replaying
 /// the same omission on a newly created cell would inherit the column.
 /// Keep the payload last for the history estimate and block writer.
-fn protect_cells(
-    items: &mut [BatchItem<'static>],
-    selected: &HashMap<usize, Vec<bool>>,
-) -> Vec<usize> {
+fn protect_cells(items: &mut [BatchItem<'static>], selected: &[Vec<bool>]) -> Vec<usize> {
     let mut explicit = Vec::new();
     for (i, item) in items.iter_mut().enumerate() {
         if item.kind.is_some() {
@@ -208,7 +270,7 @@ fn protect_cells(
             continue;
         };
         if selected
-            .get(&sheet)
+            .get(sheet)
             .and_then(|mask| mask.get(at.column().get() as usize))
             == Some(&true)
             && let Some(props) = &mut item.props
@@ -267,4 +329,44 @@ fn oversized_grid_does_not_try_column_formats_before_the_layout() {
             .filter_map(|i| i.props.as_ref())
             .all(|p| p.get(Key::wire("numberformat")).is_none())
     );
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static COMMANDS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+#[cfg(test)]
+#[test]
+fn a_wide_layout_keeps_one_width_without_building_unaffordable_splits() {
+    use litchi_sheet::Column;
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let mut formats = Formats::default();
+    let layout = Band {
+        sheet: 1,
+        first: Column::FIRST,
+        last: Column::new(1499).unwrap(),
+        width: Some(litchi_xlsx::Width::new(12.0).unwrap()),
+        format: None,
+        level: 0,
+        hidden: false,
+        collapsed: false,
+    };
+    let splits = (0..1500)
+        .map(|i| {
+            let at = Column::new(i).unwrap();
+            Band {
+                first: at,
+                last: at,
+                format: Some(if i % 2 == 0 { "0%" } else { "0.0%" }.to_owned()),
+                ..layout
+            }
+        })
+        .collect();
+    formats.record(&layout, splits);
+    out.items.push(layout.command());
+    COMMANDS.set(0);
+    assert!(!formats.apply(&mut out, 0, false));
+    assert_eq!(out.items.len(), 1);
+    assert_eq!(COMMANDS.get(), 0);
 }
