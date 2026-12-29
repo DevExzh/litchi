@@ -36,7 +36,16 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
                 ))
             )
         {
-            return Err(super::super::aliases::duplicate(key.as_str()));
+            let names = if kind == Kind::Cell {
+                super::super::CELL_ALIASES
+            } else {
+                super::super::TABLE_ALIASES
+            };
+            return Err(super::super::aliases::duplicate(
+                props,
+                names,
+                entry.spec.name,
+            ));
         }
         let overlaps = match (kind, entry.spec.name) {
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },

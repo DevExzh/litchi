@@ -652,7 +652,7 @@ struct Inner {
     // A recognized compatibility spelling can reject a value that ordinary
     // warning-mode dispatch would previously have skipped with the key.
     #[cfg(feature = "docx")]
-    optional_value: bool,
+    optional_value: Option<Box<[String]>>,
     message: Cow<'static, str>,
     suggestion: Option<Cow<'static, str>>,
     /// What the suggestion advises, as data; `None` when it has no
@@ -691,7 +691,7 @@ impl Error {
         Self(Box::new(Inner {
             code,
             #[cfg(feature = "docx")]
-            optional_value: false,
+            optional_value: None,
             message,
             suggestion: None,
             remedy: None,
@@ -873,15 +873,26 @@ impl Error {
     }
 
     #[cfg(feature = "docx")]
-    pub(crate) fn optional_value(mut self) -> Self {
-        self.0.optional_value = true;
+    pub(crate) fn optional_value(self) -> Self {
+        self.optional_spellings(Vec::new())
+    }
+
+    /// Extra spellings to discard together with the named key on retry.
+    #[cfg(feature = "docx")]
+    pub(crate) fn optional_spellings(mut self, extra: Vec<String>) -> Self {
+        self.0.optional_value = Some(extra.into_boxed_slice());
         self
+    }
+
+    #[cfg(feature = "docx")]
+    pub(crate) fn take_extra_spellings(&mut self) -> Box<[String]> {
+        self.0.optional_value.take().unwrap_or_default()
     }
 
     /// Reclassify only the value failure marked by the property binder.
     pub(crate) fn in_warning_mode(self) -> Self {
         #[cfg(feature = "docx")]
-        if self.0.optional_value {
+        if self.0.optional_value.is_some() {
             return self.caused_by_argument(Code::UnsupportedProperty);
         }
         self
@@ -1084,7 +1095,7 @@ impl Error {
         Self(Box::new(Inner {
             code: class.code,
             #[cfg(feature = "docx")]
-            optional_value: false,
+            optional_value: None,
             message: message.into(),
             suggestion: class.suggestion,
             remedy: class.remedy,

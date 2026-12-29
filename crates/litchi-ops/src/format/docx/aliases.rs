@@ -1,6 +1,6 @@
 //! DOCX spellings resolve to the same registry entry on add and set.
 use super::setters::{self, Setter};
-use crate::registry::{Access, Alias, Entry, Operation, Table};
+use crate::registry::{Access, Alias, Entry, Operation, PropAlias, Table};
 use crate::{Code, Error, PropValue, Result};
 
 type Pair = (&'static str, &'static str);
@@ -154,7 +154,7 @@ pub(super) struct Assigned {
 impl Assigned {
     pub(super) const CAPACITY: usize = 64 * WORDS;
 
-    pub(super) fn record(&mut self, index: usize, name: &str, wire: &str) -> Result<()> {
+    pub(super) fn repeated(&mut self, index: usize, name: &str, wire: &str) -> bool {
         let slot = index / 64;
         let mask = 1 << (index % 64);
         // Established aliases such as shd and tabstops have their own
@@ -162,20 +162,36 @@ impl Assigned {
         if is_new_alias(name, wire) {
             self.aliases[slot] |= mask;
         }
-        if self.seen[slot] & self.aliases[slot] & mask != 0 {
-            return Err(duplicate(wire));
-        }
+        let duplicate = self.seen[slot] & self.aliases[slot] & mask != 0;
         self.seen[slot] |= mask;
-        Ok(())
+        duplicate
     }
 }
 
-pub(super) fn duplicate(wire: &str) -> Error {
-    Error::new(
+/// Recover the original spellings only on conflict. The primary diagnostic
+/// names the first alias even when a canonical key came after it.
+#[cold]
+pub(super) fn duplicate(props: &crate::Props<'_>, aliases: &[PropAlias], name: &str) -> Error {
+    let error = Error::new(
         Code::InvalidValue,
         "use only one spelling of each DOCX formatting property",
-    )
-    .with_property_wire(wire)
+    );
+    let mut keys = props.iter().filter_map(|(k, _)| {
+        aliases
+            .iter()
+            .any(|a| a.name == name && k.eq_ignore_ascii_case(a.alias))
+            .then_some(k.as_str())
+    });
+    let Some(first) = keys.next() else {
+        return error.with_property_wire(name);
+    };
+    let mut extra: Vec<String> = Vec::new();
+    for key in keys {
+        if !key.eq_ignore_ascii_case(first) && !extra.iter().any(|s| key.eq_ignore_ascii_case(s)) {
+            extra.push(key.to_owned());
+        }
+    }
+    error.with_property_wire(first).optional_spellings(extra)
 }
 
 /// Check conflicts on resolved names without cloning text or formatting values.
@@ -203,7 +219,14 @@ pub(super) fn character_names<'a>(
         let mut name = wire;
         if let Some((index, entry)) = found {
             name = entry.spec.name;
-            assigned.record(index, name, wire)?;
+            if assigned.repeated(index, name, wire) {
+                let aliases = if kind == Run {
+                    super::RUN_ALIASES
+                } else {
+                    super::PARAGRAPH_ALIASES
+                };
+                return Err(duplicate(props, aliases, name));
+            }
             if kind == Paragraph {
                 let repeated = border && name == "border";
                 border |= name == "border";

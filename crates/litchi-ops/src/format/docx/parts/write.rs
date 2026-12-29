@@ -155,8 +155,21 @@ fn admit_parts<'p, 'v, 'r>(
         if !matches!(
             entry.access,
             crate::registry::Access::Add(PartSetter::Level(LevelKey::Direction))
-        ) {
-            assigned.record(index, entry.spec.name, key.as_str())?;
+        ) && assigned.repeated(index, entry.spec.name, key.as_str())
+        {
+            let aliases = if matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(PartSetter::Level(_))
+            ) {
+                super::super::LEVEL_ALIASES
+            } else {
+                super::super::SEED_ALIASES
+            };
+            return Err(super::super::aliases::duplicate(
+                props,
+                aliases,
+                entry.spec.name,
+            ));
         }
         admitted.push(Assignment {
             key: key.as_str(),

@@ -328,7 +328,7 @@ fn level_direction_can_be_repeated_without_disabling_other_duplicate_checks() {
     }
     for (a, b) in [("format", "fmt"), ("numFmt", "format"), ("fmt", "numFmt")] {
         let err = add(&[(a, "decimal"), (b, "decimal")]).unwrap_err();
-        assert_eq!(err.property_wire(), Some(b));
+        assert_eq!(err.property_wire(), Some(if a == "format" { b } else { a }));
         assert!(err.message().contains("one spelling"));
     }
 }
@@ -488,23 +488,11 @@ fn invalid_alias_values_keep_other_edits_in_a_joined_set() {
 }
 
 #[test]
-fn warning_mode_cannot_hide_duplicate_spellings() {
-    use litchi_ops::batch::{Options, Unsupported};
-    let doc = litchi_ops::create(litchi_core::FileFormat::Docx)
-        .unwrap()
-        .batch(
-            items(
-                r#"[
-            {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
-            {"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":42}}
-        ]"#,
-            ),
-            BatchMode::Atomic,
-        )
-        .unwrap()
-        .into_file();
-    let opts = Options::new().unsupported(Unsupported::Warn);
+fn warning_mode_keeps_the_established_spelling_in_either_order() {
+    let doc = duplicate_source();
     for (path, key, alias, value) in [
+        ("/body/p[1]", "align", "Alignment", "center"),
+        ("/body/p[1]/r[1]", "size", "font.size", "13pt"),
         (
             "/numbering/abstractNum[@id=42]/level[1]",
             "justification",
@@ -519,13 +507,93 @@ fn warning_mode_cannot_hide_duplicate_spellings() {
                 let json = format!(
                     r#"[{{"command":"set","path":"{path}","props":{{"{k1}":"{x}","{k2}":"{y}"}}}}]"#
                 );
-                let err = doc.apply_with(&items(&json)[0], &opts).unwrap_err();
-                assert_eq!(err.code(), Code::InvalidValue);
-                assert_eq!(err.property_wire(), Some(k2));
-                assert!(err.message().contains("one spelling"));
+                let expected = doc.set(path, props! {Key::wire(key)=>value}).unwrap();
+                check_skip(&doc, &json, &expected, &[alias]);
             }
         }
     }
+}
+
+fn duplicate_source() -> litchi_ops::File {
+    litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(
+            items(
+                r#"[
+            {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Example"}},
+            {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
+            {"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":42}}
+        ]"#,
+            ),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file()
+}
+
+fn check_skip(doc: &litchi_ops::File, json: &str, expected: &litchi_ops::File, names: &[&str]) {
+    use litchi_ops::batch::{Options, Unsupported};
+    let commands = items(json);
+    let err = doc.apply(&commands[0]).unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue, "{json}");
+    assert!(names.contains(&err.property_wire().unwrap()), "{json}");
+    let expected = expected.to_bytes().unwrap();
+    let check = |file: &litchi_ops::File, warnings: &[litchi_ops::Error]| {
+        assert!(file.to_bytes().unwrap() == expected, "{json}");
+        assert_eq!(warnings.len(), names.len(), "{json}");
+        for (warning, name) in warnings.iter().zip(names) {
+            assert_eq!(warning.code(), Code::UnsupportedProperty);
+            assert_eq!(warning.property_wire(), Some(*name), "{json}");
+            assert_eq!(warning.item(), Some(0));
+        }
+    };
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    let one = doc.apply_with(&commands[0], &opts).unwrap();
+    check(one.file(), &one.value().warnings);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = doc
+            .batch_with(
+                &commands,
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        check(edit.file(), &applied(&edit.value()[0]).warnings);
+        let restored = edit.patch().inverse().apply(edit.file()).unwrap();
+        assert!(doc.to_bytes().unwrap() == restored.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn warning_mode_skips_every_conflicting_new_spelling() {
+    let doc = duplicate_source();
+    let expected = doc
+        .set("/body/p[1]/r[1]", props! {Key::wire("bold")=>true})
+        .unwrap();
+    for (a, b) in [("fontSize", "font.size"), ("font.size", "fontSize")] {
+        let json = format!(
+            r#"[{{"command":"set","path":"/body/p[1]/r[1]","props":{{"{a}":"12pt","bold":true,"{b}":"14pt"}}}}]"#
+        );
+        check_skip(&doc, &json, &expected, &[a, b]);
+    }
+    check_skip(
+        &doc,
+        r#"[{"command":"set","path":"/body/p[1]","props":{"halign":"right","alignment":"center"}}]"#,
+        &doc,
+        &["halign", "alignment"],
+    );
+    let added = doc
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Body"),
+        )
+        .unwrap()
+        .file;
+    check_skip(
+        &doc,
+        r#"[{"command":"add","parent":"/body","type":"paragraph","props":{"alignment":"left","text":"Body","halign":"right"}}]"#,
+        &added,
+        &["alignment", "halign"],
+    );
 }
 
 #[test]

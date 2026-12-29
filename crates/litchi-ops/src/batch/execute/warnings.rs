@@ -143,6 +143,26 @@ pub(super) fn box_text_refusal(format: Option<litchi_core::FileFormat>, error: &
             .is_some_and(|k| k.eq_ignore_ascii_case("text"))
 }
 
+// A retry must remove all the conflicting spellings at once. Otherwise
+// removing the first could make the second an unreported assignment.
+fn record_skip(warnings: &mut Vec<Error>, error: Error, index: usize, _rest: &mut Props<'_>) {
+    warnings.push(error.with_item(index));
+    #[cfg(feature = "docx")]
+    if let Some(first) = warnings.last_mut() {
+        let extra = first.take_extra_spellings();
+        if !extra.is_empty() {
+            _rest.retain(&mut |key, _| !extra.iter().any(|s| key.eq_ignore_ascii_case(s)));
+            let first = first.clone();
+            warnings.extend(
+                extra
+                    .into_vec()
+                    .into_iter()
+                    .map(|s| first.clone().with_property_wire(s)),
+            );
+        }
+    }
+}
+
 /// A join rejects an unsupported key before staging any part of this
 /// command. Offer the reduced set to the same run. If it cannot join,
 /// ordinary dispatch retries the original item with its full warning policy.
@@ -160,11 +180,11 @@ pub(super) fn retry_join(
         if error.item().is_some() {
             return Err(error);
         }
-        let Some(rest) = without_refused(format, remaining.as_ref().unwrap_or(props), &error)
+        let Some(mut rest) = without_refused(format, remaining.as_ref().unwrap_or(props), &error)
         else {
             return Ok(None);
         };
-        warnings.push(error.with_item(index));
+        record_skip(&mut warnings, error, index, &mut rest);
         let changed = if rest.is_empty() {
             false
         } else {
@@ -418,7 +438,7 @@ fn apply_skipping(
         let rest = props
             .filter(|_| !vital)
             .and_then(|props| without_refused(format, props, &error));
-        let Some(rest) = rest else {
+        let Some(mut rest) = rest else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
@@ -431,7 +451,7 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
-        warnings.push(error.with_item(index));
+        record_skip(&mut warnings, error, index, &mut rest);
         let mut next = attempt.clone();
         next.props = Some(rest);
         current = Some(next);
