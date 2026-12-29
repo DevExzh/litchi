@@ -178,7 +178,7 @@ impl Parser<'_> {
                             in_instruction = false;
                             in_result = true;
                             if let Some(link) = &mut link {
-                                link.start(field_format);
+                                link.start(self, field_format)?;
                             }
                             if let Some(state) = self.states.last_mut() {
                                 state.destination = Destination::FieldResult;
@@ -205,8 +205,8 @@ impl Parser<'_> {
                             match token {
                                 Token::CloseBrace if nested_depth == 0 => {
                                     if in_result
-                                        && result.is_empty()
                                         && let Some(link) = &mut link
+                                        && link.empty_label(result.len())
                                     {
                                         link.empty(self.token_offset(self.pos));
                                     }
@@ -433,7 +433,18 @@ impl Parser<'_> {
                                     self.current_field_drawing_capture_mut()?.story_offset =
                                         result.len();
                                     self.pos += 1;
+                                    // The nested field inherits the label run at its
+                                    // position, which may have reset the outer \v.
+                                    let state = self.current_state_mut()?;
+                                    let saved =
+                                        (state.formatting.hidden, state.explicit_visibility);
+                                    if let Some(link) = &link {
+                                        state.formatting.hidden = link.hidden();
+                                        state.explicit_visibility = true;
+                                    }
                                     self.parse_field()?;
+                                    let state = self.current_state_mut()?;
+                                    (state.formatting.hidden, state.explicit_visibility) = saved;
                                     self.skip_until_close_brace()?;
                                 },
                                 Token::OpenBrace => {
@@ -463,7 +474,7 @@ impl Parser<'_> {
                                     instruction.len()
                                 };
                                 link.observe(self, start, in_result, before, after);
-                                if in_result && after > before && link.hidden() {
+                                if in_result && after > before && link.object_metadata() {
                                     result.truncate(before);
                                     if line_breaks.last() == Some(&before) {
                                         line_breaks.pop();

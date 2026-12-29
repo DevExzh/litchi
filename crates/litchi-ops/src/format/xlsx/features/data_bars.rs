@@ -166,7 +166,7 @@ fn classic(cf: &CfData, skip: &mut bool) -> Option<Props<'static>> {
         {
             continue;
         }
-        let Some(value) = cf_value(cf, key) else {
+        let Some(value) = cf_value(cf, key, super::Thresholds::All) else {
             continue;
         };
         let value = match value {
@@ -265,7 +265,7 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
         if hidden && *key == CfKey::AxisColor {
             continue;
         }
-        let value = match cf_value(cf, *key) {
+        let value = match cf_value(cf, *key, super::Thresholds::All) {
             None => continue,
             Some(Value::Bool(on)) => PropValue::Bool(on),
             Some(Value::Int(n)) => PropValue::Int(n),

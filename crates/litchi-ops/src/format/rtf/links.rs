@@ -41,7 +41,7 @@ pub(crate) fn get(file: &Rtf, i: usize, index: usize) -> Option<Value<'_>> {
     }
     let field = package.fields().get(i)?;
     if index == 0 {
-        return Some(Value::Text(field.hyperlink_text()));
+        return Some(Value::Text(package.hyperlink_label(i)?));
     }
     let link = field.hyperlink()?;
     let value = match index {

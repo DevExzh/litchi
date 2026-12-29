@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 pub(crate) mod section;
+pub(crate) mod visibility;
 
 /// Source bytes that produced one retained destination text story.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,7 +59,7 @@ pub(crate) struct TextProvenance {
     /// Local targets of fields embedded in another field's instruction.
     pub(crate) nested_targets: Vec<String>,
     pub(crate) links: Vec<LinkSpan>,
-    pub(crate) link_deletions: Vec<(u16, Range<u32>)>,
+    pub(crate) link_ranges: Vec<LinkRange>,
     pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
@@ -96,6 +97,16 @@ pub(crate) struct TextProvenance {
     pub(crate) discarded_field_result_controls: bool,
 }
 
+/// A visibility or deletion run. Offsets are UTF-8 bytes in the complete
+/// field result. Unmarked, visible results require no additional storage.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkRange {
+    pub(crate) field: u16,
+    pub(crate) bytes: Range<u32>,
+    pub(crate) hidden: Option<bool>,
+    pub(crate) deleted: bool,
+}
+
 /// One contiguous piece of field text. Ranges refer to the parser transport.
 #[derive(Debug, Clone)]
 pub(crate) struct LinkSpan {
@@ -117,7 +128,6 @@ pub(crate) enum LinkPart {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LinkFormat {
     pub(crate) deleted: bool,
-    pub(crate) hidden: bool,
     pub(crate) font: Option<u16>,
     pub(crate) color: Option<u16>,
     pub(crate) size: Option<std::num::NonZeroU16>,
@@ -130,7 +140,6 @@ impl LinkFormat {
     pub(crate) fn inherited(f: crate::Formatting) -> Self {
         let plain = crate::Formatting::default();
         Self {
-            hidden: f.hidden,
             deleted: false,
             font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
             color: (f.color_ref != plain.color_ref).then_some(f.color_ref),

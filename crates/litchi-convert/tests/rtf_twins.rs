@@ -859,3 +859,30 @@ fn moving_a_cell_note_reports_its_original_anchor() {
         matches!(convert(input, FileFormat::Docx, &Options::new().on_loss(OnLoss::Fail)),Err(Error::LossRefused {finding}) if *finding == *anchor)
     );
 }
+
+#[test]
+fn rtf_link_label_can_override_hidden_surroundings() {
+    let source =
+        br#"{\rtf1\ansi\pard {\v {\field{\*\fldinst HYPERLINK "u"}{\fldrslt \v0 Lk}}Marked}\par}"#;
+    let docx = converted(source, FileFormat::Docx);
+    let package = litchi_docx::Package::from_bytes(&docx).unwrap();
+    let xml = package.part_xml("/word/document.xml").unwrap().unwrap();
+    let (label, _) = std::str::from_utf8(&xml)
+        .unwrap()
+        .split_once("</w:hyperlink>")
+        .unwrap();
+    assert!(label.contains(">Lk</w:t>"));
+    assert!(!label.contains("<w:vanish/>"), "{label}");
+    assert_eq!(marked_run(&docx).hidden, Some(true));
+
+    // A result before the instruction lacks a confirmed displayed run.
+    let reversed =
+        br#"{\rtf1\ansi\pard {\v {\field{\fldrslt Private}{\*\fldinst HYPERLINK "u"}}Marked}\par}"#;
+    let bytes = converted(reversed, FileFormat::Docx);
+    let package = litchi_docx::Package::from_bytes(&bytes).unwrap();
+    let xml = package.part_xml("/word/document.xml").unwrap().unwrap();
+    let xml = std::str::from_utf8(&xml).unwrap();
+    if let Some((before, _)) = xml.split_once(">Private</w:t>") {
+        assert!(before.contains("<w:vanish/>"));
+    }
+}

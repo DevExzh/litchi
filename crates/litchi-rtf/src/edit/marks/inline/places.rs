@@ -6,6 +6,7 @@ use super::{
 };
 use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
+use crate::model::provenance::visibility::{Styles, Visibility};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -31,6 +32,9 @@ pub struct InlinePlaces {
     paragraphs: Vec<Paragraph>,
     // Defer decoding other stories until an insertion needs name uniqueness.
     other_bookmarks: OnceLock<Result<Vec<String>, Error>>,
+    /// Source offsets where hidden text switches on or off, including
+    /// changes on leaving a group. A paragraph mark does not reset it.
+    visibility: Vec<usize>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
     ends: [Option<Vec<usize>>; 7],
@@ -96,7 +100,8 @@ impl InlinePlaces {
         let arena = Bump::new();
         let source = Source::new(package, &view, &arena)?;
         let mut breaks = Vec::new();
-        let paragraphs = paragraphs(&source, package, &mut breaks)?;
+        let mut visibility = Vec::new();
+        let paragraphs = paragraphs(&source, package, &mut breaks, &mut visibility)?;
         let groups = field::groups(&source, package).ok();
         let mut fields = groups.is_some().then(Vec::new);
         let mut links = fields.clone();
@@ -177,6 +182,7 @@ impl InlinePlaces {
                 OnceLock::new()
             },
             paragraphs,
+            visibility,
             ends: [
                 picture::ends(&source, package),
                 links,
@@ -189,6 +195,10 @@ impl InlinePlaces {
             switched,
             runs: None,
         })
+    }
+
+    pub(super) fn hidden_at(&self, at: usize) -> bool {
+        before(&self.visibility, at) % 2 == 1
     }
 
     /// Header growth and the insertion point of a missing footnote switch.
@@ -397,10 +407,18 @@ fn paragraphs(
     source: &Source<'_>,
     package: &Package,
     breaks: &mut Vec<usize>,
+    visibility: &mut Vec<usize>,
 ) -> Result<Vec<Paragraph>, Error> {
     let mut found = Vec::with_capacity(package.paragraph_count());
     let mut scopes = Vec::new();
-    let mut scope = Scope::default();
+    let styles = Styles::new(package.styles(), &package.model().style_declarations);
+    let mut scope = Scope {
+        visibility: Visibility::new(&styles, None, None, None),
+        ..Scope::default()
+    };
+    if scope.visibility.hidden() {
+        visibility.push(0);
+    }
     let mut start = None;
     let mut text = None;
     let mut root = None;
@@ -427,6 +445,10 @@ fn paragraphs(
         {
             breaks.push(span.end);
             _ = start.get_or_insert(span.start);
+        }
+        let hidden = scope.visibility.hidden();
+        if let Token::Control(control) = token {
+            scope.visibility.control(control, &styles);
         }
         match token {
             Token::OpenBrace => {
@@ -493,6 +515,9 @@ fn paragraphs(
                 _ = start.get_or_insert(opened.map_or(span.start, |(_, at)| at));
             },
             _ => {},
+        }
+        if scope.visibility.hidden() != hidden {
+            visibility.push(span.end);
         }
     }
     let ranges = package.body().paragraphs().map(|p| p.text_range());

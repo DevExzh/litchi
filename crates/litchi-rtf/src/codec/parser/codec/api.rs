@@ -251,6 +251,7 @@ impl<'a> Parser<'a> {
             shape_groups: Vec::new(),
             stylesheet: super::super::super::stylesheet::StyleSheet::new(),
             style_declarations: crate::stylesheet::DeclarationTable::new(),
+            link_styles: Default::default(),
             info: super::super::super::info::DocumentInfo::new(),
             annotations: Vec::new(),
             annotation_ranges: HashMap::new(),

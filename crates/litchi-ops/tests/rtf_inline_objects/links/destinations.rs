@@ -488,3 +488,154 @@ fn dump_never_turns_deleted_shape_text_into_plain_text() {
         assert!(!String::from_utf8_lossy(&replay.file().to_bytes().unwrap()).contains("Gone"));
     }
 }
+
+#[test]
+fn cached_label_and_visible_edits_have_separate_ranges() {
+    let hidden = |doc: &litchi_rtf::Package| {
+        doc.hyperlink_visibility(0)
+            .filter(|(_, hidden)| *hidden)
+            .map(|(range, _)| doc.fields()[0].result[range].to_owned())
+            .collect::<String>()
+    };
+    for (result, cached, visible) in [
+        (r"A{\v B}C", "ABC", "AC"),
+        (r"{\v B}A{\v C}D", "BACD", "AD"),
+        (r"{\v H{\v0 A}I}Z", "HAIZ", "AZ"),
+        (
+            r"A{\v \u945?}{\deleted Old}{\revised New}",
+            "AαOldNew",
+            "AOldNew",
+        ),
+        (r"A{\cs2 B}C", "ABC", "AC"),
+        (r"A{\cs3 B}{\cs3\v0 C}", "ABC", "AC"),
+    ] {
+        let raw = source(result).replace(
+            r"\pard X",
+            r"{\stylesheet{\s0 Normal;}{\*\cs2\v Hide;}{\*\cs3\sbasedon2 AlsoHidden;}}\pard X",
+        );
+        let before = open_bytes(raw.as_bytes()).unwrap();
+        let native = litchi_rtf::Package::from_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(
+            native.fields()[0].hyperlink().unwrap().cached_result(),
+            Some(cached)
+        );
+        assert!(!hidden(&native).is_empty());
+        assert_eq!(
+            before
+                .apply(set(&[("text", visible)]))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
+        assert_eq!(label(&before), visible, "{result}");
+        assert_eq!(
+            before
+                .query(&format!("hyperlink[text={visible}]"))
+                .unwrap()
+                .count(),
+            1
+        );
+        let edited = before.apply(set(&[("text", "New")])).unwrap();
+        let changed = litchi_rtf::Package::from_bytes(&edited.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(hidden(&changed), hidden(&native));
+        assert_eq!(label(edited.file()), "New");
+        assert_eq!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn inserted_links_override_a_hidden_style_without_restyling_neighbors() {
+    for style in [r"\s1", r"\cs2", r"\cs3"] {
+        let raw = format!(
+            r"{{\rtf1\ansi{{\stylesheet{{\s0 Normal;}}{{\s1\v Hidden;}}{{\*\cs2\v Hide;}}{{\*\cs3\sbasedon2 AlsoHidden;}}}}\pard {style} Text\par}}"
+        );
+        let before = open_bytes(raw.as_bytes()).unwrap();
+        for index in [None, Some(0)] {
+            let mut add = item("hyperlink", &[("url", "u"), ("text", "Link")]);
+            add.index = index;
+            let edit = before.apply(add).unwrap();
+            assert_eq!(label(edit.file()), "Link");
+            let output = edit.file().to_bytes().unwrap();
+            assert!(
+                std::str::from_utf8(&output)
+                    .unwrap()
+                    .contains(r"\fldrslt \v0 ")
+            );
+            assert_eq!(
+                edit.file().remove(LINK).unwrap().to_bytes().unwrap(),
+                raw.as_bytes()
+            );
+        }
+    }
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn rtf_facade_and_markdown_keep_cached_labels_separate_from_body_runs() {
+    use litchi_ops::markdown::ToMarkdown;
+    use litchi_ops::merge;
+    let mut data = merge::Record::new();
+    data.insert_wire("Name", "Ada");
+    for (result, stored, markdown) in [
+        (r"{\v Hidden}", "Hidden", "Hidden"),
+        (r"A{\v Hidden}B", "AHiddenB", "AHiddenB"),
+        (r"{\v A{\v0 B}C}", "ABC", "ABC"),
+        (
+            r"A{\v Hidden}{\mmath{\*\moMath{\mr E}}}",
+            "AHiddenE",
+            "AHiddenE",
+        ),
+        (
+            r"A{\v Hidden}{\pict\pngblip 89504e47}",
+            "AHidden",
+            "AHidden",
+        ),
+        (
+            r"A{\v Hidden}{\object{\*\objdata 0102}{\result B}}",
+            "AHiddenB",
+            "AHiddenB",
+        ),
+        (
+            r"A{\v Hidden}{\deleted Old}{\revised New}",
+            "AHiddenOldNew",
+            "AHiddenOldNew",
+        ),
+        (
+            r"A{\v Hidden}{\field{\*\fldinst MERGEFIELD Name}{\fldrslt B}}",
+            "AHidden",
+            "AHiddenB",
+        ),
+    ] {
+        let raw = format!(
+            r#"{{\rtf1\ansi\pard a{{\field{{\*\fldinst HYPERLINK "http://q/"}}{{\fldrslt {result}}}}}b\par}}"#
+        );
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        let doc = litchi_rtf::Package::from_bytes(raw.as_bytes())
+            .unwrap()
+            .document();
+        let field = doc.fields().last().unwrap();
+        assert_eq!(field.hyperlink().unwrap().cached_result(), Some(stored));
+        assert_eq!(file.text().unwrap().trim(), "ab");
+        assert_eq!(
+            file.to_markdown().unwrap().trim(),
+            format!("a[{markdown}](<http://q/>)b")
+        );
+        let merged = file.merge(&data, &merge::Options::new()).unwrap();
+        assert_eq!(merged.file().to_bytes().unwrap(), raw.as_bytes());
+        let replaced = file
+            .set("/", wire_props! {"find"=>"Hidden","replace"=>"New"})
+            .unwrap();
+        assert_eq!(replaced.to_bytes().unwrap(), raw.as_bytes());
+    }
+}

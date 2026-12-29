@@ -99,31 +99,42 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
 }
 
 /// The RTF reader keeps a note's first format and the changes to its font.
-/// Split only at those changes, including a return to the surrounding font.
+/// Interleave links at their native note offsets, including at a font change.
 fn note_blocks(
     raw: &r::Tree<'_>,
     index: usize,
     text: &str,
     mut props: RunProps,
+    links: Vec<(usize, Vec<Inline>)>,
     budget: &mut Budget,
 ) -> Result<Vec<Block>> {
     let mut changes = raw.note_font_changes(index).iter().peekable();
-    if changes.peek().is_none() {
+    if changes.peek().is_none() && links.is_empty() {
         return plain(text, &props, budget);
     }
+    let mut links = links.into_iter().peekable();
     let mut blocks = Vec::new();
     let mut start = 0;
     for part in text.split('\n') {
         let end = start + part.len();
         let mut inlines = Vec::new();
-        while let Some(&(at, font)) = changes.next_if(|(at, _)| (*at as usize) <= end) {
-            text_items(&mut inlines, &text[start..at as usize], &props, budget)?;
-            start = at as usize;
-            let name = raw.font_table().get(font).map(|f| f.name.to_string());
-            props.fonts.ascii.clone_from(&name);
-            props.fonts.high_ansi = name;
+        loop {
+            let stop = links.peek().map_or(end, |(at, _)| end.min(*at));
+            while let Some(&(at, font)) = changes.next_if(|(at, _)| (*at as usize) <= stop) {
+                text_items(&mut inlines, &text[start..at as usize], &props, budget)?;
+                start = at as usize;
+                let name = raw.font_table().get(font).map(|f| f.name.to_string());
+                props.fonts.ascii.clone_from(&name);
+                props.fonts.high_ansi = name;
+            }
+            text_items(&mut inlines, &text[start..stop], &props, budget)?;
+            start = stop;
+            let Some((_, items)) = links.next_if(|(at, _)| *at <= end) else {
+                break;
+            };
+            budget.reserve(&mut inlines, items.len())?;
+            inlines.extend(items);
         }
-        text_items(&mut inlines, &text[start..end], &props, budget)?;
         budget.reserve(&mut blocks, 1)?;
         blocks.push(Block::Paragraph(Paragraph {
             inlines,
@@ -136,12 +147,13 @@ fn note_blocks(
 
 fn field(
     index: usize,
-    raw: &r::Tree<'_>,
+    source: &litchi_rtf::Package,
     styles: &Styles,
     rec: &mut Recorder<'_>,
     depth: usize,
     budget: &mut Budget,
 ) -> Result<Vec<Inline>> {
+    let raw = source.raw();
     let Some(f) = raw.fields().get(index) else {
         unsupported(rec, Category::Fields)?;
         return Ok(Vec::new());
@@ -163,7 +175,48 @@ fn field(
             Reason::CachedValueOnly,
         )?;
     }
-    if !f.instruction.chars().all(xml_character) {
+    let valid_code = f.instruction.chars().all(xml_character);
+    let mut runs = source.hyperlink_visibility(index).peekable();
+    let mut override_props = None;
+    let mut cursor = 0;
+    // Both field events and visibility ranges use offsets into the same
+    // cache. A run can straddle a nested field or a drawing.
+    let mut append = |out: &mut Vec<Inline>,
+                      end: usize,
+                      budget: &mut Budget,
+                      rec: &mut Recorder<'_>|
+     -> Result<()> {
+        while cursor < end {
+            while runs.peek().is_some_and(|(range, _)| range.end <= cursor) {
+                runs.next();
+            }
+            let (stop, hide) = match runs.peek() {
+                Some((range, hidden)) if range.start <= cursor => {
+                    (end.min(range.end), Some(*hidden))
+                },
+                Some((range, _)) => (end.min(range.start), None),
+                None => (end, None),
+            };
+            let Some(chunk) = f.result.get(cursor..stop) else {
+                return unsupported(rec, Category::Fields);
+            };
+            let mut part = std::borrow::Cow::Borrowed(chunk);
+            if !valid_code {
+                part.to_mut().retain(xml_character);
+            }
+            let props = if hide.is_some() && hide != p.hidden {
+                let changed = override_props.get_or_insert_with(|| p.clone());
+                changed.hidden = hide;
+                &*changed
+            } else {
+                p
+            };
+            text_items(out, &part, props, budget)?;
+            cursor = stop;
+        }
+        Ok(())
+    };
+    if !valid_code {
         // Removing characters from an address could select another
         // destination. Keep only this field's cached display.
         let category = if f.hyperlink().is_some() {
@@ -173,8 +226,7 @@ fn field(
         };
         rec.degraded(category, Location::Document, Reason::CachedValueOnly)?;
         let mut items = Vec::new();
-        let cache: String = f.result.chars().filter(|c| xml_character(*c)).collect();
-        text_items(&mut items, &cache, p, budget)?;
+        append(&mut items, f.result.len(), budget, rec)?;
         return Ok(items);
     }
     let mut items = Vec::new();
@@ -190,14 +242,13 @@ fn field(
     }
     if depth >= 32 {
         unsupported(rec, Category::Fields)?;
-        text_items(&mut items, &f.result, p, budget)?;
+        append(&mut items, f.result.len(), budget, rec)?;
     } else {
-        let mut cursor = 0;
         for event in &f.result_events {
             let (position, inlines) = match event {
                 r::StoryEvent::Field(nested) => (
                     nested.position,
-                    field(nested.field_index, raw, styles, rec, depth + 1, budget)?,
+                    field(nested.field_index, source, styles, rec, depth + 1, budget)?,
                 ),
                 r::StoryEvent::PageBreak(b) => {
                     budget.charge(size_of::<Inline>() + retained::run_heap(p))?;
@@ -219,16 +270,11 @@ fn field(
                     (position, label)
                 },
             };
-            if let Some(s) = f.result.get(cursor..position) {
-                text_items(&mut items, s, p, budget)?;
-                cursor = position;
-            } else {
-                unsupported(rec, Category::Fields)?;
-            }
+            append(&mut items, position, budget, rec)?;
             budget.reserve(&mut items, inlines.len())?;
             items.extend(inlines);
         }
-        text_items(&mut items, &f.result[cursor..], p, budget)?;
+        append(&mut items, f.result.len(), budget, rec)?;
     }
     budget.push_inline(&mut items, Inline::FieldEnd(p.clone()))?;
     Ok(items)
@@ -725,11 +771,31 @@ pub(super) fn lower(
         {
             rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
         }
+        let mut links = Vec::new();
+        for event in &note.story_events {
+            if let r::StoryEvent::Field(f) = event
+                && source
+                    .fields()
+                    .get(f.field_index)
+                    .is_some_and(|field| field.field_type == r::FieldType::Hyperlink)
+                && note.content.is_char_boundary(f.position)
+            {
+                budget.reserve(&mut links, 1)?;
+                links.push((
+                    f.position,
+                    field(f.field_index, source, &styles, rec, 0, budget)?,
+                ));
+            }
+        }
+        if links.len() != note.story_events.len() {
+            unsupported(rec, Category::FootnotesEndnotes)?;
+        }
         let mut blocks = note_blocks(
             raw,
             note_index,
             &note.content,
             styles.run(&note.formatting, raw),
+            links,
             budget,
         )?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
@@ -744,9 +810,6 @@ pub(super) fn lower(
         }
         if !raw.note_line_breaks(note_index).is_empty() {
             unsupported(rec, Category::ParagraphFormatting)?;
-        }
-        if !note.story_events.is_empty() {
-            unsupported(rec, Category::FootnotesEndnotes)?;
         }
         notes.push(Note { blocks });
         push_event(
@@ -792,7 +855,7 @@ pub(super) fn lower(
         .enumerate()
         .filter(|(_, f)| f.owner == r::FieldOwner::Body)
     {
-        for i in field(index, raw, &styles, rec, 0, budget)? {
+        for i in field(index, source, &styles, rec, 0, budget)? {
             budget.reserve(&mut events, 1)?;
             events.push(((f.position, order(Anchor::Field, index)), Event::Inline(i)));
         }
@@ -1218,7 +1281,7 @@ pub(super) fn lower(
         if let Some(i) = index
             && let Some(s) = source.sections().get(i)
         {
-            section_props(s, &mut section, raw, &styles, rec, budget)?;
+            section_props(s, &mut section, source, &styles, rec, budget)?;
             // Word-compatible import uses one inch for omitted horizontal
             // margins. An explicit 1.25 inches equals the native parser
             // fallback, so preserve control presence separately.
@@ -1718,7 +1781,7 @@ fn table(
                     },
                     CellStoryEvent::Field(f) => {
                         if f.field_index < source.fields().len() {
-                            for i in field(f.field_index, source.raw(), styles, rec, 0, budget)? {
+                            for i in field(f.field_index, source, styles, rec, 0, budget)? {
                                 budget.reserve(&mut events, 1)?;
                                 events.push((f.position, Event::Inline(i)));
                             }
@@ -1814,11 +1877,12 @@ fn table(
 fn section_props(
     s: &r::Section<'_>,
     out: &mut Section,
-    raw: &r::Tree<'_>,
+    source: &litchi_rtf::Package,
     styles: &Styles,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<()> {
+    let raw = source.raw();
     let p = &s.properties;
     if p.note_options != Default::default() {
         unsupported(rec, Category::FootnotesEndnotes)?;
@@ -1943,7 +2007,7 @@ fn section_props(
                     if f.field_index < raw.fields().len() {
                         additions.push((
                             f.position,
-                            field(f.field_index, raw, styles, rec, 0, budget)?,
+                            field(f.field_index, source, styles, rec, 0, budget)?,
                         ));
                     }
                 },

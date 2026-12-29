@@ -747,6 +747,8 @@ macro_rules! mark {
     }};
 }
 
+static INSERTION: Tokens = Tokens::new("revision type on add", &["ins"], &[]);
+
 const fn paragraph_registry<const N: usize>(
     entries: [crate::registry::Entry<Setter>; N],
 ) -> crate::registry::Table<Setter, N, 1> {
@@ -769,7 +771,7 @@ const fn paragraph_registry<const N: usize>(
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 158, 1> =
     paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
@@ -933,6 +935,10 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
     write_set_add("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty),
     write_set_add("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
+    add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
+    add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
+    add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
     ]);
 
 // Keep the empty mark alias outside the write registry. Paragraph add
@@ -1008,6 +1014,10 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
     crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
+    add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
+    add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
+    add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
     } aliases { "shd" => "shading" }
 }
 
@@ -2168,7 +2178,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A wrapped run without a unique source position cannot be edited by number, so select a direct run.",
+                reason: "To edit a run in a paragraph wrapped in custom XML, unwrap the paragraph in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2208,7 +2218,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A run cannot be added inside a hyperlink, so add it directly to the paragraph or edit the link text.",
+                reason: "To add a run, choose a paragraph or a hyperlink within it as the parent.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2258,7 +2268,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Nested paragraphs and runs cannot be swapped, so swap direct body paragraphs or their direct runs.",
+                reason: "To swap a paragraph wrapped in custom XML, unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {

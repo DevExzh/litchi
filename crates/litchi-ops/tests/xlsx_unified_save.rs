@@ -870,3 +870,6 @@ mod limits;
 
 #[path = "xlsx_unified_save/sheet_options.rs"]
 mod sheet_options;
+
+#[path = "xlsx_unified_save/width.rs"]
+mod width;
