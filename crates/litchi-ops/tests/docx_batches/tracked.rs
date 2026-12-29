@@ -273,3 +273,17 @@ fn word_history_uses_the_qualified_author_regardless_of_attribute_order() {
         assert!(restored.contains("right") && !restored.contains("Heading1"));
     }
 }
+
+#[test]
+fn mark_properties_retain_local_word_bindings() {
+    for owner in ["p", "pPr"] {
+        let markup = "<w:p><w:pPr><w:rPr><local:b/></w:rPr></w:pPr><w:r><w:t>old</w:t></w:r></w:p>";
+        let source=open(&markup.replace(&format!("<w:{owner}>"),&format!(r#"<w:{owner} xmlns:local="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#)));
+        let appended = source.add("/body", tracked()).unwrap().file;
+        let result = xml(&reject(&appended, "/revision"));
+        assert!(
+            result.contains("<local:b/>") && result.contains("xmlns:local="),
+            "{result}"
+        );
+    }
+}

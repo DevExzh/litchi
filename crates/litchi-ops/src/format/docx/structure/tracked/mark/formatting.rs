@@ -3,6 +3,7 @@
 //! formatting changes when a break is inserted immediately before it.
 
 use super::{Edits, Properties, Result, Snapshot, bad_xml, refusal, unsupported};
+use litchi_ooxml_common::mce::InScopeNamespaces;
 use quick_xml::{Reader, events::Event};
 use std::borrow::Cow;
 
@@ -56,6 +57,7 @@ impl Properties {
             (&self.properties, &self.mark, &self.history)
         };
         let Some(range) = range else { return Ok(None) };
+        let mut offset = range.start;
         let original = if let Some(history) = prior {
             // A second insertion by the same author must restore the
             // formatting from before their first insertion.
@@ -64,7 +66,8 @@ impl Properties {
                 return Err(unsupported());
             };
             let span = reader.read_to_end(start.name()).map_err(bad_xml)?;
-            let raw = &xml[history.start + span.start as usize..history.start + span.end as usize];
+            offset = history.start + span.start as usize;
+            let raw = &xml[offset..history.start + span.end as usize];
             Cow::Borrowed(std::str::from_utf8(raw).map_err(|_| unsupported())?)
         } else {
             let text = std::str::from_utf8(&xml[range.clone()]).map_err(|_| unsupported())?;
@@ -80,13 +83,30 @@ impl Properties {
         if !original.contains("</") || original.matches('<').count() <= 2 {
             return Ok(None);
         }
-        if xml[self.paragraph.start..self.head]
-            .windows(5)
-            .any(|s| s == b"xmlns")
-        {
-            return Err(refusal(
-                "the last paragraph has local namespace bindings. Insert before that paragraph to preserve them",
-            ));
+        // A prefix needed by the surviving mark can be local to the
+        // preceding paragraph, its pPr or its revision wrapper.
+        if memchr::memmem::find(&xml[self.paragraph.start..offset], b"xmlns").is_some() {
+            let limits = Default::default();
+            let scope = |at| {
+                InScopeNamespaces::at_offset(xml, at, &limits).map_err(litchi_docx::Error::from)
+            };
+            let outer = scope(self.paragraph.start)?;
+            let inner = scope(offset)?;
+            let extra = InScopeNamespaces::from_declarations(
+                inner
+                    .iter()
+                    .filter(|(prefix, ns)| outer.namespace(prefix) != Some(*ns))
+                    .map(|(prefix, ns)| (prefix.into(), ns.into()))
+                    .collect(),
+            );
+            if let Cow::Owned(bytes) = extra
+                .make_self_contained(original.as_bytes(), &limits)
+                .map_err(litchi_docx::Error::from)?
+            {
+                return Ok(Some(Cow::Owned(
+                    String::from_utf8(bytes).map_err(|_| unsupported())?,
+                )));
+            }
         }
         Ok(Some(original))
     }
