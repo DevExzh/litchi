@@ -13,6 +13,7 @@ pub(in crate::batch::dump) struct Tables {
     omitted: Vec<&'static str>,
     check_layout: bool,
     formatting: Vec<BatchItem<'static>>,
+    row_edits: Vec<BatchItem<'static>>,
 }
 
 impl Tables {
@@ -51,8 +52,10 @@ impl Tables {
             return;
         };
         let before = self.formatting.len();
+        let rows_before = self.row_edits.len();
         let Some((props, bytes)) = self.properties(table, widths, node) else {
             self.formatting.truncate(before);
+            self.row_edits.truncate(rows_before);
             self.omit("table content or layout (table skipped)");
             return;
         };
@@ -229,6 +232,42 @@ impl Tables {
             // Check the inline formatting page with the actual writer if
             // the grid or the added border modifiers could crowd it out.
             self.check_layout |= (cols > 8 && self.formatting.len() > before) || cleared > 4;
+            // Leave space for these modifiers in the replayed row PAPX.
+            expected.is_header_row = false;
+            expected.allow_row_break = true;
+            expected.row_height = None;
+            if (p.is_header_row || !p.allow_row_break || p.row_height.is_some())
+                && cols <= 8
+                && cleared == 0
+                && Self::room(self.row_edits.len())
+            {
+                let mut edits = Props::new();
+                if p.is_header_row {
+                    edits.push(Key::wire("header"), true);
+                    expected.is_header_row = true;
+                }
+                if !p.allow_row_break {
+                    edits.push(Key::wire("cantSplit"), true);
+                    expected.allow_row_break = false;
+                }
+                if let Some(h) = p
+                    .row_height
+                    .filter(|h| (1..=31680).contains(&h.unsigned_abs()))
+                {
+                    edits.push(
+                        Key::wire(if h < 0 { "height.exact" } else { "height" }),
+                        i64::from(h).abs(),
+                    );
+                    expected.row_height = Some(h);
+                }
+                if !edits.is_empty() {
+                    let mut item = BatchItem::new("set");
+                    item.path =
+                        Some(format!("/body/tbl[{}]/tr[{}]", self.pending.len() + 1, r + 1).into());
+                    item.props = Some(edits);
+                    self.row_edits.push(item);
+                }
+            }
             if p != &expected {
                 self.omit("row or table formatting");
             }
@@ -298,7 +337,7 @@ impl Tables {
                         inherited: bool| {
             use litchi_doc::parts::tap::BorderType::None as Off;
             if (direct && line.is_none_or(|b| b.border_type == Off)) || kind == Some(Off) {
-                if inherited && self.room_for_cell() {
+                if inherited && Self::room(self.formatting.len()) {
                     edits.push(Key::wire(key), "none");
                 } else {
                     self.omit(key);
@@ -356,8 +395,7 @@ impl Tables {
 
     // Each set retains both endpoints of a growing document. Bound the
     // queue before allocating paths and property maps for thousands of cells.
-    fn room_for_cell(&self) -> bool {
-        let n = self.formatting.len();
+    fn room(n: usize) -> bool {
         n.saturating_mul(n)
             .saturating_mul(super::limits::BODY_EDIT_BYTES)
             <= SemanticLimits::default().max_snapshot_bytes()
@@ -400,7 +438,7 @@ impl Tables {
         if ch.style_index.is_some() {
             self.omit("character style");
         }
-        if !self.room_for_cell() || para.text().is_ok_and(str::is_empty) {
+        if !Self::room(self.formatting.len()) || para.text().is_ok_and(str::is_empty) {
             if ch != &CharacterProperties::default() {
                 self.omit("character formatting");
             }
@@ -459,6 +497,16 @@ impl Tables {
         if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
             out.items.extend(self.pending.drain(..).rev());
             out.items.append(&mut self.formatting);
+            // Row overrides are optional. They must never displace a table
+            // or a cell edit, or require an additional trial replay.
+            if !self.row_edits.is_empty() {
+                let before = out.items.len();
+                out.items.append(&mut self.row_edits);
+                if self.check_layout || !super::limits::certainly_fits(&out.items) {
+                    out.items.truncate(before);
+                    self.omit("row formatting");
+                }
+            }
             // Give the data priority over separate text edits. Do not try
             // per-cell edits on a large table already near the history cap.
             let mut fits = super::limits::tables_fit(&out.items);
