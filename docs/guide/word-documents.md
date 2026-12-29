@@ -219,6 +219,35 @@ and `tcPrChange` respectively with the same three suffixes. Their prefixed
 IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
+To track a DOCX insertion, add a paragraph to `/body` or a run to a
+direct body paragraph. Supply `revision.author` alongside the usual text
+and formatting. For example, these commands add a paragraph and then
+append a run to the first paragraph.
+
+```sh
+litchi add draft.docx /body --type paragraph --prop text="Proposed wording" --prop revision.author=Ada --prop revision.date=2026-05-25T10:15:00Z
+litchi add draft.docx '/body/p[1]' --type run --prop text=" edited" --prop revision.author=Ada --prop revision.type=ins --prop revision.id=9001
+litchi query draft.docx revision
+```
+
+The timestamp is optional. Use an XML date and time. `revision.type`
+defaults to `ins`. Without an explicit `revision.id`, each marker gets a
+free ID. An explicit ID from 0 through 2147483647 must be unused in the
+main story. It identifies the text insertion or, for a paragraph with no
+run, the paragraph mark. Read the author, date and ID on the revision.
+When you append another run immediately after a litchi insertion with
+the same author and date, it shares that insertion unless you give it
+a new ID. A lone empty author leaves the addition untracked. When you
+supply only a date, ID or type, the default author is `OfficeCLI`.
+
+A new paragraph also tracks the paragraph break. At the end of the
+document the break comes before the new text. If the new paragraph
+has different formatting, a formatting revision stores the old settings
+so rejection can restore them. Add one paragraph per command. A new
+list definition or a boundary where the original formatting cannot be
+restored is refused. Explicitly tracked insertions also work when the
+document's Track Changes setting is on.
+
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
