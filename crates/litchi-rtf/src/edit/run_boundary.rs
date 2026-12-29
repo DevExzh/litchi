@@ -83,6 +83,7 @@ pub(super) fn revised_mark(tokens: &[Token<'_>], mark: usize) -> usize {
             Some(Token::Control(
                 C::Revised(true) | C::RevisionAuthor(_) | C::RevisionDate(_) | C::InsertRsid(_),
             )) => i = previous,
+            Some(Token::Control(c)) if c.is_character_formatting() => i = previous,
             Some(Token::Text(t)) if t.is_empty() => i = previous,
             Some(Token::OpenBrace) => return previous,
             _ => break,

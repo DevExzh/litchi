@@ -5986,6 +5986,9 @@ fn ordinary_run_insertion_source_offsets(
                     run: *run,
                     count: run_count,
                 })?;
+            if candidate.protection == run_fields::Protection::FieldResult {
+                candidate.protection.check(true)?;
+            }
             let outside = candidate.protection == run_fields::Protection::WholeEntry;
             if *run < run_count {
                 if candidate.protection == run_fields::Protection::InsideEntry {
