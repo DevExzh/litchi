@@ -83,6 +83,8 @@ fn scan(
     )];
     let mut depth = 0usize;
     let mut prefix = "";
+    let objects = change.is_some_and(|(_, objects)| objects);
+    let change = change.map(|(c, _)| c);
     let mut pending = change.filter(|_| shift.insert);
     let mut extent: Option<Rect> = None;
     let mut merge_cuts = Vec::new();
@@ -113,8 +115,6 @@ fn scan(
     let mut rule: Option<Rule> = None;
     let mut extended = false;
     let selected = change.is_some();
-    let objects = change.is_some_and(|(_, objects)| objects);
-    let change = change.map(|(c, _)| c);
     let mut frozen_at_insert = false;
     let mut drop_at = None;
     let mut moving = None;
