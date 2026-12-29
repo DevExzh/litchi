@@ -70,6 +70,7 @@ debug_variants!(
         #[cfg(feature = "encryption")]
         EncryptionPolicy { operation, source },
         PivotField { key, name, reason },
+        GridDependency { part, reason },
         InternalLink { part, target },
         Limit {
             kind,

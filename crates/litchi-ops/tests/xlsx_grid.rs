@@ -408,3 +408,257 @@ fn physical_width_keeps_the_other_assignments_in_warning_mode() {
         }
     }
 }
+
+fn shift(path: &str, direction: &'static str) -> BatchItem<'static> {
+    let mut item = remove(path);
+    item.props = Some(Props::new().with(Key::wire("Shift"), direction));
+    item
+}
+
+#[test]
+fn consecutive_cell_shifts_match_individual_commands_and_undo() {
+    let seed = new()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file
+        .set("/Sheet1/A1:F7", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set(
+            "/Sheet1/C1",
+            props! {Key::wire("formula")=>"SUM(A2:C2,A3:C3,A4:C4)"},
+        )
+        .unwrap()
+        .set("/Sheet1/A6", props! {Key::wire("formula")=>"A7+$A$2+B2"})
+        .unwrap()
+        .set(
+            "/Other/A1",
+            props! {Key::wire("formula")=>"Sheet1!A2+Sheet1!A7+A7"},
+        )
+        .unwrap();
+    let before = seed.to_bytes().unwrap();
+    for (dir, addresses) in [("up", ["A4", "A2", "A2"]), ("left", ["C2", "A2", "A2"])] {
+        let items = addresses.map(|a| shift(&format!("/Sheet1/{a}"), dir));
+        let seq = items.iter().fold(seed.clone(), |f, item| {
+            f.apply(item).unwrap().file().clone()
+        });
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let run = seed.batch(items.clone(), mode).unwrap();
+            assert_eq!(run.diagnostics().commits(), 1);
+            let file = run.file();
+            if dir == "up" {
+                assert_eq!(
+                    read(file, "/Sheet1/A3", "formula").as_deref(),
+                    Some("A4+#REF!+B2")
+                );
+                assert_eq!(
+                    read(file, "/Other/A1", "formula").as_deref(),
+                    Some("Sheet1!#REF!+Sheet1!A4+A7")
+                );
+            }
+            assert_eq!(file.to_bytes().unwrap(), seq.to_bytes().unwrap());
+            assert_eq!(
+                run.patch()
+                    .inverse()
+                    .apply(file)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refused_shift_warns_without_falling_back_to_erasing_the_cell() {
+    let seed = new()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set("/Sheet1/A4:B4", props! {Key::wire("merge")=>true})
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let item = shift("/Sheet1/A2", "up");
+    let before = seed.to_bytes().unwrap();
+    let result = seed.apply_with(item.clone(), &warn).unwrap();
+    assert_eq!(result.value().warnings[0].property_wire(), Some("Shift"));
+    assert!(!result.value().changed);
+    assert_eq!(before, result.file().to_bytes().unwrap());
+    assert_eq!(
+        seed.apply_with(shift("/Sheet1/A2", "sideways"), &warn)
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut set = BatchItem::new("set");
+        set.path = Some("/Sheet1/C5".into());
+        set.props = Some(Props::new().with(Key::wire("value"), 7));
+        let run = seed
+            .batch_with([set, item.clone()], &warn.mode(mode))
+            .unwrap();
+        assert!(
+            matches!(&run.value()[1],ItemResult::Applied(a) if !a.changed && a.warnings[0].property_wire()==Some("Shift"))
+        );
+        assert_eq!(text(run.file(), "/Sheet1/C5").as_deref(), Some("7"));
+        assert_eq!(text(run.file(), "/Sheet1/A2").as_deref(), Some("1"));
+    }
+}
+
+#[test]
+fn full_width_shift_is_a_row_deletion() {
+    let seed = new()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>5})
+        .unwrap()
+        .set("/Sheet1/D4", props! {Key::wire("formula")=>"B2+C4"})
+        .unwrap();
+    let cut = seed.apply(shift("/Sheet1/A2:XFD2", "up")).unwrap();
+    assert_eq!(
+        cut.file().to_bytes().unwrap(),
+        seed.remove("/Sheet1/row[2]").unwrap().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn upward_shift_preserves_rows_visited_on_the_way() {
+    let book = new()
+        .set("/Sheet1/A6", props! {Key::wire("value")=>5})
+        .unwrap();
+    let item = shift("/Sheet1/A2", "up");
+    let once = book.apply(&item).unwrap();
+    let twice = once.file().apply(&item).unwrap();
+    let batch = book.batch([item.clone(), item], BatchMode::Atomic).unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(
+        batch.file().to_bytes().unwrap(),
+        twice.file().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn shift_warns_about_the_unknown_key_in_either_order() {
+    let file = new()
+        .set("/Sheet1/B3", props! {Key::wire("value")=>9})
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for props in [
+        Props::new()
+            .with(Key::wire("ExtraKey"), 1)
+            .with(Key::wire("Shift"), "up"),
+        Props::new()
+            .with(Key::wire("Shift"), "up")
+            .with(Key::wire("ExtraKey"), 1),
+    ] {
+        let mut item = remove("/Sheet1/B2");
+        item.props = Some(props);
+        let error = file.apply(item.clone()).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("ExtraKey"));
+        let single = file.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("ExtraKey"));
+        assert_eq!(text(single.file(), "/Sheet1/B2").as_deref(), Some("9"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("ExtraKey"))
+            );
+            assert_eq!(text(batch.file(), "/Sheet1/B2").as_deref(), Some("9"));
+        }
+    }
+    let mut conflict = remove("/Sheet1/B2");
+    conflict.props = Some(
+        Props::new()
+            .with(Key::wire("Shift"), "up")
+            .with(Key::wire("shift"), "left"),
+    );
+    assert!(file.apply_with(conflict, &warn).is_err());
+}
+
+#[test]
+fn three_dimensional_sums_only_block_shifts_within_the_span() {
+    let file = new()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Third"))
+        .unwrap()
+        .file
+        .set("/Sheet1/B6", props! {Key::wire("value")=>3})
+        .unwrap()
+        .set("/Other/B6", props! {Key::wire("value")=>2})
+        .unwrap()
+        .set(
+            "/Other/A1",
+            props! {Key::wire("formula")=>"SUM(Other:Third!B6)"},
+        )
+        .unwrap();
+    let shifted = file.apply(shift("/Sheet1/B3", "up")).unwrap();
+    assert_eq!(text(shifted.file(), "/Sheet1/B5").as_deref(), Some("3"));
+    assert_eq!(
+        read(shifted.file(), "/Other/A1", "formula"),
+        read(&file, "/Other/A1", "formula")
+    );
+    assert!(file.apply(shift("/Other/B3", "up")).is_err());
+}
+
+fn distant_shift(path: &str, sheet: usize) {
+    let book = litchi_ops::open_bytes(
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data")
+                .join(path),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let root = format!("/sheet[{sheet}]");
+    let book = book
+        .set(&format!("{root}/ZZ901"), props! {Key::wire("value")=>5})
+        .unwrap();
+    for (at, dir) in [("ZZ900", "up"), ("ZY901", "left")] {
+        let path = format!("{root}/{at}");
+        let moved = book
+            .apply(shift(&path, dir))
+            .unwrap_or_else(|err| panic!("{path} failed with {}", err.message()));
+        assert_eq!(text(moved.file(), &path).as_deref(), Some("5"));
+    }
+}
+
+#[test]
+fn pivots_only_block_shifts_through_their_source_or_location() {
+    distant_shift("ooxml/xlsx/Pivot1_Row.xlsx", 1);
+    distant_shift("ooxml/xlsx/Pivot1_Row.xlsx", 2);
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/ooxml/xlsx/Pivot1_Row.xlsx").to_vec(),
+    )
+    .unwrap();
+    for path in ["/Sheet1/A3", "/Sheet2/A3"] {
+        let error = file.apply(shift(path, "up")).unwrap_err();
+        assert!(error.message().contains("pivot"), "{error}");
+    }
+}
+
+#[test]
+fn unrelated_formula_syntax_and_rule_styles_are_inert() {
+    for (path, sheet) in [
+        (
+            "libreoffice-core/sc/qa/unit/data/xlsx/LambdaAndRelatedFunctions.xlsx",
+            1,
+        ),
+        ("libreoffice-core/sc/qa/unit/data/xlsx/tdf134455.xlsx", 1),
+        ("ooxml/xlsx/condFormat_cellis.xlsx", 2),
+        ("microsoft-office/excel/excel-metadata.xlsx", 2),
+    ] {
+        distant_shift(path, sheet);
+    }
+}
+
+#[test]
+fn unrelated_chart_shapes_and_controls_allow_both_shifts() {
+    distant_shift(
+        "libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx",
+        1,
+    );
+    distant_shift("microsoft-office/excel/excel-form-controls.xlsx", 1);
+    distant_shift("ooxml/defined-names/chart-usershape.xlsx", 2);
+    distant_shift("ooxml/defined-names/vml-br.xlsx", 2);
+}
