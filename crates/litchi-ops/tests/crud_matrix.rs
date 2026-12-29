@@ -126,6 +126,7 @@ const SPECS: &[Spec] = &[
             // Pivot tables, slicers and sparklines; merged ranges.
             "microsoft-office/excel/excel-pivot-controls.xlsx",
             "microsoft-office/excel/excel-values-formulas-chart.xlsx",
+            "microsoft-office/excel/excel-links-objects.xlsx",
         ],
     },
     Spec {
@@ -720,6 +721,17 @@ const RECIPES: &[Recipe] = &[
             ("position", "G3"),
             ("rows", "Region"),
             ("values", "Revenue"),
+        ],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "ole",
+        fixture: "seed",
+        parent: "/sheet[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("anchor", "B2:F7"),
         ],
         start: false,
     },
