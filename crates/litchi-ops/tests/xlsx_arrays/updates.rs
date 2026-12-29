@@ -18,8 +18,7 @@ fn delimited_import_checks_even_equal_followers_before_formatting() {
             let data = format!("99{separator}{field}\n");
             let err = book
                 .import("/Sheet1/A2", data.as_bytes(), &options)
-                .err()
-                .expect("partial array");
+                .expect_err("partial array");
             assert!(
                 err.message().contains("range-scoped formula"),
                 "{}",
