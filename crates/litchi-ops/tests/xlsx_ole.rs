@@ -6,6 +6,9 @@ use litchi_ops::{
     BatchMode, Code, File, ItemResult, Key, NewNode, OpenOptions, SourceMode, batch, props,
 };
 
+#[path = "xlsx_ole/worksheet.rs"]
+mod worksheet;
+
 const PATH: &str = "/Sheet1/ole[1]";
 const DATA: &str = "data:text/plain;base64,SGVsbG8=";
 const ADD: &str = r#"{"command":"add","parent":"/Sheet1","type":"embed","props":{"path":"data:text/plain;base64,SGVsbG8=","ref":"B2:F7"}}"#;

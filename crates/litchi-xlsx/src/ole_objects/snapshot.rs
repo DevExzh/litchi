@@ -27,8 +27,7 @@ impl Snapshot {
     pub fn load(package: &OpcPackage, worksheet: &PackURI) -> Result<Self> {
         let objects = validate_graph(package, worksheet)?;
         let worksheet_part = package.get_part(worksheet)?;
-        let root = codec::parse_document(worksheet_part.blob())?;
-        let conformance = codec::crate_conformance(&root)?;
+        let conformance = codec::scan::conformance(worksheet_part.blob())?;
         let source = SourceState::capture(package, worksheet_part, objects.as_ref())?;
         Ok(Self {
             worksheet: worksheet.clone(),

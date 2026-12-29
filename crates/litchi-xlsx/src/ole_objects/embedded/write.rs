@@ -106,7 +106,7 @@ impl crate::Package {
                 if preview.is_some() {
                     return Err(unsupported("preview"));
                 }
-                let (current, _) = parsed(opc.get_part(&worksheet)?.blob(), id)?;
+                let (current, _) = parsed(opc.get_part(&worksheet)?.blob(), &layout, id)?;
                 if let Some((file, default)) = content {
                     let rid = &current.relationship_id;
                     let links = opc.get_part(&worksheet)?.rels();

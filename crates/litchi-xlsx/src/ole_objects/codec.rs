@@ -2,7 +2,7 @@
 
 use crate::error::Result;
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::mce::{Capabilities, Limits, process_markup_compatibility};
+pub(super) mod scan;
 use litchi_ooxml_common::xml::attributes::SeenNames;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
@@ -11,9 +11,8 @@ use quick_xml::reader::NsReader;
 use std::cmp::Reverse;
 
 use super::model::{
-    Aspect, MAX_DEPTH, MAX_NODES, MAX_OBJECTS, MAX_STRING_BYTES, MAX_XML_BYTES, OleObject,
-    OleObjectAnchor, OleObjectConformance, OleObjectMarker, OleObjectProperties,
-    OleObjectRelationshipKind, OleObjectUpdate, OleObjects, SML, STRICT_SML, X14, validate_value,
+    Aspect, MAX_DEPTH, MAX_NODES, MAX_STRING_BYTES, MAX_XML_BYTES, OleObjectConformance,
+    OleObjectMarker, OleObjectUpdate, OleObjects, SML, STRICT_SML, validate_value,
 };
 use super::{LimitKind, invalid, limit, xml_error};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -25,205 +24,14 @@ struct Attribute {
     value: String,
 }
 #[derive(Clone)]
-pub(super) struct Node {
+struct Node {
     namespace: String,
     name: String,
     attributes: Vec<Attribute>,
-    children: Vec<Node>,
-    text: String,
 }
 
 pub fn parse_ole_objects(xml: &[u8]) -> Result<Option<OleObjects>> {
-    let root = parse_document(xml)?;
-    let conformance = conformance(&root)?;
-    let mut lists = root
-        .children
-        .iter()
-        .filter(|child| child.namespace == conformance.sml() && child.name == "oleObjects");
-    let Some(list) = lists.next() else {
-        return Ok(None);
-    };
-    if lists.next().is_some() {
-        return Err(invalid("worksheet has multiple oleObjects collections"));
-    }
-    no_attributes(list, &[])?;
-    whitespace(list)?;
-    if list.children.len() > MAX_OBJECTS {
-        return Err(limit(LimitKind::Objects, list.children.len(), MAX_OBJECTS));
-    }
-    let mut objects = Vec::with_capacity(list.children.len());
-    for child in &list.children {
-        if child.namespace == conformance.sml() && child.name == "oleObject" {
-            objects.push(parse_object(child, conformance)?);
-        }
-    }
-    let value = OleObjects { objects };
-    validate_value(&value, false)?;
-    Ok(Some(value))
-}
-
-fn parse_object(node: &Node, conformance: OleObjectConformance) -> Result<OleObject> {
-    whitespace(node)?;
-    let object_properties = node
-        .children
-        .iter()
-        .filter(|child| child.namespace == conformance.sml() && child.name == "objectPr")
-        .collect::<Vec<_>>();
-    if object_properties.len() > 1 {
-        return Err(invalid("oleObject has multiple child elements"));
-    }
-    let program_id = optional(node, "", "progId").map(str::to_owned);
-    let data_or_view_aspect = optional(node, "", "dvAspect")
-        .map(Aspect::try_from)
-        .transpose()?;
-    let link = optional(node, "", "link").map(str::to_owned);
-    let update = optional(node, "", "oleUpdate")
-        .map(str::parse)
-        .transpose()?;
-    let auto_load = optional(node, "", "autoLoad")
-        .map(|value| parse_bool(value, "autoLoad"))
-        .transpose()?;
-    let shape_id = required(node, "", "shapeId")?
-        .parse()
-        .map_err(|_source| invalid("invalid oleObject shapeId"))?;
-    let relationship_id = required(node, conformance.rel(), "id")?.to_owned();
-    no_attributes(
-        node,
-        &[
-            ("", "progId"),
-            ("", "dvAspect"),
-            ("", "link"),
-            ("", "oleUpdate"),
-            ("", "autoLoad"),
-            ("", "shapeId"),
-            (conformance.rel(), "id"),
-        ],
-    )?;
-    let properties = object_properties
-        .first()
-        .map(|child| parse_properties(child, conformance))
-        .transpose()?;
-    Ok(OleObject {
-        program_id,
-        data_or_view_aspect,
-        link,
-        update,
-        auto_load,
-        shape_id,
-        relationship_id,
-        relationship_kind: OleObjectRelationshipKind::OleObject,
-        target: None,
-        properties,
-    })
-}
-
-fn parse_properties(node: &Node, conformance: OleObjectConformance) -> Result<OleObjectProperties> {
-    require(node, conformance.sml(), "objectPr")?;
-    whitespace(node)?;
-    let anchors = node
-        .children
-        .iter()
-        .filter(|child| child.namespace == conformance.sml() && child.name == "anchor")
-        .collect::<Vec<_>>();
-    if anchors.len() != 1 {
-        return Err(invalid("objectPr must contain exactly one anchor"));
-    }
-    let preview_relationship_id = required(node, conformance.rel(), "id")?.to_owned();
-    let boolean = |name| {
-        optional(node, "", name)
-            .map(|value| parse_bool(value, name))
-            .transpose()
-    };
-    let value = OleObjectProperties {
-        preview_relationship_id,
-        preview: None,
-        default_size: boolean("defaultSize")?,
-        print: boolean("print")?,
-        disabled: boolean("disabled")?,
-        ui_object: boolean("uiObject")?,
-        auto_fill: boolean("autoFill")?,
-        auto_line: boolean("autoLine")?,
-        auto_pict: boolean("autoPict")?,
-        dde: boolean("dde")?,
-        macro_name: optional(node, "", "macro").map(str::to_owned),
-        alt_text: optional(node, "", "altText").map(str::to_owned),
-        anchor: parse_anchor(anchors[0], conformance)?,
-    };
-    no_attributes(
-        node,
-        &[
-            (conformance.rel(), "id"),
-            ("", "defaultSize"),
-            ("", "print"),
-            ("", "disabled"),
-            ("", "uiObject"),
-            ("", "autoFill"),
-            ("", "autoLine"),
-            ("", "autoPict"),
-            ("", "dde"),
-            ("", "macro"),
-            ("", "altText"),
-        ],
-    )?;
-    Ok(value)
-}
-
-fn parse_anchor(node: &Node, conformance: OleObjectConformance) -> Result<OleObjectAnchor> {
-    require(node, conformance.sml(), "anchor")?;
-    whitespace(node)?;
-    no_attributes(node, &[("", "moveWithCells"), ("", "sizeWithCells")])?;
-    let markers = ["from", "to"].map(|name| {
-        node.children
-            .iter()
-            .filter(|child| child.namespace == conformance.sml() && child.name == name)
-            .collect::<Vec<_>>()
-    });
-    if markers.iter().any(|markers| markers.len() != 1) {
-        return Err(invalid("object anchor requires from and to markers"));
-    }
-    Ok(OleObjectAnchor {
-        move_with_cells: optional(node, "", "moveWithCells")
-            .map(|value| parse_bool(value, "moveWithCells"))
-            .transpose()?,
-        size_with_cells: optional(node, "", "sizeWithCells")
-            .map(|value| parse_bool(value, "sizeWithCells"))
-            .transpose()?,
-        from: parse_marker(markers[0][0], conformance)?,
-        to: parse_marker(markers[1][0], conformance)?,
-    })
-}
-
-fn parse_marker(node: &Node, conformance: OleObjectConformance) -> Result<OleObjectMarker> {
-    whitespace(node)?;
-    no_attributes(node, &[])?;
-    let expected = ["col", "colOff", "row", "rowOff"];
-    let coordinates = expected
-        .iter()
-        .map(|name| {
-            node.children
-                .iter()
-                .filter(|child| child.namespace == conformance.xdr() && child.name == *name)
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    if coordinates.iter().any(|coordinates| coordinates.len() != 1) {
-        return Err(invalid(
-            "object marker requires col, colOff, row, and rowOff",
-        ));
-    }
-    for coordinate in &coordinates {
-        let child = coordinate[0];
-        no_attributes(child, &[])?;
-        if !child.children.is_empty() {
-            return Err(invalid("object marker coordinate must be text-only"));
-        }
-    }
-    Ok(OleObjectMarker {
-        column: coordinate(coordinates[0][0], "column")?,
-        column_offset: signed_coordinate(coordinates[1][0], "column offset")?,
-        row: coordinate(coordinates[2][0], "row")?,
-        row_offset: signed_coordinate(coordinates[3][0], "row offset")?,
-    })
+    scan::objects(xml, None)
 }
 
 /// Deterministically serializes a self-contained `oleObjects` fragment.
@@ -1133,104 +941,6 @@ fn write_marker(output: &mut Vec<u8>, name: &str, marker: &OleObjectMarker) {
     output.push(b'>');
 }
 
-/// Loads OLE anchors and validates all payload and preview relationships for one worksheet.
-pub(super) fn parse_document(xml: &[u8]) -> Result<Node> {
-    if xml.len() > MAX_XML_BYTES {
-        return Err(limit(LimitKind::XmlBytes, xml.len(), MAX_XML_BYTES));
-    }
-    let mut caps = Capabilities::ooxml_baseline();
-    caps.understand_namespace(X14);
-    let limits = Limits {
-        max_input_bytes: MAX_XML_BYTES,
-        max_output_bytes: MAX_XML_BYTES,
-        max_depth: MAX_DEPTH,
-        max_namespace_bindings: 4096,
-        max_directive_tokens: 4096,
-        max_choices_per_alternate: 1024,
-        max_attributes_per_element: litchi_ooxml_common::mce::DEFAULT_MAX_ATTRIBUTES_PER_ELEMENT,
-    };
-    let processed = process_markup_compatibility(xml, &caps, &limits)?.xml;
-    let mut reader = NsReader::from_reader(processed.as_ref());
-    reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
-    let mut stack: Vec<Node> = Vec::new();
-    let mut root = None;
-    let mut nodes = 0usize;
-    let mut strings = 0usize;
-    loop {
-        let event = reader.read_event_into(&mut buffer).map_err(xml_error)?;
-        match event {
-            Event::Start(ref element) | Event::Empty(ref element) => {
-                nodes = nodes
-                    .checked_add(1)
-                    .ok_or_else(|| limit(LimitKind::Nodes, usize::MAX, MAX_NODES))?;
-                if nodes > MAX_NODES {
-                    return Err(limit(LimitKind::Nodes, nodes, MAX_NODES));
-                }
-                let prospective_depth = stack.len().checked_add(1).unwrap_or(usize::MAX);
-                if prospective_depth > MAX_DEPTH {
-                    return Err(limit(LimitKind::Depth, prospective_depth, MAX_DEPTH));
-                }
-                let empty = matches!(&event, Event::Empty(_));
-                let node = make_node(&reader, element, reader.decoder(), &mut strings)?;
-                if empty {
-                    attach(node, &mut stack, &mut root)?;
-                } else {
-                    stack.push(node);
-                }
-            },
-            Event::End(_) => {
-                let node = stack
-                    .pop()
-                    .ok_or_else(|| invalid("unexpected XML closing element"))?;
-                attach(node, &mut stack, &mut root)?;
-            },
-            Event::Text(text) => {
-                let decoded = text.decode().map_err(xml_error)?;
-                let decoded = quick_xml::escape::unescape(&decoded).map_err(xml_error)?;
-                add_strings(&mut strings, decoded.len())?;
-                if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&decoded);
-                } else if !decoded.trim().is_empty() {
-                    return Err(invalid("text outside worksheet root"));
-                }
-            },
-            Event::GeneralRef(reference) => {
-                let name = reference.decode().map_err(xml_error)?;
-                let value = reference
-                    .resolve_char_ref()
-                    .map_err(xml_error)?
-                    .map(|value| value.to_string())
-                    .or_else(|| match name.as_ref() {
-                        "amp" => Some("&".into()),
-                        "lt" => Some("<".into()),
-                        "gt" => Some(">".into()),
-                        "apos" => Some("'".into()),
-                        "quot" => Some("\"".into()),
-                        _ => None,
-                    })
-                    .ok_or_else(|| invalid("custom XML entity is rejected"))?;
-                if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&value);
-                } else {
-                    return Err(invalid("entity outside worksheet root"));
-                }
-            },
-            Event::CData(_) => return Err(invalid("CDATA is rejected in worksheet OLE markup")),
-            Event::DocType(_) | Event::PI(_) => {
-                return Err(invalid("DTDs and processing instructions are rejected"));
-            },
-            Event::Decl(_) | Event::Comment(_) => {},
-            Event::Eof => break,
-        }
-        buffer.clear();
-    }
-    if !stack.is_empty() {
-        return Err(invalid("unterminated worksheet XML"));
-    }
-    root.ok_or_else(|| invalid("missing worksheet root"))
-}
-
 fn make_node(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
@@ -1277,23 +987,10 @@ fn make_node(
         namespace,
         name,
         attributes,
-        children: Vec::new(),
-        text: String::new(),
     })
 }
 
-fn attach(node: Node, stack: &mut [Node], root: &mut Option<Node>) -> Result<()> {
-    if let Some(parent) = stack.last_mut() {
-        parent.children.push(node);
-    } else if root.replace(node).is_some() {
-        return Err(invalid("multiple XML roots"));
-    }
-    Ok(())
-}
-fn conformance(root: &Node) -> Result<OleObjectConformance> {
-    crate_conformance(root)
-}
-pub(super) fn crate_conformance(root: &Node) -> Result<OleObjectConformance> {
+fn crate_conformance(root: &Node) -> Result<OleObjectConformance> {
     if root.name != "worksheet" {
         return Err(invalid("expected worksheet root"));
     }
@@ -1385,13 +1082,6 @@ pub(super) fn insert_collection(
     Ok(output)
 }
 
-fn require(node: &Node, namespace: &str, name: &str) -> Result<()> {
-    if node.namespace == namespace && node.name == name {
-        Ok(())
-    } else {
-        Err(invalid(format!("expected {name}, got {}", node.name)))
-    }
-}
 fn optional<'a>(node: &'a Node, namespace: &str, name: &str) -> Option<&'a str> {
     node.attributes
         .iter()
@@ -1402,31 +1092,6 @@ fn required<'a>(node: &'a Node, namespace: &str, name: &str) -> Result<&'a str> 
     optional(node, namespace, name)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid(format!("{} is missing attribute '{name}'", node.name)))
-}
-fn no_attributes(_node: &Node, _allowed: &[(&str, &str)]) -> Result<()> {
-    // Unknown attributes are retained by source-bound transactions. The
-    // semantic loader intentionally ignores them so extension producers can
-    // coexist with the typed core without forcing a lossy rewrite.
-    Ok(())
-}
-fn whitespace(node: &Node) -> Result<()> {
-    if node.text.trim().is_empty() {
-        Ok(())
-    } else {
-        Err(invalid(format!("unexpected text in {}", node.name)))
-    }
-}
-fn coordinate(node: &Node, name: &str) -> Result<u32> {
-    node.text
-        .trim()
-        .parse()
-        .map_err(|_source| invalid(format!("invalid object marker {name}")))
-}
-fn signed_coordinate(node: &Node, name: &str) -> Result<i64> {
-    node.text
-        .trim()
-        .parse()
-        .map_err(|_source| invalid(format!("invalid object marker {name}")))
 }
 fn parse_bool(value: &str, name: &str) -> Result<bool> {
     match value {

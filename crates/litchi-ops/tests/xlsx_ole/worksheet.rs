@@ -1,0 +1,78 @@
+//! Worksheet markup and part ownership regressions.
+use super::*;
+use std::io::{Cursor, Read as _, Write as _};
+
+const SHEET: &str = "xl/worksheets/sheet1.xml";
+
+fn change_part(file: &File, name: &str, change: impl Fn(&str) -> String) -> File {
+    let mut src = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut part = src.by_index(i).unwrap();
+        if part.name().unwrap() == name {
+            let mut s = String::new();
+            part.read_to_string(&mut s).unwrap();
+            let edited = change(&s);
+            assert!(edited != s);
+            out.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(edited.as_bytes()).unwrap();
+        } else {
+            out.raw_copy_file(part).unwrap();
+        }
+    }
+    litchi_ops::open_bytes(out.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn attachments_on_a_hundred_thousand_cells() {
+    use std::fmt::Write as _;
+    let mut grid = String::from("<sheetData>");
+    for row in 1..=10000 {
+        write!(grid, r#"<row r="{row}">"#).unwrap();
+        for col in 'A'..='J' {
+            write!(grid, r#"<c r="{col}{row}"><v>{row}</v></c>"#).unwrap();
+        }
+        grid.push_str("</row>");
+    }
+    grid.push_str("</sheetData>");
+    let file = change_part(&blank(), SHEET, |s| s.replace("<sheetData/>", &grid));
+    let added = file
+        .add("/Sheet1", NewNode::wire("ole").prop(Key::wire("src"), DATA))
+        .unwrap()
+        .file;
+    let changed = added
+        .set(
+            PATH,
+            props! {Key::wire("anchor")=>"L2:P9",Key::wire("progId")=>"Package2"},
+        )
+        .unwrap();
+    assert_eq!(changed.query("ole").unwrap().count(), 1);
+    assert_eq!(prop(&changed, PATH, "anchor"), "L2:P9");
+    let removed = changed.remove(PATH).unwrap();
+    assert!(xml(&removed, "/xl/worksheets/sheet1.xml").contains(&grid));
+    assert_eq!(removed.query("ole").unwrap().count(), 0);
+    let dump = changed.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("ole")),
+        "{:?}",
+        dump.warnings()
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank().batch(dump.items(), mode).unwrap();
+        assert_eq!(prop(copy.file(), PATH, "progId"), "Package2");
+        assert_eq!(content(copy.file()), content(&changed));
+        assert_eq!(
+            copy.file()
+                .get("/Sheet1/J10000")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("10000")
+        );
+    }
+}

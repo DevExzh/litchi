@@ -10,7 +10,7 @@ use std::ops::Range;
 #[cfg(feature = "equation")]
 use crate::equation_objects::list;
 use crate::error::{Error, Result, invalid};
-use crate::ole_objects::{OleObject, OleObjectMarker, parse_ole_objects};
+use crate::ole_objects::{OleObject, OleObjectMarker, codec::scan};
 use crate::part_edit::WorksheetLayout;
 use markup::{Collection, EMU_PER_PIXEL, MAX_OBJECTS, PICTURE_SHAPE_TYPE};
 pub use read::{Attachment, Part};
@@ -109,8 +109,12 @@ fn collection(xml: &[u8], layout: &WorksheetLayout) -> Result<Option<Collection>
 }
 
 /// The parsed object `shape_id` and its siblings.
-fn parsed(xml: &[u8], shape_id: u32) -> Result<(OleObject, Vec<OleObject>)> {
-    let objects = parse_ole_objects(xml)?
+fn parsed(
+    xml: &[u8],
+    layout: &WorksheetLayout,
+    shape_id: u32,
+) -> Result<(OleObject, Vec<OleObject>)> {
+    let objects = scan::objects(xml, Some(layout))?
         .ok_or_else(|| invalid("the worksheet has no oleObjects"))?
         .objects;
     let (mine, others): (Vec<_>, Vec<_>) = objects
@@ -144,7 +148,7 @@ pub(crate) fn add_object(
             "embedded objects are written to Transitional worksheets only",
         ));
     }
-    let existing = parse_ole_objects(&xml)?
+    let existing = scan::objects(&xml, Some(&layout))?
         .map(|objects| objects.objects)
         .unwrap_or_default();
     if existing.len() >= MAX_OBJECTS {
@@ -326,8 +330,8 @@ pub(crate) fn set_object(
 ) -> Result<()> {
     opc.get_part_mut(embedding)?.set_blob(object);
     let mut xml = opc.get_part(worksheet)?.blob().to_vec();
-    let (current, others) = parsed(&xml, shape_id)?;
     let layout = WorksheetLayout::scan(&xml)?;
+    let (current, others) = parsed(&xml, &layout, shape_id)?;
     // A VML drawing or drawing whose part is missing is left alone.
     let vml =
         legacy_drawing(opc, worksheet, &layout)?.filter(|(_, name)| opc.get_part(name).is_ok());
@@ -597,11 +601,11 @@ pub(crate) fn remove_object(
     shape_id: u32,
 ) -> Result<()> {
     let mut xml = opc.get_part(worksheet)?.blob().to_vec();
-    let (current, others) = parsed(&xml, shape_id)?;
     let mut orphans = Vec::new();
 
     // The worksheet entry, or the whole `<oleObjects>` with the last one.
     let layout = WorksheetLayout::scan(&xml)?;
+    let (current, others) = parsed(&xml, &layout, shape_id)?;
     let entries =
         collection(&xml, &layout)?.ok_or_else(|| invalid("the worksheet has no oleObjects"))?;
     let entry = entries
