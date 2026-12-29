@@ -158,21 +158,10 @@ impl HeaderFooter {
                 ));
             }
         }
-        let mut offset = HEADER_FOOTER_FIXED_LEN;
-        let mut strings = [String::new(), String::new(), String::new(), String::new()];
-        for (string, &count) in strings.iter_mut().zip(&counts) {
-            if count == 0 {
-                continue;
-            }
-            *string = parse_no_cch_string(data, &mut offset, count)?;
-        }
-        if offset != data.len() {
-            return Err(invalid(
-                HEADER_FOOTER_RECORD_TYPE,
-                "header/footer character counts do not match the payload",
-            ));
-        }
-        let [even_header, even_footer, first_header, first_footer] = strings;
+        // Excel repeats each nonzero count in the XLUnicodeString. Also
+        // accept earlier writers that used XLUnicodeStringNoCch throughout.
+        let [even_header, even_footer, first_header, first_footer] =
+            read_strings(data, counts, true).or_else(|_| read_strings(data, counts, false))?;
         Ok(Self {
             sheet_view_guid: (guid != [0; 16]).then_some(guid),
             diff_odd_even,
@@ -239,7 +228,7 @@ impl HeaderFooter {
             &self.first_header,
             &self.first_footer,
         ] {
-            write_no_cch_string(&mut payload, text);
+            write_string(&mut payload, text);
         }
         Ok(payload)
     }
@@ -255,8 +244,33 @@ fn validate_header_footer_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Parse an `XLUnicodeStringNoCch` (MS-XLS 2.5.296) of `count` characters,
-/// advancing `offset` past the consumed bytes.
+fn read_strings(data: &[u8], counts: [usize; 4], prefixed: bool) -> Result<[String; 4]> {
+    let mut offset = HEADER_FOOTER_FIXED_LEN;
+    let mut strings = [String::new(), String::new(), String::new(), String::new()];
+    let mismatch = || {
+        invalid(
+            HEADER_FOOTER_RECORD_TYPE,
+            "header/footer character counts do not match the payload",
+        )
+    };
+    for (string, count) in strings.iter_mut().zip(counts) {
+        if count == 0 {
+            continue;
+        }
+        if prefixed {
+            if offset + 2 > data.len() || usize::from(read_u16(data, offset)) != count {
+                return Err(mismatch());
+            }
+            offset += 2;
+        }
+        *string = parse_no_cch_string(data, &mut offset, count)?;
+    }
+    if offset != data.len() {
+        return Err(mismatch());
+    }
+    Ok(strings)
+}
+
 fn parse_no_cch_string(data: &[u8], offset: &mut usize, count: usize) -> Result<String> {
     let flags = *data.get(*offset).ok_or(Error::InvalidLength {
         expected: *offset + 1,
@@ -292,13 +306,14 @@ fn parse_no_cch_string(data: &[u8], offset: &mut usize, count: usize) -> Result<
     }
 }
 
-/// Append an `XLUnicodeStringNoCch`, compressing to one byte per character
+/// Append a nonempty `XLUnicodeString`, compressing to one byte per character
 /// when every code unit fits.
-fn write_no_cch_string(out: &mut Vec<u8>, text: &str) {
+fn write_string(out: &mut Vec<u8>, text: &str) {
     let units = text.encode_utf16().collect::<Vec<_>>();
     if units.is_empty() {
         return;
     }
+    out.extend_from_slice(&crate::utils::truncate_usize_to_u16(units.len()).to_le_bytes());
     let compressed = units.iter().all(|&unit| unit <= 0x00FF);
     out.push(u8::from(!compressed));
     for unit in units {

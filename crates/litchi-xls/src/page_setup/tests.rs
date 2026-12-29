@@ -138,8 +138,7 @@ fn out_of_bounds_page_break_spans_read_as_the_whole_sheet() {
 #[test]
 fn unsorted_or_overlapping_page_breaks_keep_their_stored_order() {
     let overlapping = [2, 0, 4, 0, 0, 0, 10, 0, 4, 0, 9, 0, 12, 0];
-    let (breaks, repairs) =
-        page_breaks(&overlapping, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
+    let (breaks, repairs) = page_breaks(&overlapping, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
     assert_eq!(breaks.len(), 2);
     assert_eq!(
         repairs,
@@ -251,9 +250,7 @@ fn reads_poi_page_setup_fixtures() {
 
     let breaks = Reader::new(File::open(fixture("SimpleWithPageBreaks.xls")).unwrap()).unwrap();
     let page = breaks.xls_worksheet(0).unwrap().page_setup().unwrap();
-    assert!(
-        !page.horizontal_page_breaks().is_empty() || !page.vertical_page_breaks().is_empty()
-    );
+    assert!(!page.horizontal_page_breaks().is_empty() || !page.vertical_page_breaks().is_empty());
 }
 
 fn header_footer_record(flags: u16, counts: [u16; 4], strings: &[u8]) -> Vec<u8> {
@@ -289,7 +286,13 @@ fn parses_header_footer_even_and_first_pages() {
     assert_eq!(parsed.first_header(), "文");
     assert_eq!(parsed.first_footer(), "");
     assert!(parsed.sheet_view_guid().is_none());
-    assert_eq!(parsed.to_payload().unwrap(), data);
+    let excel = header_footer_record(
+        0x000F,
+        [2, 0, 1, 0],
+        &[2, 0, 0, b'E', b'H', 1, 0, 1, 0x87, 0x65],
+    );
+    assert_eq!(parsed.to_payload().unwrap(), excel);
+    assert_eq!(HeaderFooter::parse(&excel).unwrap(), parsed);
 }
 
 #[test]
@@ -315,17 +318,13 @@ fn rejects_malformed_header_footer_records() {
     let mut strings = Vec::new();
     strings.push(0);
     strings.extend_from_slice(b"EH");
-    assert!(
-        HeaderFooter::parse(&header_footer_record(0x000C, [2, 0, 0, 0], &strings)).is_err()
-    );
+    assert!(HeaderFooter::parse(&header_footer_record(0x000C, [2, 0, 0, 0], &strings)).is_err());
     // Character count above the 255-unit limit.
     assert!(HeaderFooter::parse(&header_footer_record(0x000F, [256, 0, 0, 0], &[])).is_err());
     // Trailing garbage after the declared strings.
     assert!(HeaderFooter::parse(&header_footer_record(0x000C, [0, 0, 0, 0], &[0])).is_err());
     // Truncated string payload.
-    assert!(
-        HeaderFooter::parse(&header_footer_record(0x0001, [3, 0, 0, 0], &[0, b'E'])).is_err()
-    );
+    assert!(HeaderFooter::parse(&header_footer_record(0x0001, [3, 0, 0, 0], &[0, b'E'])).is_err());
 }
 
 #[test]
