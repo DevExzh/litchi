@@ -1,6 +1,9 @@
 //! Track dependencies at their original coordinates while the splice planner
 //! reads the tags. A repeated run and a matrix each have a single owner.
 
+mod changes;
+pub(crate) use changes::{Input, independent, refresh};
+
 use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
 use crate::codec::formula::pieces::pieces;
 use litchi_core::sheet::shift::{Sensitivity, sensitivity};
@@ -92,6 +95,9 @@ pub(super) struct Results {
     target: usize,
     moved: bool,
     inserted_data: bool,
+    writes: Vec<(Area, bool)>,
+    aliases: bool,
+    tabs: Option<changes::Tabs>,
     removed: Vec<(u32, u32)>,
 }
 
@@ -327,7 +333,7 @@ impl Results {
         } else {
             #[cfg(test)]
             OWNED_ADDRESSES.set(OWNED_ADDRESSES.get() + 1);
-            sf::parse_address(raw)?
+            sf::parse_address(raw).or_else(|| super::references::whole_axis(raw))?
         };
         let sheet = match name {
             Some(n) => *self.sheets.get(&n.to_lowercase())?,
@@ -335,7 +341,9 @@ impl Results {
         };
         let last = if let Some((_, tail)) = raw.rsplit_once(':')
             && !tail.starts_with('.')
-            && let Some((Some(name), _)) = sf::address_cell(tail)
+            && let Some(name) = tail
+                .rsplit_once('.')
+                .and_then(|(name, _)| super::references::owner(name))
         {
             *self.sheets.get(&name.to_lowercase())?
         } else {
@@ -353,7 +361,7 @@ impl Results {
 
     fn scan(
         &self,
-        grid: &Grid<'_>,
+        grid: Option<&Grid<'_>>,
         change: Change<'_>,
         inputs: &mut Vec<(Area, usize)>,
         links: &mut HashMap<usize, Vec<usize>>,
@@ -376,7 +384,7 @@ impl Results {
             }
         };
         for (index, f) in self.formulas.iter().enumerate() {
-            let named = grid.spans[f.span].local != "table-cell";
+            let named = grid.is_some_and(|g| g.spans[f.span].local != "table-cell");
             let moved = self.touched(f.at, change);
             let text = body(&f.text);
             let mut rest = text;
@@ -451,6 +459,47 @@ impl Results {
                     lookup = (short_name == Some("LOOKUP")).then(Lookup::default);
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
+                    if change.rows().is_none() {
+                        // A single literal A1 address is an ordinary input.
+                        // Concatenation, a name or a mode flag can change
+                        // the address and must take the dynamic path.
+                        if call == Indirect
+                            && grid.is_some()
+                            && !named
+                            && let Some((raw, tail)) = rest.trim_start()[1..]
+                                .trim_start()
+                                .strip_prefix('"')
+                                .and_then(|s| s.split_once('"'))
+                            && tail.trim_start().starts_with(')')
+                            && self.name(f.at.sheet, raw).is_none()
+                            && let Some((area, last)) = self.area(f.at.sheet, raw)
+                            && area.sheet == last
+                            && self
+                                .tabs
+                                .as_ref()
+                                .is_none_or(|tabs| !tabs.renamed && tabs.added != Some(area.sheet))
+                        {
+                            inputs.push((area, index));
+                            call = General;
+                        }
+                        if matches!(short_name, Some("SHEET" | "SHEETS")) {
+                            call = OtherAxis;
+                            if self.ordinal_changed(
+                                f.at.sheet,
+                                named,
+                                short_name == Some("SHEETS"),
+                                rest,
+                            ) {
+                                pending.push(index);
+                            }
+                        }
+                        if let Some(tabs) = &self.tabs
+                            && (matches!(call, Cell | Indirect)
+                                || formula_text && (tabs.renamed || tabs.added == Some(f.at.sheet)))
+                        {
+                            pending.push(index);
+                        }
+                    }
                     // SUMIF and AVERAGEIF project the criteria rectangle from
                     // the first cell of their third argument. Like OFFSET,
                     // they can read outside every explicit reference.
@@ -482,6 +531,12 @@ impl Results {
                     || token.eq_ignore_ascii_case("FALSE")
                 {
                     continue;
+                }
+                // The quick check has no name catalog. Even a token that
+                // looks like a cell (DB1) can name a database range.
+                if grid.is_none() && !token.starts_with('[') {
+                    pending.push(index);
+                    break;
                 }
                 let mut addr = token;
                 if let Some(n) = self.name(f.at.sheet, token) {
@@ -544,6 +599,9 @@ impl Results {
                 };
                 if stack.iter().any(|frame| frame.1) {
                     expressions.add(area, index);
+                    if arg && !self.writes.is_empty() && stack.last().is_some_and(|frame| frame.1) {
+                        continue;
+                    }
                 }
                 let position = stack.iter().any(|frame| matches!(frame.0, Position | Cell));
                 let (lo, hi) = (area.lo[d], area.hi[d]);
@@ -558,6 +616,13 @@ impl Results {
                     continue;
                 }
                 if area.sheet != last {
+                    if self
+                        .tabs
+                        .as_ref()
+                        .is_some_and(|t| t.planes(area.sheet, last))
+                    {
+                        pending.push(index);
+                    }
                     let planes = area.sheet.min(last)..=area.sheet.max(last);
                     for &sheet in self.sheets.values().filter(|s| planes.contains(s)) {
                         let part = Area { sheet, ..area };
@@ -585,15 +650,16 @@ impl Results {
                                 .partition_point(|&(_, end)| end < area.lo[1 - d]),
                         )
                         .is_some_and(|&(start, _)| start <= area.hi[1 - d]);
-                if (translated && position)
-                    || (resized || reorder)
-                        && (!aggregate || self.inserted_data || lost || reorder && resized)
-                    || (lo != hi
-                        && !f.matrix
-                        && !matches!(kind, Aggregate | Position | Length)
-                        && (offset(area) != offset(f.at)
-                            || named
-                            || (moved && f.at.lo[d] != f.at.hi[d])))
+                if change.rows().is_some()
+                    && ((translated && position)
+                        || (resized || reorder)
+                            && (!aggregate || self.inserted_data || lost || reorder && resized)
+                        || (lo != hi
+                            && !f.matrix
+                            && !matches!(kind, Aggregate | Position | Length)
+                            && (offset(area) != offset(f.at)
+                                || named
+                                || (moved && f.at.lo[d] != f.at.hi[d]))))
                 {
                     pending.push(index);
                 }
@@ -629,7 +695,7 @@ impl Results {
         let mut pending = Vec::new();
         let mut dynamic = Vec::new();
         let mut expressions = self.scan(
-            grid,
+            Some(grid),
             change,
             &mut inputs,
             &mut links,
@@ -652,12 +718,18 @@ impl Results {
         if self.moved {
             pending.append(&mut dynamic);
         }
-        if pending.is_empty() {
+        if pending.is_empty() && self.writes.is_empty() {
             return Ok(());
         }
         let mut readers = Readers::default();
         for (area, index) in inputs {
             readers.add(area, index);
+        }
+        for (area, formula) in self.writes {
+            readers.visit(area, &mut pending);
+            if formula {
+                expressions.visit(area, &mut pending);
+            }
         }
         let mut followers = Vec::new();
         let mut seen = vec![false; self.formulas.len()];
@@ -677,12 +749,12 @@ impl Results {
             if f.matrix {
                 self.members.visit(f.at, &mut followers);
             }
-            grid.clear_result(f.span, Some(f.edit), edits)?;
+            grid.clear_result(f.span, Some(f.edit), edits, self.aliases)?;
         }
         followers.sort_unstable();
         followers.dedup();
         for span in followers {
-            grid.clear_result(span, None, edits)?;
+            grid.clear_result(span, None, edits, self.aliases)?;
         }
         Ok(())
     }
@@ -694,6 +766,7 @@ impl Grid<'_> {
         index: usize,
         edit: Option<usize>,
         edits: &mut Vec<Splice>,
+        aliases: bool,
     ) -> Result<()> {
         let s = &self.spans[index];
         let original = &self.xml[s.start..s.tag_end];
@@ -706,7 +779,42 @@ impl Grid<'_> {
             .unwrap_or(original);
         let (name, mut attrs, empty) = sf::tag_parts(tag)?;
         let old_len = attrs.len();
-        attrs.retain(|(key, _)| !key.starts_with("office:") && key != "calcext:value-type");
+        let mut resolved = if aliases {
+            crate::advanced::resolved_attributes(self.xml, self.spans, index)?
+        } else {
+            Vec::new()
+        }
+        .into_iter();
+        attrs.retain(|(key, _)| {
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                return true;
+            }
+            let attr = resolved.next();
+            let (office, calc, local) = if let Some(a) = &attr {
+                (
+                    a.namespace.as_deref() == Some(sf::OFFICE),
+                    a.namespace.as_deref() == Some(sf::CALCEXT),
+                    a.local.as_str(),
+                )
+            } else {
+                (
+                    key.starts_with("office:"),
+                    key.starts_with("calcext:"),
+                    key.rsplit(':').next().unwrap_or(""),
+                )
+            };
+            !((office || calc) && local == "value-type"
+                || office
+                    && matches!(
+                        local,
+                        "value"
+                            | "string-value"
+                            | "date-value"
+                            | "time-value"
+                            | "boolean-value"
+                            | "currency"
+                    ))
+        });
         if old_len != attrs.len() {
             // A replacement start tag must be compact even if the input
             // used additional spaces around its attributes.

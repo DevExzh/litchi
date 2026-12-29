@@ -6,6 +6,7 @@ use litchi_core::{Error, Position, Result};
 use litchi_odf_common::XmlStreamLimits;
 
 use super::{Cell, Sheet, validation};
+use crate::advanced::sheet_features::layout::shift::results::Input;
 use crate::package::Archive;
 
 /// Maximum number of logical cell replacements accepted by one batch.
@@ -169,6 +170,7 @@ impl Snapshot {
             before: self.clone(),
             draft: self.sheets.to_vec(),
             keep_map_rows: false,
+            writes: Vec::new(),
         }
     }
 }
@@ -179,6 +181,7 @@ pub struct Edit {
     before: Snapshot,
     draft: Vec<Sheet>,
     pub(crate) keep_map_rows: bool,
+    pub(crate) writes: Vec<Input>,
 }
 
 impl Edit {
@@ -270,7 +273,9 @@ impl Edit {
         column: usize,
         cell: Cell,
     ) -> Result<Option<()>> {
-        self.update(selector.into(), |sheet| sheet.set_cell(row, column, cell))
+        self.update(selector.into(), (row, column), |sheet| {
+            sheet.set_cell(row, column, cell)
+        })
     }
 
     /// Atomically replace a bounded collection of logical cells.
@@ -299,7 +304,15 @@ impl Edit {
 
         validate_cell_changes(&mut changes)?;
 
-        let effective = effective_cell_changes(&self.draft[index], changes);
+        let mut writes = Vec::new();
+        let effective = filter_changes(&self.draft[index], changes, &mut |old, change| {
+            writes.extend(Input::changed(
+                index,
+                [change.row as u32, change.column as u32],
+                old,
+                Some(&change.cell),
+            ));
+        });
         let changed = effective.len();
         if changed == 0 {
             return Ok(Some(0));
@@ -315,6 +328,7 @@ impl Edit {
             !self.keep_map_rows,
         )?;
         self.publish(candidate)?;
+        self.writes.extend(writes);
         Ok(Some(changed))
     }
 
@@ -329,7 +343,9 @@ impl Edit {
         row: usize,
         column: usize,
     ) -> Result<Option<()>> {
-        self.update(selector.into(), |sheet| sheet.clear_cell(row, column))
+        self.update(selector.into(), (row, column), |sheet| {
+            sheet.clear_cell(row, column)
+        })
     }
 
     /// Set one inert cell formula.
@@ -345,7 +361,7 @@ impl Edit {
         formula: impl Into<String>,
     ) -> Result<Option<()>> {
         let formula_text = formula.into();
-        self.update(selector.into(), |sheet| {
+        self.update(selector.into(), (row, column), |sheet| {
             sheet.set_formula(row, column, formula_text)
         })
     }
@@ -363,7 +379,7 @@ impl Edit {
         style_name: impl Into<String>,
     ) -> Result<Option<()>> {
         let style_name_text = style_name.into();
-        self.update(selector.into(), |sheet| {
+        self.update(selector.into(), (row, column), |sheet| {
             sheet.set_cell_style(row, column, style_name_text)
         })
     }
@@ -380,6 +396,7 @@ impl Edit {
     /// Discard every staged change in place.
     pub fn reset(&mut self) {
         self.draft = self.before.sheets.to_vec();
+        self.writes.clear();
     }
 
     /// Validate, rewrite compact content XML, reparse, and publish atomically.
@@ -446,6 +463,7 @@ impl Edit {
     fn update(
         &mut self,
         selector: Selector<'_>,
+        (row, column): (usize, usize),
         operation: impl FnOnce(&mut Sheet) -> Result<()>,
     ) -> Result<Option<()>> {
         let Some(index) = select(&self.draft, selector)? else {
@@ -453,7 +471,11 @@ impl Edit {
         };
         let mut candidate = self.draft.clone();
         operation(&mut candidate[index])?;
+        let old = self.draft[index].cell(row, column);
+        let new = candidate[index].cell(row, column);
+        let changed = Input::changed(index, [row as u32, column as u32], old, new);
         self.publish(candidate)?;
+        self.writes.extend(changed);
         Ok(Some(()))
     }
 
@@ -562,6 +584,14 @@ pub(crate) fn select(sheets: &[Sheet], selector: Selector<'_>) -> Result<Option<
 }
 
 pub(crate) fn effective_cell_changes(sheet: &Sheet, changes: Vec<CellChange>) -> Vec<CellChange> {
+    filter_changes(sheet, changes, &mut |_, _| {})
+}
+
+fn filter_changes(
+    sheet: &Sheet,
+    changes: Vec<CellChange>,
+    record: &mut dyn FnMut(Option<&Cell>, &CellChange),
+) -> Vec<CellChange> {
     let mut effective = Vec::with_capacity(changes.len());
     let mut row_index = 0usize;
     let mut row_start = 0usize;
@@ -596,6 +626,7 @@ pub(crate) fn effective_cell_changes(sheet: &Sheet, changes: Vec<CellChange>) ->
             None
         });
         if existing.is_none_or(|cell| !cell.equivalent_run(&change.cell)) {
+            record(existing, &change);
             effective.push(change);
         }
     }

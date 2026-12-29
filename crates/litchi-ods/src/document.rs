@@ -1278,6 +1278,7 @@ impl Edit {
             edit.keep_map_rows = edit.keep_map_rows && self.maps_allowed();
             let mapped = edit.keep_map_rows;
             update(&mut edit)?;
+            let writes = std::mem::take(&mut edit.writes);
             let commit = edit.commit()?;
             if !commit.changed() {
                 return Ok(None);
@@ -1288,6 +1289,10 @@ impl Edit {
                 && self.steps.is_empty()
                 && conditional::same_assignments(snapshot.sheets(), target.sheets());
             let package = target.package_owner();
+            if let Some(result) = self.input_results(&package, target.sheets(), &writes)? {
+                let bytes = result.shared_bytes_owner();
+                return Ok(Some((Arc::new(result), bytes, provenance_spliced)));
+            }
             Ok(Some((
                 package,
                 target.into_shared_bytes(),
@@ -1982,7 +1987,7 @@ impl Edit {
             sheet,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("sheet.insert", &sheet.name, bytes)
+        self.stage_spliced_family("sheet.insert", &sheet.name, self.sheet_results(bytes)?)
     }
 
     /// Remove one worksheet by exact name.
@@ -2013,7 +2018,7 @@ impl Edit {
             charts,
             self.before.limits.package_bytes,
         )?;
-        self.stage_structure("sheet.remove", sheet, bytes)
+        self.stage_structure("sheet.remove", sheet, self.sheet_results(bytes)?)
     }
 
     /// Move one complete, dependency-free worksheet to a checked final position.
@@ -2054,7 +2059,7 @@ impl Edit {
             final_position,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("sheet.move", sheet, bytes)
+        self.stage_spliced_family("sheet.move", sheet, self.sheet_results(bytes)?)
     }
 
     /// Copy one complete, dependency-free worksheet to a checked final position and name.
@@ -2109,7 +2114,7 @@ impl Edit {
         self.stage_structure(
             "sheet.copy",
             &format!("sha256:{source_id}->sha256:{destination_id}@{final_position}"),
-            bytes,
+            self.sheet_results(bytes)?,
         )
     }
 
@@ -2155,7 +2160,7 @@ impl Edit {
             &format!(
                 "source:{source_id}/sheet:{source_sheet_id}->sha256:{destination_id}@{position_id}"
             ),
-            bytes,
+            self.sheet_results(bytes)?,
         )
     }
 
