@@ -157,10 +157,19 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
                 return;
             }
             let links = node.dump_drawing_links();
-            if links.present {
-                let (pictures, objects) = out.xlsx_drawings.collect(node, index, links.images);
-                warn_objects(out, index, pictures, objects);
+            let (pictures, objects, attachments) =
+                out.xlsx_drawings
+                    .collect(node, index, links, &mut out.warnings);
+            if attachments != Some(0) {
+                let message = match attachments {
+                    Some(1) => format!("dump skipped 1 embedded object on /sheet[{index}]"),
+                    Some(n) => format!("dump skipped {n} embedded objects on /sheet[{index}]"),
+                    None => format!("dump could not read the embedded objects on /sheet[{index}]"),
+                };
+                out.warnings
+                    .push(Error::new(Code::UnsupportedElement, message));
             }
+            warn_objects(out, index, pictures, objects);
             if !links.charts {
                 return;
             }

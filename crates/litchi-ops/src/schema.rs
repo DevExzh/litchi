@@ -239,6 +239,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "picture" => SHEET_PICTURE_ALIASES,
             "table" => crate::format::xlsx::tables::ALIASES,
             "slicer" => crate::format::xlsx::SLICER_ALIASES,
+            "ole" => crate::format::xlsx::OLE_ALIASES,
             _ => &[],
         };
     }
