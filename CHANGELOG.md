@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
