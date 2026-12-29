@@ -621,7 +621,17 @@ impl Doc {
             return Ok(None);
         };
         let mut edit = self.native_edit(limits)?;
-        let mut group = edit.lists()?;
+        let mut group = edit.lists().map_err(|error| {
+            use litchi_doc::body_text::{Error::Refused, Refusal};
+            use litchi_doc::package::edit::Error::Body;
+            match error {
+                Body(Refused(reason @ Refusal::PropertyModifiers)) => {
+                    Error::new(Code::UnsupportedCapability, reason.to_string())
+                        .with_format(FileFormat::Doc)
+                },
+                _ => error.into(),
+            }
+        })?;
         target.remove(&mut group, limits)?;
         group.finish()?;
         self.publish(edit, 1, limits).map(Some)

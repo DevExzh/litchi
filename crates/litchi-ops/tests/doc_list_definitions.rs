@@ -612,3 +612,20 @@ fn removing_unused_lists_checks_the_staged_positions() {
     let restored = result.patch().inverse().apply(result.file()).unwrap();
     assert!(restored.to_bytes().unwrap() == file.to_bytes().unwrap());
 }
+
+#[test]
+fn a_zero_style_index_in_no_list_survives_instance_removal() {
+    let source = include_bytes!("../../../test-data/ole/doc/FloatingPictures.doc");
+    let original = Package::from_bytes(source).unwrap();
+    let file = open_bytes(source.to_vec()).unwrap();
+    let removed = file.remove("/numbering/num[1]").unwrap();
+    let saved = Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        prop(&removed, "/numbering", "numCount").as_deref(),
+        Some("3")
+    );
+    assert_eq!(
+        original.document().stylesheet().unwrap().get(12),
+        saved.document().stylesheet().unwrap().get(12)
+    );
+}

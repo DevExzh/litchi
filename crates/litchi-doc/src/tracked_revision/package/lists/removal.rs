@@ -108,7 +108,10 @@ impl RevisionEditor {
                 let bytes = record
                     .get(pos..pos + len)
                     .ok_or_else(|| corrupted("truncated list style"))?;
-                let group = if bytes.starts_with(&style.index.to_le_bytes()) {
+                // Word also stores a zero style index in the No List UPX.
+                let group = if bytes.starts_with(&style.index.to_le_bytes())
+                    || style.kind == StyleKind::Numbering && bytes.starts_with(&[0, 0])
+                {
                     pos += 2;
                     &bytes[2..]
                 } else {
