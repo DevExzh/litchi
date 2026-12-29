@@ -4,7 +4,7 @@
 //! Targets that take borders, margins and shading on the cell itself write
 //! what this module resolves.
 
-use super::model::{CellMargins, CellProps, Document, StyleKind, TableBorders, TableProps};
+use super::model::{CellProps, Document, StyleKind, TableProps};
 
 /// Overlays `over` on `base`: every property `over` sets wins.
 macro_rules! overlay {
@@ -13,18 +13,10 @@ macro_rules! overlay {
     };
 }
 
-fn overlay_borders(base: &mut TableBorders, over: &TableBorders) {
-    overlay!(base, over; top, left, bottom, right, inside_horizontal, inside_vertical);
-}
-
-fn overlay_margins(base: &mut CellMargins, over: &CellMargins) {
-    overlay!(base, over; top, left, bottom, right);
-}
-
 fn overlay_table(base: &mut TableProps, over: &TableProps) {
     overlay!(base, over; style, width, alignment, indent, cell_spacing, shading);
-    overlay_borders(&mut base.borders, &over.borders);
-    overlay_margins(&mut base.cell_margins, &over.cell_margins);
+    base.borders = over.borders.over(base.borders);
+    base.cell_margins = over.cell_margins.over(base.cell_margins);
     base.fixed_layout |= over.fixed_layout;
     base.bidi_visual |= over.bidi_visual;
 }
@@ -68,36 +60,20 @@ pub(super) fn effective(model: &Document, table: &TableProps) -> TableProps {
 /// properties `table`.
 pub(super) fn cell(table: &TableProps, cell: &CellProps) -> CellProps {
     let mut props = *cell;
-    props.margins = table.cell_margins;
-    overlay_margins(&mut props.margins, &cell.margins);
+    props.margins = cell.margins.over(table.cell_margins);
     props.shading = cell.shading.or(table.shading);
     props
 }
 
 /// The borders in effect on the four sides of a cell.
 #[cfg(any(feature = "rtf", feature = "odt"))]
-pub(super) fn cell_borders(table: &TableProps, cell: &CellProps, edges: Edges) -> TableBorders {
-    let inherited = &table.borders;
-    let side = |edge, outer, inside| if edge { outer } else { inside };
-    TableBorders {
-        top: cell
-            .borders
-            .top
-            .or(side(edges.top, inherited.top, inherited.inside_horizontal)),
-        left: cell
-            .borders
-            .left
-            .or(side(edges.left, inherited.left, inherited.inside_vertical)),
-        bottom: cell.borders.bottom.or(side(
-            edges.bottom,
-            inherited.bottom,
-            inherited.inside_horizontal,
-        )),
-        right: cell.borders.right.or(side(
-            edges.right,
-            inherited.right,
-            inherited.inside_vertical,
-        )),
-        ..TableBorders::default()
-    }
+pub(super) fn cell_borders(
+    table: &TableProps,
+    cell: &CellProps,
+    edges: Edges,
+) -> super::model::TableBorders {
+    table.borders.for_cell(
+        cell.borders,
+        [edges.top, edges.left, edges.bottom, edges.right],
+    )
 }
