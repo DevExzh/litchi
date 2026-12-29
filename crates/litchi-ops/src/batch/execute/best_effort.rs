@@ -9,7 +9,12 @@ use super::{
 };
 
 #[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
-pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>) -> bool {
+pub(super) fn starts(
+    file: &File,
+    _edit: &Edit,
+    item: &BatchItem<'_>,
+    #[cfg(feature = "odt")] outline: &mut bool,
+) -> bool {
     // Standalone paragraph formatting gains nothing from a second savepoint.
     // Only a dump on the blank template needs to fold its trailing settings.
     #[cfg(feature = "doc")]
@@ -17,8 +22,14 @@ pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>) -> bool {
         return false;
     }
     #[cfg(feature = "odt")]
-    if matches!(file, File::Odt(_)) && (!_edit.odt_replay || !_edit.supports_coalesced_add()) {
-        return false;
+    if matches!(file, File::Odt(_)) {
+        if !_edit.odt_replay || !_edit.supports_coalesced_add() {
+            return false;
+        }
+        *outline = *outline || crate::format::odt::write::coalesce::starts_outline(item);
+        if !*outline {
+            return false;
+        }
     }
     candidate(file, item)
 }

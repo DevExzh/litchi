@@ -649,3 +649,24 @@ fn replay_refusals_keep_their_wire_positions_and_neighbours() {
     assert!(matches!(&result.value()[at], ItemResult::Failed(e) if e.item()==Some(at)));
     assert_eq!(text(result.file(), "/body/p[3]"), "C");
 }
+
+#[test]
+fn ordinary_inline_replay_keeps_single_edit_history() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut rows = blank.dump().unwrap().items().to_vec();
+    let start = rows.len();
+    rows.extend([
+        add("/body", "paragraph", &[]),
+        add("/body/p[1]", "run", &[("text", "First")]),
+        add("/body/p[1]", "run", &[("text", "Second"), ("bold", "true")]),
+        add("/body/p[1]", "run", &[("text", "Third")]),
+    ]);
+    let history = |items: &[litchi_ops::BatchItem<'_>]| {
+        blank
+            .batch(items, BatchMode::BestEffort)
+            .unwrap()
+            .diagnostics()
+            .snapshot_bytes()
+    };
+    assert_eq!(history(&rows), history(&rows[start..]));
+}

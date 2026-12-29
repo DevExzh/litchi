@@ -732,6 +732,32 @@ pub(super) fn append_node(
 // limits, including the markup of every escaped character.
 pub(crate) const REPLAY_WINDOW: usize = 128;
 
+// A contents dump packs plain text into the paragraph add and emits
+// internal links before its index. Ordinary paragraph/run dumps keep
+// their original single-command history, including after a picture.
+pub(crate) fn starts_outline(item: &crate::BatchItem<'_>) -> bool {
+    if item.command != "add" {
+        return false;
+    }
+    match item.kind.as_deref() {
+        Some("toc" | "heading") => true,
+        Some("paragraph") => {
+            item.parent.as_deref() == Some("/body")
+                && item
+                    .props
+                    .as_ref()
+                    .is_some_and(|props| props.len() == 1 && props.get(crate::keys::TEXT).is_some())
+        },
+        Some("hyperlink") => item
+            .props
+            .as_ref()
+            .and_then(|props| props.get(crate::keys::URL))
+            .and_then(crate::PropValue::as_text)
+            .is_some_and(|url| url.starts_with("#_Toc") || url.starts_with("#__RefHeading__")),
+        _ => false,
+    }
+}
+
 pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
     if item.command != "add" || item.after.is_some() || item.index.is_some() {
         return None;

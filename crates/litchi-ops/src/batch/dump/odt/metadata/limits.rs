@@ -1,7 +1,7 @@
 //! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
 use crate::batch::dump::trial;
-use crate::format::odt::write::coalesce::{REPLAY_WINDOW, replay_group};
+use crate::format::odt::write::coalesce::{REPLAY_WINDOW, replay_group, starts_outline};
 
 pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
     // A history check can have moved body inlines past the document set.
@@ -96,11 +96,13 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut total = 0usize;
     let mut blank = false;
     let mut replay = false;
+    let mut outline = false;
     let mut previous = None;
     let mut window = 0;
     for item in items {
         replay |= item.command == "meta";
-        let group = if replay { replay_group(item) } else { None };
+        outline = outline || replay && starts_outline(item);
+        let group = if outline { replay_group(item) } else { None };
         // A different parent kind can require an isolated add before the
         // next native run. Charge both, also at a best-effort buffer edge.
         if group.is_none() || group != previous || window == REPLAY_WINDOW {
