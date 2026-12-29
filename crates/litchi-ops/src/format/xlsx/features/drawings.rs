@@ -14,6 +14,7 @@ impl Node<'_> {
         &self,
         media: &mut HashSet<String>,
         bytes: &mut usize,
+        attachments: &HashSet<u32>,
         add: &mut dyn FnMut(Kind, Props<'static>),
     ) -> Option<(bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
@@ -31,6 +32,7 @@ impl Node<'_> {
                 ElementKind::Picture => true,
                 ElementKind::Shape => false,
                 ElementKind::Frame => continue,
+                ElementKind::Other if e.id.is_some_and(|id| attachments.contains(&id)) => continue,
                 // Slicer omissions are reported by the pivot planner.
                 ElementKind::Other if e.slicer_frame && self.has_slicers() => continue,
                 _ => {
@@ -57,7 +59,7 @@ impl Node<'_> {
                     pictures = true;
                     continue;
                 }
-                let Some(src) = self.image_uri(&image.part, &eager) else {
+                let Some((src, _)) = self.part_uri(&image.part, &eager, None) else {
                     pictures = true;
                     continue;
                 };
@@ -75,13 +77,112 @@ impl Node<'_> {
         Some((pictures, shapes))
     }
 
-    fn image_uri(&self, path: &str, eager: &OnceCell<OpcPackage>) -> Option<String> {
-        fn encode(bytes: &[u8]) -> Option<String> {
-            let (mime, _) = super::super::feature_write::classify(bytes)?;
+    pub(crate) fn dump_attachments(
+        &self,
+        media: &mut HashSet<String>,
+        bytes: &mut usize,
+        shapes: &mut HashSet<u32>,
+        add: &mut dyn FnMut(usize, Props<'static>, Vec<&'static str>),
+    ) -> Option<usize> {
+        use super::super::feature_write::ole;
+        use litchi_xlsx::ole_objects::embedded::Part;
+        let Item::Sheet(sheet) = self.item() else {
+            return Some(0);
+        };
+        if !sheet.handle.is_grid() {
+            return Some(0);
+        }
+        let Ok(objects) = sheet.handle.attachments() else {
+            return None;
+        };
+        let eager = OnceCell::new();
+        let mut omitted = 0;
+        for (position, item) in objects.into_iter().enumerate() {
+            shapes.insert(item.object.shape_id);
+            let props = (|| {
+                let content = item.content.as_ref()?;
+                let anchor = ole::area(&item)?;
+                let program = item.object.program_id.as_deref()?;
+                if !litchi_xlsx::ole_objects::embedded::valid_program(program) {
+                    return None;
+                }
+                let image = item.preview.as_ref()?;
+                let kind = ole::value(&item, 3)?.to_string();
+                // Excel may collapse equal preview images into a single part.
+                // Keep each distinct file, emitting a shared preview only once.
+                let shared = media.contains(image.name.as_str());
+                let size = content
+                    .size
+                    .checked_add(if shared { 0 } else { image.size })?;
+                let size = usize::try_from(size).ok()?;
+                if size.saturating_add(*bytes) > 4 * 1024 * 1024
+                    || media.contains(content.name.as_str())
+                {
+                    return None;
+                }
+                let resource = |part: &Part, image: bool| {
+                    self.part_uri(part.name.as_str(), &eager, Some((part, image)))
+                };
+                let (src, protected) = resource(content, false)?;
+                // Older workbooks can contain a native encrypted package.
+                // Replay wraps it, so let add infer the matching program.
+                let mut props = Props::new()
+                    .with(Key::wire("anchor"), anchor.a1())
+                    .with(Key::wire("src"), src)
+                    .with(Key::wire("oleKind"), kind)
+                    .with(Key::wire("embedExt"), content.name.ext().to_owned());
+                let mut skipped = omitted_properties(&item.object);
+                if protected {
+                    if program != "Package" {
+                        skipped.push("progId");
+                    }
+                } else {
+                    props.push(Key::wire("progId"), program.to_owned());
+                }
+                if shared {
+                    skipped.push("shared preview");
+                } else {
+                    props.push(Key::wire("preview"), resource(image, true)?.0);
+                    media.insert(image.name.to_string());
+                }
+                *bytes += size;
+                media.insert(content.name.to_string());
+                Some((props, skipped))
+            })();
+            if let Some((props, skipped)) = props {
+                add(position + 1, props, skipped);
+            } else {
+                omitted += 1;
+            }
+        }
+        Some(omitted)
+    }
+
+    fn part_uri(
+        &self,
+        path: &str,
+        eager: &OnceCell<OpcPackage>,
+        attachment: Option<(&litchi_xlsx::ole_objects::embedded::Part, bool)>,
+    ) -> Option<(String, bool)> {
+        let encode = |bytes: &[u8]| -> Option<(String, bool)> {
+            use super::super::feature_write::{classify, ole};
+            let mut protected = false;
+            let mime = match attachment {
+                None => classify(bytes)?.0,
+                Some((_, true)) => ole::preview(bytes)?.0,
+                Some((part, false)) => {
+                    if !crate::format::embedded::admits(part.name.ext(), &part.content_type, bytes)
+                    {
+                        return None;
+                    }
+                    protected = crate::format::embedded::protected_office(part.name.ext(), bytes);
+                    &part.content_type
+                },
+            };
             let mut result = format!("data:{mime};base64,");
             STANDARD.encode_string(bytes, &mut result);
-            Some(result)
-        }
+            Some((result, protected))
+        };
         let uri = PackURI::new(path).ok()?;
         match &self.file().0.owner {
             XlsxOwner::Source(book) => encode(
@@ -102,6 +203,43 @@ impl Node<'_> {
             ),
         }
     }
+}
+
+// Keep the file when add cannot reproduce every worksheet attribute.
+// Compare explicit values with the ones the new worksheet entry writes.
+fn omitted_properties(object: &litchi_xlsx::ole_objects::OleObject) -> Vec<&'static str> {
+    use litchi_xlsx::ole_objects::Aspect;
+    let mut names = Vec::new();
+    let mut note = |name, skip| {
+        if skip {
+            names.push(name)
+        }
+    };
+    note("dvAspect", object.data_or_view_aspect == Some(Aspect::Icon));
+    note("link", object.link.is_some());
+    note("oleUpdate", object.update.is_some());
+    note("autoLoad", object.auto_load == Some(true));
+    if let Some(p) = &object.properties {
+        note("macro", p.macro_name.is_some());
+        note("altText", p.alt_text.is_some());
+        note("print", p.print == Some(false));
+        note("disabled", p.disabled == Some(true));
+        note("defaultSize", p.default_size != Some(false));
+        note("uiObject", p.ui_object.is_some());
+        note("autoFill", p.auto_fill.is_some());
+        note("autoLine", p.auto_line.is_some());
+        note("autoPict", p.auto_pict.is_some());
+        note("dde", p.dde.is_some());
+        note("moveWithCells", p.anchor.move_with_cells != Some(true));
+        note("sizeWithCells", p.anchor.size_with_cells == Some(true));
+        if [p.anchor.from, p.anchor.to]
+            .iter()
+            .any(|m| m.column_offset != 0 || m.row_offset != 0)
+        {
+            names.push("anchor offsets");
+        }
+    }
+    names
 }
 
 fn project(e: &Element, pic: bool, skipped: &mut bool) -> Option<Props<'static>> {

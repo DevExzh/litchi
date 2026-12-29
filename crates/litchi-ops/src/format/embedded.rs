@@ -1,7 +1,7 @@
-//! The file of an embedded object: how Word and PowerPoint store it.
+//! The file of an embedded object: how Word, Excel and PowerPoint store it.
 //!
-//! An Office Open XML file is stored as it is, and so is an older Office
-//! file, which is a compound file. Office wraps every other file in a compound
+//! Office files keep their native bytes. Excel needs an additional wrapper
+//! around encrypted Office Open XML. Other files also use a compound
 //! file whose `Ole10Native` stream ([MS-OLEDS] 2.3.6) holds its name and its
 //! bytes, and opens it with the program that Windows has for the name.
 
@@ -52,7 +52,7 @@ static OFFICE: &[Office] = &[
 /// type that its extension and content type say, and with a directory that
 /// can be read. Like there, what the file holds is its owner's business; Word
 /// does not load it with the document. Files with macros stay out.
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "docx", feature = "xlsx"))]
 pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
     let known = if ext == "bin" {
         content_type == OBJECT_TYPE
@@ -88,6 +88,7 @@ fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
+#[cfg(any(feature = "docx", feature = "pptx"))]
 pub(super) fn content_type(text: &str) -> Result<String> {
     if ObjectContent::accepts_content_type(text) {
         Ok(text.to_owned())
@@ -119,6 +120,12 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     store(source, bytes, hints, format).map(Some)
 }
 
+/// An Office type with a four-letter extension normally contains ZIP
+/// bytes. Excel needs a Package when that type contains a compound file.
+pub(super) fn protected_office(ext: &str, bytes: &[u8]) -> bool {
+    ext.len() == 4 && bytes.starts_with(OLE2_SIGNATURE)
+}
+
 fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {
     // A data URI states its type; a path has a name with an extension.
     let (name, stated) = match source.strip_prefix("data:") {
@@ -145,17 +152,21 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     let zip = bytes.starts_with(ZIP_SIGNATURE);
     // A ZIP signature alone also matches OpenDocument and ordinary archives.
     // Check for an Office main part even when the file has been renamed.
-    let probe = format == FileFormat::Pptx && zip && hints.package != Some(true);
+    let probe = zip
+        && (format == FileFormat::Xlsx
+            || (format == FileFormat::Pptx && hints.package != Some(true)));
     let (bytes, package) = if probe {
         let (bytes, detected) = office_archive(bytes);
-        if hints.extension.is_none() && hints.content_type.is_none() {
+        if hints.extension.is_none() && (format == FileFormat::Xlsx || hints.content_type.is_none())
+        {
             office = detected.or(office);
         }
         (bytes, detected.is_some())
     } else {
-        let package = hints
-            .package
-            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
+        let package = !(format == FileFormat::Xlsx && compound)
+            && hints
+                .package
+                .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
         (bytes, package)
     };
     if package && !compound && !zip {
@@ -185,9 +196,16 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
                 .with_property_wire("src"),
         );
     }
-    if !package && !raw {
-        let name =
-            name.unwrap_or_else(|| format!("embedded.{}", extension.as_deref().unwrap_or("bin")));
+    // Excel opens a native encrypted OOXML storage but cannot save its
+    // host workbook. A named Package preserves that storage intact.
+    let protected =
+        format == FileFormat::Xlsx && office.is_some_and(|o| protected_office(o.0, &bytes));
+    if protected || (!package && !raw) {
+        let suffix = extension
+            .as_deref()
+            .or_else(|| office.map(|o| o.0))
+            .unwrap_or("bin");
+        let name = name.unwrap_or_else(|| format!("embedded.{suffix}"));
         return Ok(Content {
             content: ObjectContent::compound_file(wrap(&name, &bytes)?, OBJECT_TYPE, "bin"),
             prog_id: PACKAGE,

@@ -50,6 +50,7 @@ use super::spec::Kind;
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::formula_input;
 use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
@@ -81,6 +82,7 @@ macro_rules! native_feature_commit {
 native_feature_commit!(xlsx::workbook::comments::edit::Commit);
 native_feature_commit!(xlsx::drawing::edit::Commit);
 native_feature_commit!(xlsx::slicer::Commit);
+native_feature_commit!(xlsx::sheet::settings::Commit);
 native_feature_commit!(xlsx::conditional_formatting::edit::Commit);
 native_feature_commit!(xlsx::data_validation::edit::Commit);
 native_feature_commit!(xlsx::auto_filter::edit::Commit);
@@ -92,6 +94,7 @@ mod drawing;
 pub(super) mod rules;
 pub(crate) use drawing::{batch_drawing_keys, drawing_batch};
 mod equations;
+pub(super) mod ole;
 mod picture;
 pub(super) mod pivot;
 pub(super) mod slicer;
@@ -352,6 +355,9 @@ impl Xlsx {
             Kind::DataValidation => self.add_validation(&parent, node.props(), limits),
             Kind::Autofilter => self.add_autofilter(&parent, node.props(), limits),
             Kind::RowBreak | Kind::ColBreak => self.add_break(&parent, kind, node.props(), limits),
+            Kind::Ole if parent.reference.is_none() => {
+                self.write_ole(parent.sheet, None, node.props(), limits)
+            },
             Kind::Equation => self.add_equation(&parent, node.props(), limits),
             _ => Err(error(
                 Code::UnsupportedElement,
@@ -550,6 +556,7 @@ impl Xlsx {
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
+            Kind::Ole => self.write_ole(sheet, Some(feature), props, limits)?.0,
             Kind::Equation => self.set_equation(sheet, feature, props, limits)?,
             Kind::RowBreak | Kind::ColBreak => self.set_break(sheet, feature, props, limits)?,
             _ => return Ok(None),
@@ -658,6 +665,16 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
+            Data::Ole(item) => split(
+                source
+                    .edit_attachment(
+                        sheet,
+                        Some(item.object.shape_id),
+                        None,
+                        part_edit_options(&source, limits.max_snapshot_bytes()),
+                    )?
+                    .0,
+            ),
             Data::Slicer(_) => split(source.edit_slicer(
                 sheet,
                 feature.index as usize,
@@ -1791,14 +1808,15 @@ fn cf_threshold(key: &'static str, value: Option<&str>, fallback: ValueKind) -> 
             greater_than_or_equal: true,
         });
     };
-    let (kind, text) = if let Some(rest) = value.strip_suffix('%') {
+    let (kind, text) = if let Some(body) = formula_input::threshold(value) {
+        (ValueKind::Formula, body)
+    } else if let Some(rest) = value.strip_suffix('%') {
         (ValueKind::Percent, rest)
     } else if let Some((prefix, rest)) = value.split_once(':') {
         let kind = match prefix.to_ascii_lowercase().as_str() {
             "percent" => ValueKind::Percent,
             "percentile" => ValueKind::Percentile,
             "num" | "number" => ValueKind::Number,
-            "formula" => ValueKind::Formula,
             _ => {
                 return Err(invalid(
                     key,
@@ -1871,8 +1889,8 @@ fn cf_request(
     let mut request = CfRequest::default();
     let operation = edit.operation();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
-    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
-        if let Arg::Text(value) = &arg
+    for ((key, name, mut arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &mut arg
             && rule_formula::conditional(
                 FileFormat::Xlsx,
                 edit,
@@ -1882,7 +1900,9 @@ fn cf_request(
                 Some(external_books),
                 &|| {
                     previous.and_then(|feature| match &feature.data {
-                        Data::Cf(cf) => features::cf_value(cf, key),
+                        Data::Cf(cf) => {
+                            features::cf_value(cf, key, rule_formula::Thresholds::Formulas)
+                        },
                         _ => None,
                     })
                 },
@@ -1903,13 +1923,7 @@ fn cf_request(
             CfKey::Operator => request.operator = Some(cf_operator(name, &text())?),
             CfKey::Value => request.value = arg.text(),
             CfKey::Value2 => request.value2 = arg.text(),
-            CfKey::Formula => {
-                let formula = text();
-                if formula.starts_with('=') {
-                    return Err(invalid(name, "a formula is written without a leading ="));
-                }
-                request.formula = Some(formula);
-            },
+            CfKey::Formula => request.formula = arg.text(),
             CfKey::Text => request.text = arg.text(),
             CfKey::Rank => {
                 request.rank = Some(
@@ -2585,13 +2599,14 @@ fn validation_formula(
 ) -> Result<xlsx::data_validation::ListSource> {
     use xlsx::data_validation::{Formula, ListSource};
     let value = value.trim();
-    if value.len() > 255 {
+    let marked = value.strip_prefix('=');
+    if marked.unwrap_or(value).len() > 255 {
         return Err(invalid(
             key,
             "a validation formula holds at most 255 characters",
         ));
     }
-    let formula = if let Some(rest) = value.strip_prefix('=') {
+    let formula = if let Some(rest) = marked {
         rest.to_owned()
     } else if list && !value.starts_with('"') {
         if value.contains('"') {
