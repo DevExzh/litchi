@@ -19,6 +19,8 @@ enum Source {
     Presence(usize, u16, u16),
     GroupText(usize, u16, u16),
     AnyText,
+    Indirect,
+    Offsets(usize),
     Name(u32),
     Address(u32),
     Shape(u32),
@@ -42,6 +44,8 @@ impl Source {
             Self::Presence(s, r, c) => (8 << 56) | cell(s, r, c),
             Self::GroupText(s, r, c) => (9 << 56) | cell(s, r, c),
             Self::AnyText => 10 << 56,
+            Self::Indirect => 12 << 56,
+            Self::Offsets(sheet) => (13 << 56) | sheet as u64,
             Self::Table(s, r, c) => (11 << 56) | cell(s, r, c),
             Self::Group(s, r, c) => (1 << 56) | cell(s, r, c),
             Self::Name(n) => (2 << 56) | u64::from(n),
@@ -79,6 +83,7 @@ pub(super) struct Results {
     owner: Option<Source>,
     cells: Vec<(usize, Source)>,
     written: HashSet<u64>,
+    substitutions: table::Substitutions,
     pending: Vec<Source>,
     dynamic: Vec<Source>,
     offsets: HashMap<usize, Vec<Source>>,
@@ -508,6 +513,7 @@ impl Results {
         let templates = std::mem::take(&mut self.templates);
         for (anchor, member) in std::mem::take(&mut self.participants) {
             self.links.push((anchor, member));
+            self.substitutions.member(anchor, member);
             if self.track_text
                 && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (anchor, member)
             {
@@ -574,45 +580,84 @@ impl Results {
             .map(|(input, reader)| (input.key(), reader))
             .collect();
         links.sort_unstable_by_key(|&(input, _)| input);
-        let mut pending = self.pending;
+        let mut ordinary = self.pending;
         let mut affected = HashSet::new();
         let mut ranges = Ranges::default();
         for (sheet, area, reader) in self.ranges {
             ranges.insert(sheet, area, reader);
         }
-        // Follow chains in either storage order and stop at cycles.
-        while let Some(key) = pending.pop() {
-            let id = key.key();
-            if !affected.insert(id) {
-                continue;
+        let inputs = self.substitutions.separate(&mut ordinary);
+        let mut seen = HashMap::new();
+        let mut pending = Vec::new();
+        // A model excludes at most two inputs. On the third distinct
+        // cause, propagate the change unconditionally in the final pass.
+        // This bounds the work even for chains of tables in a large batch.
+        for input in inputs.into_iter().map(Some).chain([None]) {
+            if let Some(input) = input {
+                pending.push(input);
+            } else {
+                pending = std::mem::take(&mut ordinary);
             }
-            if matches!(key, Source::Text(..)) {
-                pending.push(Source::AnyText);
-            }
-            let first = links.partition_point(|&(input, _)| input < id);
-            for &(input, reader) in &links[first..] {
-                if input != id {
-                    break;
+            let cause = input.map(Source::key);
+            while let Some(key) = pending.pop() {
+                let id = key.key();
+                if let Some(origin) = cause {
+                    let last = seen.entry(id).or_insert((0, 0));
+                    if last.0 == origin || last.1 == 3 {
+                        continue;
+                    }
+                    *last = (origin, last.1 + 1);
+                    if last.1 == 3 {
+                        ordinary.push(key);
+                        continue;
+                    }
+                } else if !affected.insert(id) {
+                    continue;
                 }
-                pending.push(reader);
-            }
-            if let Source::Cell(sheet, row, col) = key {
-                // An edit can clear a result without moving a stored cell,
-                // e.g. ROWS of an empty range read by INDIRECT.
-                if !self.dynamic.is_empty() {
-                    pending.append(&mut self.dynamic);
+                match key {
+                    Source::Indirect => {
+                        pending.extend_from_slice(&self.dynamic);
+                        continue;
+                    },
+                    Source::Offsets(sheet) => {
+                        pending.extend_from_slice(&self.offsets[&sheet]);
+                        continue;
+                    },
+                    _ => {},
                 }
-                // OFFSET and implied ranges can observe a cleared result
-                // outside their written references. Visit each sheet once.
-                if let Some(readers) = self.offsets.remove(&sheet) {
-                    pending.extend(readers);
+                if matches!(key, Source::Text(..)) {
+                    pending.push(Source::AnyText);
                 }
-                ranges.visit(sheet, row, col, &mut pending);
+                let first = links.partition_point(|&(input, _)| input < id);
+                for &(input, reader) in &links[first..] {
+                    if input != id {
+                        break;
+                    }
+                    if !cause.is_some_and(|origin| self.substitutions.blocks(origin, id, reader)) {
+                        pending.push(reader);
+                    }
+                }
+                if let Source::Cell(sheet, row, col) = key {
+                    // INDIRECT can read any cleared result. A direct OFFSET
+                    // or implied range observes changes on its base sheet.
+                    if !self.dynamic.is_empty() {
+                        pending.push(Source::Indirect);
+                    }
+                    if self.offsets.contains_key(&sheet) {
+                        pending.push(Source::Offsets(sheet));
+                    }
+                    ranges.visit(sheet, row, col, &mut pending, cause.is_some());
+                }
             }
+            ranges.resume(&seen);
         }
         self.cells
             .into_iter()
-            .filter_map(|(i, cell)| affected.contains(&cell.key()).then_some(i))
+            .filter_map(|(i, cell)| {
+                (affected.contains(&cell.key())
+                    || !seen.is_empty() && seen.contains_key(&cell.key()))
+                .then_some(i)
+            })
             .collect()
     }
 
@@ -665,6 +710,7 @@ pub(super) fn string_records(records: &[RawRecord], i: usize) -> Option<std::ops
 struct Ranges {
     sizes: Vec<(u32, u32)>,
     blocks: HashMap<u64, Vec<(Area, Source)>>,
+    deferred: Vec<(u64, Area, Source)>,
 }
 
 impl Ranges {
@@ -690,20 +736,38 @@ impl Ranges {
             }
         }
     }
-    fn visit(&mut self, sheet: usize, row: u16, col: u16, pending: &mut Vec<Source>) {
+    fn visit(
+        &mut self,
+        sheet: usize,
+        row: u16,
+        col: u16,
+        pending: &mut Vec<Source>,
+        conditional: bool,
+    ) {
         let key = |v: u16, n: u32| (2 * (u32::from(v) / n) + 1) * n;
         for &(h, w) in &self.sizes {
-            if let Some(entries) =
-                self.blocks
-                    .get_mut(&Self::block(sheet, key(row, h), key(col, w)))
-            {
+            let block = Self::block(sheet, key(row, h), key(col, w));
+            if let Some(entries) = self.blocks.get_mut(&block) {
                 entries.retain(|&(a, reader)| {
                     let hit = a.overlaps(Area::cell(row, col));
                     if hit {
+                        if conditional {
+                            self.deferred.push((block, a, reader));
+                        }
                         pending.push(reader);
                     }
                     !hit
                 });
+            }
+        }
+    }
+
+    // A range only needs one hit per cause. Further inputs may still
+    // affect a table that substituted the previous input.
+    fn resume(&mut self, seen: &HashMap<u64, (u64, u8)>) {
+        for (block, area, reader) in self.deferred.drain(..) {
+            if !seen.get(&reader.key()).is_some_and(|&(_, n)| n == 3) {
+                self.blocks.entry(block).or_default().push((area, reader));
             }
         }
     }

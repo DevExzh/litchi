@@ -3,6 +3,56 @@
 use super::*;
 use crate::{DataTable, DataTableInputCell, DataTableKind};
 
+// Only the model is evaluated under substitution. The trial values on the
+// other edges are read from the workbook as usual.
+#[derive(Default)]
+pub(super) struct Substitutions {
+    single: HashMap<u64, (u64, bool)>,
+    blocked: Vec<(u64, u64, u64)>,
+}
+
+impl Substitutions {
+    pub(super) fn member(&mut self, group: Source, member: Source) {
+        if !self.single.is_empty()
+            && let Some(&(input, horizontal)) = self.single.get(&group.key())
+            && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (group, member)
+        {
+            let model = if horizontal {
+                Source::Cell(s, row, c - 1)
+            } else {
+                Source::Cell(s, r - 1, col)
+            };
+            self.blocked.push((input, model.key(), member.key()));
+        }
+    }
+
+    // Process ordinary changes together, then each substituted input with
+    // just its own model edges disabled. A different write can still reach
+    // that model, including in a batch writing both input cells.
+    pub(super) fn separate(&mut self, pending: &mut Vec<Source>) -> Vec<Source> {
+        let mut inputs = Vec::new();
+        if !self.blocked.is_empty() {
+            self.blocked.sort_unstable();
+            pending.retain(|&key| {
+                if self
+                    .blocked
+                    .binary_search_by_key(&key.key(), |b| b.0)
+                    .is_err()
+                {
+                    return true;
+                }
+                inputs.push(key);
+                false
+            });
+        }
+        inputs
+    }
+
+    pub(super) fn blocks(&self, input: u64, from: u64, to: Source) -> bool {
+        self.blocked.binary_search(&(input, from, to.key())).is_ok()
+    }
+}
+
 impl Results {
     pub(super) fn table_member(&mut self, member: Source, tokens: &[u8]) {
         if let Source::Cell(sheet, row, col) = member
@@ -47,7 +97,19 @@ impl Results {
         for input in inputs {
             if let DataTableInputCell::Present { row, col } = input {
                 let col = u16::from(col);
-                self.links.push((Source::Cell(self.sheet, row, col), group));
+                let input = Source::Cell(self.sheet, row, col).key();
+                if self.written.contains(&input) {
+                    if table.is_two_variable() {
+                        let model = Source::Cell(self.sheet, r - 1, c - 1);
+                        self.substitutions
+                            .blocked
+                            .push((input, model.key(), group.key()));
+                    } else {
+                        self.substitutions
+                            .single
+                            .insert(group.key(), (input, table.row_orientation()));
+                    }
+                }
                 if self.sheet == self.target && band.touches(Area::cell(row, col)) {
                     self.changed_text(group);
                     if !band.insert && band.area.overlaps(Area::cell(row, col)) {

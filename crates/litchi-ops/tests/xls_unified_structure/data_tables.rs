@@ -41,15 +41,13 @@ fn table_results_follow_their_own_edges_and_model() {
             .unwrap();
         caches(
             &reopen(&step),
+            &["/Sheet1/H6", "/Sheet1/J3", "/Sheet1/L3"],
             &[
-                "/Sheet1/H6",
-                "/Sheet1/J3",
-                "/Sheet1/J7",
-                "/Sheet1/L3",
-                "/Sheet1/M4",
-                "/Sheet1/P7",
+                ("/Sheet1/C4", "20"),
+                ("/Sheet1/J7", "13"),
+                ("/Sheet1/M4", "15"),
+                ("/Sheet1/P7", "165"),
             ],
-            &[("/Sheet1/C4", "20")],
         );
         let step = file
             .set("/Sheet1/L3", props! {Key::wire("formula")=>"H6+1"})
@@ -221,8 +219,12 @@ fn translated_inputs_change_formula_text_without_changing_table_values() {
         .unwrap();
     caches(
         &changed,
-        &["/Sheet1/H6", "/Sheet1/R5"],
-        &[("/Sheet1/R1", "=H4*H5+5"), ("/Sheet1/R2", "8")],
+        &["/Sheet1/H6"],
+        &[
+            ("/Sheet1/R1", "=H4*H5+5"),
+            ("/Sheet1/R2", "8"),
+            ("/Sheet1/R5", "120"),
+        ],
     );
     let changed = file
         .set("/Sheet1/H6", props! {Key::wire("value")=>8})
@@ -347,4 +349,92 @@ fn recalculation_marks_the_table_even_when_its_first_result_is_unchanged() {
             .unwrap(),
         BOOK
     );
+}
+
+#[test]
+fn a_substituted_input_does_not_invalidate_the_model_for_every_table() {
+    use litchi_xls::{
+        Package,
+        cell_values::{Reference, Value},
+    };
+    let source = Package::from_bytes(BOOK).unwrap();
+    for other in [3, 14, 20] {
+        for reverse in [false, true] {
+            let mut changes = [(4, 7), if other == 3 { (3, 7) } else { (2, other) }];
+            if reverse {
+                changes.reverse();
+            }
+            let mut edit = source.edit().unwrap();
+            for (row, col) in changes {
+                let cell = Reference::new(row, col).unwrap();
+                if col == 20 {
+                    edit.insert_cell("Sheet1", cell, Value::Number(12.))
+                        .unwrap();
+                } else {
+                    edit.set_value("Sheet1", cell, Value::Number(8.)).unwrap();
+                }
+            }
+            let changed = edit.commit().unwrap();
+            let bytes = changed.package().to_bytes().unwrap();
+            let file = open_owner(&bytes, true);
+            caches(
+                &file,
+                &["/Sheet1/J4", "/Sheet1/J7", "/Sheet1/L3", "/Sheet1/H6"],
+                &[
+                    ("/Sheet1/M4", "15"),
+                    ("/Sheet1/N5", "45"),
+                    ("/Sheet1/P7", "165"),
+                ],
+            );
+            assert_eq!(always_calc(&bytes), other == 14);
+            assert_eq!(
+                text(&file, "/Sheet1/O4"),
+                if other == 14 { "" } else { "35" }
+            );
+        }
+    }
+}
+
+#[test]
+fn trial_values_still_read_the_actual_input_and_ranges_follow_both_changes() {
+    use litchi_xls::{
+        Package,
+        cell_values::{FormulaCache, Reference, Value},
+    };
+    let source = Package::from_bytes(BOOK).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_formula("Sheet1", Reference::new(5, 7).unwrap(), "SUM(H4:H5)")
+        .unwrap();
+    edit.set_formula("Sheet1", Reference::new(3, 8).unwrap(), "H4+1")
+        .unwrap();
+    let mut edit = edit.commit().unwrap().into_package().edit().unwrap();
+    for (r, c, n) in [(3, 9, 13.), (4, 9, 4.), (3, 12, 11.)] {
+        edit.set_value(
+            "Sheet1",
+            Reference::new(r, c).unwrap(),
+            Value::FormulaCache(FormulaCache::Number(n)),
+        )
+        .unwrap();
+    }
+    let source = edit.commit().unwrap().into_package();
+    for rows in [&[3][..], &[3, 4], &[4, 3]] {
+        let mut edit = source.edit().unwrap();
+        for &row in rows {
+            edit.set_value(
+                "Sheet1",
+                Reference::new(row, 7).unwrap(),
+                Value::Number(42.),
+            )
+            .unwrap();
+        }
+        let file = open_owner(
+            &edit.commit().unwrap().into_package().to_bytes().unwrap(),
+            true,
+        );
+        caches(&file, &["/Sheet1/J4"], &[("/Sheet1/M4", "11")]);
+        assert_eq!(
+            text(&file, "/Sheet1/J5"),
+            if rows.len() == 1 { "4" } else { "" }
+        );
+    }
 }
