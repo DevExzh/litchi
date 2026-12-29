@@ -458,3 +458,23 @@ fn column_default_and_general_overrides_are_omitted_together() {
         compare_cells(&file, replay.file());
     }
 }
+
+#[test]
+fn a_full_width_layout_can_keep_the_default_and_general_together() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/45540_classic_Header.xlsx")
+            .to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    let code = |path: &str| {
+        dump.items()
+            .iter()
+            .find(|item| item.path.as_deref() == Some(path))
+            .and_then(|item| item.props.as_ref())
+            .and_then(|props| props.get(Key::wire("numberformat")))
+            .and_then(|v| v.as_text())
+    };
+    assert_eq!(code("/sheet[1]/col[B]"), Some("0.0%"));
+    assert_eq!(code("/sheet[1]/B36"), Some("General"));
+}

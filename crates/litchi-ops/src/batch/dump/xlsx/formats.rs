@@ -1,7 +1,6 @@
 //! Optional column number formats share the width command. Layout and
 //! cell formatting have priority, even when a width spans several formats.
-use super::{Band, Out, SemanticLimits, history};
-use super::{BatchItem, Key, Props, sheet_number};
+use super::{Band, BatchItem, Key, Out, Props, SemanticLimits, history, sheet_number, trial};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -35,10 +34,15 @@ impl Formats {
 
     /// Price the complete plan, including charts and controls. Leave the
     /// original commands intact if the final additions cannot be certified.
-    pub(in crate::batch::dump) fn apply(mut self, out: &mut Out, growth: usize) {
+    pub(in crate::batch::dump) fn apply(
+        mut self,
+        out: &mut Out,
+        growth: usize,
+        verify: bool,
+    ) -> bool {
         if self.replacements.is_empty() {
             self.omitted.emit(out);
-            return;
+            return false;
         }
         let extra: usize = self
             .replacements
@@ -47,7 +51,7 @@ impl Formats {
             .sum();
         if out.items.len() + extra > SemanticLimits::default().max_operations() {
             self.omitted.emit(out);
-            return;
+            return false;
         }
         // A packed import already has its own staging budget. Never
         // change its defaults without room for all cell overrides.
@@ -57,7 +61,7 @@ impl Formats {
             .any(|item| item.kind.as_deref() == Some("cells"))
         {
             self.omitted.emit(out);
-            return;
+            return false;
         }
         let mut selected = HashMap::<usize, Vec<bool>>::new();
         let mut old = Vec::new();
@@ -83,33 +87,36 @@ impl Formats {
             }
         }
         let explicit = protect_cells(&mut result, &selected);
-        if !history::with_reports(&result, growth).fits() {
-            self.omitted.emit(out);
-            for at in explicit {
-                result[at]
-                    .props
-                    .as_mut()
-                    .unwrap()
-                    .retain(&mut |k, _| k != "numberformat");
-            }
-            // Restore whole bands without splicing the grid once per column.
-            let mut index = 0;
-            let mut until = 0;
-            let mut old = old.into_iter().peekable();
-            result.retain_mut(|item| {
-                let at = index;
-                index += 1;
-                if old.peek().is_some_and(|(start, _, _)| *start == at) {
-                    let (_, size, original) = old.next().unwrap();
-                    *item = original;
-                    until = at + size;
-                    true
-                } else {
-                    at >= until
-                }
-            });
-        }
         out.items = result;
+        let bound = history::with_reports(&out.items, growth);
+        if bound.fits() || (verify && bound.check(out) == Some(trial::Modes::Both)) {
+            return true;
+        }
+        self.omitted.emit(out);
+        for at in explicit {
+            out.items[at]
+                .props
+                .as_mut()
+                .unwrap()
+                .retain(&mut |k, _| k != "numberformat");
+        }
+        // Restore whole bands without splicing the grid once per column.
+        let mut index = 0;
+        let mut until = 0;
+        let mut old = old.into_iter().peekable();
+        out.items.retain_mut(|item| {
+            let at = index;
+            index += 1;
+            if old.peek().is_some_and(|(start, _, _)| *start == at) {
+                let (_, size, original) = old.next().unwrap();
+                *item = original;
+                until = at + size;
+                true
+            } else {
+                at >= until
+            }
+        });
+        false
     }
 }
 

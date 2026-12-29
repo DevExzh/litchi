@@ -705,7 +705,19 @@ impl Sheets {
                     bound = packed;
                 }
             }
-            let modes = bound.check(out);
+            // A wide layout can exceed the estimate even when both modes
+            // fit. If nothing else is waiting for space, use the grid's
+            // required trial for the richer plan first. Failure restores
+            // the original widths and cells before any reduction.
+            let modes = if !bound.fits()
+                && !controls
+                && !out.charts.has_commands()
+                && std::mem::take(&mut self.formats).apply(out, 0, true)
+            {
+                Some(trial::Modes::Both)
+            } else {
+                bound.check(out)
+            };
             // A conservative bound can miss a grid accepted in both modes.
             // Keep the trial result and price the additions in the full batch.
             if controls && !compact && modes == Some(trial::Modes::Both) {
