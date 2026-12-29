@@ -340,7 +340,9 @@ litchi query sales.xlsx 'chart[point2.explosion=20]'
 ```
 
 - `point2.color` sets the fill and `point2.line` sets the outline of a column,
-  bar, bubble or slice. Use `RRGGBB`, `AARRGGBB` or `#RRGGBBAA`. Excel also
+  bar, bubble or slice. A negative column, bar or bubble keeps its explicit
+  point fill even when the series uses `invertIfNeg=true`.
+  Use `RRGGBB`, `AARRGGBB` or `#RRGGBBAA`. Excel also
   saves these settings for individual points on a two-dimensional area
   chart, but displays the area with one continuous fill and outline.
 - `point2.explosion` moves a pie or doughnut slice out by a percentage

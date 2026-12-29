@@ -899,3 +899,30 @@ fn point_edits_follow_sparse_indices_and_keep_the_existing_outline() {
         expected
     );
 }
+
+#[test]
+fn an_explicit_negative_point_fill_overrides_only_its_own_inversion() {
+    use super::SeriesFormat as F;
+    use crate::chart::authoring::{Kind, Series, Spec, Variant};
+    use crate::color::Argb;
+    let spec =
+        Spec::new(Variant::new(Kind::Column)).with_series(Series::new("Sales", vec![5., -2., -4.]));
+    let red = Argb::parse("FF0000").unwrap();
+    let body = String::from_utf8(
+        spec.with_series_formats(vec![F::Invert(true), F::PointColor(1, red)])
+            .to_xml(None)
+            .unwrap(),
+    )
+    .unwrap();
+    let flag = r#"<c:invertIfNegative val="0"/>"#;
+    assert!(body.contains(r#"<c:invertIfNegative val="1"/><c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/><c:spPr>"#));
+    for existing in ["", flag, r#"<c:invertIfNegative val="1"/>"#] {
+        let xml = body.replace(flag, existing);
+        let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+        edit.format_series(Some(0), F::PointColor(1, red)).unwrap();
+        assert_eq!(
+            edit.commit().unwrap().package().xml_bytes(),
+            body.as_bytes()
+        );
+    }
+}

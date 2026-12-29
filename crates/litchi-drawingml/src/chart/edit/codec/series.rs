@@ -153,7 +153,7 @@ impl Update<'_> {
 
     // A sparse cache can skip positions even below ptCount. Never attach
     // an override to a missing value, or to a label at the same index.
-    fn has_value(&self, ser: usize, index: u32) -> Result<bool> {
+    fn point_value(&self, ser: usize, index: u32) -> Result<f64> {
         let values = self
             .find(ser, "val", Chart)
             .or_else(|| self.find(ser, "yVal", Chart))
@@ -176,10 +176,16 @@ impl Update<'_> {
                         .ok_or_else(invalid)?,
                 )? == index
             {
-                return Ok(self.find(i, "v", Chart).is_some());
+                let v = self.doc.node(self.find(i, "v", Chart).ok_or_else(invalid)?);
+                let text = &self.xml[v.open_end..v.close_start.ok_or_else(invalid)?];
+                return std::str::from_utf8(text)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(invalid);
             }
         }
-        Ok(false)
+        Err(invalid())
     }
 
     fn patch(
@@ -188,6 +194,7 @@ impl Update<'_> {
         change: SeriesFormat,
         chart: &[u8],
         drawing: &[u8],
+        inversion: &mut Option<(Range<usize>, String)>,
     ) -> Result<Option<(Range<usize>, String)>> {
         use SeriesFormat as F;
         let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
@@ -251,9 +258,12 @@ impl Update<'_> {
                 let slice = matches!(change, F::SliceColor(..));
                 let marker = line || family == b"radarChart";
                 let pie = matches!(family, b"pieChart" | b"pie3DChart" | b"doughnutChart");
-                if !slice && !self.has_value(ser, index)? {
-                    return Err(invalid());
-                }
+                // Excel otherwise inverts even an explicit fill to white.
+                // The series and the other points keep their own setting.
+                let negative_fill = !slice
+                    && self.point_value(ser, index)? < 0.
+                    && matches!(change, F::PointColor(..))
+                    && matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart");
                 let mut before = None;
                 for point in self.children(ser) {
                     let node = self.doc.node(point);
@@ -298,7 +308,18 @@ impl Update<'_> {
                     }
                 }
                 if parent == ser {
-                    new_point = Some((index, if slice { None } else { before }));
+                    new_point = Some((index, if slice { None } else { before }, negative_fill));
+                } else if negative_fill {
+                    *inversion =
+                        Some(match self.doc.child(parent, b"invertIfNegative", Chart)? {
+                            Some(i) => self.attribute(i, "val", "0", false)?,
+                            None => self.insert_ordered(
+                                parent,
+                                "invertIfNegative",
+                                Chart,
+                                c("invertIfNegative", "0"),
+                            )?,
+                        });
                 }
                 match change {
                     F::PointExplosion(_, n @ 0..=400) if pie => {
@@ -624,8 +645,12 @@ impl Update<'_> {
                     element(prefix, tag, &attributes, &body)
                 };
             }
-            if let Some((index, before)) = new_point {
-                let point = c("idx", &index.to_string()) + &body;
+            if let Some((index, before, negative_fill)) = new_point {
+                let mut point = c("idx", &index.to_string());
+                if negative_fill {
+                    point.push_str(&c("invertIfNegative", "0"));
+                }
+                point.push_str(&body);
                 let fragment = element(chart, "dPt", "", &point);
                 if let Some(at) = before {
                     return Ok(Some((at..at, fragment)));
@@ -721,12 +746,16 @@ pub(crate) fn apply_one(
                     continue;
                 }
             }
-            if let Some((range, body)) = u.patch(s, change, &chart, &drawing)? {
-                count += 1;
+            let mut inversion = None;
+            let Some(patch) = u.patch(s, change, &chart, &drawing, &mut inversion)? else {
+                continue;
+            };
+            count += 1;
+            for (range, body) in inversion.into_iter().chain([patch]) {
                 if range.end == 0 {
                     continue;
                 }
-                output.extend_from_slice(&xml[offset..range.start]);
+                output.extend_from_slice(xml.get(offset..range.start).ok_or_else(invalid)?);
                 output.extend_from_slice(body.as_bytes());
                 offset = range.end;
                 if output.len() > validation::MAX_XML_BYTES {
