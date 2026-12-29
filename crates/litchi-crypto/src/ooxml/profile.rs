@@ -15,7 +15,11 @@ impl Profile {
         Self {
             mode,
             wrapper: mode,
-            spin_count: agile::SPIN_COUNT,
+            spin_count: if mode.is_standard() {
+                standard::SPIN_COUNT
+            } else {
+                agile::SPIN_COUNT
+            },
         }
     }
 

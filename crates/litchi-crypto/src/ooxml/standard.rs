@@ -17,7 +17,7 @@ use super::{Error, Limits, Mode, Result, container, declared_size, malformed, pa
 
 const BLOCK: usize = 16;
 const BLOCK_U32: u32 = 16;
-const SPIN_COUNT: u32 = 50_000;
+pub(super) const SPIN_COUNT: u32 = 50_000;
 const FLAGS_AES: u32 = 0x24;
 const CRYPTO_API: u32 = 0x04;
 const DOC_PROPERTIES: u32 = 0x08;
