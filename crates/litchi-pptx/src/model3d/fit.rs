@@ -213,13 +213,19 @@ impl Fit {
         }
         // PowerPoint normalizes the longest side to a metre. Keep enough
         // precision for large and tiny objects within signed ratio fields.
-        let d = (side * 1e6).clamp(1e6, 1e9).min(side * 1e9).round();
-        let n = (d / side).round();
+        // A distant origin can push the centering translation outside
+        // signed 32-bit EMUs. Reduce both model and camera distances in
+        // that case, preserving the same angular size and rotation.
+        let centre: Point = std::array::from_fn(|i| bounds.min[i] + 0.5 * size[i]);
+        let furthest = centre.iter().map(|x| x.abs()).fold(0., f64::max);
+        let span = side.max(furthest * EMU_PER_METRE / 2_000_000_000.);
+        let d = (span * 1e6).clamp(1e6, 1e9).min(span * 1e9).round();
+        let n = (d / span).round();
         let unit = EMU_PER_METRE * n / d;
         let mut offset = [0; 3];
         for (i, value) in offset.iter_mut().enumerate() {
-            let x = (-(bounds.min[i] + size[i] * 0.5) * unit).round();
-            if x.abs() > 27_273_042_316_900. {
+            let x = (-centre[i] * unit).round();
+            if x.abs() > f64::from(i32::MAX) {
                 return Err(invalid(
                     "GLB centre is outside PowerPoint's coordinate range",
                 ));
@@ -228,6 +234,11 @@ impl Fit {
         }
         // Fit the bounding sphere to the camera's 45 degree field of view.
         let radius = size.iter().map(|v| v * v).sum::<f64>().sqrt() * unit / 2.;
+        if radius < 1. {
+            return Err(invalid(
+                "GLB centre is too far from its mesh to fit the camera",
+            ));
+        }
         let distance = (radius / std::f64::consts::FRAC_PI_8.sin()).ceil() as i64;
         Ok(Self {
             numerator: n as i64,

@@ -234,3 +234,19 @@ fn empty_payload_is_a_source_error() {
     assert_eq!(err.code(), Code::InvalidValue);
     assert_eq!(err.property_wire(), Some("path"));
 }
+
+#[test]
+fn distant_rotated_mesh_keeps_translation_in_range() {
+    let (mut j, b) = triangle();
+    let q = 0.5f64.sqrt();
+    j["nodes"] = json!([{"mesh":0,"rotation":[0,0,q,q],"translation":[300,-300,0]}]);
+    let input = source(&serde_json::to_vec(&j).unwrap(), &b);
+    let [unit, dx, dy, _, distance] = fit(&xml(&add_glb(&new(), &input).unwrap(), 1));
+    for offset in [dx, dy] {
+        assert!(offset.abs() <= f64::from(i32::MAX), "{offset}");
+    }
+    assert!((dx + 299.9 * unit * 36_000_000.).abs() < 1.);
+    assert!((dy - 300. * unit * 36_000_000.).abs() < 1.);
+    let diagonal = 1.6_f64.hypot(1.4) * unit * 36_000_000.;
+    assert!((distance - 0.5 * diagonal / std::f64::consts::FRAC_PI_8.sin()).abs() < 1.);
+}
