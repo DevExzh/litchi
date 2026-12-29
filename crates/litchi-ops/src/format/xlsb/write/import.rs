@@ -156,7 +156,7 @@ pub(crate) fn import(
                         let current = super::date::current_code(&package, &mut edit, reference)?;
                         edit.set_scalar(reference, NativeScalar::Number(serial))
                             .map_err(native_error)?;
-                        let kind = super::DateFormat::calendar(*time);
+                        let kind = super::DateFormat::excel_calendar(table.text(text), *time);
                         if let Some(code) = kind.default_for(current) {
                             let mut format = NativeFormat::default();
                             format.number_format = Some(code.to_owned());

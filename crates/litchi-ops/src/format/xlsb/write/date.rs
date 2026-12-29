@@ -33,7 +33,7 @@ pub(super) fn convert(
         },
         _ => return Err(invalid()),
     };
-    *format = Some(DateFormat::number(serial));
+    *format = (serial >= 0.0).then(|| DateFormat::number(serial));
     Ok(Number(serial))
 }
 

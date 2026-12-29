@@ -112,7 +112,7 @@ pub(crate) fn import(
                             worksheet
                                 .set(address, xlsx::cell::Value::from(number))
                                 .map_err(native_error)?;
-                            let kind = super::DateFormat::calendar(*time);
+                            let kind = super::DateFormat::excel_calendar(table.text(text), *time);
                             if let Some(code) = super::date::format_for(
                                 file,
                                 super::CellTarget { sheet, address },

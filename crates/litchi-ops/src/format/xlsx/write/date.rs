@@ -21,11 +21,14 @@ pub(super) fn kind(value: &Value) -> Option<DateFormat> {
             if matches!(text.as_bytes().get(1..3), Some([b':', _] | [_, b':'])) {
                 Some(DateFormat::Time)
             } else {
-                Some(DateFormat::calendar(text.contains(['T', 't', ' '])))
+                Some(DateFormat::excel_calendar(
+                    text,
+                    text.contains(['T', 't', ' ']),
+                ))
             }
         },
-        Value::Date(d) => Some(DateFormat::calendar(d.contains(['T', 't']))),
-        Value::Number(n) => n.as_f64().map(DateFormat::number),
+        Value::Date(d) => Some(DateFormat::excel_calendar(d, d.contains(['T', 't']))),
+        Value::Number(n) => n.as_f64().filter(|v| *v >= 0.0).map(DateFormat::number),
         _ => None,
     }
 }

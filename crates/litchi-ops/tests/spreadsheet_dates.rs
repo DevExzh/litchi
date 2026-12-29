@@ -390,3 +390,32 @@ fn xlsx_keeps_utc_but_does_not_author_numeric_zone_offsets() {
     assert_eq!(read(&file, C, "text"), "2024-03-05T14:30:60");
     assert_eq!(read(&file, "/Sheet1/D1", "text"), "45356");
 }
+
+#[test]
+fn negative_serials_do_not_gain_an_unusable_date_display() {
+    for fmt in [Xlsx, Xlsb] {
+        let file = create(fmt)
+            .unwrap()
+            .set(
+                A,
+                Props::new()
+                    .with(Key::wire("value"), -1)
+                    .with(Key::wire("type"), "date"),
+            )
+            .unwrap();
+        assert_eq!(read(&file, A, "display"), "-1", "{fmt:?}");
+    }
+}
+
+#[test]
+fn last_millisecond_does_not_round_into_the_next_year() {
+    for format in [Xlsx, Xlsb, Xls] {
+        let iso = "9999-12-31T23:59:59.999";
+        let file = create(format).unwrap().set(A, typed(iso)).unwrap();
+        assert_eq!(
+            read(&file, A, "display"),
+            "9999-12-31 23:59:59.999",
+            "{format:?}"
+        );
+    }
+}

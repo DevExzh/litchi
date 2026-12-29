@@ -6,11 +6,26 @@ pub(crate) enum DateFormat {
     Date,
     Time,
     DateTime,
+    #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
+    LastSecond,
 }
 
 impl DateFormat {
     pub(crate) fn calendar(time: bool) -> Self {
         if time { Self::DateTime } else { Self::Date }
+    }
+
+    #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
+    pub(crate) fn excel_calendar(text: &str, time: bool) -> Self {
+        // Whole seconds round the last milliseconds beyond Excel's calendar.
+        if time
+            && text.starts_with("9999-12-31")
+            && text.get(11..).is_some_and(|v| v.starts_with("23:59:59."))
+        {
+            Self::LastSecond
+        } else {
+            Self::calendar(time)
+        }
     }
 
     #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
@@ -27,6 +42,8 @@ impl DateFormat {
             Self::Date => "yyyy-mm-dd",
             Self::Time => "hh:mm:ss",
             Self::DateTime => "yyyy-mm-dd hh:mm:ss",
+            #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
+            Self::LastSecond => "yyyy-mm-dd hh:mm:ss.000",
         }
     }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -39,7 +56,7 @@ impl DateFormat {
     /// A retype can encounter all three kinds after range admission.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     pub(crate) fn staged_bytes(kind: Option<Self>) -> usize {
-        kind.unwrap_or(Self::DateTime).code().len()
+        kind.unwrap_or(Self::LastSecond).code().len()
     }
 }
 
@@ -82,6 +99,11 @@ pub(crate) fn parse(text: &str) -> Option<(DateFormat, Option<i64>, f64)> {
 #[cfg(any(feature = "xls", feature = "xlsb"))]
 pub(crate) fn serial(text: &str, date1904: bool) -> Option<(DateFormat, Option<f64>)> {
     let (format, day, seconds) = parse(text)?;
+    let format = if format == DateFormat::DateTime {
+        DateFormat::excel_calendar(text, true)
+    } else {
+        format
+    };
     let serial = match day {
         Some(day) => import::serial(day, seconds, date1904),
         None => Some(seconds / 86_400.0),
