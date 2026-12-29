@@ -160,6 +160,13 @@ pub(crate) fn scan_frames(
             Event::Start(e) | Event::Empty(e) => e,
             Event::End(_) => {
                 let closed = stack.pop();
+                if let Some(model) = &mut site.model {
+                    match closed {
+                        Some(PreviewFill) => model.lighting.start = end,
+                        Some(Model) => model.lighting.end = start,
+                        _ => {},
+                    }
+                }
                 if closed == Some(Translation) && site.rotation_at.is_none() {
                     site.rotation_at = Some(start);
                 }
@@ -249,12 +256,22 @@ pub(crate) fn scan_frames(
                 Model
             },
             (Model, GRAPHIC_URI, b"spPr") => Preview,
-            (Model, GRAPHIC_URI, b"raster") => PreviewFill,
+            (Model, GRAPHIC_URI, b"raster") => {
+                if let Some(model) = &mut site.model {
+                    model.transform.end = start;
+                }
+                PreviewFill
+            },
             (PreviewFill, GRAPHIC_URI, b"blip") => PreviewImage,
             (Model, GRAPHIC_URI, b"trans") => Translation,
             (Translation, GRAPHIC_URI, b"meterPerModelUnit") => Units,
             (Translation, GRAPHIC_URI, b"preTrans") => Center,
-            (Model, GRAPHIC_URI, b"camera") => Camera,
+            (Model, GRAPHIC_URI, b"camera") => {
+                if let Some(model) = &mut site.model {
+                    model.transform.start = start;
+                }
+                Camera
+            },
             (Camera, GRAPHIC_URI, b"pos") => Position,
             (Translation, GRAPHIC_URI, b"postTrans") => {
                 site.rotation_at = Some(start);

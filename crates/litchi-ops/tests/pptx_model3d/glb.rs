@@ -188,3 +188,42 @@ fn missing_bounds_and_cyclic_nodes_are_not_inserted() {
         assert_eq!(err.property_wire(), Some("path"));
     }
 }
+
+#[test]
+fn changing_a_frame_keeps_native_scene_settings_and_dump_names_loss() {
+    let file = litchi_ops::open(REAL).unwrap();
+    let scene = |file: &File| {
+        let xml = xml(file, 6);
+        let (_, scene) = xml.split_once("<am3d:camera>").unwrap();
+        scene.split_once("</am3d:model3d>").unwrap().0.to_string()
+    };
+    let changed = file
+        .set(
+            "/slide[6]/model3d[1]",
+            Props::from_wire([("x", "1cm"), ("height", "9cm")]),
+        )
+        .unwrap();
+    assert_eq!(scene(&changed), scene(&file));
+    let warning = |file: &File| {
+        file.dump().unwrap().warnings().iter().any(|w| {
+            w.property_wire() == Some("model3d")
+                && ["camera", "lighting", "scale", "offset"]
+                    .iter()
+                    .all(|v| w.message().contains(v))
+        })
+    };
+    assert!(warning(&file));
+    let added = add_glb(&new(), GLB).unwrap();
+    assert!(!warning(&added));
+    for (token, replacement) in [
+        ("fov=\"2700000\"", "fov=\"3000000\""),
+        ("illuminance n=\"1\"", "illuminance n=\"2\""),
+        ("sx n=\"1\"", "sx n=\"2\""),
+        ("preTrans dx=\"0\"", "preTrans dx=\"1\""),
+    ] {
+        assert!(
+            warning(&rewrite_slide(&added, |xml| xml.replace(token, replacement))),
+            "{token}"
+        );
+    }
+}

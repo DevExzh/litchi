@@ -184,9 +184,14 @@ Removing the frame keeps parts still used by other drawings.
 ## 3D models in PPTX
 
 Add a `model3d` to a slide with a local binary glTF 2.0 file or a base64
-data URI in `src` (alias `path`). Supply a `preview` image for viewers
+data URI in `src` (alias `path`). Use a self-contained GLB with an embedded
+binary buffer. External buffers and images must be packed into the GLB
+before adding it. Supply a `preview` image for viewers
 without 3D support. A new model defaults to a plain placeholder image
-and a centered 10 cm square.
+and a centered 10 cm square. Adding a model or replacing its source fits
+the default scene to the frame using the bounds of its mesh positions
+and node transforms. If the bounds are missing, export the GLB again
+with minimum and maximum values for each position accessor.
 
 ```sh
 litchi add deck.pptx "/slide[1]" --type model3d --prop src=triangle.glb --prop preview=triangle.png --prop name=Triangle --prop width=8cm --prop height=6cm
@@ -200,10 +205,14 @@ become zero. Use `rotx`, `roty` or `rotz` to change individual axes.
 When changing the model or its orientation, supply a matching `preview`
 to update the picture. Litchi keeps the existing image if you omit it.
 
-`get` and `query` show the frame and rotation. The fallback also occupies
+Set `alt` to describe the model and its preview for screen readers.
+`get` and `query` show the frame, rotation and alternative text. Ungroup
+models in PowerPoint to address them individually. The fallback occupies
 a `picture` position. Edit the model through its `model3d` path to keep
 both representations together. A dump includes the embedded media for
-replay and warns when a model cannot be restored.
+replay and warns when a model cannot be restored. Replay rebuilds the
+camera, lighting, scale and offset. A warning identifies slides whose
+scene settings may change.
 
 ## Slide zooms in PPTX
 

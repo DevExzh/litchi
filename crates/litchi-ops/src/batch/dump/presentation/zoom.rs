@@ -8,6 +8,7 @@ struct Slide {
     original: usize,
     omitted: bool,
     model_omitted: bool,
+    scene_loss: bool,
     order_lost: bool,
     first_table: usize,
     end_table: usize,
@@ -65,7 +66,12 @@ impl Zooms {
         let Some(h) = frame.shape() else { return false };
         let model = h.model3d().is_some();
         let replay = if model {
-            frame.replay_model(&mut self.media).map(|p| (None, p))
+            let Some(slide) = self.slides.last_mut() else {
+                return false;
+            };
+            frame
+                .replay_model(&mut self.media, &mut slide.scene_loss)
+                .map(|p| (None, p))
         } else if h.zoom().is_some() {
             frame
                 .replay_zoom()
@@ -193,6 +199,11 @@ impl Zooms {
                     .with_format(FileFormat::Pptx)
                     .with_property_wire("zorder"),
                 );
+            }
+            if slide.scene_loss {
+                out.warnings.push(Error::new(Code::UnsupportedProperty,
+                    format!("replay rebuilds the 3D camera, lighting, scale and offset on /slide[{source}]. Custom scene settings may change"))
+                    .with_format(FileFormat::Pptx).with_property_wire("model3d"));
             }
             if slide.model_omitted {
                 out.warnings.push(Error::new(Code::UnsupportedElement,

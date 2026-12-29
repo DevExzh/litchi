@@ -47,6 +47,8 @@ pub(crate) const MAX_XML_DEPTH: usize = 256;
 #[derive(Debug, Default, Clone)]
 #[non_exhaustive]
 pub struct Frame {
+    pub(crate) transform: std::ops::Range<usize>,
+    pub(crate) lighting: std::ops::Range<usize>,
     /// Description on the graphic frame, falling back to the compatibility picture.
     pub alt: Option<String>,
     /// X, Y and Z rotation in 60,000ths of a degree.

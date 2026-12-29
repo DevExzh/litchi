@@ -232,7 +232,11 @@ pub(super) fn addition(props: &Props<'_>, left: &mut usize, (w, h): (i64, i64)) 
 }
 
 impl Node<'_> {
-    pub(crate) fn replay_model(&self, pictures: &mut picture::Pictures) -> Option<Props<'static>> {
+    pub(crate) fn replay_model(
+        &self,
+        pictures: &mut picture::Pictures,
+        scene_loss: &mut bool,
+    ) -> Option<Props<'static>> {
         let pair = self.shape()?.model3d()?;
         let (_, m) = pair;
         if m.ambiguous || pair.0.name.len() > litchi_pptx::opened::Limits::DEFAULT.max_text_bytes()
@@ -284,6 +288,9 @@ impl Node<'_> {
         if !pictures.fits(&src, &image, text) {
             return None;
         }
+        *scene_loss |= !self
+            .shape()?
+            .model3d_scene_matches(*pictures.fits_by_id.get(&src)?);
         props.push(Key::wire("src"), pictures.publish(src));
         props.push(Key::wire("preview"), pictures.publish(image));
         Some(props)

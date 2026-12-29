@@ -480,9 +480,6 @@ impl super::Node<'_> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
         let (mime, ext) = if model {
-            if !litchi_pptx::model3d::is_glb(bytes) {
-                return None;
-            }
             ("model/gltf.binary", "glb")
         } else {
             classify(bytes)?
@@ -493,6 +490,10 @@ impl super::Node<'_> {
             super::model3d::media_id(bytes, ext)
         };
         if path.is_none() {
+            if model && !pictures.fits_by_id.contains_key(&hash) {
+                let fit = litchi_pptx::model3d::Fit::read(bytes).ok()?;
+                pictures.fits_by_id.insert(hash.clone(), fit);
+            }
             // Keep the payload pending until both resources of the frame are
             // known to be usable. No later frame can refer to a skipped one.
             if !pictures.sources.contains_key(&hash) {
@@ -534,6 +535,7 @@ const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 - 8192;
 /// parts containing the same bytes also share one picture on replay.
 #[derive(Default)]
 pub(crate) struct Pictures {
+    pub(super) fits_by_id: std::collections::HashMap<String, litchi_pptx::model3d::Fit>,
     parts: std::collections::HashMap<String, String>,
     sources: std::collections::HashMap<String, String>,
     bytes: usize,

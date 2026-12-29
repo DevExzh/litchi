@@ -218,15 +218,8 @@ pub(super) fn render(
     let fallback = picture_xml((x, y, w, h), name, &image, id, None, &description);
     let asset = escape_attribute(asset);
     let name = escape_attribute(name);
-    let [ax, ay, az] = c.rotation.map(Option::unwrap_or_default);
-    let Fit {
-        numerator,
-        denominator,
-        offset: [dx, dy, dz],
-        distance,
-    } = fit;
-    let viewport = w.min(h);
+    let (transform, lighting) = fit.scene(c.rotation.map(Option::unwrap_or_default), w.min(h));
     format!(
-        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><mc:Choice xmlns:m="{GRAPHIC_URI}" Requires="m"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"{description}/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></p:xfrm><a:graphic><a:graphicData uri="{GRAPHIC_URI}"><m:model3d r:embed="{asset}"><m:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></m:spPr><m:camera><m:pos x="0" y="0" z="{distance}"/><m:up dx="0" dy="36000000" dz="0"/><m:lookAt x="0" y="0" z="0"/><m:perspective fov="2700000"/></m:camera><m:trans><m:meterPerModelUnit n="{numerator}" d="{denominator}"/><m:preTrans dx="{dx}" dy="{dy}" dz="{dz}"/><m:scale><m:sx n="1" d="1"/><m:sy n="1" d="1"/><m:sz n="1" d="1"/></m:scale><m:rot ax="{ax}" ay="{ay}" az="{az}"/><m:postTrans dx="0" dy="0" dz="0"/></m:trans><m:raster rName="Office3DRenderer" rVer="16.0.8326"><m:blip r:embed="{image}"/></m:raster><m:objViewport viewportSz="{viewport}"/><m:ambientLight><m:clr><a:scrgbClr r="100000" g="100000" b="100000"/></m:clr><m:illuminance n="1" d="1"/></m:ambientLight></m:model3d></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><mc:Choice xmlns:m="{GRAPHIC_URI}" Requires="m"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"{description}/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></p:xfrm><a:graphic><a:graphicData uri="{GRAPHIC_URI}"><m:model3d r:embed="{asset}"><m:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></m:spPr>{transform}<m:raster rName="Office3DRenderer" rVer="16.0.8326"><m:blip r:embed="{image}"/></m:raster>{lighting}</m:model3d></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
     )
 }

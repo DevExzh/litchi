@@ -236,4 +236,22 @@ impl Fit {
             distance,
         })
     }
+
+    // Share the exact defaults with the dump's loss check.
+    pub(crate) fn scene(self, [ax, ay, az]: [i32; 3], viewport: i64) -> (String, String) {
+        let Self {
+            numerator,
+            denominator,
+            offset: [dx, dy, dz],
+            distance,
+        } = self;
+        (
+            format!(
+                r#"<m:camera><m:pos x="0" y="0" z="{distance}"/><m:up dx="0" dy="36000000" dz="0"/><m:lookAt x="0" y="0" z="0"/><m:perspective fov="2700000"/></m:camera><m:trans><m:meterPerModelUnit n="{numerator}" d="{denominator}"/><m:preTrans dx="{dx}" dy="{dy}" dz="{dz}"/><m:scale><m:sx n="1" d="1"/><m:sy n="1" d="1"/><m:sz n="1" d="1"/></m:scale><m:rot ax="{ax}" ay="{ay}" az="{az}"/><m:postTrans dx="0" dy="0" dz="0"/></m:trans>"#
+            ),
+            format!(
+                r#"<m:objViewport viewportSz="{viewport}"/><m:ambientLight><m:clr><a:scrgbClr r="100000" g="100000" b="100000"/></m:clr><m:illuminance n="1" d="1"/></m:ambientLight>"#
+            ),
+        )
+    }
 }
