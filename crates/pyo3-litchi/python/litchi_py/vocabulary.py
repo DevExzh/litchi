@@ -4156,6 +4156,7 @@ PictureProps = TypedDict(
         "hRelative": str,
         "headEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
         "height": Union[bool, int, float, str, Length],
+        "hidden": bool,
         "hyperlink": str,
         "image": str,
         "line": str,
