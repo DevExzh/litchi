@@ -11,6 +11,8 @@
 
 mod codec;
 mod edit;
+#[cfg(feature = "equation")]
+pub(crate) mod embedded;
 mod model;
 mod package;
 mod patch;

@@ -618,7 +618,7 @@ pub(super) fn vml_shape(shape_id: u32, relationship_id: &str, frame: &Frame, z: 
 
 /// A new VML drawing for the worksheet at catalog position `sheet`, holding
 /// `shape`: its shape-id block is `sheet + 1`, as Excel numbers them.
-pub(super) fn new_vml_drawing(block: u32, shape: &str) -> String {
+pub(crate) fn new_vml_drawing(block: u32, shape: &str) -> String {
     format!(
         "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"{block}\"/></o:shapelayout>{PICTURE_SHAPE_TYPE}{shape}</xml>",
     )
@@ -664,7 +664,7 @@ fn tag_attribute(shape: &[u8], name: &[u8]) -> Option<(Range<usize>, String)> {
 }
 
 /// The shape id `N` of a VML shape's `id="_x0000_sN"` (or `o:spid`).
-pub(super) fn vml_shape_id(shape: &[u8]) -> Option<u32> {
+pub(crate) fn vml_shape_id(shape: &[u8]) -> Option<u32> {
     [b"o:spid".as_slice(), b"id"].into_iter().find_map(|name| {
         let (_, value) = tag_attribute(shape, name)?;
         value.trim().strip_prefix("_x0000_s")?.parse().ok()
@@ -678,7 +678,7 @@ pub(super) fn vml_image_relationship(shape: &[u8]) -> Option<(Range<usize>, Stri
     Some((at + span.start..at + span.end, value))
 }
 
-pub(super) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     haystack
         .get(from..)?
         .windows(needle.len())
