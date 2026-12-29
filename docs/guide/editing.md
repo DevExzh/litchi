@@ -361,15 +361,18 @@ litchi query sales.xlsx 'chart[point2.explosion=20]'
 ```
 
 - `point2.color` sets the fill and `point2.line` sets the outline of a column,
-  bar, bubble or slice. A negative column, bar or bubble keeps its explicit
-  point fill even when the series uses `invertIfNeg=true`.
+  bar, bubble or slice. A negative column or bar keeps its explicit point
+  fill even when the series uses `invertIfNeg=true`. Excel displays bubbles
+  with negative sizes in white, even when the point has an explicit fill.
   Use `RRGGBB`, `AARRGGBB` or `#RRGGBBAA`. Excel also
   saves these settings for individual points on a two-dimensional area
   chart, but displays the area with one continuous fill and outline.
 - `point2.explosion` moves a pie or doughnut slice out by a percentage
   from 0 through 400.
 - On line, scatter and radar charts the two colors apply to the marker.
-  Use `point2.marker=diamond` to change just its symbol. Use
+  Use `point2.marker=diamond` to change its symbol while keeping the
+  marker size and colors. A new point starts with the series formatting.
+  Later series edits leave that point’s explicit settings in place. Use
   `series1.marker=circle`, `series2.marker=square` or `series3.marker=triangle`
   for a whole series. Use a separate command for the chart-wide marker.
   A point symbol takes precedence over its series symbol.

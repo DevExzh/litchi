@@ -111,6 +111,22 @@ impl super::AddProps {
 }
 
 impl super::ChartEdit {
+    pub(super) fn apply_points(&self, edit: &mut litchi_drawingml::chart::Edit) -> Result<()> {
+        for &(index, key, change) in &self.formats {
+            if change.is_point() {
+                edit.format_series(index, change).map_err(|e| {
+                    let error = super::native(e, key);
+                    if error.code() == crate::Code::InvalidValue {
+                        error.caused_by_argument(crate::Code::UnsupportedProperty)
+                    } else {
+                        error
+                    }
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn detail(
         &mut self,
         summary: &Summary,
@@ -213,10 +229,73 @@ fn color(xml: &[u8], line: bool) -> Option<Argb> {
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 impl Summary {
-    pub(crate) fn dump_inversion(&self, props: &mut crate::Props<'static>) {
+    // A size supplied by an individual series symbol must not create
+    // markers on the other series.
+    pub(crate) fn automatic_size(&self) -> bool {
+        self.series.len() <= 3
+            && self.chart.as_ref().is_some_and(|chart| {
+                chart
+                    .plot_area
+                    .type_groups
+                    .iter()
+                    .flat_map(|g| &g.common().series)
+                    .all(|s| {
+                        matches!(
+                            (s.marker_symbol, s.marker_size),
+                            (None, None) | (Some(_), Some(9))
+                        )
+                    })
+            })
+    }
+
+    // The summary's palette can include an outline or a gradient stop.
+    // Restore those from their own keys before applying point overrides.
+    // Return true when treating the projected color as a fill would change it.
+    pub(crate) fn dump_point_style(&self, props: &mut crate::Props<'static>) -> bool {
+        use super::formatting::Field;
+        use crate::Key;
+        use crate::format::chart_attr::get;
         if self.series_value(0, "invertIfNeg") == Some(Value::Bool(true)) {
-            props.push(crate::Key::wire("invertIfNeg"), true);
+            props.push(Key::wire("invertIfNeg"), true);
         }
+        let Some(group) = self
+            .chart
+            .as_ref()
+            .and_then(|c| c.plot_area.type_groups.first())
+        else {
+            return false;
+        };
+        if matches!(
+            group,
+            TypeGroup::Line(_) | TypeGroup::Radar(_) | TypeGroup::Scatter(_)
+        ) {
+            return false;
+        }
+        let Some(shape) = group
+            .common()
+            .series
+            .first()
+            .and_then(|s| s.shape_properties.as_ref())
+        else {
+            return false;
+        };
+        let xml = shape.as_xml();
+        if let Some(line) = get(xml, "ln solidFill srgbClr", b"val") {
+            let mut outline = line;
+            if let Some(width) = self.series_value(0, "lineWidth") {
+                outline.push(':');
+                outline.push_str(&width.to_string());
+                if let Some(dash) = self.series_value(0, "lineDash") {
+                    outline.push(':');
+                    outline.push_str(&dash.to_string());
+                }
+            }
+            props.push(Key::wire("seriesOutline"), outline);
+        }
+        if let Some(gradient) = self.format(FormatKey::Formatting(Field::Gradient)) {
+            props.push(Key::wire("gradient"), gradient.to_string());
+        }
+        get(xml, "solidFill srgbClr", b"val").is_none()
     }
 
     // The palette writer declares the namespaces on every slice shape.

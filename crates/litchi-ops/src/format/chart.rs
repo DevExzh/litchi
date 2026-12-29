@@ -1493,6 +1493,7 @@ impl AddProps {
         axis::validate_spec(&spec, &mut changes)?;
         if let Some(change) = &mut formatting {
             change.check_spec(&mut spec)?;
+            spec.prepare_point_fills(&mut change.format);
             if change.only_layouts() {
                 formatting = None;
             }
@@ -2671,14 +2672,14 @@ impl ChartEdit {
                 && self
                     .formats
                     .iter()
-                    .any(|(i, name, _)| *name == key && (i.is_none() || key.starts_with("point")))
+                    .any(|(i, name, _)| *name == key && i.is_none())
             {
                 error.caused_by_argument(Code::UnsupportedProperty)
             } else {
                 error
             }
         })?;
-        for (id, title) in self.axis_titles {
+        for (id, title) in self.axis_titles.drain(..) {
             edit.set_axis_title(id, title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
         }
@@ -2689,7 +2690,7 @@ impl ChartEdit {
                 native(err, "min")
             }
         })?;
-        if let Some(change) = self.formatting {
+        if let Some(change) = self.formatting.take() {
             let chart = edit.value();
             change.check_chart(chart, chart.title.is_some(), chart.legend.is_some())?;
             if change.gap.is_some() || change.labels.is_some() || change.vary.is_some() {
@@ -2705,6 +2706,7 @@ impl ChartEdit {
                     .map_err(|error| native(error, change.property()))?;
             }
         }
+        self.apply_points(&mut edit)?;
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
             return Ok(None);
@@ -2736,7 +2738,7 @@ impl ChartEdit {
             || self
                 .formats
                 .iter()
-                .any(|(i, name, _)| *i != Some(index) || name.starts_with("point"))
+                .any(|(i, _, change)| *i != Some(index) || change.is_point())
         {
             return None;
         }
@@ -2780,7 +2782,9 @@ impl ChartEdit {
             }
         }
         for &(index, key, change) in &self.formats {
-            edit.format_series(index, change).map_err(|e| (key, e))?;
+            if !change.is_point() {
+                edit.format_series(index, change).map_err(|e| (key, e))?;
+            }
         }
         Ok(())
     }

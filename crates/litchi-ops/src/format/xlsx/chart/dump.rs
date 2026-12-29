@@ -82,24 +82,23 @@ fn rebuild(
         }
     }
     // A sparse set of slice fills is not a palette starting at slice one.
-    let slices = points && summary.individual_slices(xml);
+    let separate_fill =
+        points && (summary.dump_point_style(&mut props) || summary.individual_slices(xml));
     let cells = Some(anchor_cells(&anchor));
     for (i, key) in CHART_WRITE_TABLE.props.iter().enumerate() {
         if key.access.get
             && key.access.add
+            && !(key.name == "markerSize" && symbols && summary.automatic_size())
             && (summary.extended
                 || classic(
                     CHART_WRITE_TABLE.format_key(i),
-                    separate_alpha || slices,
+                    separate_alpha || separate_fill,
                     points || symbols,
                 ))
             && let Some(v) = chart_value_at(&summary, cells, i)
         {
             props.push(Key::wire(key.name), v.to_string());
         }
-    }
-    if points {
-        summary.dump_inversion(&mut props);
     }
     if let Some(title) = spec.value_axis_title() {
         props.push(Key::wire("axisTitle"), title.to_owned());
@@ -137,7 +136,7 @@ fn classic(key: Option<FormatKey>, skip_palette: bool, details: bool) -> bool {
     use FormatKey as K;
     match key {
         Some(K::Colors) => !skip_palette,
-        Some(K::Detail(_) | K::MarkerSize) => details,
+        Some(K::Detail(_) | K::MarkerSize | K::Series(0) | K::VaryColors) => details,
         None | Some(K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
         Some(K::Formatting(Field::PlotLayout | Field::TitleLayout | Field::LegendLayout)) => false,
         Some(K::Formatting(

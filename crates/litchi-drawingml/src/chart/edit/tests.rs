@@ -926,3 +926,40 @@ fn an_explicit_negative_point_fill_overrides_only_its_own_inversion() {
         );
     }
 }
+
+#[test]
+fn a_new_point_copies_visuals_without_the_series_extension_lists() {
+    use super::SeriesFormat;
+    use crate::chart::authoring::{Kind, Series, Spec, Variant};
+    use crate::color::Argb;
+    let spec =
+        Spec::new(Variant::new(Kind::Column)).with_series(Series::new("Sales", vec![2., 3.]));
+    let base = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+    let ext = r#"<a:extLst><a:ext uri="future"/></a:extLst>"#;
+    let line = format!(r#"<a:ln w="25400"><a:prstDash val="dash"/>{ext}</a:ln>"#);
+    let effects = r#"<a:effectLst><a:softEdge rad="38100"/></a:effectLst>"#;
+    let shape = format!("<c:spPr>{line}{effects}{ext}</c:spPr>");
+    let xml = base.replace("<c:val>", &format!("{shape}<c:val>"));
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    edit.format_series(
+        Some(0),
+        SeriesFormat::PointColor(1, Argb::parse("112233").unwrap()),
+    )
+    .unwrap();
+    let result = edit.commit().unwrap();
+    let text = std::str::from_utf8(result.package().xml_bytes()).unwrap();
+    assert!(text.contains(&shape));
+    assert_eq!(text.matches(ext).count(), 2);
+    let point = text
+        .split_once("<c:dPt>")
+        .unwrap()
+        .1
+        .split_once("</c:dPt>")
+        .unwrap()
+        .0;
+    assert!(
+        point.contains(&line.replace(ext, "")) && point.contains(effects),
+        "{point}"
+    );
+    assert!(point.contains(r#"<c:invertIfNegative val="0"/>"#));
+}

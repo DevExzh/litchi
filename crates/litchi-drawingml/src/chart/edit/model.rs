@@ -94,3 +94,17 @@ pub enum SeriesData {
     /// Numeric bubble radii.
     BubbleSize,
 }
+
+impl SeriesFormat {
+    /// Whether this edit overrides an individual point.
+    #[doc(hidden)]
+    pub const fn is_point(&self) -> bool {
+        matches!(
+            self,
+            Self::PointColor(..)
+                | Self::PointLine(..)
+                | Self::PointExplosion(..)
+                | Self::PointMarker(..)
+        )
+    }
+}

@@ -5,6 +5,8 @@ use crate::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
 use NamespaceKind::{Chart, Drawing};
 
 use super::order::Update;
+mod point;
+
 pub(super) enum ColorTarget {
     Area,
     Line,
@@ -196,7 +198,7 @@ impl Update<'_> {
         change: SeriesFormat,
         chart: &[u8],
         drawing: &[u8],
-        inversion: &mut Option<(Range<usize>, String)>,
+        point: &mut point::Point,
     ) -> Result<Option<(Range<usize>, String)>> {
         use SeriesFormat as F;
         let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
@@ -227,7 +229,7 @@ impl Update<'_> {
         let mut clear = false;
         let mut parameters = None;
         let mut parent = ser;
-        let mut new_point = None;
+
         let path = match change {
             F::Marker(v) | F::SeriesMarker(_, v) => {
                 value = v.xml_value().into();
@@ -260,10 +262,11 @@ impl Update<'_> {
                 let slice = matches!(change, F::SliceColor(..));
                 let marker = line || family == b"radarChart";
                 let pie = matches!(family, b"pieChart" | b"pie3DChart" | b"doughnutChart");
-                // Excel otherwise inverts even an explicit fill to white.
-                // The series and the other points keep their own setting.
-                let negative_fill = !slice
-                    && self.point_value(ser, index)? < 0.
+                // Validate the addressed cache position for every override.
+                // Preset slice palettes already account for differing ring sizes.
+                let negative = !slice && self.point_value(ser, index)? < 0.;
+                // Excel otherwise inverts even an explicit negative fill to white.
+                let negative_fill = negative
                     && matches!(change, F::PointColor(..))
                     && matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart");
                 let mut before = None;
@@ -309,10 +312,15 @@ impl Update<'_> {
                         return Ok(Some((0..0, String::new())));
                     }
                 }
-                if parent == ser {
-                    new_point = Some((index, if slice { None } else { before }, negative_fill));
-                } else if negative_fill {
-                    *inversion =
+                let explosion = matches!(change, F::PointExplosion(..));
+                let root = if marker { "marker" } else { "spPr" };
+                let template = if slice {
+                    None
+                } else {
+                    self.find(ser, root, Chart)
+                };
+                if !slice && parent != ser && negative_fill {
+                    point.inversion =
                         Some(match self.doc.child(parent, b"invertIfNegative", Chart)? {
                             Some(i) => self.attribute(i, "val", "0", false)?,
                             None => self.insert_ordered(
@@ -322,6 +330,25 @@ impl Update<'_> {
                                 c("invertIfNegative", "0"),
                             )?,
                         });
+                }
+                if parent == ser
+                    || (!explosion
+                        && template.is_some()
+                        && self.find(parent, root, Chart).is_none())
+                {
+                    let invert = if matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart") {
+                        Some(!negative_fill && self.switch(ser, "invertIfNegative")?)
+                    } else {
+                        None
+                    };
+                    point.new = Some(point::NewPoint {
+                        index,
+                        before: if slice { None } else { before },
+                        invert,
+                        template,
+                        target: (parent != ser).then_some(parent),
+                    });
+                    parent = ser;
                 }
                 match change {
                     F::PointExplosion(_, n @ 0..=400) if pie => {
@@ -521,7 +548,10 @@ impl Update<'_> {
                         _ => node.local == name.as_bytes(),
                     }
             });
-            if new_point.is_none()
+            if point
+                .new
+                .as_ref()
+                .is_none_or(|n| n.template.is_some() && !matches!(change, F::PointExplosion(..)))
                 && let Some(i) = matching.next()
             {
                 let node = self.doc.node(i);
@@ -544,7 +574,8 @@ impl Update<'_> {
                     if self.shows(parent, color)? {
                         return Ok(Some((0..0, String::new())));
                     }
-                    if !matches!(change, F::SliceColor(..))
+                    if point.new.is_none()
+                        && !matches!(change, F::SliceColor(..))
                         && node.local == b"solidFill"
                         && let Some(rgb) = self.doc.child(i, b"srgbClr", Drawing)?
                     {
@@ -656,18 +687,6 @@ impl Update<'_> {
                     body.push_str(&c("size", "9"));
                 }
             }
-            if let Some((index, before, negative_fill)) = new_point {
-                let mut point = c("idx", &index.to_string());
-                if negative_fill {
-                    point.push_str(&c("invertIfNegative", "0"));
-                }
-                point.push_str(&body);
-                let fragment = element(chart, "dPt", "", &point);
-                if let Some(at) = before {
-                    return Ok(Some((at..at, fragment)));
-                }
-                return self.insert_ordered(ser, "dPt", Chart, fragment).map(Some);
-            }
             return self.insert_ordered(parent, name, ns, body).map(Some);
         }
         Err(invalid())
@@ -757,12 +776,15 @@ pub(crate) fn apply_one(
                     continue;
                 }
             }
-            let mut inversion = None;
-            let Some(patch) = u.patch(s, change, &chart, &drawing, &mut inversion)? else {
+            let mut point = point::Point::default();
+            let Some(mut patch) = u.patch(s, change, &chart, &drawing, &mut point)? else {
                 continue;
             };
             count += 1;
-            for (range, body) in inversion.into_iter().chain([patch]) {
+            if let Some(new) = point.new {
+                patch = u.new_point(s, &chart, change, new, patch)?;
+            }
+            for (range, body) in point.inversion.into_iter().chain([patch]) {
                 if range.end == 0 {
                     continue;
                 }

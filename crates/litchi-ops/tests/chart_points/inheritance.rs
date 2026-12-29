@@ -14,6 +14,157 @@ fn xml(file: &File) -> String {
     text
 }
 
+fn build(blank: &File, kind: &'static str, props: &[(&'static str, &'static str)]) -> File {
+    let node = NewNode::wire("chart")
+        .prop(Key::wire("chartType"), kind)
+        .prop(Key::wire("data"), "Sales:4,-8,5,3")
+        .with_props(Props::from_wire(props.iter().copied()))
+        .unwrap();
+    blank.add("/Sheet1", node).unwrap().file
+}
+
+fn verify(
+    kind: &'static str,
+    settings: &[(&'static str, &'static str)],
+    edit: (&'static str, &'static str),
+    expected: &[&str],
+) {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let blank = create(format).unwrap();
+        let original = build(&blank, kind, settings);
+        let bytes = original.to_bytes().unwrap();
+        let original = open_bytes(bytes.clone()).unwrap();
+        let change = set(PATH, &[edit]);
+        let edited = original.apply(&change).unwrap();
+        let part = xml(edited.file());
+        let point = part
+            .split_once("<c:dPt>")
+            .unwrap()
+            .1
+            .split_once("</c:dPt>")
+            .unwrap()
+            .0;
+        for token in expected {
+            assert!(
+                point.contains(token),
+                "{format:?} {kind} {edit:?} missing {token}: {point}"
+            );
+        }
+        assert!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        assert!(!edited.file().apply(&change).unwrap().value().changed);
+        let mut both = settings.to_vec();
+        both.push(edit);
+        for _ in 0..2 {
+            let added = build(&blank, kind, &both);
+            assert_eq!(xml(&added), part);
+            let base = build(&blank, kind, &[]);
+            let together = set(PATH, &both);
+            let combined = base.apply(&together).unwrap();
+            let target = xml(combined.file());
+            assert_eq!(
+                target
+                    .split_once("<c:dPt>")
+                    .unwrap()
+                    .1
+                    .split_once("</c:dPt>")
+                    .unwrap()
+                    .0,
+                point
+            );
+            both.reverse();
+        }
+        let dump = edited.file().dump().unwrap();
+        assert!(
+            dump.warnings().is_empty(),
+            "{format:?} {kind} {edit:?} {:?}",
+            dump.warnings()
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            assert_eq!(xml(original.batch([&change], mode).unwrap().file()), part);
+            assert_eq!(xml(blank.batch(dump.items(), mode).unwrap().file()), part);
+        }
+    }
+}
+
+#[test]
+fn an_outline_keeps_the_fill_and_inversion() {
+    for kind in ["column", "bar", "bubble"] {
+        verify(
+            kind,
+            &[("series1.color", "00AA00")],
+            ("point2.line", "FF0000"),
+            &["00AA00", "FF0000", r#"<c:invertIfNegative val="0"/>"#],
+        );
+    }
+    verify(
+        "column",
+        &[("invertIfNeg", "true")],
+        ("point2.line", "FF0000"),
+        &[r#"<c:invertIfNegative val="1"/>"#],
+    );
+}
+
+#[test]
+fn an_outline_keeps_a_gradient() {
+    verify(
+        "column",
+        &[("gradient", "00AA00-FFFF00")],
+        ("point2.line", "FF0000"),
+        &["<a:gradFill", "00AA00", "FFFF00", "FF0000"],
+    );
+}
+
+#[test]
+fn a_fill_keeps_the_series_outline() {
+    verify(
+        "column",
+        &[("series.outline", "0000FF:2:dash")],
+        ("point2.color", "FF0000"),
+        &["0000FF", r#"w="25400""#, "dash", "FF0000"],
+    );
+    verify(
+        "column",
+        &[("series.outline", "0000FF:2")],
+        ("point2.color", "FF0000"),
+        &["0000FF", r#"w="25400""#, "FF0000"],
+    );
+}
+
+#[test]
+fn a_symbol_keeps_the_marker_size_and_fill() {
+    for kind in ["line", "scatter", "radar"] {
+        verify(
+            kind,
+            &[
+                ("marker", "circle"),
+                ("markerSize", "14"),
+                ("markerColor", "FF8800"),
+            ],
+            ("point2.marker", "diamond"),
+            &["diamond", r#"<c:size val="14""#, "FF8800"],
+        );
+    }
+}
+
+#[test]
+fn a_marker_fill_keeps_the_symbol_and_size() {
+    verify(
+        "line",
+        &[("marker", "circle"), ("markerSize", "14")],
+        ("point2.color", "FF0000"),
+        &["circle", r#"<c:size val="14""#, "FF0000"],
+    );
+}
+
 #[test]
 fn an_automatic_series_keeps_its_marker_size_when_given_a_symbol() {
     let blank = create(FileFormat::Xlsx).unwrap();
