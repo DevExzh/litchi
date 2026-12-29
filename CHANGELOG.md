@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps keep General cells in formatted columns and preserve widths when replay space runs low. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
+- XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.
 - DOC users can accept or reject changes across stories by position, author or type, identify notes with deleted references, and remove whole headers, footers and notes with their tracked text.
 - XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
