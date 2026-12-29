@@ -111,13 +111,7 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
             }));
         }
     }
-    // Word shares PowerPoint's ZIP handling. Excel also infers the
-    // application from a renamed archive and packages protected files.
-    let storage = match format {
-        FileFormat::Docx => FileFormat::Pptx,
-        other => other,
-    };
-    store(source, bytes, hints, storage).map(Some)
+    store(source, bytes, hints, format).map(Some)
 }
 
 /// An Office type with a four-letter extension normally contains ZIP
@@ -152,15 +146,24 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     let zip = bytes.starts_with(ZIP_SIGNATURE);
     // A ZIP signature alone also matches OpenDocument and ordinary archives.
     // Check for an Office main part even when the file has been renamed.
+    let explicit_package = format == FileFormat::Docx && hints.package == Some(true);
     let probe = zip
         && (format == FileFormat::Xlsx
+            || (format == FileFormat::Docx && hints.package != Some(false))
             || (format == FileFormat::Pptx && hints.package != Some(true)));
     let (bytes, package) = if probe {
         let (bytes, detected) = office_archive(bytes);
         if format == FileFormat::Xlsx && hints.extension.is_none() {
             office = detected.or(office);
         }
-        (bytes, detected.is_some())
+        // Word needs the program, part name and type to describe the
+        // same archive, even when its file name suggests a legacy format.
+        if format == FileFormat::Docx
+            && let Some(native) = detected
+        {
+            office = Some(native);
+        }
+        (bytes, detected.is_some() || explicit_package)
     } else {
         let package = !(format == FileFormat::Xlsx && compound)
             && hints
@@ -185,7 +188,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     // A successful catalog probe already checked the directory. Preserve
     // errors for damaged Office files but allow opaque attachments as-is.
     let check_directory = if probe {
-        !package && office.is_some()
+        (!package && office.is_some()) || explicit_package
     } else {
         package || raw
     };

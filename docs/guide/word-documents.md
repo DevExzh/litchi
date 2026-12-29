@@ -827,6 +827,12 @@ Office Open XML program such as `Excel.Sheet.12`, the wrapper's ProgID
 remains `Package`. To repair an older object, set `src` to the original
 file again before saving in Word.
 
+When adding or replacing an Office Open XML file, Word uses the type
+declared by the archive’s main part. For example, a workbook named
+`figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
+the original file name, use `oleKind=object` on insertion. This also lets
+you attach an incomplete ZIP as a file.
+
 As with PDFs, text files and other attachments, the package stores the
 file name and the original bytes. Ordinary ZIP archives and OpenDocument
 files are packaged this way too. To store a ZIP directly, specify

@@ -586,12 +586,7 @@ fn office_containers_determine_the_relationship_on_add_and_replacement() {
     let mut file = blank();
     let zip = data(SHEET, &workbook());
     let binary = data(SHEET, &compound());
-    let path = file
-        .add(
-            "/body/p[1]",
-            object(&[("src", &zip), ("oleKind", "object")]),
-        )
-        .unwrap();
+    let path = file.add("/body/p[1]", object(&[("src", &zip)])).unwrap();
     let check = |file: &Document, kind: &str, bytes: &[u8]| {
         assert!(
             part(file, "word/_rels/document.xml.rels").contains(&format!("relationships/{kind}\""))
@@ -836,5 +831,100 @@ fn office_type_hints_do_not_label_a_package_as_a_native_workbook() {
     ] {
         file.set(&target, &props).unwrap();
         check_package(&file, &target, "embedded.xlsx", &bytes);
+    }
+}
+
+#[test]
+fn renamed_office_archives_keep_their_native_program_and_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let docx = package("word/document.xml");
+    let pptx =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    let xlsx = workbook();
+    for (bytes, ext, program, media) in [
+        (xlsx.as_slice(), "xls", "Excel.Sheet.12", SHEET),
+        (
+            docx.as_slice(),
+            "doc",
+            "Word.Document.12",
+            litchi_opc::constants::content_type::WML_DOCUMENT,
+        ),
+        (
+            pptx.as_slice(),
+            "ppt",
+            "PowerPoint.Show.12",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+    ] {
+        for suffix in [
+            ".zip",
+            ".tmp",
+            ".pdf",
+            "",
+            &format!(".{ext}"),
+            ".docx",
+            "octets",
+            "zip-uri",
+        ] {
+            let path = dir.path().join(format!("book{suffix}"));
+            let source = match suffix {
+                "octets" => data("application/octet-stream", bytes),
+                "zip-uri" => data("application/zip", bytes),
+                _ => {
+                    std::fs::write(&path, bytes).unwrap();
+                    path.to_str().unwrap().to_owned()
+                },
+            };
+            let mut file = blank();
+            let target = file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
+            for replace in [false, true] {
+                if replace {
+                    file.set(&target, &[("src", "data:text/plain;base64,QQ==")])
+                        .unwrap();
+                    file.set(&target, &[("src", &source)]).unwrap();
+                }
+                file = file.reopen();
+                assert_eq!(
+                    property(&file, &target, "progId").as_deref(),
+                    Some(program),
+                    "{ext} {suffix}"
+                );
+                assert_eq!(
+                    property(&file, &target, "contentType").as_deref(),
+                    Some(media)
+                );
+                assert!(
+                    part(&file, "word/_rels/document.xml.rels").contains("relationships/package\"")
+                );
+                let payloads: Vec<_> = parts(&file)
+                    .into_iter()
+                    .filter(|(n, _)| n.starts_with("word/embeddings/"))
+                    .collect();
+                assert_eq!(payloads.len(), 1);
+                assert!(payloads[0].0.ends_with(&format!(".{ext}x")));
+                assert!(payloads[0].1 == bytes);
+                let before = file.0.to_bytes().unwrap();
+                file.set(&target, &[("src", &source)]).unwrap();
+                assert!(file.0.to_bytes().unwrap() == before);
+            }
+        }
+    }
+}
+
+#[test]
+fn forced_objects_keep_the_archive_in_a_named_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = workbook();
+    for bytes in [archive.as_slice(), &archive[..16]] {
+        let path = dir.path().join("record.xlsx");
+        std::fs::write(&path, bytes).unwrap();
+        let mut file = blank();
+        let target = file
+            .add(
+                "/body",
+                object(&[("src", path.to_str().unwrap()), ("oleKind", "object")]),
+            )
+            .unwrap();
+        check_package(&file, &target, "record.xlsx", bytes);
     }
 }
