@@ -7,7 +7,7 @@
 //! object with its file and its preview. `get` reports what the embedded
 //! part is, never its bytes.
 
-pub(super) mod content;
+use crate::format::embedded as content;
 
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
@@ -223,7 +223,12 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
             })
             .map_err(named)?;
     }
-    request.content = content::read(&hints)?;
+    request.content = content::read(
+        &hints,
+        crate::transaction::SemanticLimits::default().max_staged_bytes(),
+        FileFormat::Docx,
+    )
+    .map_err(|e| e.with_format(FileFormat::Docx))?;
     Ok(request)
 }
 

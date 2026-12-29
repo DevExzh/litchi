@@ -702,6 +702,25 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 Reason::NotRepresentable,
             )?;
         }
+        // The text box projection discards tracked deletions.
+        let deleted = self.document.deleted_ranges();
+        for story in [DocStory::Textbox, DocStory::HeaderTextbox] {
+            if !deleted.is_empty()
+                && let Some(range) = self.document.story_range(story).map_err(read_error)?
+                && let Some(r) = deleted.get(deleted.partition_point(|r| r.end() <= range.start()))
+                && r.start() < range.end()
+            {
+                let start = range.start();
+                let prefix = litchi_doc::CpRange::new(start, start.max(r.start())).unwrap_or(range);
+                let index = self.document.text_in_range(prefix).matches('\r').count();
+                let story = Story::TextBox;
+                self.recorder.dropped(
+                    Category::TrackedChanges,
+                    Location::Paragraph { story, index },
+                    Reason::NotYetSupported,
+                )?;
+            }
+        }
         // A text box whose anchor the body read did not reach, such as one
         // inside a drawing group, is not in the model.
         let unwritten = |header: bool, boxes: Vec<litchi_doc::parts::textbox::TextBox>| {

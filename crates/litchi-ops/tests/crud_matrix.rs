@@ -1580,6 +1580,17 @@ const RECIPES: &[Recipe] = &[
     // reference.
     Recipe {
         format: "pptx",
+        element: "ole",
+        fixture: "ooxml/pptx/shapes.pptx",
+        parent: "/slide[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("embedExt", "txt"),
+        ],
+        start: false,
+    },
+    Recipe {
+        format: "pptx",
         element: "picture",
         fixture: "ooxml/pptx/shapes.pptx",
         parent: "/slide[1]",

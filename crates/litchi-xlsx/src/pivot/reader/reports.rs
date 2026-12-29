@@ -217,6 +217,9 @@ enum Tag {
     Cache,
     CacheSource,
     WorksheetSource,
+    Consolidation,
+    RangeSets,
+    RangeSet,
     CacheFields,
     CacheField,
     Group,
@@ -268,6 +271,9 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         (None, b"pivotCacheDefinition") => Cache,
                         (Some(Cache), b"cacheSource") => CacheSource,
                         (Some(CacheSource), b"worksheetSource") => WorksheetSource,
+                        (Some(CacheSource), b"consolidation") => Consolidation,
+                        (Some(Consolidation), b"rangeSets") => RangeSets,
+                        (Some(RangeSets), b"rangeSet") => RangeSet,
                         (Some(Cache), b"cacheFields") => CacheFields,
                         (Some(CacheFields), b"cacheField") => CacheField,
                         (Some(CacheField), b"fieldGroup") => Group,
@@ -299,7 +305,15 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                 } else if local.as_ref() == b"AlternateContent"
                     && matches!(
                         parent,
-                        Some(Root | Fields | Field | Items | Cache | CacheSource)
+                        Some(
+                            Root | Fields
+                                | Field
+                                | Items
+                                | Cache
+                                | CacheSource
+                                | Consolidation
+                                | RangeSets
+                        )
                     )
                 {
                     Alternate
@@ -335,7 +349,7 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
 // Keep only the field names and source. The full cache reader also
 // materializes every shared item, which a report never needs.
 #[derive(Default)]
-struct Cache {
+pub(crate) struct Cache {
     groups: bool,
     root: usize,
     fields: Vec<String>,
@@ -343,9 +357,72 @@ struct Cache {
     enable_refresh: bool,
     worksheet: bool,
     linked: bool,
-    source_ref: Option<String>,
-    source_worksheet: Option<String>,
-    source_name: Option<String>,
+    pub(crate) source_ref: Option<String>,
+    pub(crate) source_worksheet: Option<String>,
+    pub(crate) source_name: Option<String>,
+}
+
+impl Cache {
+    fn read_source(&mut self, e: &quick_xml::events::BytesStart<'_>) -> Result<()> {
+        let decoder = e.decoder();
+        self.linked = false;
+        for attr in e.checked_attributes() {
+            let attr = attr.map_err(malformed)?;
+            if attr.key.local_name().as_ref() == b"id" {
+                self.linked = true;
+            }
+        }
+        self.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
+        self.source_name = optional_xstring(e, b"name", decoder)?;
+        self.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
+        Ok(())
+    }
+}
+
+// The grid needs each consolidation range but no field names or cache records.
+pub(crate) fn cache_sources(xml: &[u8], check: &mut dyn FnMut(&Cache) -> Result<()>) -> Result<()> {
+    let mut cache = Cache::default();
+    let mut kind = None;
+    let mut seen = false;
+    visit(xml, &mut |tag, e, _| {
+        let Some(e) = e else { return Ok(()) };
+        let bad = || invalid("ambiguous pivot cache source");
+        match tag {
+            Tag::Alternate => return Err(bad()),
+            Tag::CacheSource => {
+                if kind.is_some() {
+                    return Err(bad());
+                }
+                kind = Some(
+                    match unqualified_attribute_value(e, b"type", e.decoder())?.as_deref() {
+                        Some("external" | "scenario") => {
+                            seen = true;
+                            Tag::Other
+                        },
+                        Some("consolidation") => Tag::RangeSet,
+                        Some("worksheet") => Tag::WorksheetSource,
+                        _ => return Err(bad()),
+                    },
+                );
+            },
+            Tag::WorksheetSource | Tag::RangeSet => {
+                if kind != Some(tag) || seen && tag == Tag::WorksheetSource {
+                    return Err(bad());
+                }
+                seen = true;
+                cache.read_source(e)?;
+                if !cache.linked {
+                    check(&cache)?;
+                }
+            },
+            _ => {},
+        }
+        Ok(())
+    })?;
+    if !seen {
+        return Err(invalid("missing pivot cache source"));
+    }
+    Ok(())
 }
 
 fn cache_metadata(xml: &[u8]) -> Result<Cache> {
@@ -374,16 +451,7 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
             },
             Tag::WorksheetSource => {
                 mark_once(&mut worksheet, "worksheetSource")?;
-                // Preserve field names even when the source points outside the workbook.
-                for attr in e.checked_attributes() {
-                    let attr = attr.map_err(malformed)?;
-                    if attr.key.local_name().as_ref() == b"id" {
-                        cache.linked = true;
-                    }
-                }
-                cache.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
-                cache.source_name = optional_xstring(e, b"name", decoder)?;
-                cache.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
+                cache.read_source(e)?;
             },
             Tag::Group => cache.groups = true,
             Tag::CacheField => cache.fields.push(

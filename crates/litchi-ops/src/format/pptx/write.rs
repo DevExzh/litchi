@@ -386,6 +386,9 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
+        if kind == Kind::Zoom {
+            return self.edit_zoom(&target, Some(&props), limits);
+        }
         // Check aliases and conflicting equation sources together, before
         // the reapplication check can filter out an unchanged source.
         let props = if kind == Kind::Equation
@@ -410,14 +413,25 @@ impl Pptx {
         total: &SemanticLimits,
         request: &Request,
     ) -> Result<Commit> {
+        self.write_admitted(target, &props, total, request)
+            .map_err(|err| request::alternate(props.iter().map(|(key, _)| key.as_str()), err))
+    }
+
+    fn write_admitted(
+        &self,
+        target: TargetArg<'_>,
+        props: &Props<'_>,
+        total: &SemanticLimits,
+        request: &Request,
+    ) -> Result<Commit> {
         let limits = &request.limits(Owner::Body, total);
-        if let Some(commit) = self.try_set_root_theme(&target, &props, total, request)? {
+        if let Some(commit) = self.try_set_root_theme(&target, props, total, request)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_settings(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_settings(&target, props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_metadata(&target, props, limits)? {
             return Ok(commit);
         }
         if let Some(path) = target.path()
@@ -434,94 +448,94 @@ impl Pptx {
                     "comment writes take one legacy comment path",
                 ));
             };
-            return self.set_comment(comment.slide, comment.index, &props, limits);
+            return self.set_comment(comment.slide, comment.index, props, limits);
         }
         // Modern comment threads and replies.
-        if let Some(commit) = self.try_set_modern_comment(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_modern_comment(&target, props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) =
-            self.try_set_theme(&target, &props, &request.limits(Owner::Theme, total))?
+            self.try_set_theme(&target, props, &request.limits(Owner::Theme, total))?
         {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_ungroup(&target, &props, total, request)? {
+        if let Some(commit) = self.try_ungroup(&target, props, total, request)? {
             return Ok(commit);
         }
         if let Some(commit) = self
-            .set_order(&target, &props, total, request)
-            .map_err(|e| request::spelled(&props, e))?
-        {
-            return Ok(commit);
-        }
-        if let Some(commit) = self
-            .try_set_frame(&target, &props, total, request)
-            .map_err(|e| request::spelled(&props, e))?
+            .set_order(&target, props, total, request)
+            .map_err(|e| request::spelled(props, e))?
         {
             return Ok(commit);
         }
         if let Some(commit) = self
-            .try_set_master(&target, &props, limits)
-            .map_err(|e| request::spelled(&props, e))?
+            .try_set_frame(&target, props, total, request)
+            .map_err(|e| request::spelled(props, e))?
         {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_column(&target, &props, limits)? {
+        if let Some(commit) = self
+            .try_set_master(&target, props, limits)
+            .map_err(|e| request::spelled(props, e))?
+        {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_row(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_column(&target, props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = self.try_set_row(&target, props, limits)? {
             return Ok(commit);
         }
         // Table-level sets.
         if let Some(commit) = self.try_set_table(
             &target,
-            &props,
+            props,
             limits,
             request.limits(Owner::Payload, total).max_staged_bytes(),
         )? {
             return Ok(commit);
         }
         if let Some(commit) =
-            self.try_set_hyperlink(&target, &props, &request.limits(Owner::Hyperlink, total))?
+            self.try_set_hyperlink(&target, props, &request.limits(Owner::Hyperlink, total))?
         {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_click(&target, &props, total)? {
+        if let Some(commit) = self.try_set_click(&target, props, total)? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_picture(
             &target,
-            &props,
+            props,
             limits,
             request.limits(Owner::Payload, total).max_staged_bytes(),
         )? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_chart(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_chart(&target, props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_smartart(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_smartart(&target, props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) = self
-            .try_set_equation(&target, &props, limits)
-            .map_err(|e| request::spelled(&props, e))?
+            .try_set_equation(&target, props, limits)
+            .map_err(|e| request::spelled(props, e))?
         {
             return Ok(commit);
         }
-        if notes::accepts(&target, &props) {
-            return self.set_notes(target, &props, limits);
+        if notes::accepts(&target, props) {
+            return self.set_notes(target, props, limits);
         }
         if let Some(kind) = text::classify(&target) {
-            return self.set_text(target, kind, &props, limits, request.include_paragraph_mark);
+            return self.set_text(target, kind, props, limits, request.include_paragraph_mark);
         }
-        if slides::accepts(&target, &props) {
+        if slides::accepts(&target, props) {
             return self
-                .set_slide_properties(target, &props, limits)
-                .map_err(|e| request::spelled(&props, e));
+                .set_slide_properties(target, props, limits)
+                .map_err(|e| request::spelled(props, e));
         }
         // Admit caller payload before allocating a native edit or walking targets.
-        let values = admit_shape_props(&props, limits)?;
+        let values = admit_shape_props(props, limits)?;
         let text = values.text.as_deref();
         let geometry = values.geometry;
         let has_geometry = values.has_geometry();
@@ -683,7 +697,7 @@ impl Pptx {
                     {
                         operations += edit
                             .set_text_properties(*slide, chunk)
-                            .map_err(|e| request::spelled(&props, shape_error(e)))?;
+                            .map_err(|e| request::spelled(props, shape_error(e)))?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -719,7 +733,7 @@ impl Pptx {
                     {
                         operations += edit
                             .set_text_properties(*slide, chunk)
-                            .map_err(|e| request::spelled(&props, shape_error(e)))?;
+                            .map_err(|e| request::spelled(props, shape_error(e)))?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();

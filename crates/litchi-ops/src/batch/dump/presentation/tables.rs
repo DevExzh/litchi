@@ -183,9 +183,22 @@ impl Tables {
     }
 
     /// The tables that did not fit, by their source paths.
-    pub(super) fn dropped(self) -> HashSet<String> {
-        let dropped = |entry: &Entry| entry.add.is_some() && !entry.kept;
-        self.0.into_iter().filter(dropped).map(|e| e.path).collect()
+    pub(super) fn dropped(&self) -> HashSet<String> {
+        self.0
+            .iter()
+            .filter(|e| e.add.is_some() && !e.kept)
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// Positions among tables actually written, before the history trials.
+    pub(super) fn removed(&self) -> Vec<usize> {
+        self.0
+            .iter()
+            .filter(|entry| entry.add.is_some())
+            .enumerate()
+            .filter_map(|(n, entry)| (!entry.kept).then_some(n))
+            .collect()
     }
 
     pub(super) fn warn(&self, out: &mut Out) {

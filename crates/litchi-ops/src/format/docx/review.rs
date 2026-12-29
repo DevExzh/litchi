@@ -128,9 +128,14 @@ impl Docx {
                 let mut moves = false;
                 for (&at, &kind) in &selected {
                     match kind {
-                        R::Insert | R::Delete | R::MoveFrom | R::MoveTo => {
+                        R::Insert
+                        | R::Delete
+                        | R::MoveFrom
+                        | R::MoveTo
+                        | R::ParagraphMarkMoveFrom
+                        | R::ParagraphMarkMoveTo => {
                             content.push(at);
-                            moves |= matches!(kind, R::MoveFrom | R::MoveTo);
+                            moves |= !matches!(kind, R::Insert | R::Delete);
                         },
                         R::FormatChange
                         | R::SectionPropertiesChange

@@ -1814,6 +1814,18 @@ class File:
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
         before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Zoom],
+        props: Optional[_v.ZoomProps] = None,
+        *,
+        from_: None = None,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]:
         """Add an element of kind ``type`` under ``parent``; return the new
         File and the new element's canonical path.
@@ -3074,6 +3086,18 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Watermark],
         props: Optional[_v.WatermarkProps] = None,
+        *,
+        from_: None = None,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Zoom],
+        props: Optional[_v.ZoomProps] = None,
         *,
         from_: None = None,
         index: Optional[int] = None,

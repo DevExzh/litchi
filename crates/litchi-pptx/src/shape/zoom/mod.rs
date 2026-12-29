@@ -5,6 +5,8 @@
 //! fallback shape, unknown choices, and unrelated XML byte-for-byte.
 
 mod codec;
+pub(crate) mod frame;
+pub use frame::{Change, Frame};
 mod model;
 pub(crate) mod package;
 
