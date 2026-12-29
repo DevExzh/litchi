@@ -7,7 +7,7 @@
 
 use litchi_core::FileFormat;
 use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
-use litchi_ooxml_common::embedded::ObjectContent;
+use litchi_ooxml_common::embedded::{OFFICE, ObjectContent};
 
 use crate::error::{Code, Error, Result};
 
@@ -16,36 +16,6 @@ const OBJECT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObje
 const PACKAGE: &str = "Package";
 const PACKAGE_CLASS: [u8; 16] = [
     0x0C, 0x00, 0x03, 0x00, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
-];
-
-/// An Office file type: extension, ProgID, part name and content type.
-struct Office(&'static str, &'static str, &'static str, &'static str);
-
-const DOCUMENT: &str = "Microsoft_Word_Document";
-const SHEET: &str = "Microsoft_Excel_Worksheet";
-const SHOW: &str = "Microsoft_PowerPoint_Presentation";
-
-#[rustfmt::skip]
-static OFFICE: &[Office] = &[
-    Office("docx", "Word.Document.12", DOCUMENT, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    Office("docm", "Word.DocumentMacroEnabled.12", DOCUMENT, "application/vnd.ms-word.document.macroEnabled.12"),
-    Office("dotx", "Word.Document.12", DOCUMENT, "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
-    Office("dotm", "Word.DocumentMacroEnabled.12", DOCUMENT, "application/vnd.ms-word.template.macroEnabled.12"),
-    Office("doc", "Word.Document.8", "Microsoft_Word_97-2003_Document", "application/msword"),
-    Office("xlsx", "Excel.Sheet.12", SHEET, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    Office("xlsm", "Excel.SheetMacroEnabled.12", SHEET, "application/vnd.ms-excel.sheet.macroEnabled.12"),
-    Office("xlsb", "Excel.SheetBinaryMacroEnabled.12", SHEET, "application/vnd.ms-excel.sheet.binary.macroEnabled.12"),
-    Office("xltx", "Excel.Sheet.12", SHEET, "application/vnd.openxmlformats-officedocument.spreadsheetml.template"),
-    Office("xltm", "Excel.SheetMacroEnabled.12", SHEET, "application/vnd.ms-excel.template.macroEnabled.12"),
-    Office("xls", "Excel.Sheet.8", "Microsoft_Excel_97-2003_Worksheet", "application/vnd.ms-excel"),
-    Office("pptx", "PowerPoint.Show.12", SHOW, "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
-    Office("pptm", "PowerPoint.ShowMacroEnabled.12", SHOW, "application/vnd.ms-powerpoint.presentation.macroEnabled.12"),
-    Office("ppsx", "PowerPoint.Show.12", SHOW, "application/vnd.openxmlformats-officedocument.presentationml.slideshow"),
-    Office("ppsm", "PowerPoint.ShowMacroEnabled.12", SHOW, "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"),
-    Office("potx", "PowerPoint.Show.12", SHOW, "application/vnd.openxmlformats-officedocument.presentationml.template"),
-    Office("potm", "PowerPoint.ShowMacroEnabled.12", SHOW, "application/vnd.ms-powerpoint.template.macroEnabled.12"),
-    Office("sldx", "PowerPoint.Slide.12", "Microsoft_PowerPoint_Slide", "application/vnd.openxmlformats-officedocument.presentationml.slide"),
-    Office("ppt", "PowerPoint.Show.8", "Microsoft_PowerPoint_97-2003_Presentation", "application/vnd.ms-powerpoint"),
 ];
 
 /// Whether a file from a dump is one that [`store`] keeps as it is: of the
