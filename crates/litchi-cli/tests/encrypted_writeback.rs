@@ -144,3 +144,27 @@ fn password_examples_read_secrets_without_shell_history() {
         assert!(!text.contains(&format!("export {key}=")));
     }
 }
+
+#[test]
+fn locked_calculations_ask_for_the_workbook_password() {
+    for ext in ["xlsx", "xlsb", "xls"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../test-data/microsoft-office/excel/excel-encrypted.{ext}"
+        ));
+        for verb in ["evaluate", "recalculate"] {
+            for json in [false, true] {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_litchi"));
+                cmd.arg(verb).arg(&path);
+                if verb == "evaluate" {
+                    cmd.arg("/Sheet1/A1");
+                }
+                if json {
+                    cmd.arg("--json");
+                }
+                let result = cmd.output().unwrap();
+                assert_eq!(result.status.code(), Some(8), "{verb} {ext}");
+                assert!(String::from_utf8_lossy(&result.stderr).contains("--password-env"));
+            }
+        }
+    }
+}
