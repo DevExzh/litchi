@@ -210,7 +210,8 @@ pub(in crate::batch::dump) fn covers(
         return Ok(false);
     }
     if out.doc_marks.skip {
-        let text = read::result_text(content);
+        let current = paragraph.paragraph_text()?.unwrap_or_default();
+        let text = read::result_text(&current);
         out.doc_marks.lead = Some(Lead {
             // Line breaks are commands of their own.
             text: text.replace('\n', " "),

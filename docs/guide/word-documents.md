@@ -228,20 +228,58 @@ as returned. Read the path again after edits that shift positions.
 For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
 Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
 rejects them together. Both author filters ignore case. A single `get` by
-author still requires a unique, exact match.
-Removing a paragraph mark joins adjacent paragraphs in the same story. The
-join keeps the first paragraph's formatting if it retains any content. If the
-first paragraph is fully removed, the following paragraph keeps its own formatting.
-Accepting the deletion of a paragraph mark that carries a section break removes
-that section. The joined text uses the following section's layout.
+author still requires a unique, exact match. A deletion inside another
+author's insertion has its own path. Accepting the insertion leaves that
+deletion open for review. Rejecting the insertion discards both changes.
+
+When you accept a deleted paragraph mark or reject an inserted one, the
+joined paragraph takes the style, numbering and other formatting of the
+following paragraph, even if either paragraph is empty. For consecutive
+marks, the last paragraph supplies the formatting. A section break on a
+removed mark disappears. Immediately before a table, the text joins the
+first paragraph of the first cell. Bookmarks and other range boundaries
+between the paragraphs stay between their runs. A single-paragraph content
+control can become an inline control around its own runs.
+
+At the end of the document, a cell or a text box, reviewing the final
+mark keeps the paragraph in place. Rejecting an inserted final paragraph
+in a cell leaves an empty paragraph. Accepting its full deletion removes
+it if the cell still has a preceding paragraph. A fully removed paragraph
+before a table of contents leaves the contents unchanged. If joining text
+would discard a custom XML block or split a control, review fails without
+changing the document.
+
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
-complete named inline move reviews the pair. A paragraph-mark move or an
-ambiguous historical list definition returns `unsupported_capability` and
-preserves the document. Review works while
+complete named inline move or a whole-paragraph move reviews both sides,
+including the moved paragraph marks. Text before the move range stays
+at its original location and joins the following paragraph when the mark
+goes. If text inside the outgoing range would spill into another paragraph,
+review names the affected move and leaves the document unchanged. An ambiguous historical list definition also returns
+`unsupported_capability` and preserves the document. Review works while
 Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to
 review.
+
+DOC text views, paragraph and run reads, searches and Markdown show inserted
+text and omit tracked deletions, as in DOCX. Run numbers count visible runs.
+A paragraph whose mark is deleted still has its own path and stays separate
+from the following paragraph, even when Word displays them together.
+Use `query revision` to list changes in all DOC stories and `get /revision[1]`
+to inspect the first change. The revision's `text` includes any deleted
+characters. Its `type` is `ins`, `del`, `moveFrom`, `moveTo` or `format`.
+The `author` and `date` come from the document when available. The `start`
+and `end` positions count stored UTF-16 units from zero, including deletions.
+
+Set `action=accept` or `action=reject` on `/revision[N]` to review an ordinary
+DOC insertion or deletion in the main story. Changes in other stories have
+read-only `/revision[N]` paths. Read the paths again after a change. DOCX export
+can retain these revisions with their authors and dates. A DOC dump replays
+the visible text and warns that it omits the revision history.
+
+In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
+text keeps tracked deletions. Removing a paragraph or story that contains
+a tracked deletion is refused. Comment and text box text is read-only.
 
 In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.

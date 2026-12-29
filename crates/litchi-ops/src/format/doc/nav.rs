@@ -451,7 +451,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 })))
             },
             (Kind::Document, _, Kind::Revision) => {
-                let revisions = doc.reader()?.tracked_revisions()?;
+                let revisions = doc.reader()?.all_story_revisions()?;
                 let index = match select {
                     Select::Identity(keys) => revisions.iter().position(|r| {
                         keys.iter().all(|(id, v)| match id.key {
@@ -596,7 +596,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     "r",
                     parent
                         .native_paragraph()?
-                        .map_or(0, |paragraph| paragraph.iter_runs().len()),
+                        .map_or(0, |p| super::tracked::run_count(self.doc, p)),
                 ),
             _ => {},
         }
@@ -786,7 +786,7 @@ pub(super) fn root_marks<'f>(
         }
     }
     if wants(Kind::Revision) {
-        for (i, rev) in reader.tracked_revisions()?.into_iter().enumerate() {
+        for (i, rev) in reader.all_story_revisions()?.into_iter().enumerate() {
             nodes.push(Node::top(
                 doc,
                 Kind::Revision,

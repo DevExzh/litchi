@@ -762,7 +762,7 @@ fn shape_alt_precedes_text_and_geometry_as_in_excel() {
 }
 
 #[test]
-fn aliased_repeats_do_not_change_the_layout_splitter() {
+fn aliased_repeats_split_only_the_addressed_row() {
     let rows = r#"<table:table-row xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" t:number-rows-repeated="3"><table:table-cell office:value-type="float" office:value="1"/></table:table-row><table:table-row table:number-rows-repeated="6"/>"#;
     let book = super::structure::input("", "", rows, "", "");
     for row in 1..=3 {
@@ -773,9 +773,14 @@ fn aliased_repeats_do_not_change_the_layout_splitter() {
                     props! {Key::wire(key)=>value},
                 )
                 .must();
-            let xml = part(&after, "content.xml");
-            assert_eq!(xml.matches("t:number-rows-repeated").count(), 1, "{xml}");
-            assert_eq!(xml.matches("office:value=\"1\"").count(), 1);
+            for i in 1..=4 {
+                assert_eq!(
+                    prop(&after, &format!("/S/A{i}"), "value"),
+                    prop(&book, &format!("/S/A{i}"), "value")
+                );
+                let path = format!("/S/row[{i}]");
+                assert_eq!(prop(&after, &path, key).is_some(), i == row, "{path} {key}");
+            }
         }
     }
 }
