@@ -447,3 +447,25 @@ fn page_text_does_not_trial_replay_formatted_cells() {
     assert!(dump.items().len() >= 1600);
     assert_eq!(REPLAYS.get(), 0);
 }
+
+#[test]
+fn separate_value_saves_leave_no_room_for_an_extra_sheet_command() {
+    let mut out = Out::new(FileFormat::Xls);
+    let body = "x".repeat(24_995);
+    for row in 1..=100 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), format!("{row:05}{body}")),
+        );
+    }
+    let settings = Props::new().with(Key::wire("defaultRowHeight"), "21pt");
+    plan(
+        &mut out,
+        2_531_328,
+        Props::new(),
+        Props::new(),
+        vec![("/sheet[1]".to_owned(), settings)],
+    );
+    assert_eq!(out.items.len(), 100);
+    assert_eq!(out.warnings.len(), 1);
+}

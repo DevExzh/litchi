@@ -137,7 +137,11 @@ fn plan(
                 &mut out.xls_runs.estimate,
             )
         };
-        let mut exceeded = limit(out);
+        let mut exceeded = if page {
+            super::replay_cost::separate_limit(&out.items, source, metadata.len())
+        } else {
+            limit(out)
+        };
         if page && let Some(reason) = exceeded {
             // Preserve the cell and layout budget of a dump without these
             // settings. Rebuild only the trailing commands, once.
@@ -147,7 +151,12 @@ fn plan(
                 let before = props.len();
                 props.retain(&mut |key, _| !optional(key));
                 if before != props.len() {
-                    out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped XLS sheet defaults or first and even page text at {path} at the {reason}")).with_format(FileFormat::Xls));
+                    let message = format!(
+                        "dump skipped XLS defaults or first and even page text on {path} at the {reason}"
+                    );
+                    out.warnings.push(
+                        Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Xls),
+                    );
                 }
             }
             append(out, settings.clone(), metadata.clone(), sheets.clone());
