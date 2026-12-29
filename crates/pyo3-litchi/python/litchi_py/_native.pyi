@@ -1399,6 +1399,18 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Model3d],
+        props: Optional[_v.Model3dProps] = None,
+        *,
+        from_: None = None,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.ModernComment],
         props: Optional[_v.ModernCommentProps] = None,
         *,
@@ -2666,6 +2678,18 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.MergeCell],
         props: Optional[_v.MergeCellProps] = None,
+        *,
+        from_: None = None,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Model3d],
+        props: Optional[_v.Model3dProps] = None,
         *,
         from_: None = None,
         index: Optional[int] = None,
