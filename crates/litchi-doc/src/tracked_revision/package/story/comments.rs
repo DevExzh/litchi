@@ -172,29 +172,42 @@ impl RevisionEditor {
         self.remove_note_text(work, COMMENT, index, at)
     }
 
+    /// Do not let an appended name accidentally take over an unresolved
+    /// owner reference in a source that Word repaired.
+    pub(crate) fn annotation_owner(&self, work: &mut Splices, author: &str) -> Result<Option<u16>> {
+        let bytes = self.table_slice(OWNERS)?.unwrap_or_default();
+        let owners = parse_owners(bytes)?;
+        if let Some(i) = owners.iter().position(|name| name == author) {
+            return Ok(Some(i as u16));
+        }
+        let id = owners.len() as u16;
+        if id >= 0x7fff
+            || self
+                .cp_tables
+                .iter()
+                .find(|t| t.index == PLCFANDREF)
+                .is_some_and(|t| {
+                    t.records
+                        .chunks_exact(30)
+                        .any(|r| u16::from_le_bytes([r[20], r[21]]) == id && id != 0)
+                })
+        {
+            return Ok(None);
+        }
+        let mut bytes = bytes.to_vec();
+        xst(author, &mut bytes);
+        work.blocks.push((OWNERS, bytes));
+        Ok(Some(id))
+    }
+
     pub(crate) fn annotation_properties(
         &mut self,
         work: &mut Splices,
         index: usize,
         patch: &CommentUpdate<'_>,
+        owner: Option<u16>,
         added: bool,
     ) -> Result<()> {
-        let owner = if let Some(author) = patch.author {
-            let bytes = self.table_slice(OWNERS)?.unwrap_or_default();
-            let owners = parse_owners(bytes)?;
-            let id = owners
-                .iter()
-                .position(|name| name == author)
-                .unwrap_or(owners.len());
-            if id == owners.len() {
-                let mut bytes = bytes.to_vec();
-                xst(author, &mut bytes);
-                work.blocks.push((OWNERS, bytes));
-            }
-            Some(id as u16)
-        } else {
-            None
-        };
         let table = self.cp_table_mut(PLCFANDREF, 30, self.main_ccp);
         let n = table.records.len() / 30;
         let record = table

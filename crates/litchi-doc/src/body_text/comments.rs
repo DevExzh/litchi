@@ -19,6 +19,29 @@ pub struct CommentUpdate<'a> {
 }
 
 impl CommentUpdate<'_> {
+    fn write(
+        &self,
+        editor: &mut super::RevisionEditor,
+        work: &mut Splices,
+        index: usize,
+        added: bool,
+    ) -> Result<()> {
+        let owner = match self.author {
+            None => None,
+            Some(author) => Some(
+                editor
+                    .annotation_owner(work, author)
+                    .map_err(Error::Invalid)?
+                    .ok_or(Error::Refused(Refusal::PositionDependency {
+                        fib_index: 36,
+                    }))?,
+            ),
+        };
+        editor
+            .annotation_properties(work, index, self, owner, added)
+            .map_err(Error::Invalid)
+    }
+
     fn validate(&self, edit: &Edit) -> Result<()> {
         for (field, max) in [(self.author, 55), (self.initials, 9)] {
             if field
@@ -54,7 +77,10 @@ impl Edit {
     ) -> Result<usize> {
         patch.validate(self)?;
         let at = range.end();
-        if patch.author.is_none() || at >= self.editor.main_story_cp_len() {
+        if patch.author.is_none() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        if at >= self.editor.main_story_cp_len() {
             return Err(Error::Refused(Refusal::TargetNotFound));
         }
         if self
@@ -86,9 +112,7 @@ impl Edit {
         let index = candidate
             .add_annotation(&mut work, range, &body)
             .map_err(anchored)?;
-        candidate
-            .annotation_properties(&mut work, index, &patch, true)
-            .map_err(Error::Invalid)?;
+        patch.write(&mut candidate, &mut work, index, true)?;
         self.adopt_stories(candidate, work, added)?;
         Ok(index)
     }
@@ -138,9 +162,7 @@ impl Edit {
             }
         }
         if patch.author.is_some() || patch.initials.is_some() || patch.date.is_some() {
-            candidate
-                .annotation_properties(&mut work, index, &patch, false)
-                .map_err(Error::Invalid)?;
+            patch.write(&mut candidate, &mut work, index, false)?;
         } else if added == 0 {
             return Ok(());
         }
