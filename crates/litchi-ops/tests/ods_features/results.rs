@@ -704,3 +704,36 @@ fn refused_cell_names_its_wire_item_even_after_noops_and_other_sheets() {
         Some("44")
     );
 }
+
+#[test]
+fn a_supplied_result_belongs_to_its_place_in_the_batch() {
+    use litchi_ops::{Key, Props};
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}</table:table-row>",
+            cell("[Data.A1]*2", 2)
+        ),
+        "",
+    );
+    let value = Key::wire("value");
+    let formula = Key::wire("formula");
+    for props in [
+        Props::new()
+            .with(value.clone(), 6)
+            .with(formula.clone(), "[Data.A1]*2"),
+        Props::new()
+            .with(formula.clone(), "[Data.A1]*2")
+            .with(value.clone(), 6),
+    ] {
+        let mut supplied = BatchItem::new("set");
+        supplied.path = Some("/Refs/A1".into());
+        supplied.props = Some(props);
+        let change = set("/Data/A1", "value", 3);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let forward = file.batch([&change, &supplied], mode).must();
+            assert_eq!(cache(forward.file(), "/Refs/A1").as_deref(), Some("6"));
+            let reverse = file.batch([&supplied, &change], mode).must();
+            assert_eq!(cache(reverse.file(), "/Refs/A1"), None);
+        }
+    }
+}

@@ -78,9 +78,12 @@ You can write a formula in this syntax or the way Excel shows it:
   means the same.
 - References to tables, such as `Sales[Total]`, are not translated.
 
-After you insert, remove or move ODS rows or columns, litchi shows an empty
-value for each affected formula until a spreadsheet application recalculates
-and saves the file.
+When you change an ODS cell, import data, replace text or change the worksheet
+layout, litchi clears stored formula results that may be out of date. This
+includes formulas that read other formulas or named ranges. Affected cells
+show an empty value until a spreadsheet application recalculates and saves
+the file. To supply a known result when setting a formula, set `value` and
+`formula` together.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};
