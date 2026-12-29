@@ -3723,7 +3723,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 14] = [
+static PPTX_WRITE_GAPS: [GapSpec; 13] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3749,16 +3749,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 14] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Shape,
-            context: "non-append-placement",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX non-append shape placement",
-        reason: "Shapes can only be appended, so add the shape at the end of the slide and then adjust its stacking order.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Add,
