@@ -999,8 +999,13 @@ keep their original groups. You can change the target of a link whose
 label contains an equation, object result, shape, nested field or Unicode
 alternative. Edit the label itself in Word to preserve those parts.
 A dump warns about mixed formatting, extra field switches and tracked
-changes. It omits deleted text and skips links where a drawing and a
-deletion cannot be separated.
+changes. It omits hidden and deleted text and skips links where a drawing
+and a deletion cannot be separated.
+
+Changing the displayed label leaves hidden text in the link intact.
+DOCX, DOC and ODT conversions keep the text and its visibility.
+Markdown includes the full cached label as plain text, so hidden
+characters can appear in the exported Markdown.
 
 ## Headers and footers in RTF documents
 
