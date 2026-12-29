@@ -71,6 +71,20 @@ impl Edit {
             .map_err(Error::from)
     }
 
+    /// Restore the sheet height and clear a stored row's custom height flag.
+    ///
+    /// # Errors
+    /// Returns a selector, layout, axis-overlap or bound error.
+    pub fn reset_row_height<'a>(
+        &mut self,
+        selector: impl Into<cell_values::Selector<'a>>,
+        row: u16,
+    ) -> Result<bool> {
+        self.inner_mut()?
+            .reset_row_height(selector.into(), row)
+            .map_err(Error::from)
+    }
+
     /// Hide or show one row.
     ///
     /// # Errors

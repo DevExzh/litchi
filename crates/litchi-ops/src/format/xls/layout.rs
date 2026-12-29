@@ -263,6 +263,7 @@ enum LayoutTarget {
 pub(crate) struct LayoutAssignments {
     /// Row height in twips, or column width in 1/256 character.
     size: Option<u16>,
+    reset_height: bool,
     hidden: Option<bool>,
     level: Option<u8>,
     collapsed: Option<bool>,
@@ -377,7 +378,17 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
         }
         let (index, entry) = table.resolve(key.as_str()).map_err(with_key)?;
         let mut entry = *entry;
-        entry.clear = index >= 2;
+        entry.clear = index >= 2 || axis == Axis::Row && index == 0;
+        let value = if axis == Axis::Row
+            && index == 0
+            && value
+                .as_text()
+                .is_some_and(|s| s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("null"))
+        {
+            &crate::PropValue::Null
+        } else {
+            value
+        };
         entry
             .prepare(Operation::Set, value, |setter, value| {
                 if seen[index] {
@@ -388,6 +399,9 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 }
                 seen[index] = true;
                 match (setter, value) {
+                    (LayoutSetter::Size, None) if axis == Axis::Row => {
+                        assignments.reset_height = true
+                    },
                     (LayoutSetter::Size, Some(Scalar::Length(length))) => {
                         let twips = (length.points() * 20.0).round();
                         if !(2.0..=8_180.0).contains(&twips) {
@@ -498,15 +512,24 @@ impl LayoutAssignments {
         sheet: usize,
         row: u16,
     ) -> Result<bool> {
-        edit.set_row_layout(
-            Selector::Position(Position::new(sheet)),
-            row,
-            self.size,
-            self.hidden,
-            self.level,
-            self.collapsed,
-        )
-        .map_err(native_edit_error)
+        let selector = Selector::Position(Position::new(sheet));
+        let changed = edit
+            .set_row_layout(
+                selector,
+                row,
+                self.size,
+                self.hidden,
+                self.level,
+                self.collapsed,
+            )
+            .map_err(native_edit_error)?;
+        if self.reset_height {
+            return Ok(edit
+                .reset_row_height(selector, row)
+                .map_err(native_edit_error)?
+                || changed);
+        }
+        Ok(changed)
     }
 }
 
@@ -525,7 +548,8 @@ pub(super) fn new_row(
         // Preserve ordinary path resolution and refusal precedence.
         return Ok(None);
     };
-    if assignments.size.is_none()
+    if !assignments.reset_height
+        && assignments.size.is_none()
         && assignments.hidden != Some(true)
         && assignments.level.unwrap_or(0) == 0
         && assignments.collapsed != Some(true)

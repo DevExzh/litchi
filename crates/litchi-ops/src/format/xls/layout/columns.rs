@@ -42,6 +42,7 @@ pub(in crate::format::xls) fn admit(props: &Props<'_>) -> Result<Option<ColumnFo
         level,
         collapsed,
         autofit,
+        reset_height: _,
     } = admit_layout(Axis::Column, &rest)?;
     let mut change = ColumnFormat::default();
     change.code = code.to_owned();

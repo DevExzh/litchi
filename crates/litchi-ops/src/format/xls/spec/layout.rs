@@ -9,8 +9,7 @@ pub(crate) use dimensions::{COLUMN_WRITE_TABLE, Setter as LayoutSetter};
 pub(crate) static ROW_WRITE_TABLE: Table<LayoutSetter, 4, 2> =
     dimensions::rows(crate::value::Length::from_points(409));
 
-// BIFF8 supports clearing outline markers but requires explicit
-// assignments for sizes and visibility.
+// Column widths and visibility still need explicit assignments.
 const fn layout_props(shared: &[PropSpec]) -> [PropSpec; 6] {
     let mut size = shared[0];
     size.access.add = true;
@@ -28,8 +27,9 @@ pub(in crate::format::xls) static COLS: Entry<()> = Entry {
     clear: false,
 };
 pub(super) static ROW_CAPABILITY_PROPS: [PropSpec; 7] = {
-    let [height, hidden, level, collapsed, custom, outline] =
+    let [mut height, hidden, level, collapsed, custom, outline] =
         layout_props(&dimensions::row_props(&ROW_WRITE_TABLE));
+    height.admission.clear = true;
     [
         height,
         hidden,
