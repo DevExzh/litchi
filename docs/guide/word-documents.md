@@ -400,8 +400,11 @@ paragraph through the first five units of the second.
 Set the four comment fields at `/comments/comment[N]`. Comments are numbered
 in reference order, so adding one earlier can change later paths. Remove
 that path for one comment or `/comments` for all of them. DOC dumps restore
-plain comments and their ranges in body paragraphs. They warn when a range
-cannot be mapped or a reply is restored as a separate comment.
+plain comments and their ranges in body paragraphs. A comment can be
+skipped if either boundary or its reference lies in a paragraph containing
+a hyperlink or another field, even when the selected text follows the field.
+Warnings give the number skipped and up to three original comment paths.
+A separate warning identifies replies restored as independent comments.
 
 The DOC comment count includes every stored reference. A comment whose
 annotation marker or final paragraph mark fails validation has no readable

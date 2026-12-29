@@ -1,6 +1,6 @@
 //! Remember paragraph positions as the body is emitted. Add the references
 //! last, in their stored order, so earlier marks count in later offsets.
-use super::{Key, Out, Props, warn};
+use super::{Code, Error, FileFormat, Key, Out, Props, warn};
 use crate::format::doc::Doc;
 use litchi_core::Position;
 use litchi_doc::CpRange;
@@ -71,12 +71,13 @@ impl Anchors {
 
     pub(super) fn emit(mut self, doc: &Doc, out: &mut Out) {
         let reader = doc.parsed();
-        let mut skipped = false;
+        let mut omitted = Vec::new();
+        let mut emitted = Vec::new();
         let mut flattened = false;
         let mut moved = false;
         for i in 0..reader.comment_count() {
             let Ok(Some(c)) = reader.comment(Position::new(i)) else {
-                skipped = true;
+                omitted.push(i + 1);
                 continue;
             };
             let at = c.reference_position;
@@ -88,14 +89,14 @@ impl Anchors {
                     .is_some_and(|r| r.start() < cp)
             };
             if inside(to) || c.range_start.is_some_and(inside) {
-                skipped = true;
+                omitted.push(i + 1);
                 continue;
             }
             let (Some((first, start)), Some((last, end))) = (
                 self.boundary(c.range_start.unwrap_or(at)),
                 self.boundary(to),
             ) else {
-                skipped = true;
+                omitted.push(i + 1);
                 continue;
             };
             if self.marks.binary_search(&at).is_err()
@@ -108,7 +109,7 @@ impl Anchors {
                     .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\t'))
                 || c.text.ends_with("\r\r")
             {
-                skipped = true;
+                omitted.push(i + 1);
                 continue;
             }
             let text = c
@@ -133,7 +134,7 @@ impl Anchors {
                     )
                     .is_none()
                     {
-                        skipped = true;
+                        omitted.push(i + 1);
                         continue;
                     }
                     props.push(Key::wire("date"), crate::format::doc::comment_date(date));
@@ -148,6 +149,7 @@ impl Anchors {
                 props.push(Key::wire("range"), false);
             }
             moved |= at != to;
+            emitted.push(i + 1);
             let i = self.restored.partition_point(|&p| p <= to);
             self.restored.insert(i, to);
             super::marks::add(
@@ -157,12 +159,19 @@ impl Anchors {
                 props,
             );
         }
-        if skipped {
-            warn(
-                out,
-                "dump skipped DOC comments whose text or anchor could not be restored",
-            );
-        }
+        skipped(
+            out,
+            omitted.len(),
+            &omitted,
+            "because their text or anchors could not be restored",
+        );
+        let cut = super::limits::fit_comments(&mut out.items, emitted.len());
+        skipped(
+            out,
+            cut,
+            &emitted[emitted.len() - cut..],
+            "to keep replay within its limits",
+        );
         if moved {
             warn(
                 out,
@@ -176,4 +185,46 @@ impl Anchors {
             );
         }
     }
+}
+
+/// Report at most three source paths, regardless of document size.
+pub(super) fn skipped(out: &mut Out, count: usize, paths: &[usize], reason: &str) {
+    use std::fmt::Write;
+    if count == 0 {
+        return;
+    }
+    let noun = if count == 1 { "comment" } else { "comments" };
+    let mut message = format!("dump skipped {count} DOC {noun} {reason}.");
+    for i in paths.iter().take(count.min(3)) {
+        let _ = write!(message, " /comments/comment[{i}]");
+    }
+    out.warnings
+        .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
+}
+
+#[cfg(test)]
+#[test]
+fn a_full_batch_reports_the_source_positions_of_the_cut_comments() {
+    let crate::File::Doc(doc) = crate::open_bytes(
+        include_bytes!(
+            "../../../../../../test-data/microsoft-office/word/word-review-controls.doc"
+        )
+        .to_vec(),
+    )
+    .unwrap() else {
+        panic!("expected a DOC file")
+    };
+    let mut out = Out::new(FileFormat::Doc);
+    let cap = crate::transaction::SemanticLimits::default().max_operations();
+    out.items.resize_with(cap, || crate::BatchItem::new("meta"));
+    let mut anchors = Anchors::default();
+    let p = doc
+        .parsed()
+        .body_paragraph(Position::new(5))
+        .unwrap()
+        .unwrap();
+    anchors.record(&doc, p.text().unwrap(), p.content_cp_range(), 5);
+    anchors.emit(&doc, &mut out);
+    assert_eq!(out.items.len(), cap);
+    assert!(out.warnings.iter().any(|w|w.message().contains("skipped 2 DOC comments to keep replay within its limits. /comments/comment[1] /comments/comment[2]")));
 }

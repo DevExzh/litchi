@@ -290,11 +290,18 @@ fn replay_omits_deleted_reference_marks_without_losing_adjacent_comments() {
     // Two ranges cover only deleted characters. A third comment also
     // lost its reference. None has an anchor in the visible text.
     assert_eq!(count, 60);
-    assert!(
-        dump.warnings()
-            .iter()
-            .any(|w| w.message().contains("skipped DOC comments"))
-    );
+    let warning = dump
+        .warnings()
+        .iter()
+        .find(|w| w.message().contains("skipped 3 DOC comments"))
+        .expect("count the selected comments");
+    for index in [15, 16, 21] {
+        assert!(
+            warning
+                .message()
+                .contains(&format!("/comments/comment[{index}]"))
+        );
+    }
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = create(FileFormat::Doc)
             .unwrap()
@@ -391,4 +398,33 @@ fn comment_replay_falls_back_once_at_the_original_item() {
         ranges(result.file()),
         [(1, Some(0), Some(1)), (6, Some(5), Some(6))]
     );
+}
+
+#[test]
+fn field_paragraph_warning_names_only_the_first_three_skipped_comments() {
+    let mut file = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.doc").to_vec(),
+    )
+    .unwrap();
+    for _ in 0..4 {
+        let new = litchi_ops::NewNode::wire("comment").prop(litchi_ops::Key::wire("author"), "May");
+        file = file.add("/body/p[11]", new).unwrap().file;
+    }
+    let dump = file.dump().unwrap();
+    let warnings: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("skipped 4 DOC comments"))
+        .collect();
+    assert_eq!(warnings.len(), 1);
+    let message = warnings[0].message();
+    assert!(
+        message.ends_with("/comments/comment[2] /comments/comment[3] /comments/comment[4]"),
+        "{message}"
+    );
+    let replay = create(FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(comments(replay.file()), comments(&file)[..1]);
 }

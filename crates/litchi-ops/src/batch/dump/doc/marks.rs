@@ -740,9 +740,11 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
     let marks = std::mem::take(&mut out.doc_marks);
     if marks.skip {
         if doc.parsed().comment_count() != 0 {
-            warn(
+            super::comments::skipped(
                 out,
-                "dump skipped DOC comments because the body could not be restored",
+                doc.parsed().comment_count(),
+                &[1, 2, 3],
+                "because the body could not be restored",
             );
         }
         warn(
@@ -798,9 +800,11 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
     if doc.parsed().comment_count() != 0 {
         if has_contents || appended != 0 || marks.breaks + 1 != doc.parsed().sections().len().max(1)
         {
-            warn(
+            super::comments::skipped(
                 out,
-                "dump skipped DOC comments because the body paragraph positions changed",
+                doc.parsed().comment_count(),
+                &[1, 2, 3],
+                "because the body paragraph positions changed",
             );
         } else {
             marks.anchors.emit(doc, out);
