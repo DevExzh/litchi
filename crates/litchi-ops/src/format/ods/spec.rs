@@ -926,13 +926,13 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "sheet",
         "producer-table-markup",
-        "Sheet renames can update formulas, named ranges, validations and drawing anchors. Unsupported references, forms, protection or other dependent content can prevent a rename.",
+        "Sheet renames can update formulas, named ranges, validations, drawing anchors and packaged chart references. Unsupported references, forms, protection or other dependent content can prevent a rename.",
     ),
     operation_gap(
         "move",
         "sheet",
         "native-dependency-closure",
-        "Sheet moves can preserve pictures and shapes. Scripts, tracked changes and unsupported settings, ranges or objects can prevent a move.",
+        "Sheet moves can preserve pictures, shapes and packaged charts. Scripts, tracked changes and unsupported settings, ranges or objects can prevent a move.",
     ),
     operation_gap(
         "add",
