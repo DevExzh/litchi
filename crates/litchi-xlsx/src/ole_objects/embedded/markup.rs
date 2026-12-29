@@ -776,7 +776,7 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize>
 
 /// `shape` (a VML object shape) resized to `frame`: the `width` and
 /// `height` of its style and its `x:Anchor`. Other bytes are kept.
-pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) -> Vec<u8> {
+pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) -> Result<Vec<u8>> {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     if let Some((span, style)) = tag_attribute(shape, b"style") {
         let mut seen = (false, false);
@@ -815,21 +815,11 @@ pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) ->
     splice(shape, edits)
 }
 
-/// `bytes` with each span replaced; spans must not overlap.
-pub(super) fn splice(bytes: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Vec<u8> {
-    edits.sort_by_key(|(span, _)| span.start);
-    let mut out = Vec::with_capacity(bytes.len() + 64);
-    let mut at = 0;
-    for (span, text) in edits {
-        if span.start < at || span.end > bytes.len() {
-            continue;
-        }
-        out.extend_from_slice(&bytes[at..span.start]);
-        out.extend_from_slice(text.as_bytes());
-        at = span.end;
+pub(super) fn splice(bytes: &[u8], edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
+    if edits.iter().any(|(range, _)| range.end > bytes.len()) {
+        return Err(invalid("object markup span exceeds the part"));
     }
-    out.extend_from_slice(&bytes[at..]);
-    out
+    crate::workbook::settings::splice(bytes, edits)
 }
 
 /// The text spans of the `col`, `colOff`, `row` and `rowOff` children of
@@ -936,7 +926,7 @@ mod tests {
         assert_eq!(vml_shape_id(shape), Some(1027));
         assert_eq!(vml_image_relationship(shape).unwrap().1, "rId1");
         let frame = Grid::read(b"<w/>", 0).unwrap().frame(0, 0, (10.0, 10.0));
-        let resized = String::from_utf8(resize_vml_shape(shape, &frame, false)).unwrap();
+        let resized = String::from_utf8(resize_vml_shape(shape, &frame, false).unwrap()).unwrap();
         assert!(resized.contains("width:10pt;height:10pt;z-index:2'"));
         assert!(resized.contains("<x:Anchor>0, 0, 0, 0, 0, 13, 0, 13</x:Anchor>"));
     }
@@ -951,7 +941,7 @@ mod tests {
             row_offset: 10,
         };
         let edits = marker_edits(fragment, b"to", &to).unwrap();
-        let out = String::from_utf8(splice(fragment, edits)).unwrap();
+        let out = String::from_utf8(splice(fragment, edits).unwrap()).unwrap();
         assert!(out.contains("<from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>"));
         assert!(out.contains("<to><xdr:col>7</xdr:col><xdr:colOff>8</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>10</xdr:rowOff></to>"));
     }

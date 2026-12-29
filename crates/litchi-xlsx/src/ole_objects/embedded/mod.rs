@@ -292,7 +292,7 @@ pub(crate) fn add_object(
                 vec![(at..at, markup::worksheet_collection(&layout.prefix, &entry))],
             )
         },
-    };
+    }?;
     opc.get_part_mut(worksheet)?.set_blob(xml);
     Ok((shape_id, existing.len()))
 }
@@ -471,14 +471,14 @@ pub(crate) fn set_object(
     if let Some((old, new)) = &worksheet_preview {
         edits.extend(object_preview_edits(fragment, old, new)?);
     }
-    let fragment = markup::splice(fragment, edits);
+    let fragment = markup::splice(fragment, edits)?;
     xml = markup::splice(
         &xml,
         vec![(
             entry,
             String::from_utf8(fragment).map_err(|_| invalid("oleObjects entry is not UTF-8"))?,
         )],
-    );
+    )?;
     opc.get_part_mut(worksheet)?.set_blob(xml);
 
     // The VML shape: its image relationship and its size.
@@ -489,9 +489,9 @@ pub(crate) fn set_object(
                 .iter()
                 .map(|(at, id)| (at.start - span.start..at.end - span.start, id.clone()))
                 .collect()
-        });
+        })?;
         let shape = match &frame {
-            Some(frame) => markup::resize_vml_shape(&shape, frame, false),
+            Some(frame) => markup::resize_vml_shape(&shape, frame, false)?,
             None => shape,
         };
         let mut out = vml_xml;
@@ -507,7 +507,7 @@ pub(crate) fn set_object(
         let drawing_xml = opc.get_part(&name)?.blob();
         if let Some(span) = markup::scan_drawing(drawing_xml)?.object(shape_id) {
             let edits = markup::marker_edits(&drawing_xml[span.clone()], b"to", &frame.anchor.to)?;
-            let anchor = markup::splice(&drawing_xml[span.clone()], edits);
+            let anchor = markup::splice(&drawing_xml[span.clone()], edits)?;
             let mut out = drawing_xml.to_vec();
             out.splice(span, anchor);
             opc.get_part_mut(&name)?.set_blob(out);

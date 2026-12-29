@@ -180,7 +180,7 @@ pub(crate) fn relocate(
         if let Some(span) = drawing_span {
             patch(dml, span, &frame.anchor, &mut drawing_edits)?;
         }
-        let resized = markup::resize_vml_shape(shape, &frame, true);
+        let resized = markup::resize_vml_shape(shape, &frame, true)?;
         vml_edits.push((
             picture,
             String::from_utf8(resized).map_err(|_| ambiguous())?,

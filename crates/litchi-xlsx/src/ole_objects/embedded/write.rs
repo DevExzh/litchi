@@ -186,7 +186,7 @@ impl crate::Package {
                     }
                     if !edits.is_empty() {
                         let mut out = xml.to_vec();
-                        out.splice(span, markup::splice(fragment, edits));
+                        out.splice(span, markup::splice(fragment, edits)?);
                         opc.get_part_mut(&worksheet)?.set_blob(out);
                     }
                 }
@@ -302,7 +302,7 @@ fn position(
     }
     if !same || bounds(&legacy) != Some(area) {
         let mut out = xml.to_vec();
-        out.splice(span, markup::resize_vml_shape(shape, &frame, true));
+        out.splice(span, markup::resize_vml_shape(shape, &frame, true)?);
         opc.get_part_mut(&name)?.set_blob(out);
     }
     if let Some(drawing) = objects::drawing_of(opc.get_part(sheet)?.rels())? {
@@ -311,7 +311,7 @@ fn position(
             let fragment = &xml[span.clone()];
             let edits = markers(fragment, &frame.anchor)?;
             let mut out = xml.to_vec();
-            out.splice(span, markup::splice(fragment, edits));
+            out.splice(span, markup::splice(fragment, edits)?);
             if out != xml {
                 opc.get_part_mut(&drawing)?.set_blob(out);
             }
