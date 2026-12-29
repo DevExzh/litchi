@@ -160,6 +160,11 @@ impl Doc {
         let Some(position) = node.paragraph_position() else {
             return Ok(None);
         };
+        // A paragraph with deletions needs the displayed-to-stored mapping
+        // of the isolated setter, including after a previous text edit.
+        if !toggle && self.tracked_content(position)?.is_some() {
+            return Ok(None);
+        }
         let change = if toggle {
             let Some((property, enabled, holds)) =
                 super::edit::paragraph_toggle(&node, key.as_str(), value, replay)?

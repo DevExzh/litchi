@@ -13,7 +13,7 @@ use super::{
     put_fib_pair, put_u32, read_units,
 };
 use crate::sprm_operations::{SPRM_C_F_DATA, SPRM_C_F_SPEC};
-use crate::tracked_revision::codec::papx_table_state;
+use crate::tracked_revision::codec::{papx_table_state, revision_flags, strict_sprms};
 
 /// `PlcfHdd` ([MS-DOC] 2.8.22): the bounds of the header document's stories.
 pub(super) const PLCFHDD: usize = 11;
@@ -166,6 +166,29 @@ const RANGE_PAIRS: [(usize, usize, usize); 6] = [
 ];
 
 impl RevisionEditor {
+    /// The review inventory stops at the end of the body. Inspect the
+    /// current pieces for destructive edits in subsequent stories.
+    pub(crate) fn deletes_tracked_text(&self, start: u32, end: u32) -> Result<bool> {
+        if start >= end || end <= self.main_ccp {
+            return Ok(false);
+        }
+        for (from, to) in self.fc_intervals(start.max(self.main_ccp), end)? {
+            let first = self.chpx.partition_point(|r| r.end <= from);
+            for run in &self.chpx[first..] {
+                if run.start >= to {
+                    break;
+                }
+                let flag = crate::sprm_operations::SPRM_C_F_RMARK_DEL.to_le_bytes();
+                if run.grpprl.windows(2).any(|bytes| bytes == flag)
+                    && revision_flags(&strict_sprms(&run.grpprl)?)?.1
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// With subdocuments Word reads the last body paragraph's mark
     /// formatting from the extra CR after all the stories.
     pub(crate) fn document_mark(&self) -> Option<u32> {
