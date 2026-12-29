@@ -523,6 +523,50 @@ fn dump_keeps_captions_above_and_backgrounds_below_zooms() {
 }
 
 #[test]
+fn removing_either_grouped_picture_after_grouping_matches_a_reopened_slide() {
+    let pic = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/officecli/examples/ppt/ole/thumb-xlsx.png"
+    );
+    let file = zoomed()
+        .add(SOURCE, NewNode::wire("picture").prop(Key::wire("src"), pic))
+        .unwrap()
+        .file;
+    let members = "/slide[1]/picture[1],/slide[1]/picture[2]";
+    let grouped = file
+        .add(
+            SOURCE,
+            NewNode::wire("group").prop(Key::wire("shapes"), members),
+        )
+        .unwrap()
+        .file;
+    let reopened = litchi_ops::open_bytes(grouped.to_bytes().unwrap()).unwrap();
+    let mut group = BatchItem::new("add");
+    group.parent = Some(SOURCE.into());
+    group.kind = Some("group".into());
+    group.props = Some(Props::from_wire([("shapes", members)]));
+    for index in [1, 2] {
+        let path = format!("{SOURCE}/group[1]/picture[{index}]");
+        let single = reopened.remove(&path).unwrap();
+        let sibling = "/slide[1]/group[1]/picture[1]";
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some(path.into());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([group.clone(), remove.clone()], mode).unwrap();
+            let saved = litchi_ops::open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+            assert_eq!(saved.query("picture").unwrap().count(), 1);
+            assert_eq!(get(&saved, sibling, "id"), get(&single, sibling, "id"));
+            assert_eq!(
+                get(&saved, sibling, "fileSize"),
+                get(&single, sibling, "fileSize")
+            );
+            let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+            assert!(undo.to_bytes().unwrap() == file.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
 fn shared_target_refusal_mentions_zooms() {
     let e = zoomed().remove("/slide[2]").unwrap_err();
     assert!(e.message().contains("zoom"), "{e}");
