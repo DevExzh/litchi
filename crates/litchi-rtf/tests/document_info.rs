@@ -339,6 +339,11 @@ fn oversize_information_skips_one_complete_property_and_reports_its_offset() {
     use litchi_rtf::{Package, leniency::DestinationDefect};
 
     let chunk = "x".repeat(65_536);
+    let duplicate = format!(r"{{\rtf1{{\info{{\title {chunk}x}}{{\title second}}}}Body}}");
+    assert!(matches!(
+        Package::parse(&duplicate),
+        Err(litchi_rtf::Error::MalformedDocument(_))
+    ));
     for (prefix, skipped) in [
         (
             String::new(),

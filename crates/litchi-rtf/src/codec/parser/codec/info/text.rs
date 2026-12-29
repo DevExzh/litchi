@@ -81,6 +81,9 @@ impl Parser<'_> {
                 "RTF info text destination occurs more than once".to_string(),
             ));
         }
+        if !wrapped {
+            *plain |= bit;
+        }
         let skip = self.current_state()?.unicode_skip.max(0) as usize;
         let mut value = String::new();
         let member = self.pos;
@@ -108,9 +111,6 @@ impl Parser<'_> {
             },
             Ok(()) => return self.skip_oversized_info(member),
             Err(error) => return Err(error),
-        }
-        if !wrapped {
-            *plain |= bit;
         }
         let allocated = self.arena.alloc_str(text);
         let text_value = Some(Cow::Borrowed(&*allocated));
