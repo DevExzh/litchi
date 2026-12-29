@@ -203,3 +203,17 @@ fn sheet_objects_keep_the_file_inside_each_package() {
         assert_ne!(paths[0], paths[1]);
     }
 }
+
+#[cfg(feature = "xls")]
+#[test]
+fn excel_object_preview_uses_the_stored_blip() {
+    let dir = tempfile::tempdir().unwrap();
+    let book =
+        litchi_ops::open("../../test-data/microsoft-office/excel/excel-links-objects.xls").unwrap();
+    let path = dir.path().join("preview.emf");
+    book.extract("/sheet[1]/picture[1]", &path, Overwrite::Refuse)
+        .unwrap();
+    let data = fs::read(path).unwrap();
+    assert_eq!(data.len(), 33303);
+    assert_eq!(&data[40..44], b" EMF");
+}

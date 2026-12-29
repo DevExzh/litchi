@@ -241,7 +241,7 @@ impl super::Node<'_> {
         let Data::Picture(frame) = &feature.data else {
             return Ok(None);
         };
-        let Some(id) = frame.picture_id else {
+        let Some(id) = frame.source_picture_id else {
             return Ok(None);
         };
         let reader = self.file().owner().sheet_feature_reader()?;
