@@ -34,31 +34,27 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
     }
 }
 
-/// Reserve the body first. Do not replay a long sequence of individual
-/// package rewrites just to see if another heading fits. Keep the proven
-/// prefix and leave the existing comments and breaks their usual trial.
+/// Reserve the body first. When the uncompressed bound cannot prove that
+/// the suffix fits, try it together with any uncertain marks or settings.
 pub(in crate::batch::dump::odt) fn settle_tail(
     out: &mut Out,
     required: usize,
     outline: usize,
     settings: Option<(usize, usize)>,
 ) {
+    let limit = SemanticLimits::default().max_operations();
+    out.items.truncate(limit.max(required));
     if out.items.len() == required && settings.is_none() {
         return;
     }
-    let limit = SemanticLimits::default().max_operations();
-    out.items.truncate(limit.max(required));
     let budget = estimate(&mut out.items.iter());
     if budget.prefix == out.items.len() && settings.is_none() {
         return;
     }
-    // When the document settings or earlier marks already need checking,
-    // include the outline in the same trial, even for a large body.
-    let earlier_trial = settings.is_some() || (required < outline && budget.prefix < outline);
-    if !earlier_trial && (budget.publications > REPLAY_WINDOW || out.items.len() == limit) {
-        out.items.truncate(outline.max(budget.prefix));
-        return;
-    }
+    // A large series of tables can be far above the raw XML bound
+    // while the compressed packages fit. Check the complete outline
+    // directly in both modes, without preflighting the body a second time.
+    let outline_only = settings.is_none() && (required == outline || budget.prefix >= outline);
     let keep = required.max(budget.prefix);
     let mut ranks = vec![0; keep];
     let mut removed = None;
@@ -67,11 +63,12 @@ pub(in crate::batch::dump::odt) fn settle_tail(
     }
     let first = 1 + u32::from(settings.is_some());
     ranks.extend(first..first + (out.items.len() - keep) as u32);
-    trial::settle(
+    trial::settle_with(
         out.format,
         &mut out.items,
         &mut ranks,
         true,
+        outline_only,
         &|items, _| retained(items),
         &mut |_, rank, item| {
             if rank == 1 && settings.is_some() {
@@ -117,7 +114,6 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
 struct Estimate {
     bytes: usize,
     prefix: usize,
-    publications: usize,
 }
 
 fn estimate(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> Estimate {
@@ -140,7 +136,6 @@ fn estimate(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> Estimate {
         // A different parent kind can require an isolated add before the
         // next native run. Charge both, also at a best-effort buffer edge.
         if group.is_none() || group != previous || window == REPLAY_WINDOW {
-            budget.publications += 1;
             total = total.saturating_add(file.saturating_mul(2));
         }
         window = if group.is_none() {

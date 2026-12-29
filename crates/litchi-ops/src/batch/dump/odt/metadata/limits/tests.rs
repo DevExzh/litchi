@@ -353,10 +353,14 @@ fn outline_replay_charges_its_publications_without_trials() {
 }
 
 fn formatted_outline(n: usize, paragraph: &str) -> crate::batch::Dump {
-    use crate::batch::dump::trial::REPLAYS;
     let blocks = format!(r#"<text:h text:outline-level="1">Head</text:h>{paragraph}"#).repeat(n);
+    dump_outline(&blocks)
+}
+
+fn dump_outline(blocks: &str) -> crate::batch::Dump {
+    use crate::batch::dump::trial::REPLAYS;
     let xml = format!(
-        r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
         <office:styles/><office:automatic-styles>
         <style:style style:name="C" style:family="text"><style:text-properties fo:color="#ff0000" fo:font-size="14pt"/></style:style>
         <style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style>
@@ -476,4 +480,53 @@ fn a_full_batch_of_coloured_centred_text_needs_no_trial() {
     assert!(certainly_fits(dump.items()));
     assert_eq!(dump.items().len(), 10000);
     check_charge(&create(FileFormat::Odt).unwrap(), dump.items(), "full");
+}
+
+fn table_report(sections: usize) -> crate::batch::Dump {
+    use std::fmt::Write;
+    let mut body = String::new();
+    let paragraph = format!("<text:p>{}</text:p>", "sample ".repeat(40)).repeat(5);
+    let row = format!(
+        "<table:table-row>{}</table:table-row>",
+        "<table:table-cell><text:p>ordinary cell value</text:p></table:table-cell>".repeat(3)
+    )
+    .repeat(5);
+    for i in 0..sections {
+        write!(body, r#"<text:h text:outline-level="1">Chapter {i}</text:h>{paragraph}<table:table table:name="T{i}"><table:table-column table:number-columns-repeated="3"/>{row}</table:table>"#).unwrap();
+    }
+    dump_outline(&body)
+}
+
+#[test]
+fn table_cell_runs_share_history_in_outline_reports() {
+    use crate::batch::dump::trial::REPLAYS;
+    let dump = table_report(60);
+    let count = |kind| {
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some(kind))
+            .count()
+    };
+    assert_eq!(count("heading"), 60);
+    assert_eq!(count("toc"), 1);
+    assert_eq!(count("table"), 60);
+    assert_eq!(count("run"), 900);
+    assert_eq!(REPLAYS.get(), 0);
+    check_charge(&create(FileFormat::Odt).unwrap(), dump.items(), "tables");
+}
+
+#[test]
+fn a_large_table_report_keeps_its_outline() {
+    use crate::batch::dump::trial::REPLAYS;
+    let dump = table_report(200);
+    let count = |kind| {
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some(kind))
+            .count()
+    };
+    assert_eq!(count("heading"), 200);
+    assert_eq!(count("toc"), 1);
+    assert_eq!(count("table"), 200);
+    assert!(REPLAYS.get() <= 2);
 }

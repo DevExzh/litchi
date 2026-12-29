@@ -771,7 +771,14 @@ pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
     let parent = item.parent.as_deref()?;
     let kind = match item.kind.as_deref()? {
         "paragraph" if parent == "/body" => Kind::Paragraph,
-        "run" | "hyperlink" | "footnote" | "endnote" if parent.starts_with("/body/p[") => Kind::Run,
+        // Appends to existing cell paragraphs use the same native run as
+        // body inlines. A table add or a cell edit still ends the group.
+        "run" | "hyperlink" | "footnote" | "endnote"
+            if parent.starts_with("/body/p[")
+                || parent.starts_with("/body/tbl[") && parent.contains("]/p[") =>
+        {
+            Kind::Run
+        },
         "heading" if parent == "/body" => Kind::Heading,
         "bookmark" if parent.starts_with("/body/h[") => Kind::Bookmark,
         _ => return None,
