@@ -306,8 +306,21 @@ Use `plotLayout` or its four separate properties `plotArea.x`, `plotArea.y`,
 `plotArea.w` and `plotArea.h` in that order. To move the plot horizontally,
 supply a width if the chart has none. To move it vertically, supply a height
 if needed. Values range from 0 to 1 and sizes must be positive. A title or
-legend must be present to position it. Use `get` or `query` to read the
-individual coordinates.
+legend must be present to position it. Use `titleLayout=x,y` or
+`legendLayout=x,y,w,h` to set several coordinates together. Give each
+coordinate only once per command.
+
+Use `auto` or `none` on any coordinate to let Office position or size
+that part again. For example, `title.x=auto` keeps the vertical position.
+To reset a whole element, use `plotLayout=auto`, `titleLayout=auto` or
+`legendLayout=auto`. Changing the legend position, for example from
+`legend=bottom` to `legend=top`, resets its manual layout unless you also
+supply legend coordinates in that command.
+
+Use `get` or `query` to read manual coordinates. For a manually placed plot,
+`plotArea.layoutTarget` reports `inner` for the data rectangle or `outer`
+for the area including the axis labels. New placements use `inner`.
+Editing an existing placement keeps its target.
 
 ## Chart presets
 
