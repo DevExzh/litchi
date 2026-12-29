@@ -12,8 +12,10 @@ use crate::model::provenance::{LinkFormat, LinkPart, LinkSpan};
 pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
     format: LinkFormat,
-    stack: SmallVec<[LinkFormat; 2]>,
-    alternate: bool,
+    stack: SmallVec<[(LinkFormat, Story); 2]>,
+    deletions: Vec<std::ops::Range<u32>>,
+    story: Story,
+    rich: bool,
     loss: loss::Loss,
 }
 
@@ -39,7 +41,7 @@ pub(super) fn keyword(matched: &mut usize, link: &mut Option<Capture>, text: &[u
 /// Nested fields and shapes are parsed as result events. Other destinations
 /// have independent text stories, even inside a formatting group.
 #[rustfmt::skip]
-pub(super) fn destination(token: Option<&Token<'_>>) -> bool {
+pub(in super::super) fn destination(token: Option<&Token<'_>>) -> bool {
     use ControlWord as C;
     let Some(Token::Control(word)) = token else { return false };
     matches!(word,
@@ -96,15 +98,67 @@ pub(super) fn destination(token: Option<&Token<'_>>) -> bool {
     ) || Parser::is_math_scoped_control(word)
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Story {
+    #[default]
+    Label,
+    Math,
+    Object,
+    Alternate,
+}
+
 impl Capture {
+    /// Only these destinations supply displayed text. In particular, entering
+    /// an object does not expose its class, data or any other private groups.
+    pub(super) fn skip_group(&mut self, parser: &Parser<'_>) -> bool {
+        use ControlWord as C;
+        let next = parser.tokens.get(parser.pos + 1);
+        let story = match parser.nested_control_word() {
+            Some(C::Result) if self.story == Story::Object => Story::Label,
+            _ if self.story == Story::Object => return true,
+            Some(C::Object) => Story::Object,
+            Some(C::MathZoneInline | C::MathZoneDisplay) => Story::Math,
+            Some(C::UnicodeAlternate) => Story::Alternate,
+            Some(C::UnicodeAlternateDestination) if self.story == Story::Alternate => Story::Label,
+            Some(C::ShapePicture(_)) => Story::Label,
+            Some(word) if self.story == Story::Math && math_text(word) => Story::Math,
+            _ if destination(next) => return true,
+            Some(C::Field) => return false, // consumed as one nested event
+            _ => {
+                self.stack.push((self.format, self.story));
+                return false;
+            },
+        };
+        self.loss.destination(parser, parser.pos);
+        self.rich |= story != Story::Object;
+        self.stack.push((self.format, self.story));
+        self.story = story;
+        false
+    }
+
+    pub(super) fn drawing(&mut self, capture: &mut super::DrawingStoryCapture<'_>) {
+        if capture.link_deletion.is_some() || self.format.deleted {
+            // A drawing occupies a zero-width position in the cached text.
+            let at = capture.story_offset as u32;
+            self.deletions.push(at..at);
+        }
+        for token in [capture.link_deletion.take(), capture.link_insertion.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.loss.omit(token);
+        }
+    }
+
     pub(super) fn hidden(&self) -> bool {
-        self.format.hidden
+        self.format.hidden || self.story == Story::Object
     }
 
     pub(super) fn start(&mut self, format: crate::Formatting) {
         self.format = LinkFormat::inherited(format);
         self.loss.start(format);
         self.stack.clear();
+        self.story = Story::Label;
     }
 
     // A result can contain several sibling groups and a nested field.
@@ -120,17 +174,8 @@ impl Capture {
         if before == after {
             if result {
                 match parser.tokens.get(token) {
-                    Some(Token::OpenBrace) if parser.pos == token + 1 => {
-                        self.stack.push(self.format)
-                    },
-                    Some(Token::OpenBrace) => {
+                    Some(Token::OpenBrace) if parser.pos != token + 1 => {
                         self.loss.destination(parser, token);
-                        // A Unicode alternative can supply visible text of its own.
-                        // The flat splicer cannot update both representations.
-                        self.alternate |= matches!(
-                            parser.tokens.get(token + 1),
-                            Some(Token::Control(ControlWord::UnicodeAlternate))
-                        );
                         if let Some(bytes) = parser.token_bytes(&(token..parser.pos)) {
                             self.spans.push(LinkSpan {
                                 field: 0,
@@ -141,8 +186,9 @@ impl Capture {
                     },
                     Some(Token::CloseBrace) => {
                         self.loss.close(self.stack.len());
-                        if let Some(f) = self.stack.pop() {
+                        if let Some((f, story)) = self.stack.pop() {
                             self.format = f;
+                            self.story = story;
                         }
                     },
                     Some(Token::Control(control)) => self.control(parser, control, token),
@@ -164,6 +210,15 @@ impl Capture {
                 part: LinkPart::Destination,
             });
             return;
+        }
+        if result && self.format.deleted {
+            // The cached result retains both revisions for ordinary reads.
+            // Replay has no revision markup, so it must omit the deletion.
+            if let Some(last) = self.deletions.last_mut().filter(|r| r.end == before as u32) {
+                last.end = after as u32;
+            } else {
+                self.deletions.push(before as u32..after as u32);
+            }
         }
         if let Some(last) = self.spans.last_mut()
             && last.bytes.end == bytes.start
@@ -227,9 +282,14 @@ impl Capture {
     ) {
         if owner == crate::FieldOwner::Body {
             self.loss.finish(parser);
+            parser.text_provenance.link_deletions.extend(
+                self.deletions
+                    .into_iter()
+                    .map(|range| (index as u16, range)),
+            );
         }
         let spans = &mut parser.text_provenance.links;
-        if self.alternate {
+        if self.rich {
             self.spans
                 .retain(|span| !matches!(span.part, LinkPart::Text(_)));
         }
@@ -243,13 +303,23 @@ impl Capture {
         let f = &mut self.format;
         match *word {
             ControlWord::Plain => {
-                *f = LinkFormat::default();
+                *f = LinkFormat {
+                    deleted: f.deleted,
+                    ..LinkFormat::default()
+                };
                 self.loss.control(word, token, self.stack.len());
             },
             ControlWord::Hidden(hidden) => {
                 f.hidden = hidden;
                 self.loss.control(word, token, self.stack.len());
             },
+            ControlWord::Deleted(value) => {
+                f.deleted = value;
+                if value {
+                    self.loss.omit(token);
+                }
+            },
+            ControlWord::Revised(true) => self.loss.omit(token),
             ControlWord::Bold(b) => f.bold = Some(b),
             ControlWord::Italic(b) => f.italic = Some(b),
             ControlWord::FontSize(n) => {
@@ -291,4 +361,12 @@ impl Capture {
             },
         }
     }
+}
+
+// Walk equation layout and run groups, leaving property groups and the
+// fallback picture out of the cached text.
+fn math_text(word: ControlWord<'_>) -> bool {
+    matches!(word, ControlWord::MathRun | ControlWord::MathMatrixRow)
+        || Parser::math_structure_kind(&word).is_some()
+        || Parser::math_element_role(&word).is_some()
 }

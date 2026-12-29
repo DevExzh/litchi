@@ -1311,22 +1311,18 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             .count(),
         21
     );
-    // Merged ranges and slicers are read-only nodes.
-    for kind in [
-        litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::Slicer,
-    ] {
-        let element = caps.element(kind).unwrap();
-        let operations = element.operations();
-        assert!(operations.get && operations.query, "{kind:?}");
-        assert!(
-            !operations.set && !operations.add && !operations.remove,
-            "{kind:?}"
-        );
-        assert!(
-            element
-                .properties()
-                .all(|property| property.get() && !property.set())
+    let merged = caps.element(litchi_ops::ElementKind::MergeCell).unwrap();
+    let ops = merged.operations();
+    assert!(ops.get && ops.query && !ops.set && !ops.add && !ops.remove);
+    assert!(merged.properties().all(|p| p.get() && !p.set()));
+    let slicer = caps.element(litchi_ops::ElementKind::Slicer).unwrap();
+    let ops = slicer.operations();
+    assert!(ops.get && ops.query && ops.set && ops.add && ops.remove);
+    for p in slicer.properties() {
+        let add = !matches!(p.name(), "cache" | "pivotCacheId" | "itemCount");
+        assert_eq!(
+            (p.get(), p.add(), p.set()),
+            (true, add, add && p.name() != "field")
         );
     }
 }
@@ -1437,7 +1433,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         {
             true
         },
-        "ole" if frame => true,
+        "ole" if frame || matches!(property, "progId" | "src" | "preview") => true,
         "group" if frame || transform || matches!(property, "keepAspect" | "ungroup") => true,
         "connector"
             if frame
@@ -1664,6 +1660,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         return true;
     }
     match element {
+        "ole" => matches!(property, "src" | "preview" | "embedExt" | "oleKind"),
         "paragraph" => {
             matches!(
                 property,
@@ -1836,6 +1833,9 @@ fn pptx_reports_selection_and_structural_writes() {
                         && pptx_text_format_set("connector", property.name()))
                     || shape_add
                     || picture_add
+                    || (element.name() == "ole"
+                        && (property.set()
+                            || matches!(property.name(), "contentType" | "embedExt" | "oleKind")))
                     || comment_add
                     || modern_add
                     || notes_add

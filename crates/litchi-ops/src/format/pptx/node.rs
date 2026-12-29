@@ -1396,6 +1396,7 @@ impl<'f> Node<'f> {
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
                 None => None,
             },
+            Kind::Ole if index >= FRAME_PROPS.len() => self.format_member()?.get(index),
             Kind::Connector if index >= FRAME_PROPS.len() => {
                 match super::spec::CONNECTOR_PROPS.get(index) {
                     Some(p) => {
@@ -1618,6 +1619,13 @@ impl<'f> Node<'f> {
                         tree: TreeProps::read(tree, false)?,
                         chart: tree.chart(self.file)?,
                     })),
+                ),
+                Kind::Ole => (
+                    super::frame::ole::PROPS,
+                    PropKind::Ole(Box::new((
+                        TreeProps::read(tree, false)?,
+                        super::frame::ole::Metadata::read(self.file, tree)?,
+                    ))),
                 ),
                 Kind::Connector => {
                     let mut props = TreeProps::read(tree, false)?;
@@ -1896,6 +1904,7 @@ enum PropKind<'a> {
     Layout(&'a LayoutFacts, Background),
     Shape(Box<TreeProps<'a>>),
     Frame(Box<TreeProps<'a>>),
+    Ole(Box<(TreeProps<'a>, super::frame::ole::Metadata)>),
     /// A picture or a group.
     LinkedFrame(Box<TreeProps<'a>>),
     Picture(Box<(TreeProps<'a>, super::media::Details)>),
@@ -2686,6 +2695,10 @@ impl<'a> Props<'a> {
                     .value(if key == "color" { "line" } else { key })
             },
             PropKind::Frame(props) => props.frame(FrameKey::at(index)?),
+            PropKind::Ole(props) => match FrameKey::at(index) {
+                Some(key) => props.0.frame(key),
+                None => props.1.value(index),
+            },
             PropKind::LinkedFrame(props) => props.linked_frame(index),
             // A replay cannot set the details, so a dump need not look for them.
             PropKind::Picture(props) if index >= super::spec::PICTURE_DETAILS => {

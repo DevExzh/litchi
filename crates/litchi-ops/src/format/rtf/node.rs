@@ -350,7 +350,7 @@ impl<'f> Node<'f> {
     /// The node's visible text. Paragraph text remains borrowed when the
     /// native story stores it contiguously; fragmented paragraphs and
     /// multi-paragraph header/footer stories use an owned fallback. Runs,
-    /// cells, notes, comments and hyperlink results always borrow.
+    /// cells, notes and comments always borrow. A link can include shape text.
     pub fn text(&self) -> Result<Option<Cow<'f, str>>> {
         Ok(match self.item {
             Item::Run(run) => Some(Cow::Borrowed(run.text())),
@@ -368,7 +368,7 @@ impl<'f> Node<'f> {
             }),
             Item::Note { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
-            Item::Hyperlink(_, field) => Some(Cow::Borrowed(field.result.as_ref())),
+            Item::Hyperlink(_, field) => Some(field.hyperlink_text()),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
             Item::Bookmark { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::ShapeTextBox { value, .. } | Item::Shape { value, .. } => {

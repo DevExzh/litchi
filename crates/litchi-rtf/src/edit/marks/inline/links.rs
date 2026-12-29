@@ -36,12 +36,58 @@ impl Package {
             .unwrap_or_default()
     }
 
+    /// Cached link text suitable for replay without tracked-change markup.
+    /// Deleted ranges refer to UTF-8 offsets in the original result.
+    pub fn hyperlink_replay_text(&self, index: usize) -> Option<Cow<'_, str>> {
+        let field = self.fields().get(index)?;
+        let result = field.result.as_ref();
+        let ranges = &self.model().text_provenance().link_deletions;
+        let start = ranges.partition_point(|(i, _)| usize::from(*i) < index);
+        let mut text = String::new();
+        let mut at = 0;
+        for (i, range) in ranges.get(start..)? {
+            if usize::from(*i) != index {
+                break;
+            }
+            // Revision offsets refer to the native result, before any drawing
+            // text is inserted. Do not flatten a drawing across a deleted range.
+            if !field.result_events.is_empty() {
+                return None;
+            }
+            text.push_str(result.get(at..range.start as usize)?);
+            at = range.end as usize;
+        }
+        if at == 0 {
+            return Some(field.hyperlink_text());
+        }
+        text.push_str(result.get(at..)?);
+        Some(Cow::Owned(text))
+    }
+
+    /// Character properties of just the runs kept by [Self::hyperlink_replay_text].
+    pub fn hyperlink_replay_formats(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = RunFormatPatch> + '_ {
+        self.link_formats(index, false)
+    }
+
     /// Character properties of each displayed run of a hyperlink, by field index.
     pub fn hyperlink_formats(&self, index: usize) -> impl Iterator<Item = RunFormatPatch> + '_ {
-        self.link_spans(index).iter().filter_map(|s| match s.part {
-            LinkPart::Text(f) => Some(f.patch()),
-            _ => None,
-        })
+        self.link_formats(index, true)
+    }
+
+    fn link_formats(
+        &self,
+        index: usize,
+        keep_deleted: bool,
+    ) -> impl Iterator<Item = RunFormatPatch> + '_ {
+        self.link_spans(index)
+            .iter()
+            .filter_map(move |s| match s.part {
+                LinkPart::Text(f) if keep_deleted || !f.deleted => Some(f.patch()),
+                _ => None,
+            })
     }
 }
 
@@ -79,10 +125,12 @@ impl RunTables {
                 let code = &field.instruction;
                 instruction(&view, code, spans, &targets(code, addr, local)?, &mut edits)?;
             }
-            let replace = text.filter(|t| *t != field.result);
+            let replace = text.filter(|t| *t != field.hyperlink_text());
             if (!format.is_empty() || replace.is_some())
-                && (!field.result_events.is_empty()
-                    || !spans.iter().any(|s| matches!(s.part, LinkPart::Text(_))))
+                && (!spans.iter().any(|s| matches!(s.part, LinkPart::Text(_)))
+                    || !field.result_events.is_empty()
+                        && (replace.is_some()
+                            || source.hyperlink_formats(i).any(|f| format.changes(f))))
             {
                 return Err(refused());
             }
@@ -157,7 +205,7 @@ impl RunTables {
                 || location.or(original.bookmark()) != link.bookmark()
                 || original.screen_tip() != link.screen_tip()
                 || original.target_frame() != link.target_frame()
-                || text.unwrap_or(&old.result) != new.result
+                || text.map_or_else(|| old.result != new.result, |t| t != new.hyperlink_text())
                 || (!format.is_empty()
                     && (new.result.is_empty()
                         || next.hyperlink_formats(i).next().is_none()

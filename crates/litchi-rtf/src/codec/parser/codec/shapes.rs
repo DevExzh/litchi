@@ -478,6 +478,11 @@ impl<'a> Parser<'a> {
         let mut drawing_order = Vec::new();
         let mut story_events = Vec::new();
         let mut depth = 0usize;
+        let mut link_hidden = self
+            .field_drawing_captures
+            .last()
+            .and_then(|c| c.link_hidden);
+        let mut visibility = Vec::new();
         let mut background_stack = vec![self.current_state()?.formatting.background_color];
         let mut observed_background: Option<Option<ColorRef>> = None;
         macro_rules! observe_background {
@@ -501,6 +506,7 @@ impl<'a> Parser<'a> {
             };
         }
         loop {
+            let before = text.len();
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
                     self.pos += 1;
@@ -516,6 +522,7 @@ impl<'a> Parser<'a> {
                 Some(Token::CloseBrace) => {
                     depth -= 1;
                     background_stack.pop();
+                    link_hidden = visibility.pop();
                     self.pos += 1;
                 },
                 Some(Token::OpenBrace) if self.is_root_drawing_group() => {
@@ -543,18 +550,20 @@ impl<'a> Parser<'a> {
                     if matches!(
                         self.tokens.get(self.pos + 1),
                         Some(Token::Control(ControlWord::IgnorableDestination))
-                    ) || self.nested_control_word().is_some_and(|control| {
-                        matches!(
-                            control,
-                            ControlWord::Picture
-                                | ControlWord::Object
-                                | ControlWord::InvalidObjectDestinationParameter
-                                | ControlWord::Shape(_)
-                                | ControlWord::ShapeGroup(_)
-                                | ControlWord::ShapeResult(_)
-                                | ControlWord::LegacyDrawingObject
-                        )
-                    }) =>
+                    ) || link_hidden.is_some()
+                        && super::fields::links::destination(self.tokens.get(self.pos + 1))
+                        || self.nested_control_word().is_some_and(|control| {
+                            matches!(
+                                control,
+                                ControlWord::Picture
+                                    | ControlWord::Object
+                                    | ControlWord::InvalidObjectDestinationParameter
+                                    | ControlWord::Shape(_)
+                                    | ControlWord::ShapeGroup(_)
+                                    | ControlWord::ShapeResult(_)
+                                    | ControlWord::LegacyDrawingObject
+                            )
+                        }) =>
                 {
                     // Shape-text stories retain visible text but skip nested
                     // destinations.  Keep a bounded uncertainty marker so
@@ -566,6 +575,9 @@ impl<'a> Parser<'a> {
                 Some(Token::OpenBrace) => {
                     depth += 1;
                     ceiling::SHPTXT_NESTING.check(depth)?;
+                    if let Some(hidden) = link_hidden {
+                        visibility.push(hidden);
+                    }
                     let inherited = *background_stack.last().ok_or_else(|| {
                         crate::Error::ParserError(
                             "RTF shape-text background state is missing".to_string(),
@@ -617,7 +629,25 @@ impl<'a> Parser<'a> {
                     })? = Some(Self::required_character_value(*value, "cb", u16::MAX)?);
                     self.pos += 1;
                 },
+                Some(Token::Control(
+                    control @ (ControlWord::Deleted(true) | ControlWord::Revised(true)),
+                )) if link_hidden.is_some() => {
+                    let token = self.pos;
+                    let capture = self.current_field_drawing_capture_mut()?;
+                    if matches!(control, ControlWord::Deleted(_)) {
+                        capture.link_deletion = Some(token);
+                    } else {
+                        capture.link_insertion = Some(token);
+                    }
+                    self.mark_unknown_syntax()?;
+                    self.pos += 1;
+                },
+                Some(Token::Control(ControlWord::Hidden(hidden))) if link_hidden.is_some() => {
+                    link_hidden = Some(*hidden);
+                    self.pos += 1;
+                },
                 Some(Token::Control(ControlWord::Plain)) => {
+                    link_hidden = link_hidden.map(|_| false);
                     *background_stack.last_mut().ok_or_else(|| {
                         crate::Error::ParserError(
                             "RTF shape-text background state is missing".to_string(),
@@ -663,6 +693,9 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
                 None => return Err(crate::Error::UnexpectedEof),
+            }
+            if link_hidden == Some(true) {
+                text.truncate(before);
             }
             ceiling::SHAPE_TEXT.check(text.len())?;
         }

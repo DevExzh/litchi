@@ -578,28 +578,29 @@ fn displayed(
     } else {
         &[]
     };
-    let mut nested: Vec<(usize, usize)> = field
-        .result_events
-        .iter()
-        .filter_map(|event| match event {
-            litchi_rtf::StoryEvent::Field(nested) => Some((nested.position, nested.field_index)),
-            _ => None,
-        })
-        .collect();
-    nested.sort_by_key(|(position, _)| *position);
     let mut segments = Vec::new();
     let mut at = 0usize;
-    for (position, nested) in nested {
+    // Native story events are validated in source order, including ties.
+    for &event in &field.result_events {
+        let drawing = field.hyperlink_drawing(event);
+        let position = match (event, drawing) {
+            (litchi_rtf::StoryEvent::Field(nested), _) => nested.position,
+            (_, Some((position, _))) => position,
+            _ => continue,
+        };
         let position = floor_boundary(result, position.clamp(at, result.len()));
         push_lines(&mut segments, &result[at..position], at, manual);
         at = position;
-        if fields
-            .get(nested)
-            .is_some_and(|inner| !hides_result(&inner.instruction))
+        if let Some((_, text)) = drawing {
+            push_lines(&mut segments, text, 0, &[]);
+        } else if let litchi_rtf::StoryEvent::Field(nested) = event
+            && fields
+                .get(nested.field_index)
+                .is_some_and(|inner| !hides_result(&inner.instruction))
         {
             segments.extend(displayed(
                 document,
-                nested,
+                nested.field_index,
                 depth + 1,
                 preserve_manual,
                 omit_empty,

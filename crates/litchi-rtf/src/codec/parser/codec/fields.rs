@@ -1,4 +1,4 @@
-mod links;
+pub(super) mod links;
 use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, DrawingStoryCapture, FormFieldBuilder, ParsedBodyStoryEvent,
@@ -281,19 +281,22 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {
-                                    self.current_field_drawing_capture_mut()?.story_offset =
-                                        result.len();
+                                    let capture = self.current_field_drawing_capture_mut()?;
+                                    capture.story_offset = result.len();
+                                    capture.link_hidden = link.as_ref().map(links::Capture::hidden);
                                     self.parse_group()?;
+                                    if let Some(link) = &mut link {
+                                        link.drawing(self.current_field_drawing_capture_mut()?);
+                                    }
                                 },
                                 Token::OpenBrace
                                     if in_result
                                         && (matches!(
                                             self.tokens.get(self.pos + 1),
                                             Some(Token::Control(ControlWord::Picture))
-                                        ) || link.is_some()
-                                            && links::destination(
-                                                self.tokens.get(self.pos + 1),
-                                            )) =>
+                                        ) || link
+                                            .as_mut()
+                                            .is_some_and(|l| l.skip_group(self))) =>
                                 {
                                     // The destination has its own text. Retain its unknown
                                     // controls without giving the label any of its ranges.

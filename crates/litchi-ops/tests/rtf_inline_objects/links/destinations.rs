@@ -187,18 +187,18 @@ fn destination_payloads_survive_each_label_property() {
         mdegHide mden mdiff mdiffSty me mendChr meqArr meqArrPr mf mfName mfPr mfunc
         mfuncPr mgroupChr mgroupChrPr mgrow mhideBot mhideLeft mhideRight mhideTop mjc mlim
         mlimLoc mlimLow mlimLowPr mlimUpp mlimUppPr mlimloc mlimlow mlimlowPr mlimupp
-        mlimuppPr mlit mm mmPr mmath mmathPara mmathParaPr mmathPict mmathPr mmc mmcJc
+        mlimuppPr mlit mm mmPr mmathParaPr mmathPict mmathPr mmc mmcJc
         mmcPr mmconnectstr mmconnectstrdata mmcs mmdatasource mmheadersource mmodso
         mmodsofilter mmodsofldmpdata mmodsomappedname mmodsoname mmodsorecipdata mmodsosort
         mmodsotable mmodsoudl mmodsoudldata mmodsouniquetag mmquery mmr mnary mnaryPr
-        mnoBreak mnor mnum moMath moMathPara moMathParaPr mopEmu mphant mphantPr mplcHide
+        mnoBreak mnor mnum moMathParaPr mopEmu mphant mphantPr mplcHide
         mpos mr mrPr mrSp mrSpRule mrad mradPr msPre msPrePr msSub msSubPr msSubSup
         msSubSupPr msSup msSupPr mscr msepChr mshow mshp mstrikeBLTR mstrikeH mstrikeTLBR
         mstrikeV msty msub msubHide msup msupHide mtransp mtype mvertJc mzeroAsc mzeroDesc
         mzeroWid nesttableprops nextfile nonesttables nonshppict objalias objclass objdata
         objname objsect objtime operator panose password pgp pgptbl picprop pict pn
         pnseclvl pntext pntxta pntxtb printim propname protend protstart protusertbl pxe
-        revtbl revtim rsidtbl rxe shppict shprslt shptxt staticval stylesheet subject svb
+        revtbl revtim rsidtbl rxe shprslt shptxt staticval stylesheet subject svb
         tc tcn template themedata title txe ud userprops wgrffmtfilter windowcaption
         writereservation writereservhash xe xform xmlattrns1 xmlns1 yxe
         object result xmlnstbl xmlopen xmlclose xmlattr xmlattr1 xmlattrname xmlattrvalue
@@ -282,4 +282,209 @@ fn replacement_uses_the_first_visible_format() {
             .unwrap()
             .contains(r"{\b Neu}")
     );
+}
+
+#[test]
+fn displayed_destinations_replay_without_hidden_data_and_refuse_partial_edits() {
+    for (result, expected) in [
+        (r"{\ul a}{\mmath{\*\moMath{\mr\mscr0 E}}}{\ul b}", "aEb"),
+        (
+            r"Label{\*\moMath{\mr E=}{\msSup{\me{\mr m}}{\msup{\mr c}}}}",
+            "LabelE=mc",
+        ),
+        (
+            r"a{\mmathPara{\moMath{\mf{\mnum{\mr 1}}{\mden{\mr 2}}}}}b",
+            "a12b",
+        ),
+        (
+            r"{\object\objemb{\*\objclass Package}{\*\objdata 0102}{\result {\ul Shown}}}{\ul  tail}",
+            "Shown tail",
+        ),
+        (r"{\upr{Old}{\*\ud{N\u945 ?w}}}x", "OldNαwx"),
+        (r"{\*\shppict{\b Shown}}{\nonshppict Fallback}", "Shown"),
+        (
+            r"{\shppict{\pict\pngblip 0102}}{\nonshppict fallback}Label",
+            "Label",
+        ),
+        (
+            r"{\*\moMathPara{\mmath{\mr{\mrPr ignore}x}{\mmathPict unused}}}",
+            "x",
+        ),
+        (
+            r"a{\object{\result {\mmath{\*\moMath{\mr x{\*\private secret}{\footnote note}{\v hidden}{\*\bkmkstart mark}}}}}}b",
+            "axb",
+        ),
+    ] {
+        let raw = source(result).replace(" tail\\par}", "\\par}");
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), expected, "{result}");
+        let dump = file.dump().unwrap();
+        assert!(!dump.warnings().is_empty(), "{result}");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(label(replay.file()), expected, "{result}");
+        }
+        for (key, value) in EDITS {
+            let cmd = set(&[("url", "https://new/"), (key, value)]);
+            let err = file.apply(&cmd).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let updated = file.apply_with(&cmd, &warn).unwrap();
+            assert_eq!(
+                updated.file().to_bytes().unwrap(),
+                raw.replace("https://old/", "https://new/").as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn equal_format_on_nested_results_is_a_noop() {
+    for inner in [
+        r"{\field{\*\fldinst PAGE}{\fldrslt 3}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}}",
+    ] {
+        let raw = source(&format!(r"{{\b\ul Lab{inner}el}}"));
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(property(&file, LINK, "bold"), "true");
+        for pair in [
+            [("bold", "true"), ("underline", "single")],
+            [("underline", "single"), ("bold", "true")],
+        ] {
+            let same = file.apply(set(&pair)).unwrap();
+            assert_eq!(same.file().to_bytes().unwrap(), raw.as_bytes());
+        }
+        let err = file
+            .apply(set(&[("bold", "true"), ("iTalic", "true")]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("iTalic"));
+        let changed = file
+            .apply(set(&[("bold", "true"), ("url", "https://new/")]))
+            .unwrap();
+        assert_eq!(
+            changed.file().to_bytes().unwrap(),
+            raw.replace("old", "new").as_bytes()
+        );
+        let mixed = source(&format!(r"{{\b Lab}}{inner}{{\b0 el}}"));
+        let other = open_bytes(mixed.as_bytes()).unwrap();
+        let err = other.apply(set(&[("bold", "true")])).unwrap_err();
+        assert_eq!(err.property_wire(), Some("bold"));
+    }
+}
+
+#[test]
+fn dump_excludes_deleted_text_without_changing_reads() {
+    for (result, read, shown) in [
+        (
+            r"La{\deleted\revauth1 Old}{\revised\revauth1 New}",
+            "LaOldNew",
+            "LaNew",
+        ),
+        (
+            r"{\deleted {\b \u945 ?}{\plain x}\deleted0 L}{\revised ab}el",
+            "αxLabel",
+            "Label",
+        ),
+        (r"A{\deleted x{\deleted0 y}z}\revised B", "AxyzB", "AyB"),
+        (r"{\b\deleted Gone}\revised", "Gone", ""),
+    ] {
+        let raw = source(result).replace(" tail\\par}", "\\par}");
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), read);
+        let dump = file.dump().unwrap();
+        for control in [r"\deleted", r"\revised"] {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.message().contains(control)),
+                "{control} in {result}"
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(label(replay.file()), shown, "{result}");
+        }
+    }
+}
+
+#[test]
+fn deleted_runs_do_not_supply_the_replayed_format() {
+    let raw = source(r"{\deleted\b Old}{\revised\i New}").replace(" tail\\par}", "\\par}");
+    let dump = open_bytes(raw.as_bytes()).unwrap().dump().unwrap();
+    let replay = litchi_ops::create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(label(replay.file()), "New");
+    assert_eq!(property(replay.file(), LINK, "italic"), "true");
+}
+
+#[test]
+fn shape_text_belongs_at_the_drawing_offset_in_the_label() {
+    let shape = r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Bo{\footnote note}{\*\bkmkstart mark}{\v hidden}{\*\annotation comment}x\par}}}";
+    for result in [
+        format!("A{shape}B"),
+        format!(r"A{{\*\shppict{shape}}}{{\nonshppict fallback}}B"),
+    ] {
+        let raw = source(&result).replace(" tail\\par}", "\\par}");
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), "ABoxB");
+        assert_eq!(
+            file.apply(set(&[("text", "ABoxB")]))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
+        for (key, value) in EDITS {
+            let cmd = set(&[("url", "https://new/"), (key, value)]);
+            let err = file.apply(&cmd).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let updated = file.apply_with(&cmd, &warn).unwrap();
+            assert_eq!(
+                updated.file().to_bytes().unwrap(),
+                raw.replace("old", "new").as_bytes()
+            );
+        }
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(label(replay.file()), "ABoxB");
+        }
+    }
+}
+
+#[test]
+fn dump_never_turns_deleted_shape_text_into_plain_text() {
+    let shape = r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Gone}}}";
+    for result in [
+        format!(r"{{\deleted {shape}}}Tail"),
+        shape.replace("Gone", r"{\deleted Gone}{\revised New}"),
+    ] {
+        let raw = source(&result).replace(" tail\\par}", "\\par}");
+        let dump = open_bytes(raw.as_bytes()).unwrap().dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains(r"\deleted"))
+        );
+        let replay = litchi_ops::create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&replay.file().to_bytes().unwrap()).contains("Gone"));
+    }
 }
