@@ -922,7 +922,11 @@ litchi query report.rtf 'hyperlink[docLocation=Summary]'
 Use `text` for the displayed label. Read and set `font`, `size`, `bold`,
 `italic`, `color` and `underline` on the link. Sizes use half-point
 increments. Colors accept opaque RGB or `auto`. Reads show the first
-displayed run. Formatting changes apply to all displayed runs. A dump
+displayed run. Formatting changes apply to all displayed runs. Replacing
+a mixed label with `text` uses the first displayed run’s formatting for
+the entire new label. Bookmarks, notes and comments inside the link
+keep their original groups. Labels with nested fields or Unicode
+alternatives cannot be edited as a single run. A dump
 warns if it cannot reproduce mixed formatting or a field's extra switches.
 
 ## Headers and footers in RTF documents

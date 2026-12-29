@@ -279,12 +279,6 @@ impl Parser<'_> {
                                     }
                                     self.pos += 1;
                                 },
-                                Token::OpenBrace if self.is_custom_xml_markup_group() => {
-                                    return Err(crate::Error::MalformedDocument(
-                                        "RTF custom XML markup destinations are supported only in the main body story"
-                                            .to_string(),
-                                    ));
-                                },
                                 Token::OpenBrace if in_result && self.is_root_drawing_group() => {
                                     self.current_field_drawing_capture_mut()?.story_offset =
                                         result.len();
@@ -292,13 +286,16 @@ impl Parser<'_> {
                                 },
                                 Token::OpenBrace
                                     if in_result
-                                        && matches!(
+                                        && (matches!(
                                             self.tokens.get(self.pos + 1),
                                             Some(Token::Control(ControlWord::Picture))
-                                        ) =>
+                                        ) || link.is_some()
+                                            && links::destination(
+                                                self.tokens.get(self.pos + 1),
+                                            )) =>
                                 {
-                                    // A picture's hex data is not cached field text, but a
-                                    // rewrite must still know about its unknown controls.
+                                    // The destination has its own text. Retain its unknown
+                                    // controls without giving the label any of its ranges.
                                     self.text_provenance.discarded_field_result_controls = true;
                                     let start = self.pos;
                                     self.skip_group()?;
@@ -313,6 +310,12 @@ impl Parser<'_> {
                                             )?;
                                         }
                                     }
+                                },
+                                Token::OpenBrace if self.is_custom_xml_markup_group() => {
+                                    return Err(crate::Error::MalformedDocument(
+                                        "RTF custom XML markup destinations are supported only in the main body story"
+                                            .to_string(),
+                                    ));
                                 },
                                 Token::OpenBrace if in_instruction => {
                                     let destination = match (
@@ -437,6 +440,12 @@ impl Parser<'_> {
                                     instruction.len()
                                 };
                                 link.observe(self, start, in_result, before, after);
+                                if in_result && after > before && link.hidden() {
+                                    result.truncate(before);
+                                    if line_breaks.last() == Some(&before) {
+                                        line_breaks.pop();
+                                    }
+                                }
                             }
                             let longest = instruction.len().max(result.len());
                             ceiling::FORM_FIELD_INSTRUCTION_OR_RESULT_BYTES.check(longest)?;

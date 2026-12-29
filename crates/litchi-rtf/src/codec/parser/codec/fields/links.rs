@@ -10,6 +10,7 @@ pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
     format: LinkFormat,
     stack: SmallVec<[LinkFormat; 2]>,
+    alternate: bool,
 }
 
 /// The field keyword can itself span several runs. Start tracking offsets
@@ -31,7 +32,71 @@ pub(super) fn keyword(matched: &mut usize, link: &mut Option<Capture>, text: &[u
     }
 }
 
+/// Nested fields and shapes are parsed as result events. Other destinations
+/// have independent text stories, even inside a formatting group.
+#[rustfmt::skip]
+pub(super) fn destination(token: Option<&Token<'_>>) -> bool {
+    use ControlWord as C;
+    let Some(Token::Control(word)) = token else { return false };
+    matches!(word,
+        C::IgnorableDestination |
+        C::FontTable | C::ColorTable | C::StyleSheet | C::Info | C::DefaultCharacterProperties(_)
+        | C::DefaultParagraphProperties(_) | C::LegacySectionNumberingLevel(_) |
+        C::LegacyParagraphNumbering(_) | C::LegacyNumberingTextBefore |
+        C::LegacyNumberingTextAfter | C::GeneratedListText | C::LegacyGeneratedListText |
+        C::ParagraphGroupTable | C::ParagraphGroup | C::Picture | C::PictureProperties(_) |
+        C::ShapeBinaryValue(_) | C::ShapeThemeValue(_) | C::ShapeResult(_) | C::Object |
+        C::InvalidObjectDestinationParameter | C::Result |
+        C::InvalidObjectResultDestinationParameter | C::ObjectClass | C::DocumentVariable |
+        C::UserProperties | C::PropertyName | C::StaticValue | C::LinkValue | C::ObjectName |
+        C::ObjectData | C::BlipUid | C::FieldInstruction | C::FieldResult | C::FormField |
+        C::DataField | C::FormFieldName | C::FormFieldFormat | C::FormFieldDefaultText |
+        C::FormFieldHelpText | C::FormFieldStatusText | C::FormFieldEntryMacro |
+        C::FormFieldExitMacro | C::FormFieldListEntry | C::Generator | C::RevisionSaveTable |
+        C::XmlNamespaceTable | C::XmlNamespace(_) | C::XmlOpen | C::XmlClose |
+        C::XmlAttributeGroup | C::XmlAttribute(_) | C::XmlAttributeNamespace(_) |
+        C::XmlAttributeName | C::XmlAttributeValue | C::FactoidName | C::MoveFromStart |
+        C::MoveFromEnd | C::MoveToStart | C::MoveToEnd | C::MathZoneInline | C::MathZoneDisplay |
+        C::ProtectionRangeStart | C::ProtectionRangeEnd | C::ObjectAlias | C::ObjectSection |
+        C::ObjectTime | C::KinsokuFollowing | C::KinsokuLeading | C::ShapeHyperlink |
+        C::ShapeHyperlinkLocation | C::ShapeHyperlinkSource | C::ShapeHyperlinkFriendlyName |
+        C::ThemeData | C::ColorSchemeMapping | C::LatentStyles | C::LatentStyleExceptions |
+        C::DataStore | C::MailMerge | C::MailMergeConnectString | C::MailMergeConnectStringData |
+        C::MailMergeDataSource | C::MailMergeHeaderSource | C::MailMergeQuery |
+        C::MailMergeDataSourceObject | C::MailMergeFilter | C::MailMergeFieldMapData |
+        C::MailMergeMappedName | C::MailMergeName | C::MailMergeRecipientData | C::MailMergeSort |
+        C::MailMergeTable | C::MailMergeUdl | C::MailMergeUdlData | C::MailMergeUniqueTag |
+        C::MathProperties | C::Password | C::PasswordHash | C::ProtectionUserTable | C::NextFile |
+        C::DocumentTemplate | C::WindowCaption | C::XslTransform | C::StyleListFilter(_) |
+        C::WriteReservation(_) | C::WriteReservationHash(_) | C::HtmlTag(_) | C::IndexEntry |
+        C::IndexReplacementText | C::IndexBookmarkRange | C::IndexYomi | C::IndexPronunciation |
+        C::TableOfContentsEntry | C::TableOfContentsEntryNoPage | C::FontAlternateName |
+        C::FontNonTaggedName | C::FontPanose | C::FontEmbedded | C::FontFile | C::FileTable |
+        C::FileEntry | C::UnicodeAlternate | C::UnicodeAlternateDestination |
+        C::NestedTableProperties(_) | C::NoNestedTables(_) | C::ListTable | C::List | C::ListName
+        | C::ListStyleName | C::ListPicture(_) | C::ListOverrideTable | C::ListOverride |
+        C::ListOverrideLevel | C::ListLevel | C::ListNumberText | C::ListLevelNumbers | C::Header
+        | C::HeaderFirst | C::HeaderLeft | C::HeaderRight | C::Footer | C::FooterFirst |
+        C::FooterLeft | C::FooterRight | C::Footnote | C::Endnote | C::FootnoteSeparator |
+        C::FootnoteContinuationSeparator | C::FootnoteContinuationNotice | C::EndnoteSeparator |
+        C::EndnoteContinuationSeparator | C::EndnoteContinuationNotice | C::BookmarkStart |
+        C::BookmarkEnd | C::Annotation | C::AnnotationDate | C::AnnotationAuthor |
+        C::AnnotationInitials | C::AnnotationReference | C::AnnotationParent |
+        C::AnnotationRangeStart | C::AnnotationRangeEnd | C::AnnotationIcon | C::AnnotationTime |
+        C::RevisionTable | C::ShapeInstance | C::ShapeProperty | C::ShapePropertyName |
+        C::ShapePropertyValue | C::ShapeText(_) | C::LegacyDrawingObject | C::LegacyTextBox |
+        C::LegacyTextBoxText | C::BackgroundDestination(_) | C::Title | C::Subject | C::Author |
+        C::Manager | C::Company | C::Operator | C::Category | C::Keywords | C::Comment |
+        C::DocComment | C::HyperlinkBase | C::CreationTime | C::RevisionTime | C::PrintTime |
+        C::BackupTime | C::ShapePicture(_) | C::NonShapePicture(_)
+    ) || Parser::is_math_scoped_control(word)
+}
+
 impl Capture {
+    pub(super) fn hidden(&self) -> bool {
+        self.format.hidden
+    }
+
     pub(super) fn start(&mut self, format: crate::Formatting) {
         self.format = LinkFormat::inherited(format);
         self.stack.clear();
@@ -53,6 +118,21 @@ impl Capture {
                     Some(Token::OpenBrace) if parser.pos == token + 1 => {
                         self.stack.push(self.format)
                     },
+                    Some(Token::OpenBrace) => {
+                        // A Unicode alternative can supply visible text of its own.
+                        // The flat splicer cannot update both representations.
+                        self.alternate |= matches!(
+                            parser.tokens.get(token + 1),
+                            Some(Token::Control(ControlWord::UnicodeAlternate))
+                        );
+                        if let Some(bytes) = parser.token_bytes(&(token..parser.pos)) {
+                            self.spans.push(LinkSpan {
+                                field: 0,
+                                bytes,
+                                part: LinkPart::Destination,
+                            });
+                        }
+                    },
                     Some(Token::CloseBrace) => {
                         if let Some(f) = self.stack.pop() {
                             self.format = f;
@@ -67,6 +147,14 @@ impl Capture {
         let Some(bytes) = parser.token_bytes(&(token..parser.pos)) else {
             return;
         };
+        if result && self.hidden() {
+            self.spans.push(LinkSpan {
+                field: 0,
+                bytes,
+                part: LinkPart::Destination,
+            });
+            return;
+        }
         if let Some(last) = self.spans.last_mut()
             && last.bytes.end == bytes.start
         {
@@ -91,7 +179,8 @@ impl Capture {
     }
 
     pub(super) fn empty(&mut self, at: usize) {
-        if at > 0
+        if !self.hidden()
+            && at > 0
             && !self
                 .spans
                 .iter()
@@ -161,7 +250,11 @@ impl Capture {
         });
     }
 
-    pub(super) fn finish(self, index: usize, spans: &mut Vec<LinkSpan>) {
+    pub(super) fn finish(mut self, index: usize, spans: &mut Vec<LinkSpan>) {
+        if self.alternate {
+            self.spans
+                .retain(|span| !matches!(span.part, LinkPart::Text(_)));
+        }
         spans.extend(self.spans.into_iter().map(|mut span| {
             span.field = index as u16;
             span
@@ -172,6 +265,7 @@ impl Capture {
         let f = &mut self.format;
         match *word {
             ControlWord::Plain => *f = LinkFormat::default(),
+            ControlWord::Hidden(hidden) => f.hidden = hidden,
             ControlWord::Bold(b) => f.bold = Some(b),
             ControlWord::Italic(b) => f.italic = Some(b),
             ControlWord::FontSize(n) => f.size = font_size(n).ok(),
