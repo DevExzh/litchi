@@ -14426,10 +14426,10 @@
       "subject": "operation",
       "verb": "create",
       "element": "document",
-      "context": "noncore-initial-metadata",
+      "context": "unrepresentable-initial-metadata",
       "code": "unsupported_capability",
-      "followUp": "CreateOptions::metadata (DOCX core properties)",
-      "reason": "Only core properties are accepted at creation, so omit other fields such as page count."
+      "followUp": "CreateOptions::metadata (DOCX document properties)",
+      "reason": "Supply core properties, application, template, company or manager and omit other fields such as page count."
     },
     {
       "subject": "operation",

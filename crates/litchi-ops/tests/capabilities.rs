@@ -879,7 +879,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "create",
             element: "document",
-            context: "noncore-initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
     ] {
         assert!(subjects.contains(&expected), "missing {expected:?}");
@@ -901,7 +901,7 @@ fn docx_write_context_gaps_are_explicit() {
     }));
     for (verb, context) in [
         ("create", "strict-conformance"),
-        ("create", "noncore-initial-metadata"),
+        ("create", "unrepresentable-initial-metadata"),
     ] {
         assert!(
             json_gaps.iter().any(|gap| {

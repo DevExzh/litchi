@@ -157,13 +157,12 @@ pub fn create(format: FileFormat) -> Result<File> {
 ///
 /// The selected creator validates every option before publication. DOCX
 /// supports ordinary documents, templates, Transitional conformance, and
-/// the core metadata fields its leaf stores. DOC, XLS and PPT support
+/// core properties and the application, template, company and manager fields. DOC, XLS and PPT support
 /// ordinary Transitional documents with initial metadata written to their
 /// OLE property sets (fields without a property-set slot are refused). ODS
-/// creates one empty `Sheet1` with optional initial `meta.xml` metadata. RTF,
-/// XLSX, XLSB and PPTX support ordinary Transitional documents; template,
-/// Strict and initial metadata requests are refused explicitly by those
-/// creators.
+/// creates one empty `Sheet1` with optional initial `meta.xml` metadata. RTF
+/// accepts information-group fields. XLSX, XLSB and PPTX accept their
+/// core and application document properties.
 ///
 /// # Errors
 ///
@@ -362,7 +361,7 @@ pub(crate) fn unsupported_docx_option(message: &'static str, suggestion: &'stati
 #[cfg(feature = "docx")]
 pub(crate) fn invalid_created_metadata() -> Error {
     unsupported_docx_option(
-        "the requested initial metadata is not representable by DOCX core properties",
-        "supply only metadata fields supported by the DOCX core-properties part",
+        "the requested initial metadata is not representable by the DOCX creator",
+        "supply core properties, application, template, company or manager",
     )
 }

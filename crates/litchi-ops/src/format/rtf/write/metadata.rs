@@ -266,6 +266,44 @@ fn stage(
     Ok(())
 }
 
+/// Start with the same information-group transaction as a set on a blank
+/// file. No input field may disappear when converting to RTF's clock.
+pub(in crate::format::rtf) fn create(file: Rtf, mut data: litchi_core::Metadata) -> Result<Rtf> {
+    use crate::node::{Value, metadata};
+    let format = FileFormat::Rtf;
+    let unsupported = || {
+        Error::new(
+            Code::UnsupportedCapability,
+            "supply only fields stored in the RTF information group and use whole seconds",
+        )
+        .with_format(format)
+    };
+    if [data.created, data.modified, data.last_printed]
+        .into_iter()
+        .flatten()
+        .any(|time| time.clock().nanosecond != 0 || time.clock().second > 59)
+    {
+        return Err(unsupported());
+    }
+    let mut props = Props::new();
+    for (i, field) in metadata::fields(format).iter().enumerate() {
+        let value = match metadata::take(&mut data, format, i) {
+            Some(Value::Text(s)) => PropValue::Text(s),
+            Some(Value::List(list)) => PropValue::List(list),
+            None => continue,
+            _ => return Err(unsupported()),
+        };
+        props.push(crate::Key::wire(field.name), value);
+    }
+    if data.has_data() {
+        return Err(unsupported());
+    }
+    if props.is_empty() {
+        return Ok(file);
+    }
+    Ok(set(&file, &props, &SemanticLimits::default(), false)?.after)
+}
+
 /// Apply `props` to the information group through one native edit.
 pub(super) fn set(
     file: &Rtf,

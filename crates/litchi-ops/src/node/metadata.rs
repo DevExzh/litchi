@@ -241,7 +241,11 @@ fn is_custom(name: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("custom."))
 }
 
-fn take(data: &mut Metadata, format: FileFormat, index: usize) -> Option<Value<'static>> {
+pub(crate) fn take(
+    data: &mut Metadata,
+    format: FileFormat,
+    index: usize,
+) -> Option<Value<'static>> {
     let date = |time: litchi_core::metadata::Timestamp| {
         #[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
         if matches!(
@@ -268,9 +272,9 @@ fn take(data: &mut Metadata, format: FileFormat, index: usize) -> Option<Value<'
         7 => data.category.take(),
         8 => data.company.take(),
         9 => data.manager.take(),
-        10 => return data.created.map(date),
-        11 => return data.modified.map(date),
-        12 => return data.last_printed.map(date),
+        10 => return data.created.take().map(date),
+        11 => return data.modified.take().map(date),
+        12 => return data.last_printed.take().map(date),
         13 => data.revision.take(),
         14 => data.version.take(),
         15 => data.template.take(),

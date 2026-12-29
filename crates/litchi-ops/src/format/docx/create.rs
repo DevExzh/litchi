@@ -31,15 +31,32 @@ pub(crate) fn create(options: &CreateOptions) -> Result<Docx> {
 }
 
 fn apply_metadata(package: &mut litchi_docx::Package, metadata: &Metadata) -> Result<()> {
-    // Creation stores core properties only; any other field is refused
-    // instead of silently disappearing.
+    let mut core = metadata.clone();
+    let mut edit = package.edit_metadata();
+    if core.company.is_some()
+        || core.manager.is_some()
+        || core.application.is_some()
+        || core.template.is_some()
+    {
+        let mut app = edit.app_props()?.unwrap_or_default();
+        for (source, target) in [
+            (&mut core.company, &mut app.company),
+            (&mut core.manager, &mut app.manager),
+            (&mut core.application, &mut app.application),
+            (&mut core.template, &mut app.template),
+        ] {
+            if source.is_some() {
+                *target = source.take();
+            }
+        }
+        edit.set_app_props(Some(app));
+    }
     if litchi_core::metadata::Field::ALL.into_iter().any(|field| {
-        metadata.is_set(field) && !litchi_ooxml_common::properties::CORE_FIELDS.contains(&field)
+        core.is_set(field) && !litchi_ooxml_common::properties::CORE_FIELDS.contains(&field)
     }) {
         return Err(create::invalid_created_metadata());
     }
-    let mut edit = package.edit_metadata();
-    edit.set(metadata.clone());
+    edit.set(core);
     *package = edit.commit()?.into_package();
     Ok(())
 }

@@ -168,3 +168,30 @@ fn path_owners_and_staged_edits_see_the_current_properties() {
         }
     }
 }
+
+#[test]
+fn typed_creation_keeps_text_keywords_and_clocks() {
+    for format in [Docx, Rtf] {
+        let options = litchi_ops::CreateOptions::new().metadata(litchi_core::Metadata {
+            title: Some("At creation".into()),
+            company: Some("Publisher".into()),
+            keywords: vec!["North".into(), "West".into()],
+            created: Some("2024-04-03T15:20:00Z".parse().unwrap()),
+            ..Default::default()
+        });
+        let file = litchi_ops::create_with(format, &options).unwrap();
+        let saved = open_bytes(file.to_bytes().unwrap()).unwrap();
+        let props = read(&saved, "/metadata");
+        assert_eq!(props["title"], "At creation");
+        assert_eq!(props["company"], "Publisher");
+        assert_eq!(props["keywords"], json!(["North", "West"]));
+        assert_eq!(
+            props["created"],
+            if format == Docx {
+                "2024-04-03T15:20:00Z"
+            } else {
+                "2024-04-03T15:20:00"
+            }
+        );
+    }
+}

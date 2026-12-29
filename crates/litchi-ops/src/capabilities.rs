@@ -1800,11 +1800,11 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         subject: Subject::Operation {
             verb: Verb::Create,
             element: ElementKind::Document,
-            context: "initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "RTF typed metadata creation",
-        reason: "Metadata cannot be supplied at creation, so set the document properties after creating the file.",
+        follow_up: "CreateOptions::metadata (RTF information group)",
+        reason: "Supply only fields stored in the RTF information group and use whole seconds.",
     },
 ];
 
@@ -1880,11 +1880,11 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
         subject: Subject::Operation {
             verb: Verb::Create,
             element: ElementKind::Document,
-            context: "noncore-initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "CreateOptions::metadata (DOCX core properties)",
-        reason: "Only core properties are accepted at creation, so omit other fields such as page count.",
+        follow_up: "CreateOptions::metadata (DOCX document properties)",
+        reason: "Supply core properties, application, template, company or manager and omit other fields such as page count.",
     },
 ];
 

@@ -603,6 +603,7 @@ fn advertised_writes_succeed() {
         let f = create(fmt).unwrap();
         let root = Capabilities::of(fmt).elements().next().unwrap().name();
         checks.check(root, &f, "/", &[], "title=Test");
+        checks.check("metadata", &f, "/metadata", &[], "title=Paper");
         match fmt {
             Doc | Docx | Rtf => checks.words(&f),
             Ppt | Pptx => checks.slides(&f),

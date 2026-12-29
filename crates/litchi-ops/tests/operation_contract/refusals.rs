@@ -15,14 +15,13 @@ fn creation(fmt: FileFormat, context: &str) -> Result<()> {
     let opts = match context {
         "template" => opts.flavor(Flavor::Template),
         "strict" | "strict-conformance" => opts.conformance(Conformance::Strict),
-        "initial-metadata" => opts.metadata(Metadata::default()),
-        "noncore-initial-metadata" => opts.metadata(Metadata {
+        "unrepresentable-initial-metadata" if fmt == Docx => opts.metadata(Metadata {
             page_count: Some(1),
             ..Default::default()
         }),
         "unrepresentable-initial-metadata" | "unrepresentable-metadata" => {
             opts.metadata(match fmt {
-                Xlsx | Xlsb | Pptx => Metadata {
+                Xlsx | Xlsb | Pptx | Rtf => Metadata {
                     content_type: Some("example".into()),
                     ..Default::default()
                 },
