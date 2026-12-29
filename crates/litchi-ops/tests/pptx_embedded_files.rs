@@ -890,3 +890,21 @@ fn office_packages_are_recognized_under_an_unrelated_name() {
         }
     }
 }
+
+#[test]
+fn an_unrelated_office_content_type_does_not_make_a_zip_an_office_file() {
+    let mut package =
+        litchi_opc::OpcPackage::from_bytes(&workbook().1, Default::default()).unwrap();
+    let id = package
+        .rels()
+        .part_with_reltype(litchi_opc::constants::relationship_type::OFFICE_DOCUMENT)
+        .unwrap()
+        .r_id()
+        .to_owned();
+    // The ZIP still contains a worksheet and a workbook with their original
+    // content types, but the workbook is not the main document.
+    package.rels_mut().remove(&id).unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    check_archive("collection.zip", "application/zip", &bytes);
+}

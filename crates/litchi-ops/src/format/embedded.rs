@@ -143,12 +143,13 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     // A ZIP signature alone also matches OpenDocument and ordinary archives.
     // Check for an Office main part even when the file has been renamed.
     let probe = format == FileFormat::Pptx && zip && hints.package != Some(true);
-    let package = if probe {
-        crate::detect::ooxml::detect_zip_format(&bytes, &Default::default()).is_some()
+    let (bytes, package) = if probe {
+        slide_archive(bytes)
     } else {
-        hints
+        let package = hints
             .package
-            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4))
+            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
+        (bytes, package)
     };
     if package && !compound && !zip {
         return Err(
@@ -211,6 +212,25 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         content,
         prog_id: office.map_or(PACKAGE, |office| office.1),
     })
+}
+
+/// Use the same source-backed catalog as opening an in-memory document.
+/// An unrelated part with an Office content type is not the main document.
+fn slide_archive(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    use std::sync::Arc;
+
+    let shared = Arc::new(bytes);
+    let office = litchi_opc::SourceBackedPackage::from_shared_vec(
+        Arc::clone(&shared),
+        Default::default(),
+        Default::default(),
+    )
+    .is_ok_and(|package| {
+        package.main_document_part().is_ok_and(|part| {
+            crate::detect::ooxml::format_for_main_content_type(part.content_type()).is_some()
+        })
+    });
+    (Arc::unwrap_or_clone(shared), office)
 }
 
 /// Whether the directory of an Office file can be read. Word shows only the

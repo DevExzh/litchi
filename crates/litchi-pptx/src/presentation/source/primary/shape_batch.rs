@@ -210,8 +210,8 @@ impl Edit {
                         next
                     },
                     Change::Splice(batch) => {
-                        edit.refuse_enclosed("edit_direct_shapes")?;
                         if let ShapeBatch::Append(items) = batch
+                            && edit.source.mce == crate::presentation::transition::SlideMce::Plain
                             && let Some(input) = edit.working.unmanaged_bytes()
                             && let Some((xml, scene, shapes)) = cache.append_batch(
                                 input,

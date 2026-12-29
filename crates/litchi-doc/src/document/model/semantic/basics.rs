@@ -14,7 +14,7 @@ fn parse_deferred_source<T>(
 }
 
 impl Document {
-    /// Get all text content from the document.
+    /// Get all text content from the document, omitting tracked deletions.
     ///
     /// The stories are concatenated in stored order. Manual line breaks are
     /// line feeds. Page, section and column breaks use the same carriage
@@ -32,7 +32,17 @@ impl Document {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn text(&self) -> Result<String> {
-        self.0.text_extractor.extract_all_text()
+        if self.deleted_ranges().is_empty() {
+            return self.0.text_extractor.extract_all_text();
+        }
+        let text = self.current_text_in_range(crate::CpRange {
+            start: 0,
+            end: u32::MAX,
+        });
+        Ok(match crate::parts::text::plain_text_breaks(&text) {
+            std::borrow::Cow::Owned(converted) => converted,
+            std::borrow::Cow::Borrowed(_) => text.into_owned(),
+        })
     }
 
     /// Get the number of paragraphs in the document.
