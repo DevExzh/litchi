@@ -37,6 +37,7 @@ use super::owner::SheetHandle;
 use super::spec::Kind;
 use crate::error::{Code, Result};
 pub(super) use crate::format::biff_chart::ChartKey;
+use crate::format::workbook::rule_formula::Thresholds;
 use crate::node::spec::{Access as Flags, GapSpec, PropSpec, Subject};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
@@ -252,7 +253,7 @@ impl Feature {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
             Data::Picture(frame) => picture_value(frame, *PICTURE_KEYS.get(index)?),
             Data::Drawing(drawing) => shape_value(drawing, *SHAPE_KEYS.get(index)?),
-            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
+            Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?, Thresholds::All),
             Data::Validation(validation, items) => {
                 validation_value(validation, items.as_deref(), *VALIDATION_KEYS.get(index)?)
             },
@@ -1112,13 +1113,6 @@ pub(super) const PERIODS: [(&str, u32); 10] = [
     ("thisMonth", 9),
 ];
 
-/// A threshold's value: a number, percent, percentile or formula.
-fn threshold(value: &Threshold) -> Option<Value<'static>> {
-    matches!(value.kind, 1 | 4 | 5 | 7)
-        .then(|| value.value.clone().map(owned))
-        .flatten()
-}
-
 /// OfficeCLI's `type` of a conditional format's first rule.
 pub(super) fn rule_type(format: &ConditionalFormat) -> &'static str {
     let Some(rule) = format.rule.as_ref() else {
@@ -1150,7 +1144,15 @@ pub(super) fn rule_type(format: &ConditionalFormat) -> &'static str {
     }
 }
 
-pub(super) fn cf_value(cf: &ConditionalFormat, key: CfKey) -> Option<Value<'_>> {
+pub(super) fn cf_value<'a>(
+    cf: &'a ConditionalFormat,
+    key: CfKey,
+    thresholds: Thresholds,
+) -> Option<Value<'a>> {
+    let threshold = |value: &'a Threshold| match (thresholds, value.kind) {
+        (_, 7) | (Thresholds::All, 1 | 4 | 5) => value.value.as_deref().map(text),
+        _ => None,
+    };
     let rule = cf.rule.as_ref()?;
     let style = &rule.style;
     let flag = |value: bool| value.then_some(Value::Bool(true));
