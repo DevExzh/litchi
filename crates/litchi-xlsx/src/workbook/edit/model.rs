@@ -85,6 +85,7 @@ impl State {
             },
             Some(Payload::Cache(value)) => match before.map(|stored| &stored.cell) {
                 Some(Cell::Formula(formula)) => Cell::Formula(formula.with_cache(value.clone())),
+                _ if value.is_none() => Cell::Empty,
                 _ => before.map_or(Cell::Empty, |stored| stored.cell.clone()),
             },
             Some(Payload::Clear | Payload::ClearIfPresent) => Cell::Empty,

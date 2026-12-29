@@ -3395,13 +3395,24 @@ impl Edit {
                 .ok_or_else(|| invalid("worksheet effect target disappeared"))?;
             for address in addresses {
                 let mut row = None;
-                let stored = source.store_for_edit(address, &mut row)?.entry(address);
+                let store = source.store_for_edit(address, &mut row)?;
+                let original_action = actions.cells.get(&address);
+                if original_action.is_some_and(super::super::arrays::writes)
+                    && let Some(area) = store.array_at(address)?
+                    && actions.array_edit != Some(area)
+                {
+                    return Err(Error::EditBlocked {
+                        sheet: source.name().to_owned(),
+                        address,
+                        reason: EditBlock::GroupFormula,
+                    });
+                }
+                let stored = store.entry(address);
                 let source_cell = stored.map(|value| &value.cell);
                 let source_style = stored.and_then(|value| value.style);
                 let source_format = source_style
                     .map(|style| self.base.inner.format(style))
                     .transpose()?;
-                let original_action = actions.cells.get(&address);
                 let format = match original_action {
                     Some(Action::Update {
                         style: Some(StyleEffect::Set(style)),
@@ -4150,6 +4161,11 @@ impl Edit {
         let mut svg_parts = Vec::new();
         let mut content_types = None;
         headings.lower(&base, &mut sheets, &mut parts)?;
+        needs_recalculation |= super::super::arrays::invalidate(
+            &base,
+            &mut sheets,
+            requested_defined_names.is_some(),
+        )?;
         let (styles_part_changed, projected_style_count) =
             lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
 
@@ -4438,6 +4454,7 @@ impl Edit {
                 continue;
             }
             let SheetActions {
+                array_edit,
                 rename: _,
                 visibility: _,
                 defaults,
@@ -4830,7 +4847,7 @@ impl Edit {
                 && drawing.is_none();
             let changed_cells = ordinary.cells.len();
             let mut omitted: Box<[raw::worksheet::edit::OmittedCells]> = Box::new([]);
-            if value_only {
+            if value_only && array_edit.is_none() {
                 let rewrite = raw::worksheet::edit::rewrite_value_only_with_provenance(
                     &before,
                     &data.name,
@@ -4841,7 +4858,9 @@ impl Edit {
                 after = Some(rewrite.bytes);
             } else if !ordinary.is_empty() {
                 let input = after.as_deref().unwrap_or(&before);
-                after = Some(raw::worksheet::edit::rewrite(input, &data.name, ordinary)?);
+                after = Some(raw::worksheet::edit::rewrite_range(
+                    input, &data.name, ordinary, array_edit,
+                )?);
             }
             if !add.is_empty() {
                 let input = after.as_deref().unwrap_or(&before);
@@ -6946,7 +6965,8 @@ fn payload_capture_bytes(payload: &Payload) -> usize {
         } => size_of::<Payload>()
             .saturating_add(reference.len())
             .saturating_add(formula.as_ref().map_or(0, |formula| formula.text().len())),
-        Payload::Cache(value) => size_of::<Payload>().saturating_add(value.retained_bytes()),
+        Payload::Cache(value) => size_of::<Payload>()
+            .saturating_add(value.as_ref().map_or(0, crate::Value::retained_bytes)),
         Payload::Rich(text) => text.retained_bytes(),
         Payload::Clear | Payload::ClearIfPresent => size_of::<Content>(),
     }
@@ -7163,7 +7183,8 @@ fn payload_matches_source(
             }
             Ok(sheet.rich_text(address)?.as_ref() == Some(text.as_ref()))
         },
-        Payload::Cache(value) => Ok(source.is_some_and(|current| {
+        Payload::Cache(None) => Ok(false),
+        Payload::Cache(Some(value)) => Ok(source.is_some_and(|current| {
             matches!(
                 current,
                 Cell::Formula(formula)

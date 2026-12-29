@@ -405,14 +405,12 @@ pub(crate) fn remove_batch(
         }
         let changed = if let Some((_, address)) = node.write_cell_target() {
             let cell = CellTarget { sheet, address };
-            let stored = source
-                .workbook_ref()
-                .sheet(sheet)
-                .ok()??
-                .cell(address)
-                .ok()?
-                .stored()
-                .is_some();
+            let ws = source.workbook_ref().sheet(sheet).ok()??;
+            if ws.array_at(address).ok()?.is_some() {
+                // A batch of partial removals cannot become a whole-array edit.
+                return None;
+            }
+            let stored = ws.cell(address).ok()?.stored().is_some();
             if stored && seen.insert(cell) {
                 cells.push(cell);
                 true

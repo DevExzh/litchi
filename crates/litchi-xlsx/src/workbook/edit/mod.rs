@@ -39,6 +39,7 @@ use crate::sheet::Name;
 use crate::style::StyleLineage;
 use crate::web::{Binding as WebBinding, Bindings as WebBindings};
 
+pub(crate) mod arrays;
 mod codec;
 mod drawing_transfer;
 mod family;
