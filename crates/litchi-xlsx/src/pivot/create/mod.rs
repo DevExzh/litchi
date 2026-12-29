@@ -60,6 +60,9 @@ impl Package {
         let table = view::xml(&grid.view, &name, id, request)?;
         stage.replace_blob(&uri, xml)?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
+        if crate::workbook::edit::arrays::invalidate_region(book, &mut stage, sheet, &grid.areas)? {
+            super::edit::recalculate(&mut stage, book)?;
+        }
         Ok((Commit::new(stage.commit()?), index))
     }
 }

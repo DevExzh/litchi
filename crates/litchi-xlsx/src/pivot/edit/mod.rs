@@ -4,6 +4,7 @@ mod read;
 pub(super) use read::replayable;
 mod rebuild;
 mod remove;
+pub(super) use remove::recalculate;
 mod tree;
 mod uses;
 

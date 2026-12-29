@@ -239,3 +239,42 @@ fn sorting_inputs_clears_only_affected_arrays() {
             .is_err()
     );
 }
+
+#[test]
+fn pivot_results_invalidate_arrays_that_reference_the_report() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>"Product"})
+        .unwrap()
+        .set("/Sheet1/B1", props! {Key::wire("value")=>"Revenue"})
+        .unwrap()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>"x"})
+        .unwrap()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>3})
+        .unwrap()
+        .set("/Sheet1/A3", props! {Key::wire("value")=>"y"})
+        .unwrap()
+        .set("/Sheet1/B3", props! {Key::wire("value")=>6})
+        .unwrap()
+        .set("/Sheet1/F1:F2", props! {Key::wire("arrayformula")=>"E2*2"})
+        .unwrap();
+    assert_eq!(book.query("cell[cachedValue]").unwrap().count(), 1);
+    let pivot = book
+        .add(
+            "/Sheet1",
+            NewNode::wire("pivottable")
+                .prop(Key::wire("source"), "Sheet1!A1:B3")
+                .prop(Key::wire("rows"), "Product")
+                .prop(Key::wire("values"), "Revenue:sum")
+                .prop(Key::wire("position"), "D1"),
+        )
+        .unwrap();
+    assert_eq!(pivot.file.query("cell[cachedValue]").unwrap().count(), 0);
+    let added = pivot
+        .file
+        .set("/Sheet1/F1:F2", props! {Key::wire("arrayformula")=>"E2*3"})
+        .unwrap();
+    assert_eq!(added.query("cell[cachedValue]").unwrap().count(), 1);
+    let removed = added.remove("/Sheet1/pivottable[1]").unwrap();
+    assert_eq!(removed.query("cell[cachedValue]").unwrap().count(), 0);
+}
