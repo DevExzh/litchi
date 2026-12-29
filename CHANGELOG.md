@@ -606,7 +606,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- Dumps of large PPTX tables and formatted XLSX worksheets run faster and can retain more tables near the undo history limit.
+- Large PPTX and XLSX files dump faster. Near the undo history limit, PPTX dumps can keep more tables by setting slide names during creation.
 - ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
