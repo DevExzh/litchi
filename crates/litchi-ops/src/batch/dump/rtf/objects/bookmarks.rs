@@ -1,8 +1,9 @@
 //! Reuse complete plain runs as bookmark labels. Keep the runs until the
 //! corresponding command has passed uniqueness and replay limits.
 
-use super::{InlineObject, Out};
+use super::Out;
 use crate::{Key, format::rtf::Node};
+use litchi_rtf::edit::InlineObject;
 use std::ops::Range;
 
 #[derive(Default)]
@@ -114,9 +115,11 @@ type Label = (usize, Range<usize>, bool, usize);
 pub(super) fn settle(
     out: &mut Out,
     marks: &[litchi_rtf::Bookmark<'_>],
-    range: Range<usize>,
+    (paragraph, range): (usize, Range<usize>),
     pending: &mut Vec<Label>,
     replaced: &mut Vec<usize>,
+    (seen, budget): (&mut std::collections::HashSet<String>, &mut usize),
+    links: &mut [(usize, usize)],
 ) -> bool {
     let mut suffix = range.end;
     for (i, _, leading, _) in pending.iter().rev() {
@@ -128,25 +131,68 @@ pub(super) fn settle(
         }
     }
     let mut prefix = range.start;
-    let mut exact = true;
-    for (i, span, leading, command) in pending.drain(..) {
-        if let Some(mark) = marks.get(i)
-            && (if leading {
-                mark.position == prefix
-            } else {
-                mark.position >= suffix
-            })
-        {
-            if leading {
-                prefix += mark.content.len();
-            }
+    let staged = pending.len();
+    pending.retain(|(i, _, leading, _)| {
+        let Some(mark) = marks.get(*i) else {
+            return false;
+        };
+        if *leading && mark.position == prefix {
+            prefix += mark.content.len();
+            return true;
+        }
+        if !leading && mark.position >= suffix {
+            return true;
+        }
+        *budget += charge(mark);
+        seen.remove(mark.name.as_ref());
+        false
+    });
+    let exact = pending.len() == staged;
+    let Some(&(_, _, _, first)) = pending.first() else {
+        return exact;
+    };
+    // All runs of the body precede the first object. Only the object
+    // indices can shift when we insert the labels. Remember
+    // each link's adjusted command before the leading commands reverse.
+    let mut offset = 0;
+    for (index, _) in links {
+        while pending.get(offset).is_some_and(|label| label.3 <= *index) {
+            offset += 1;
+        }
+        *index += offset;
+    }
+    let mut others = out.items.split_off(first).into_iter();
+    let mut previous = first;
+    for (i, span, leading, index) in pending.drain(..) {
+        out.items.extend(others.by_ref().take(index - previous));
+        previous = index;
+        if let Some(mark) = marks.get(i) {
+            let mut item = crate::BatchItem::new("add");
+            item.parent = Some(format!("/body/p[{}]", paragraph + 1).into());
+            item.kind = Some("bookmark".into());
+            item.index = leading.then_some(0);
+            item.props = Some(super::bookmark(mark).1);
+            out.items.push(item);
             replaced.extend(span);
-        } else if let Some(item) = out.items.get_mut(command) {
-            item.kind = None;
-            exact = false;
         }
     }
+    out.items.extend(others);
     exact
+}
+
+/// Bound the escaped content and both marker names before allocating a command.
+pub(super) fn charge(mark: &litchi_rtf::Bookmark<'_>) -> usize {
+    let extra = mark
+        .content
+        .bytes()
+        .map(|b| match b {
+            b'{' | b'}' | b'\\' => 1,
+            b'\t' => 4,
+            b if b.is_ascii() => 0,
+            _ => 4,
+        })
+        .sum::<usize>();
+    256 + mark.name.len() * 11 + mark.content.len() + extra
 }
 
 // The shared replay counter is compiled with the DOCX adapter.

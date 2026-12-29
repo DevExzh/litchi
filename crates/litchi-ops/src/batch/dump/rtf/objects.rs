@@ -4,7 +4,6 @@
 
 use super::{Code, ElementKind, Error, Out, Props};
 use crate::{BatchItem, Key, format::rtf::Rtf, transaction::SemanticLimits};
-use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 use std::collections::HashSet;
 
@@ -165,13 +164,25 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             } else {
                 None
             };
-            let at_end = label
-                .as_ref()
-                .map_or(at >= last_text, |(_, _, leading)| !leading);
+            if let Some((index, span, leading)) = label {
+                if let Some(mark) = raw.bookmarks().bookmarks().get(index)
+                    && placed
+                    && out.items.len() + pending.len() < max
+                    && crate::format::rtf::bookmark_name(&mark.name)
+                    && seen.insert(mark.name.to_string())
+                    && let Some(remaining) = budget.checked_sub(bookmarks::charge(mark))
+                {
+                    budget = remaining;
+                    pending.push((index, span, leading, out.items.len()));
+                } else {
+                    exact = false;
+                }
+                continue;
+            }
+            let at_end = at >= last_text;
             // Tables have their own run axes. An interior position in
             // such a document cannot be resolved by the body run map.
-            let item = if label.is_none()
-                && at_no_lines != range.start
+            let item = if at_no_lines != range.start
                 && !at_end
                 && (run.is_none() || !package.tables().is_empty())
                 || out.items.len() >= max
@@ -184,8 +195,12 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         .bookmarks()
                         .bookmarks()
                         .get(i)
-                        .filter(|mark| placed && (mark.content.is_empty() || label.is_some()))
-                        .and_then(|mark| bookmark(&mark.name, &mark.content)),
+                        .filter(|mark| {
+                            placed
+                                && mark.content.is_empty()
+                                && crate::format::rtf::bookmark_name(&mark.name)
+                        })
+                        .map(bookmark),
                     Object::Picture(i) => package
                         .pictures()
                         .get(i)
@@ -248,31 +263,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 exact = false;
                 continue;
             };
-            let mut charge = props
+            let charge = props
                 .iter()
                 .map(|(_, value)| value.as_text().map_or(8, str::len))
                 .sum::<usize>()
                 .saturating_add(256);
-            // Escape braces and backslashes and allow up to nine bytes
-            // per Unicode unit without charging plain ASCII that rate.
-            if label.is_some()
-                && let Object::Bookmark(i) = object
-                && let Some(mark) = raw.bookmarks().bookmarks().get(i)
-            {
-                let extra = mark
-                    .content
-                    .bytes()
-                    .map(|b| match b {
-                        b'{' | b'}' | b'\\' => 1,
-                        b'\t' => 4,
-                        b if b.is_ascii() => 0,
-                        _ => 4,
-                    })
-                    .sum::<usize>();
-                charge = charge
-                    .saturating_add(extra)
-                    .saturating_add(mark.name.len() * 10);
-            }
             if charge > budget {
                 exact = false;
                 continue;
@@ -287,9 +282,6 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 };
                 history = left;
                 snapshots += 1;
-            }
-            if let Some((index, span, leading)) = label {
-                pending.push((index, span, leading, out.items.len()));
             }
             budget -= charge;
             let mut item = BatchItem::new("add");
@@ -314,9 +306,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             exact &= bookmarks::settle(
                 out,
                 raw.bookmarks().bookmarks(),
-                range,
+                (i, range),
                 &mut pending,
                 &mut replaced,
+                (&mut seen, &mut budget),
+                &mut links[first_link..],
             );
         }
         // Each object at the start goes before the ones already there.
@@ -358,12 +352,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         out.warnings
             .push(Error::new(Code::UnsupportedElement, message));
     }
-    if !replaced.is_empty() || !exact {
+    if !replaced.is_empty() {
         let mut skip = replaced.into_iter().peekable();
         let mut i = 0;
-        out.items.retain(|item| {
-            let keep = skip.next_if_eq(&i).is_none()
-                && !(item.kind.is_none() && item.command.as_str() == "add");
+        out.items.retain(|_| {
+            let keep = skip.next_if_eq(&i).is_none();
             i += 1;
             keep
         });
@@ -386,15 +379,11 @@ fn push(props: &mut Props<'static>, key: &'static str, value: Option<&str>) {
     }
 }
 
-fn bookmark(name: &str, text: &str) -> Option<Item> {
-    if !crate::format::rtf::bookmark_name(name) {
-        return None;
-    }
-    InlineObject::bookmark(name.to_owned()).ok()?;
+fn bookmark(mark: &litchi_rtf::Bookmark<'_>) -> Item {
     let mut props = Props::new();
-    push(&mut props, "name", Some(name));
-    push(&mut props, "text", Some(text));
-    Some((ElementKind::Bookmark, props))
+    push(&mut props, "name", Some(&mark.name));
+    push(&mut props, "text", Some(&mark.content));
+    (ElementKind::Bookmark, props)
 }
 
 fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {

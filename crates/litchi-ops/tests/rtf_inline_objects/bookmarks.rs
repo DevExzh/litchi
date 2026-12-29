@@ -413,3 +413,42 @@ fn moving_plain_text_keeps_its_original_encoded_bytes() {
         );
     }
 }
+
+#[test]
+fn an_over_budget_label_chain_does_not_displace_a_point() {
+    let mut source = String::from(r"{\rtf1\ansi\pard x");
+    for i in 0..5000 {
+        source.push_str(&format!(r"{{\*\bkmkstart M{i}}}word{{\*\bkmkend M{i}}}"));
+    }
+    source.push_str(
+        r"{\*\bkmkstart Edge}{\*\bkmkend Edge}\par\pard y{\*\bkmkstart Last}{\*\bkmkend Last}\par}",
+    );
+    let dump = open_bytes(source.into_bytes()).unwrap().dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(text(replay.file(), "/bookmark[@name=Edge]"), "");
+        assert_eq!(text(replay.file(), "/bookmark[@name=Last]"), "");
+        assert_eq!(text(replay.file(), P), format!("x{}", "word".repeat(5000)));
+    }
+}
+
+#[test]
+fn edge_labels_keep_their_positions_and_neighbouring_links() {
+    let source = br#"{\rtf1\ansi\pard {\*\bkmkstart Left}first{\*\bkmkend Left} middle {\*\bkmkstart Right}last{\*\bkmkend Right}{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt {\b More}}}\par}"#;
+    let dump = open_bytes(source).unwrap().dump().unwrap();
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+        let result = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        let file = result.file();
+        assert_eq!(file.query("bookmark").unwrap().count(), 2);
+        assert_eq!(text(file, "/bookmark[@name=Left]"), "first");
+        assert_eq!(text(file, "/bookmark[@name=Right]"), "last");
+        assert_eq!(text(file, P), "first middle last");
+        assert_eq!(property(file, LINK, "bold"), "true");
+    }
+}
