@@ -13,6 +13,8 @@
 
 #[cfg(any(feature = "xls", feature = "ppt"))]
 mod biff_chart;
+#[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
+pub(crate) mod bitmap;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod cell_text;
 #[cfg(any(
