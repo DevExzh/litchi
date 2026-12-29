@@ -174,6 +174,43 @@ For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
 
+## XLS worksheet tables
+
+In an editable BIFF8 workbook, add a `table` under a worksheet with
+`ref=A1:B5`, `name=Sales` and `columns=Item,Price`. Without `columns`, the
+first row supplies the headings. Blank headings receive names such as
+`Column1`. Use `headerRow=false` to treat the first row as data. The filter
+arrows require a header row and can be hidden with `autoFilter=false`.
+A worksheet filter must stay outside the table. A dump of an older file
+with overlapping filters keeps the worksheet filter and warns about the
+omitted table.
+
+Editing a heading cell renames the column, including during import and
+find and replace. Numbers in a new header row become their displayed
+text. Headings must be unique and cannot be empty or contain formulas.
+
+Address the table by name at `/table[@name=Sales]` or by position at
+`/Sheet1/table[1]`. Set `name` or `displayName` to rename it. Set `columns`
+to update the headings together. A new `ref` can move the table or change
+its height while keeping the same number of columns. The cells stay in
+place. Removing the table also keeps its cells.
+
+On creation, `totalRow=true` adds an empty totals row below the range.
+When setting `ref` on an existing table, include the totals row in the
+range. The new totals row must be empty. You can then set a label, a
+number or a formula such as `SUM(B2:B5)` in it. Litchi writes a numeric
+total as a constant formula.
+
+Whole rows inserted inside an ordinary table extend its range. Removing
+empty data rows shrinks it. Shifting the whole table moves its range
+with the cells. A shift that would split a column, change a pivot source
+or invalidate a totals formula is refused.
+
+Use `style` for an Excel table style, such as `TableStyleMedium2`,
+and `bandedRows`, `bandedCols`, `firstCol` and `lastCol` for its options.
+Use `style=none` to clear the style.
+Edit linked or mapped tables in Excel.
+
 ## XLSX tables
 
 Add a `table` under a worksheet. Give `ref` (also accepted as `range`) the

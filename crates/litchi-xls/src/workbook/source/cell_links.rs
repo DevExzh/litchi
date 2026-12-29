@@ -119,3 +119,17 @@ fn scan_links(
     }
     finish_scan(owner, None)
 }
+
+impl super::SourceBackedWorkbook {
+    /// Whether a worksheet might contain table records at
+    /// this zero-based tab position. An unscanned tab may contain tables.
+    #[must_use]
+    pub fn may_have_tables(&self, sheet: usize) -> bool {
+        self.inner
+            .sheets
+            .get(sheet)
+            .and_then(|s| s.has_tables.get())
+            .copied()
+            .unwrap_or(true)
+    }
+}

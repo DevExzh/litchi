@@ -179,7 +179,7 @@ impl<'f> Children<'f> {
                 let item = if kind == Kind::Hyperlink {
                     let index = stories::hyperlinks_from(doc, range, self.raw).next()?;
                     self.raw = index.saturating_add(1);
-                    Item::Hyperlink(index, package.fields().get(index)?)
+                    Item::Hyperlink(index)
                 } else {
                     let (index, _) = package
                         .inline_pictures_from(*range.start(), self.raw)
