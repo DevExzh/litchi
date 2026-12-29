@@ -65,14 +65,10 @@ impl Write for Buffer {
     }
 }
 
-fn limit(_: io::Error) -> Error {
-    Error::new(Code::LimitExceeded, "cannot retain the batch read output")
-        .with_suggestion("reduce the read depth or split the batch")
-}
-
-fn serialization(error: serde_json::Error) -> Error {
-    if error.is_io() {
-        return limit(error.into());
+fn serialization(error: impl Into<io::Error>) -> Error {
+    if error.into().kind() == io::ErrorKind::OutOfMemory {
+        return Error::new(Code::LimitExceeded, "cannot retain the batch read output")
+            .with_suggestion("reduce the read depth or split the batch");
     }
     Error::new(Code::InternalError, "serializing the batch result failed")
 }
@@ -129,16 +125,16 @@ pub(super) fn run(
             let selector = required(selector, "query requires selector or path")?;
             let options = options()?;
             // Emit the count last so the iterator only needs one live node.
-            out.write_all(br#"{"results":["#).map_err(limit)?;
+            out.write_all(br#"{"results":["#).map_err(serialization)?;
             let mut count = 0usize;
             for found in file.query(selector)? {
                 if count != 0 {
-                    out.write_all(b",").map_err(limit)?;
+                    out.write_all(b",").map_err(serialization)?;
                 }
                 node(&mut out, &found?, options)?;
                 count += 1;
             }
-            write!(out, r#"],"matches":{count}}}"#).map_err(limit)?;
+            write!(out, r#"],"matches":{count}}}"#).map_err(serialization)?;
         },
         Command::View => {
             fields(item, &["mode"])?;
@@ -146,7 +142,8 @@ pub(super) fn run(
                 None => Mode::Text,
                 Some(mode) => mode.known().ok_or_else(|| invalid("unknown view mode"))?,
             };
-            serde_json::to_writer_pretty(&mut out, &file.view_json(mode)?)
+            file.view_json(mode)?
+                .write_pretty(&mut out)
                 .map_err(serialization)?;
         },
         Command::Raw => {
@@ -175,7 +172,9 @@ pub(super) fn run(
         },
         Command::Validate => {
             fields(item, &[])?;
-            serde_json::to_writer_pretty(&mut out, &file.validate()?).map_err(serialization)?;
+            crate::view::Json::issues(file.validate()?)
+                .write_pretty(&mut out)
+                .map_err(serialization)?;
         },
         Command::Dump => {
             fields(item, &["path"])?;
@@ -198,7 +197,7 @@ pub(super) fn run(
     {
         warnings.push(warning.clone());
     }
-    out.flush().map_err(limit)?;
+    out.flush().map_err(serialization)?;
     drop(out);
     let invalid_json = || Error::new(Code::InternalError, "serializing the batch result failed");
     let json = String::from_utf8(buffer.bytes).map_err(|_| invalid_json())?;

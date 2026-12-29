@@ -63,13 +63,6 @@ pub(crate) fn json(out: &mut impl Write, value: &impl Serialize) -> Result<()> {
     writeln!(out).map_err(|error| io(&error))
 }
 
-/// Use the same serializer and sink type as batch reads for all view adapters.
-pub(crate) fn read_json(out: &mut dyn Write, value: &impl Serialize) -> Result<()> {
-    let mut buffer = std::io::BufWriter::new(out);
-    json(&mut buffer, value)?;
-    buffer.flush().map_err(|error| io(&error))
-}
-
 /// Writes the node view as JSON, streaming it into `out` and keeping a view
 /// failure (`output_too_large`, a leaf read error) typed.
 pub(crate) fn view_json(out: &mut dyn Write, view: &View<'_, '_>) -> Result<()> {
