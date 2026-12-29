@@ -47,10 +47,10 @@ fn change_follows_uncached_links_ranges_and_array_followers_in_both_orders() {
         sheet.set(a, 5).unwrap().set(b, 5).unwrap();
         let commit = edit.commit().unwrap();
         let after = commit.package();
-        for at in ["B1", "E1", "F1", "G1", "H1"] {
+        for at in ["B1", "E1", "G1", "H1"] {
             assert!(!cached(after, 0, at), "{at}");
         }
-        for at in ["C1", "D1"] {
+        for at in ["C1", "D1", "F1"] {
             assert!(cached(after, 0, at), "{at}");
         }
         assert!(!cached(after, 1, "A1"));

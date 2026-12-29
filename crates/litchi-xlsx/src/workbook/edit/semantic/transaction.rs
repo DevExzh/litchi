@@ -4161,8 +4161,7 @@ impl Edit {
         let mut svg_parts = Vec::new();
         let mut content_types = None;
         headings.lower(&base, &mut sheets, &mut parts)?;
-        let catalog = requested_defined_names.is_some()
-            || !added.is_empty()
+        let catalog = !added.is_empty()
             || requested_order
                 .as_ref()
                 .is_some_and(OrderPlan::is_effective)
@@ -4171,7 +4170,12 @@ impl Edit {
                     .as_ref()
                     .is_some_and(|n| n.as_str() != base.inner.sheets[i].name)
             });
-        needs_recalculation |= super::super::arrays::invalidate(&base, &mut sheets, catalog)?;
+        needs_recalculation |= super::super::arrays::invalidate(
+            &base,
+            &mut sheets,
+            catalog,
+            requested_defined_names.as_deref(),
+        )?;
         let (styles_part_changed, projected_style_count) =
             lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
 

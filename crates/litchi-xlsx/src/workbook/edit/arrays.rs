@@ -10,6 +10,8 @@ use crate::part_edit::Staged;
 use litchi_sheet::formula::results::Dependencies;
 use std::collections::BTreeMap;
 
+mod catalog;
+use catalog::{Catalog, Source};
 mod presence;
 pub(crate) use litchi_sheet::formula::results::Event;
 pub(crate) use presence::has_formula;
@@ -27,7 +29,12 @@ fn input(action: &Action) -> bool {
     matches!(action, Action::Remove) || action.payload().is_some()
 }
 
-pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, catalog: bool) -> Result<bool> {
+pub(super) fn invalidate(
+    book: &Workbook,
+    edits: &mut Edits,
+    catalog: bool,
+    names: Option<&[crate::raw::DefinedName]>,
+) -> Result<bool> {
     let mut hidden = Vec::new();
     for (&position, actions) in edits.iter() {
         for (&row, action) in &actions.rows {
@@ -39,49 +46,19 @@ pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, catalog: bool) -> R
             }
         }
     }
-    if !catalog && hidden.is_empty() && !edits.values().any(|s| s.cells.values().any(input)) {
+    if !catalog
+        && names.is_none()
+        && hidden.is_empty()
+        && !edits.values().any(|s| s.cells.values().any(input))
+    {
         return Ok(false);
     }
-    let tables = std::cell::OnceCell::new();
-    let column = |name: &str, column: &str| {
-        let tables = tables.get_or_init(|| {
-            let mut found = Vec::new();
-            for sheet in book
-                .sheets()
-                .filter(|s| s.kind() == WorksheetKind::Worksheet)
-            {
-                for part in sheet.tables().ok()? {
-                    found.push((sheet.position(), part));
-                }
-            }
-            Some(found)
-        });
-        let mut matching = tables
-            .as_ref()?
-            .iter()
-            .filter(|(_, part)| crate::sheet::equivalent(&part.table().display_name, name));
-        let (tab, part) = matching.next()?;
-        if matching.next().is_some() {
-            return None;
-        }
-        let table = part.table();
-        let range = table.range().ok()?;
-        let offset = table
-            .columns
-            .iter()
-            .position(|c| crate::sheet::equivalent(&c.name, column))?;
-        let col = range.start().column().get() + offset as u32;
-        Some((
-            *tab,
-            Rect::at(range.start().row().get(), col, range.end().0, col + 1).ok()?,
-        ))
-    };
     let event = if catalog {
-        Event::Values
+        Event::Sheets
     } else {
-        Event::Cells(&column)
+        Event::Values
     };
-    let stale = stale(book, edits, event, &hidden)?;
+    let stale = stale(book, edits, event, &hidden, names, None)?;
     let mut changed = false;
     for (position, cells) in stale.sheets {
         let targets = &mut edits.entry(position).or_default().cells;
@@ -130,10 +107,12 @@ fn stale(
     edits: &Edits,
     event: Event<'_>,
     hidden: &[(usize, u32)],
+    names: Option<&[crate::raw::DefinedName]>,
+    staged: Option<&Staged>,
 ) -> Result<Stale> {
     let mut graph = Dependencies::default();
     let mut found = false;
-    let resolve = |name: &str| book.sheet(name).ok().flatten().map(|s| s.position());
+    let resolve = Catalog::new(Source::Package(book), edits, names, staged);
     for sheet in book.sheets() {
         if !has_formulas(&sheet, book) {
             continue;
@@ -185,7 +164,7 @@ fn scan(
     event: &Event<'_>,
     store: &Store,
     position: usize,
-    resolve: &dyn Fn(&str) -> Option<usize>,
+    resolve: &Catalog<'_>,
     hidden: &[(usize, u32)],
 ) {
     for entry in store.entries() {
@@ -195,7 +174,7 @@ fn scan(
         if let Some(area) = formula.kind().result_range() {
             graph.array(position, area);
         }
-        if matches!(formula.kind(), Kind::DataTable { .. }) && matches!(event, Event::Cells(_)) {
+        if matches!(formula.kind(), Kind::DataTable { .. }) && matches!(event, Event::Values) {
             // What-if tables read local input cells and local formulas,
             // which can themselves depend on another worksheet.
             graph.reads((position, entry.address), position, Rect::ALL);
@@ -205,7 +184,7 @@ fn scan(
             graph.change((position, entry.address));
             continue;
         }
-        event.scan(
+        event.trace(
             graph,
             (position, entry.address),
             formula.text(),
@@ -254,7 +233,20 @@ pub(crate) fn invalidate_parts(
     staged: &mut Staged,
     event: Event<'_>,
 ) -> Result<bool> {
-    let stale = stale(book, &Edits::new(), event, &[])?;
+    let names = if matches!(event, Event::Values) {
+        let xml = staged.opc().main_document_part()?.blob();
+        Some(crate::raw::parse_catalog(xml, &staged.opc().read_limits())?.defined_names)
+    } else {
+        None
+    };
+    let stale = stale(
+        book,
+        &Edits::new(),
+        event,
+        &[],
+        names.as_deref(),
+        Some(staged),
+    )?;
     if stale.removes_shared_strings {
         staged.request_string_census();
     }
@@ -302,11 +294,13 @@ fn clear() -> Action {
 
 // A source-backed transaction owns only its selected worksheet snapshots.
 pub(crate) fn source_edits(
+    book: &crate::SourceBackedWorkbook,
     snapshots: &[crate::cell_values::Snapshot],
     plans: &mut BTreeMap<usize, BTreeMap<Address, Action>>,
 ) {
     let mut graph = Dependencies::default();
-    let resolve = |name: &str| snapshots.first()?.input_sheet(name);
+    let edits = Edits::new();
+    let resolve = Catalog::new(Source::Stream(book), &edits, None, None);
     for sheet in snapshots {
         if has_formula(sheet.source_xml()) {
             scan(
@@ -344,7 +338,7 @@ pub(super) fn remove_tabs(
     parts: &mut Vec<super::PartChange>,
     strings: &mut super::strings::SharedStrings<'_>,
 ) -> Result<()> {
-    let stale = stale(book, &Edits::new(), Event::Values, &[])?;
+    let stale = stale(book, &Edits::new(), Event::Sheets, &[], None, None)?;
     for (position, cells) in stale.sheets {
         if removed.contains(&position) {
             continue;

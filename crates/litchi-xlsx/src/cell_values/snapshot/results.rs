@@ -9,15 +9,6 @@ use crate::workbook::edit::arrays;
 use crate::{Address, Result, SourceBackedWorkbook, WorksheetKind};
 use std::collections::BTreeMap;
 
-impl Snapshot {
-    pub(crate) fn input_sheet(&self, name: &str) -> Option<usize> {
-        self.source
-            .graph
-            .iter()
-            .position(|s| crate::sheet::equivalent(&s.name, name))
-    }
-}
-
 impl MultiSnapshot {
     pub(in crate::cell_values) fn invalidate(
         self,
@@ -25,7 +16,7 @@ impl MultiSnapshot {
         plans: &mut BTreeMap<usize, BTreeMap<Address, Action>>,
     ) -> Result<Self> {
         if self.len() == book.len() {
-            arrays::source_edits(self.sheets(), plans);
+            arrays::source_edits(book, self.sheets(), plans);
             return Ok(self);
         }
         let package = book.source_backed_package()?;
@@ -65,7 +56,7 @@ impl MultiSnapshot {
             }
         }
         package.check_execution()?;
-        arrays::source_edits(&sheets, plans);
+        arrays::source_edits(book, &sheets, plans);
         let mut ordinal = 0;
         sheets.retain(|s| {
             ordinal += 1;

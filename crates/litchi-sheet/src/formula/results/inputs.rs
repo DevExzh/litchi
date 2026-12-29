@@ -1,30 +1,51 @@
-//! Decide which readers can keep their cached values. A reference and its
-//! formula are compared at their old coordinates, before moving cell records.
+//! Classify a formula at its original coordinates, following scoped names
+//! and structured references before walking the reverse dependency graph.
 
-use super::{Dependencies, overlaps};
-use crate::formula::{BinaryOp, Expr, Function, SheetScope, Target, functions, text};
-use crate::{Cell as Address, Rect};
+use super::{Dependencies, Key, overlaps};
+use crate::Rect;
+use crate::formula::{BinaryOp, Expr, Function, SheetScope, Target, UnaryOp, text};
+use crate::names::NameScope;
 
-/// What can have changed besides the explicitly edited cell values.
+/// Workbook bindings, borrowed for one transaction.
+pub trait Sources {
+    fn sheet(&self, name: &str) -> Option<usize>;
+    fn definition(&self, scope: NameScope, name: &str, global: bool) -> Option<(NameScope, &str)>;
+    fn table(&self, owner: Key, reference: &str) -> Option<(usize, Rect)>;
+    fn text_changed(&self, sheet: usize, area: Rect) -> bool;
+}
+
 #[derive(Clone, Copy)]
 pub enum Event<'a> {
-    /// Authored values, refreshed caches, or named inputs.
     Values,
-    /// Value edits with resolved table columns.
+    Sheets,
     Cells(&'a dyn Fn(&str, &str) -> Option<(usize, Rect)>),
-    /// A different date epoch.
     DateSystem,
-    /// A replacement at fixed addresses.
     Region(usize, &'a [Rect]),
-    /// A sort and its mapping from original rows to destination rows.
     Sort(usize, Rect, &'a dyn Fn(u32) -> u32),
-    /// A row or column shift, possibly within a band.
     Shift {
         sheet: usize,
         rows: bool,
-        // Translation along the shifted axis, or None for changed contents.
         translation: &'a dyn Fn(Rect) -> Option<i64>,
     },
+}
+
+#[derive(Clone, Copy, Default)]
+enum Usage {
+    #[default]
+    Value,
+    Address,
+    Text,
+    Visible,
+    Aggregate,
+}
+
+struct Scan<'a> {
+    event: Event<'a>,
+    owner: Key,
+    graph: &'a mut Dependencies,
+    source: &'a dyn Sources,
+    hidden: &'a [(usize, u32)],
+    names_left: u32,
 }
 
 impl Event<'_> {
@@ -45,122 +66,276 @@ impl Event<'_> {
         }
     }
 
-    /// Record links even for uncached intermediates. Changed row visibility
-    /// is supplied in ascending (sheet, row) order.
-    pub fn scan(
+    pub fn trace(
         &self,
         graph: &mut Dependencies,
-        owner: (usize, Address),
+        owner: Key,
         formula: &str,
-        resolve: &dyn Fn(&str) -> Option<usize>,
+        source: &dyn Sources,
         hidden: &[(usize, u32)],
     ) {
-        let Ok(expr) = text::parse(formula) else {
-            // The parser does not support calling an inline LAMBDA. A
-            // calculation over its parameters and literals alone is local.
-            if !literal_lambda(formula) {
-                graph.change(owner);
-            }
-            return;
+        let mut scan = Scan {
+            event: *self,
+            owner,
+            graph,
+            source,
+            hidden,
+            names_left: 128,
         };
-        let origin = self.translation(owner.0, Rect::single(owner.1));
-        let mut changed = false;
-        let mut position = false;
-        let mut visibility = false;
-        expr.walk(&mut |node| {
-            if changed {
-                return;
-            }
-            changed = match node {
-                Expr::Reference(r) => {
-                    let tab = match &r.scope {
-                        SheetScope::Local => Some(owner.0),
-                        // A link into another workbook does not read local values.
-                        SheetScope::External { .. } => return,
-                        SheetScope::Sheet(name) if name.starts_with('[') && name.contains(']') => return,
-                        SheetScope::Sheet(name) => resolve(name),
-                        _ => None,
-                    };
-                    let Some((tab, area)) = tab.zip(area(r.target)) else {
-                        changed = true;
-                        return;
-                    };
-                    // ROW and COLUMN observe addresses, not cell contents.
-                    if !address_only(&expr) {
-                        graph.reads(owner, tab, area);
-                    }
-                    let delta = self.translation(tab, area);
-                    delta.is_none()
-                        || matches!(self, Self::Sort(..)) && origin.is_none()
-                        || position && delta != Some(0)
-                        || visibility && visibility_changed(hidden, tab, area)
-                        || origin != delta && !matches!(r.target, Target::Cell(_)) && !aggregate(&expr)
-                },
-                Expr::Structured(reference) => {
-                    // Resolve only the direct Table[Column] form. Other
-                    // selectors and changes to table layout are uncertain.
-                    let input = reference.strip_suffix(']').and_then(|r| r.split_once('['));
-                    if let (Self::Cells(lookup), Some((table, column))) = (self, input)
-                        && !column.contains(['[', ']', '#', '@', '\''])
-                        && let Some((tab, range)) = lookup(table, column) {
-                        graph.reads(owner, tab, range);
-                        visibility && visibility_changed(hidden, tab, range)
-                    } else {
-                        true
-                    }
-                },
-                Expr::Name(name) => !name.name.starts_with("_xlpm."),
-                Expr::Call(Function::Custom(_), _) | Expr::Binary(BinaryOp::Range, ..) => true,
-                Expr::Call(Function::Named(name), args) => {
-                    let name = name.strip_prefix("_xlfn.").unwrap_or(name);
-                    match name {
-                        "SEQUENCE" | "_xlws.FILTER" | "LET" | "ISFORMULA" => false,
-                        "ROW" | "COLUMN" => {
-                            let along = !matches!(self, Self::Shift { rows, .. } if *rows != (name == "ROW"));
-                            position |= along && !args.is_empty();
-                            along && args.is_empty() && origin != Some(0)
-                        },
-                        "SUBTOTAL" | "AGGREGATE" => {
-                            visibility = true;
-                            false
-                        },
-                        "SUMIF" | "AVERAGEIF" | "LOOKUP" if args.len() == 3 => {
-                            implied_range(&args[0], &args[2])
-                        },
-                        _ => functions::biff12_by_name(name)
-                            .and_then(|(id, _, _)| functions::biff12_signature(id))
-                            .is_none_or(|f| f.volatile || f.macro_only()
-                                || matches!(self, Self::DateSystem) && date_sensitive(f.index)),
-                    }
-                },
-                _ => false,
-            };
-        });
-        if changed {
+        if scan.expression(formula, NameScope::Sheet(owner.0), Usage::Value, 0, false) {
             graph.change(owner);
         }
     }
 }
 
-fn literal_lambda(text: &str) -> bool {
-    text.strip_prefix("_xlfn.LAMBDA(").is_some_and(|body| {
-        body.split(['(', ')', ',', '+', '-', '*', '/', '^', ' '])
-            .all(|token| {
-                token.is_empty()
-                    || token.parse::<f64>().is_ok()
-                    || token
-                        .strip_prefix("_xlpm.")
-                        .is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-            })
-    })
+impl Scan<'_> {
+    fn expression(
+        &mut self,
+        formula: &str,
+        scope: NameScope,
+        usage: Usage,
+        depth: u8,
+        named: bool,
+    ) -> bool {
+        if depth > 32 || self.names_left == 0 {
+            return true;
+        }
+        self.names_left -= 1;
+        let Ok(expr) = text::parse(formula) else {
+            // Excel invokes an inline lambda by appending its argument list.
+            // Check both expressions independently, including captured cells.
+            if formula.starts_with("_xlfn.LAMBDA(")
+                && let Some(i) = formula.rfind(")(")
+            {
+                return self.expression(&formula[..=i], scope, usage, depth + 1, named)
+                    || self.expression(&formula[i + 1..], scope, usage, depth + 1, named);
+            }
+            return true;
+        };
+        self.visit(&expr, scope, usage, depth, named)
+    }
+
+    fn visit(
+        &mut self,
+        expr: &Expr,
+        scope: NameScope,
+        usage: Usage,
+        depth: u8,
+        named: bool,
+    ) -> bool {
+        if depth >= 64 {
+            return true;
+        }
+        let depth = depth + 1;
+        match expr {
+            Expr::Reference(r) => {
+                if named && relative(r.target) {
+                    return true;
+                }
+                let Some(range) = area(r.target) else {
+                    return false;
+                };
+                let (a, b) = match &r.scope {
+                    SheetScope::Local => (self.owner.0, self.owner.0),
+                    SheetScope::Sheet(s) => {
+                        if s.starts_with('[') && s.contains(']') {
+                            return false;
+                        }
+                        let Some(i) = self.source.sheet(s) else {
+                            return true;
+                        };
+                        (i, i)
+                    },
+                    SheetScope::Span(first, last) => {
+                        if matches!(self.event, Event::Sheets) {
+                            return true;
+                        }
+                        let (Some(a), Some(b)) =
+                            (self.source.sheet(first), self.source.sheet(last))
+                        else {
+                            return true;
+                        };
+                        (a.min(b), a.max(b))
+                    },
+                    SheetScope::External { .. } | SheetScope::Deleted => return false,
+                };
+                (a..=b).any(|sheet| self.reference(sheet, range, usage))
+            },
+            Expr::Name(n) => {
+                if n.name.starts_with("_xlpm.") {
+                    return false;
+                }
+                let (where_, global) = match &n.scope {
+                    SheetScope::Local => (scope, true),
+                    SheetScope::Sheet(s) => {
+                        let Some(i) = self.source.sheet(s) else {
+                            return true;
+                        };
+                        (NameScope::Sheet(i), false)
+                    },
+                    _ => return true,
+                };
+                if let Some((where_, body)) = self.source.definition(where_, &n.name, global) {
+                    return self.expression(body, where_, usage, depth, true);
+                }
+                self.table(&n.name, usage)
+            },
+            Expr::Structured(name) => self.table(name, usage),
+            Expr::Call(f, args) => {
+                let name = match f {
+                    Function::Named(name) => name.as_str(),
+                    Function::Custom(n) if matches!(n.scope, SheetScope::External { .. }) => {
+                        return true;
+                    },
+                    Function::Custom(n) => n.name.as_str(),
+                };
+                let name = name.strip_prefix("_xlfn.").unwrap_or(name);
+                let name = name.strip_prefix("_xlws.").unwrap_or(name);
+                let use_args = match name {
+                    "SHEET" | "SHEETS" => return matches!(self.event, Event::Sheets),
+                    "FORMULATEXT" | "ISFORMULA" => Usage::Text,
+                    "ROW" | "COLUMN" => {
+                        let along =
+                            !matches!(self.event,Event::Shift{rows,..} if rows!=(name=="ROW"));
+                        if args.is_empty() {
+                            return along
+                                && self
+                                    .event
+                                    .translation(self.owner.0, Rect::single(self.owner.1))
+                                    != Some(0);
+                        }
+                        Usage::Address
+                    },
+                    "ROWS" | "COLUMNS" => Usage::Address,
+                    "SUBTOTAL" | "AGGREGATE" => Usage::Visible,
+                    "SUM" | "COUNT" | "COUNTA" | "AVERAGE" | "MIN" | "MAX" | "PRODUCT" => {
+                        Usage::Aggregate
+                    },
+                    "INDIRECT" | "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY"
+                    | "CELL" | "INFO" => return true,
+                    "OFFSET" => return self.offset(args, usage),
+                    "SUMIF" | "AVERAGEIF" | "LOOKUP"
+                        if args.len() == 3 && implied_range(&args[0], &args[2]) =>
+                    {
+                        return true;
+                    },
+                    _ => {
+                        if matches!(self.event, Event::DateSystem)
+                            && (crate::formula::functions::biff12_by_name(name)
+                                .is_some_and(|(id, _, _)| date_sensitive(id))
+                                || matches!(
+                                    name,
+                                    "DAYS" | "ISOWEEKNUM" | "WORKDAY.INTL" | "NETWORKDAYS.INTL"
+                                ))
+                        {
+                            return true;
+                        }
+                        if !name.starts_with("_xlpm.")
+                            && let Some((where_, body)) = self.source.definition(scope, name, true)
+                            && self.expression(body, where_, usage, depth, true)
+                        {
+                            return true;
+                        }
+                        Usage::Value
+                    },
+                };
+                args.iter()
+                    .any(|a| self.visit(a, scope, use_args, depth, named))
+            },
+            Expr::Binary(BinaryOp::Range, ..) => true,
+            Expr::Binary(_, a, b) => {
+                self.visit(a, scope, Usage::Value, depth, named)
+                    || self.visit(b, scope, Usage::Value, depth, named)
+            },
+            Expr::Paren(e) | Expr::Unary(_, e) | Expr::Percent(e) => {
+                self.visit(e, scope, usage, depth, named)
+            },
+            _ => false,
+        }
+    }
+    fn table(&mut self, name: &str, usage: Usage) -> bool {
+        let Some((sheet, area)) = self.source.table(self.owner, name) else {
+            return true;
+        };
+        self.reference(sheet, area, usage)
+    }
+    fn reference(&mut self, sheet: usize, area: Rect, usage: Usage) -> bool {
+        let delta = self.event.translation(sheet, area);
+        if matches!(usage, Usage::Text) {
+            return self.source.text_changed(sheet, area)
+                || !matches!(
+                    self.event,
+                    Event::Cells(_) | Event::Values | Event::DateSystem
+                );
+        }
+        if matches!(usage, Usage::Address) {
+            return delta != Some(0);
+        }
+        self.graph.reads(self.owner, sheet, area);
+        let origin = self
+            .event
+            .translation(self.owner.0, Rect::single(self.owner.1));
+        delta.is_none()
+            || matches!(self.event, Event::Sort(..)) && origin.is_none()
+            || matches!(usage, Usage::Visible) && visibility_changed(self.hidden, sheet, area)
+            || origin != delta
+                && area != Rect::single(area.start())
+                && !matches!(usage, Usage::Aggregate | Usage::Visible)
+    }
+    fn offset(&mut self, args: &[Expr], usage: Usage) -> bool {
+        let [Expr::Reference(r), dr, dc, rest @ ..] = args else {
+            return true;
+        };
+        let Some(base) = area(r.target) else {
+            return true;
+        };
+        let sheet = match &r.scope {
+            SheetScope::Local => self.owner.0,
+            SheetScope::Sheet(name) => match self.source.sheet(name) {
+                Some(s) => s,
+                None => return true,
+            },
+            _ => return true,
+        };
+        let Some((row, col)) = integer(dr)
+            .and_then(|d| base.start().row().get().checked_add_signed(d))
+            .zip(integer(dc).and_then(|d| base.start().column().get().checked_add_signed(d)))
+        else {
+            return true;
+        };
+        let size = |i, default| match rest.get(i) {
+            None | Some(Expr::Missing) => Some(default),
+            Some(v) => integer(v).and_then(|n| u32::try_from(n).ok()),
+        };
+        let Some((h, w)) = size(0, base.rows()).zip(size(1, base.columns())) else {
+            return true;
+        };
+        let Ok(target) = Rect::at(row, col, row.saturating_add(h), col.saturating_add(w)) else {
+            return true;
+        };
+        self.event.translation(sheet, base) != self.event.translation(sheet, target)
+            || self.reference(sheet, target, usage)
+    }
 }
 
-fn address_only(expr: &Expr) -> bool {
-    matches!(expr, Expr::Call(Function::Named(name), args)
-        if matches!(name.as_str(),"ROW"|"COLUMN"|"ROWS"|"COLUMNS")
-            && matches!(args.as_slice(),[Expr::Reference(_)]))
+fn integer(e: &Expr) -> Option<i32> {
+    match e {
+        Expr::Number(n) if n.fract() == 0.0 => Some(*n as i32),
+        Expr::Unary(UnaryOp::Minus, x) => integer(x)?.checked_neg(),
+        _ => None,
+    }
 }
 
+fn relative(t: Target) -> bool {
+    let relative = |c: crate::formula::CellRef| !c.row_absolute || !c.column_absolute;
+    match t {
+        Target::Cell(a) => relative(a),
+        Target::Area(a, b) => relative(a) || relative(b),
+        Target::Columns(a, b) => !a.column_absolute || !b.column_absolute,
+        Target::Rows(a, b) => !a.row_absolute || !b.row_absolute,
+        Target::Error => false,
+    }
+}
 fn visibility_changed(hidden: &[(usize, u32)], sheet: usize, area: Rect) -> bool {
     let i = hidden.partition_point(|&k| k < (sheet, area.start().row().get()));
     hidden
@@ -180,11 +355,6 @@ fn date_sensitive(index: u16) -> bool {
     matches!(index, 33 | 48 | 65 | 67..=70 | 140 | 220 | 351 | 429..=442 | 449..=472)
 }
 
-fn aggregate(expr: &Expr) -> bool {
-    matches!(expr, Expr::Call(Function::Named(name), _) if matches!(name.as_str(),
-        "SUM" | "COUNT" | "COUNTA" | "AVERAGE" | "MIN" | "MAX" | "PRODUCT" | "SUBTOTAL" | "AGGREGATE"))
-}
-
 fn area(target: Target) -> Option<Rect> {
     let (a, b) = match target {
         Target::Cell(a) => (a, a),
@@ -202,4 +372,37 @@ fn area(target: Target) -> Option<Rect> {
         (a.column.min(b.column), a.column.max(b.column) + 1)
     };
     Rect::at(top, left, bottom, right).ok()
+}
+
+// A standalone expression without a workbook catalog.
+impl Event<'_> {
+    pub fn scan(
+        &self,
+        graph: &mut Dependencies,
+        owner: Key,
+        formula: &str,
+        resolve: &dyn Fn(&str) -> Option<usize>,
+        hidden: &[(usize, u32)],
+    ) {
+        struct Local<'a>(Event<'a>, &'a dyn Fn(&str) -> Option<usize>);
+        impl Sources for Local<'_> {
+            fn sheet(&self, n: &str) -> Option<usize> {
+                (self.1)(n)
+            }
+            fn definition(&self, _: NameScope, _: &str, _: bool) -> Option<(NameScope, &str)> {
+                None
+            }
+            fn text_changed(&self, _: usize, _: Rect) -> bool {
+                true
+            }
+            fn table(&self, _: Key, reference: &str) -> Option<(usize, Rect)> {
+                let Event::Cells(lookup) = self.0 else {
+                    return None;
+                };
+                let (table, column) = reference.strip_suffix(']')?.split_once('[')?;
+                lookup(table, column)
+            }
+        }
+        self.trace(graph, owner, formula, &Local(*self, resolve), hidden);
+    }
 }
