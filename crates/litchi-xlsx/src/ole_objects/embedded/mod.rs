@@ -7,13 +7,19 @@ use litchi_spreadsheet_drawing::{objects, vml};
 use std::collections::HashSet;
 use std::ops::Range;
 
+#[cfg(feature = "equation")]
 use crate::equation_objects::list;
 use crate::error::{Error, Result, invalid};
 use crate::ole_objects::{OleObject, OleObjectMarker, parse_ole_objects};
 use crate::part_edit::WorksheetLayout;
-use markup::{Collection, EMU_PER_PIXEL, Grid, MAX_OBJECTS, PICTURE_SHAPE_TYPE};
+use markup::{Collection, EMU_PER_PIXEL, MAX_OBJECTS, PICTURE_SHAPE_TYPE};
+pub use read::{Attachment, Part};
+pub(crate) use read::{list as attachments, present};
+pub use write::{Change, bounds, valid_program};
 
 pub(crate) mod markup;
+mod read;
+mod write;
 
 /// The largest shape id Office supports for an OLE object.
 const MAX_SHAPE_ID: u32 = 67_098_623;
@@ -120,20 +126,15 @@ fn parsed(xml: &[u8], shape_id: u32) -> Result<(OleObject, Vec<OleObject>)> {
 // ---------------------------------------------------------------------------
 // Add
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one staged operation's inputs, prepared before the graph is touched"
-)]
 pub(crate) fn add_object(
     opc: &mut OpcPackage,
     worksheet: &PackURI,
     sheet: usize,
-    (row, column): (u32, u32),
+    frame: markup::Frame,
     prog_id: &str,
-    object: Vec<u8>,
-    png: Vec<u8>,
-    size: (f64, f64),
-) -> Result<u32> {
+    object: &litchi_ooxml_common::embedded::ObjectContent,
+    (image_bytes, mime, ext): (Vec<u8>, &str, &str),
+) -> Result<(u32, usize)> {
     let mut xml = opc.get_part(worksheet)?.blob().to_vec();
     let layout = WorksheetLayout::scan(&xml)?;
     if layout.strict {
@@ -175,24 +176,16 @@ pub(crate) fn add_object(
     }
     let shape_id = next;
 
-    let frame = Grid::read(&xml, row)?.frame(row, column, size);
-
-    // The embedding and the preview.
-    let embedding = free_name(opc, "/xl/embeddings/oleObject", ".bin")?;
-    opc.add_part(Box::new(BlobPart::new(
-        embedding.clone(),
-        ct::OFC_OLE_OBJECT.to_owned(),
-        object,
-    )));
-    let image = free_name(opc, "/xl/media/image", ".png")?;
+    let embedding = write::store(opc, object)?;
+    let image = free_name(opc, "/xl/media/image", &format!(".{ext}"))?;
     opc.add_part(Box::new(BlobPart::new(
         image.clone(),
-        ct::PNG.to_owned(),
-        png,
+        mime.to_owned(),
+        image_bytes,
     )));
     let base = worksheet.base_uri();
     let part = opc.get_part_mut(worksheet)?;
-    let object_id = part.relate_to(&embedding.relative_ref(base), rt::OLE_OBJECT);
+    let object_id = part.relate_to(&embedding.relative_ref(base), write::relationship(object));
     let preview_id = part.relate_to(&image.relative_ref(base), rt::IMAGE);
 
     // The VML picture shape.
@@ -294,13 +287,13 @@ pub(crate) fn add_object(
         },
     };
     opc.get_part_mut(worksheet)?.set_blob(xml);
-    read_back(opc, worksheet, shape_id)?;
-    Ok(shape_id)
+    Ok((shape_id, existing.len()))
 }
 
 /// Refuse a staged graph whose worksheet does not list `shape_id` as an
 /// equation object with a readable embedding.
-fn read_back(opc: &OpcPackage, worksheet: &PackURI, shape_id: u32) -> Result<()> {
+#[cfg(feature = "equation")]
+pub(crate) fn read_back(opc: &OpcPackage, worksheet: &PackURI, shape_id: u32) -> Result<()> {
     let objects = list(opc, worksheet)?;
     match objects.iter().find(|object| object.shape_id() == shape_id) {
         Some(object) if object.native().is_some() => Ok(()),
@@ -315,11 +308,13 @@ fn read_back(opc: &OpcPackage, worksheet: &PackURI, shape_id: u32) -> Result<()>
 
 /// Where an object's preview is referenced: the worksheet relationship of
 /// its `objectPr` and the VML relationship of its shape's `v:imagedata`.
+#[cfg(feature = "equation")]
 struct PreviewUse {
     worksheet_id: Option<String>,
     vml: Option<(PackURI, Range<usize>, String)>,
 }
 
+#[cfg(feature = "equation")]
 pub(crate) fn set_object(
     opc: &mut OpcPackage,
     worksheet: &PackURI,
@@ -447,10 +442,10 @@ pub(crate) fn set_object(
         .map(|properties| properties.anchor.from)
         .or_else(|| {
             let (name, span) = vml_shape.as_ref()?;
-            vml_from(&opc.get_part(name).ok()?.blob()[span.clone()])
+            vml_marker(&opc.get_part(name).ok()?.blob()[span.clone()], 0)
         });
     let frame = match from {
-        Some(from) => Some(Grid::read(&xml, from.row)?.frame_from(from, size)),
+        Some(from) => Some(markup::Grid::read(&xml, from.row)?.frame_from(from, size)),
         None => None,
     };
 
@@ -464,7 +459,7 @@ pub(crate) fn set_object(
         .clone();
     let fragment = &xml[entry.clone()];
     let mut edits = match &frame {
-        Some(frame) => markup::to_marker_edits(fragment, &frame.anchor.to)?,
+        Some(frame) => markup::marker_edits(fragment, b"to", &frame.anchor.to)?,
         None => Vec::new(),
     };
     if let Some((old, new)) = &worksheet_preview {
@@ -490,7 +485,7 @@ pub(crate) fn set_object(
                 .collect()
         });
         let shape = match &frame {
-            Some(frame) => markup::resize_vml_shape(&shape, frame),
+            Some(frame) => markup::resize_vml_shape(&shape, frame, false),
             None => shape,
         };
         let mut out = vml_xml;
@@ -505,7 +500,7 @@ pub(crate) fn set_object(
     {
         let drawing_xml = opc.get_part(&name)?.blob();
         if let Some(span) = markup::scan_drawing(drawing_xml, Some(&spid))?.object {
-            let edits = markup::to_marker_edits(&drawing_xml[span.clone()], &frame.anchor.to)?;
+            let edits = markup::marker_edits(&drawing_xml[span.clone()], b"to", &frame.anchor.to)?;
             let anchor = markup::splice(&drawing_xml[span.clone()], edits);
             let mut out = drawing_xml.to_vec();
             out.splice(span, anchor);
@@ -517,6 +512,7 @@ pub(crate) fn set_object(
 
 /// Whether every relationship targeting `part` is the object's own
 /// preview relationship of the worksheet or of its VML drawing.
+#[cfg(feature = "equation")]
 fn only_users(
     opc: &OpcPackage,
     part: &PackURI,
@@ -538,6 +534,7 @@ fn only_users(
 
 /// The edits that point the `objectPr` of a worksheet entry at the
 /// relationship `new` instead of `old`.
+#[cfg(feature = "equation")]
 fn object_preview_edits(
     fragment: &[u8],
     old: &str,
@@ -568,28 +565,30 @@ fn object_preview_edits(
     Ok(edits)
 }
 
-/// The top-left marker of a VML object shape's `x:Anchor` (columns, rows
-/// and pixel offsets).
-fn vml_from(shape: &[u8]) -> Option<OleObjectMarker> {
+/// Read a corner of a VML picture in column, pixel, row, pixel order.
+fn vml_marker(shape: &[u8], start: usize) -> Option<OleObjectMarker> {
     let open = markup::find(shape, b"<x:Anchor>", 0)? + b"<x:Anchor>".len();
     let close = markup::find(shape, b"</x:Anchor>", open)?;
     let text = std::str::from_utf8(&shape[open..close]).ok()?;
-    let values = text
-        .split(',')
-        .map(|value| value.trim().parse::<i64>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    let [column, column_px, row, row_px, ..] = values.as_slice() else {
-        return None;
-    };
+    let mut values = text.split(',').skip(start);
+    let mut next = || values.next()?.trim().parse::<i64>().ok();
     Some(OleObjectMarker {
-        column: u32::try_from(*column).ok()?,
-        column_offset: column_px.checked_mul(EMU_PER_PIXEL)?,
-        row: u32::try_from(*row).ok()?,
-        row_offset: row_px.checked_mul(EMU_PER_PIXEL)?,
+        column: u32::try_from(next()?).ok()?,
+        column_offset: next()?.checked_mul(EMU_PER_PIXEL)?,
+        row: u32::try_from(next()?).ok()?,
+        row_offset: next()?.checked_mul(EMU_PER_PIXEL)?,
     })
 }
 
-// ---------------------------------------------------------------------------
+fn vml_anchor(shape: &[u8]) -> Option<super::OleObjectAnchor> {
+    Some(super::OleObjectAnchor {
+        from: vml_marker(shape, 0)?,
+        to: vml_marker(shape, 4)?,
+        move_with_cells: None,
+        size_with_cells: None,
+    })
+}
+
 // Remove
 
 pub(crate) fn remove_object(

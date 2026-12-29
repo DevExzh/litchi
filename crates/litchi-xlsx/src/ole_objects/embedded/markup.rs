@@ -1,4 +1,4 @@
-//! The markup of a worksheet OLE equation object, written as Excel writes an
+//! The markup of a worksheet OLE object, written as Excel writes an
 //! embedded object, and the bounded scanners that find one object's markup
 //! in the worksheet, its legacy VML drawing and its `DrawingML` drawing.
 //!
@@ -80,7 +80,7 @@ pub(super) struct Anchor {
 /// Where an object sits in a worksheet: its anchor and its rectangle in
 /// points, as the VML shape's style records it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Frame {
+pub(crate) struct Frame {
     pub(super) anchor: Anchor,
     pub(super) left_pt: f64,
     pub(super) top_pt: f64,
@@ -121,7 +121,7 @@ fn pt(value: f64) -> String {
 /// object: `sheetFormatPr`, `cols` and the heights of the rows the object
 /// can reach.
 #[derive(Debug, Clone)]
-pub(super) struct Grid {
+pub(crate) struct Grid {
     default_column_px: f64,
     /// Column spans `(first, last, pixels)`, zero-based.
     columns: Vec<(u32, u32, f64)>,
@@ -141,7 +141,7 @@ fn column_pixels(width: f64) -> f64 {
 impl Grid {
     /// Read the grid of a worksheet part for an object whose top row is
     /// `top_row`.
-    pub(super) fn read(xml: &[u8], top_row: u32) -> Result<Self> {
+    pub(crate) fn read(xml: &[u8], top_row: u32) -> Result<Self> {
         let mut grid = Self {
             default_column_px: 64.0,
             columns: Vec::new(),
@@ -235,6 +235,7 @@ impl Grid {
     }
 
     /// The cell and offset `length` EMUs after the start of `start`.
+    #[cfg(any(feature = "equation", test))]
     fn reach(start: u32, length: i64, last: u32, size: impl Fn(u32) -> i64) -> (u32, i64) {
         let mut index = start;
         let mut remaining = length.max(0);
@@ -261,9 +262,46 @@ impl Grid {
         (left as f64 / EMU_PER_POINT, top as f64 / EMU_PER_POINT)
     }
 
+    /// Keep the exact range markers even when the range spans hidden cells.
+    pub(super) fn area(&self, area: litchi_sheet::Rect) -> Result<Frame> {
+        let start = area.start();
+        let (row, column) = area.end();
+        let (x, y) = (start.column().get(), start.row().get());
+        let marker = |column, row| OleObjectMarker {
+            column,
+            row,
+            ..Default::default()
+        };
+        let from = marker(x, y);
+        let mut to = marker(column.min(LAST_COLUMN), row.min(LAST_ROW));
+        if column > LAST_COLUMN {
+            to.column_offset = self.column_emu(LAST_COLUMN);
+        }
+        if row > LAST_ROW {
+            to.row_offset = self.row_emu(LAST_ROW);
+        }
+        let (left_pt, top_pt) = self.offset_pt(x, y);
+        let (right, bottom) = self.offset_pt(column, row);
+        if right <= left_pt || bottom <= top_pt {
+            return Err(super::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "anchor",
+                "the anchor has no visible area",
+            ));
+        }
+        Ok(Frame {
+            anchor: Anchor { from, to },
+            left_pt,
+            top_pt,
+            width_pt: right - left_pt,
+            height_pt: bottom - top_pt,
+        })
+    }
+
     /// The frame of an object of `size_pt` whose top-left corner is the
     /// top-left corner of the cell (`row`, `column`).
-    pub(super) fn frame(&self, row: u32, column: u32, size_pt: (f64, f64)) -> Frame {
+    #[cfg(any(feature = "equation", test))]
+    pub(crate) fn frame(&self, row: u32, column: u32, size_pt: (f64, f64)) -> Frame {
         self.frame_from(
             OleObjectMarker {
                 column,
@@ -276,6 +314,7 @@ impl Grid {
     }
 
     /// [`Self::frame`] from an existing top-left marker, keeping its offsets.
+    #[cfg(any(feature = "equation", test))]
     pub(super) fn frame_from(&self, from: OleObjectMarker, size_pt: (f64, f64)) -> Frame {
         let start_x = from.column_offset.max(0);
         let start_y = from.row_offset.max(0);
@@ -441,6 +480,39 @@ impl Collection {
 
 fn offset(reader: &quick_xml::Reader<&[u8]>) -> Result<usize> {
     usize::try_from(reader.buffer_position()).map_err(|_| invalid("XML offset overflow"))
+}
+
+/// Update the choice and fallback belonging to the same shape.
+pub(super) fn program_edits(
+    fragment: &[u8],
+    id: u32,
+    p: &str,
+) -> Result<Vec<(Range<usize>, String)>> {
+    let mut reader = quick_xml::Reader::from_reader(fragment);
+    let mut edits = Vec::new();
+    loop {
+        let start = offset(&reader)?;
+        match reader.read_event().map_err(crate::error::malformed)? {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == b"oleObject" => {
+                if attribute(&tag, b"shapeId").and_then(|n| n.parse().ok()) != Some(id) {
+                    return Err(super::write::unsupported("progId"));
+                }
+                let span =
+                    crate::workbook::settings::sort::attribute(&fragment[start..], b"progId")?;
+                if span.is_empty() {
+                    edits.push((
+                        start + span.start..start + span.end,
+                        format!(r#" progId="{p}""#),
+                    ));
+                } else if attribute(&tag, b"progId").as_deref() != Some(p) {
+                    edits.push((start + span.start..start + span.end, p.to_owned()));
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(edits)
 }
 
 /// The worksheet markup of a new object: Excel 2010's `x14` choice with the
@@ -688,7 +760,7 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize>
 
 /// `shape` (a VML object shape) resized to `frame`: the `width` and
 /// `height` of its style and its `x:Anchor`. Other bytes are kept.
-pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame) -> Vec<u8> {
+pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) -> Vec<u8> {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     if let Some((span, style)) = tag_attribute(shape, b"style") {
         let mut seen = (false, false);
@@ -696,7 +768,11 @@ pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame) -> Vec<u8> {
             .split(';')
             .map(|part| {
                 let key = part.split(':').next().unwrap_or("").trim();
-                if key.eq_ignore_ascii_case("width") {
+                if reposition && key.eq_ignore_ascii_case("margin-left") {
+                    format!("margin-left:{}", pt(frame.left_pt))
+                } else if reposition && key.eq_ignore_ascii_case("margin-top") {
+                    format!("margin-top:{}", pt(frame.top_pt))
+                } else if key.eq_ignore_ascii_case("width") {
                     seen.0 = true;
                     format!("width:{}", pt(frame.width_pt))
                 } else if key.eq_ignore_ascii_case("height") {
@@ -741,13 +817,14 @@ pub(super) fn splice(bytes: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Ve
 }
 
 /// The text spans of the `col`, `colOff`, `row` and `rowOff` children of
-/// every `to` element in `fragment`, with the value each takes from `to`.
-pub(super) fn to_marker_edits(
+/// the selected corner in `fragment`, with the values of its new marker.
+pub(super) fn marker_edits(
     fragment: &[u8],
-    to: &OleObjectMarker,
+    name: &[u8],
+    marker: &OleObjectMarker,
 ) -> Result<Vec<(Range<usize>, String)>> {
     let mut reader = quick_xml::Reader::from_reader(fragment);
-    let mut in_to = 0usize;
+    let mut corner = 0usize;
     let mut field: Option<String> = None;
     let mut edits = Vec::new();
     let mut depth = 0usize;
@@ -761,14 +838,14 @@ pub(super) fn to_marker_edits(
             Event::Start(element) => {
                 depth += 1;
                 let local = element.local_name();
-                if local.as_ref() == b"to" {
-                    in_to = depth;
-                } else if in_to != 0 && depth == in_to + 1 {
+                if local.as_ref() == name {
+                    corner = depth;
+                } else if corner != 0 && depth == corner + 1 {
                     field = match local.as_ref() {
-                        b"col" => Some(to.column.to_string()),
-                        b"colOff" => Some(to.column_offset.to_string()),
-                        b"row" => Some(to.row.to_string()),
-                        b"rowOff" => Some(to.row_offset.to_string()),
+                        b"col" => Some(marker.column.to_string()),
+                        b"colOff" => Some(marker.column_offset.to_string()),
+                        b"row" => Some(marker.row.to_string()),
+                        b"rowOff" => Some(marker.row_offset.to_string()),
                         _ => None,
                     };
                 }
@@ -779,8 +856,8 @@ pub(super) fn to_marker_edits(
                 }
             },
             Event::End(_) => {
-                if depth == in_to {
-                    in_to = 0;
+                if depth == corner {
+                    corner = 0;
                 }
                 field = None;
                 depth = depth.saturating_sub(1);
@@ -857,7 +934,7 @@ mod tests {
             row: 9,
             row_offset: 10,
         };
-        let edits = to_marker_edits(fragment, &to).unwrap();
+        let edits = marker_edits(fragment, b"to", &to).unwrap();
         let out = String::from_utf8(splice(fragment, edits)).unwrap();
         assert!(out.contains("<from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>"));
         assert!(out.contains("<to><xdr:col>7</xdr:col><xdr:colOff>8</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>10</xdr:rowOff></to>"));

@@ -7,7 +7,9 @@ use litchi_opc::PackURI;
 use super::{EquationObject, list};
 use crate::Package;
 use crate::error::{Result, invalid};
-use crate::ole_objects::embedded::{add_object, refused, remove_object, set_object};
+use crate::ole_objects::embedded::{
+    add_object, markup::Grid, read_back, refused, remove_object, set_object,
+};
 use crate::part_edit::{Staged, family};
 
 family!("equation object");
@@ -229,16 +231,23 @@ impl Edit {
         let (png, size) = preview_of(&native, limits)?;
         crate::signature_policy::ensure_unsigned(self.staged.opc())?;
         let shape_id = self.staged.update(|opc| {
-            add_object(
+            let frame = Grid::read(opc.get_part(&worksheet)?.blob(), row)?.frame(row, column, size);
+            let file = litchi_ooxml_common::embedded::ObjectContent::compound_file(
+                object,
+                litchi_opc::constants::content_type::OFC_OLE_OBJECT,
+                "bin",
+            );
+            let (id, _) = add_object(
                 opc,
                 &worksheet,
                 sheet,
-                (row, column),
+                frame,
                 kind.prog_id(),
-                object,
-                png,
-                size,
-            )
+                &file,
+                (png, litchi_opc::constants::content_type::PNG, "png"),
+            )?;
+            read_back(opc, &worksheet, id)?;
+            Ok(id)
         })?;
         Ok(Written { shape_id, losses })
     }
