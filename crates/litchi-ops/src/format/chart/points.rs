@@ -30,7 +30,7 @@ fn position(i: u8) -> usize {
     usize::from(i.saturating_sub(SERIES))
 }
 
-pub(super) fn parse(i: u8, value: Option<Scalar<'_>>, id: u32) -> Result<F> {
+fn parse(i: u8, value: Option<Scalar<'_>>, id: u32) -> Result<F> {
     let name = NAMES[usize::from(i)];
     let text = match value {
         Some(Scalar::Text(s) | Scalar::Token(s)) => s.trim(),
@@ -85,6 +85,25 @@ pub(super) fn supports(spec: &Spec, i: u8) -> bool {
                 || matches!(kind, Kind::Column | Kind::Bar | Kind::Bubble)
                 || (kind == Kind::Area && !variant.three_d)
         },
+    }
+}
+
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+impl super::AddProps {
+    // Check the original cells before blank cache entries become layout zeros.
+    pub(crate) fn check_points(&self, values: &[String]) -> Result<()> {
+        for &key in &self.requested {
+            if let FormatKey::Detail(i) = key
+                && i < SERIES
+                && values.get(usize::from(i / 4)).is_some_and(String::is_empty)
+            {
+                return Err(admission::unsupported(
+                    NAMES[usize::from(i)],
+                    "the selected point is blank",
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -191,20 +210,28 @@ fn color(xml: &[u8], line: bool) -> Option<Argb> {
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 impl Summary {
-    pub(crate) fn sparse_slices(&self) -> bool {
-        self.variant
+    pub(crate) fn dump_inversion(&self, props: &mut crate::Props<'static>) {
+        if self.series_value(0, "invertIfNeg") == Some(Value::Bool(true)) {
+            props.push(crate::Key::wire("invertIfNeg"), true);
+        }
+    }
+
+    // The palette writer declares the namespaces on every slice shape.
+    // Individually edited slices use the root bindings. A palette applied to
+    // sparse overrides would also color the intervening slices.
+    pub(crate) fn individual_slices(&self, xml: &[u8]) -> bool {
+        if !self
+            .variant
             .is_some_and(|v| matches!(v.kind, Kind::Pie | Kind::Doughnut))
-            && self
-                .chart
-                .as_ref()
-                .and_then(|c| c.plot_area.type_groups.first())
-                .and_then(|g| g.common().series.first())
-                .is_some_and(|s| {
-                    !s.data_points.is_empty()
-                        && s.data_points
-                            .iter()
-                            .all(|p| p.index < u32::from(SERIES / 4))
-                })
+        {
+            return false;
+        }
+        let Some(start) = memchr::memmem::find(xml, b"<c:dPt>") else {
+            return false;
+        };
+        let point = &xml[start..];
+        let end = memchr::memmem::find(point, b"</c:dPt>").unwrap_or(point.len());
+        memchr::memmem::find(&point[..end], b"<c:spPr xmlns:c=").is_none()
     }
 }
 

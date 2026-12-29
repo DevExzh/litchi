@@ -188,3 +188,89 @@ fn validate_numbered_overrides_before_writing() {
         );
     }
 }
+
+#[test]
+fn dense_slice_palettes_and_sparse_points_keep_their_own_positions() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let blank = create(format).unwrap();
+        for fields in [
+            [
+                ("chartType", "pie"),
+                ("colors", "114477,223344,556677"),
+                ("point2.color", "FF0000"),
+            ],
+            [
+                ("chartType", "scatter"),
+                ("series1.marker", "circle"),
+                ("markerSize", "8"),
+            ],
+            [
+                ("chartType", "bar"),
+                ("point2.color", "FF0000"),
+                ("invertIfNeg", "true"),
+            ],
+        ] {
+            let chart = NewNode::wire("chart")
+                .prop(Key::wire("data"), "Series:1,-2,3")
+                .prop(Key::wire("plotLayout"), "0.1,0.1,0.8,0.8")
+                .with_props(Props::from_wire(fields))
+                .unwrap();
+            let file = blank.add("/Sheet1", chart).unwrap().file;
+            let dump = file.dump().unwrap();
+            assert!(
+                dump.warnings().is_empty(),
+                "{format:?} {fields:?} {:?}",
+                dump.warnings()
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let replay = blank.batch(dump.items(), mode).unwrap();
+                let key = if fields[0].1 == "scatter" {
+                    "series1.marker"
+                } else {
+                    "point2.color"
+                };
+                let value = if fields[0].1 == "scatter" {
+                    "circle"
+                } else {
+                    "FF0000"
+                };
+                check(replay.file(), "/Sheet1/chart[1]", &[(key, value)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_blank_cell_is_not_a_zero_valued_point() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let file = file.apply(set("/Sheet1/B2", &[("value", "0")])).unwrap();
+    let file = file
+        .file()
+        .apply(set("/Sheet1/B4", &[("value", "2")]))
+        .unwrap();
+    for fields in [
+        vec![("dataRange", "A1:B4")],
+        vec![
+            ("series1.name", "First"),
+            ("series1.values", "Sheet1!B2:B4"),
+        ],
+    ] {
+        let node = NewNode::wire("chart")
+            .with_props(Props::from_wire(fields))
+            .unwrap();
+        let missing = file
+            .file()
+            .add(
+                "/Sheet1",
+                node.clone().prop(Key::wire("Point2.Color"), "FF0000"),
+            )
+            .unwrap_err();
+        assert_eq!(
+            (missing.code(), missing.property_wire()),
+            (Code::UnsupportedProperty, Some("Point2.Color"))
+        );
+        file.file()
+            .add("/Sheet1", node.prop(Key::wire("point1.color"), "123456"))
+            .unwrap();
+    }
+}
