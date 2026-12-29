@@ -10118,15 +10118,6 @@
       "subject": "operation",
       "verb": "add",
       "element": "shape",
-      "context": "non-append-placement",
-      "code": "unsupported_capability",
-      "followUp": "PPTX non-append shape placement",
-      "reason": "Shapes can only be appended, so add the shape at the end of the slide and then adjust its stacking order."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "shape",
       "context": "non-slide-parent",
       "code": "unsupported_type",
       "followUp": "PPTX group/master/layout shape creation",

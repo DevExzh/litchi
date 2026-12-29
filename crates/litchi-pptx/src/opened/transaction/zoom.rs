@@ -325,7 +325,7 @@ impl Edit {
             super::max_shape_reference_id(source)?
                 .unwrap_or(1)
                 .checked_add(1)
-                .ok_or_else(|| invalid("graphic frame shape ID overflow"))?
+                .ok_or_else(crate::opened::mixed::exhausted)?
         };
         for (ordinal, c) in changes.iter().enumerate() {
             if let Some(name) = c.name.as_deref() {
@@ -371,7 +371,7 @@ impl Edit {
                 let shape = u32::try_from(ordinal)
                     .ok()
                     .and_then(|n| first.checked_add(n))
-                    .ok_or_else(|| invalid("graphic frame shape ID overflow"))?;
+                    .ok_or_else(crate::opened::mixed::exhausted)?;
                 if let Some(models) = models {
                     let m = &models[ordinal];
                     let src = m.src.as_ref().ok_or_else(|| invalid("missing GLB"))?;

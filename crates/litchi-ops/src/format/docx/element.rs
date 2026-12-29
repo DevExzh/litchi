@@ -86,10 +86,21 @@ pub(super) fn element_path(node: &Node<'_>) -> Result<ElementPath> {
 pub(super) fn control_path(node: &Node<'_>, adding: bool) -> Result<(ElementPath, bool)> {
     let mut ancestors = super::control::Ancestors {
         adding,
+        structural: false,
         bound: false,
     };
     let path = element_path_inner(node, Some(&mut ancestors))?;
     Ok((path, ancestors.bound))
+}
+
+/// Editing a fragment must not bypass an enclosing control's value.
+pub(super) fn structural_path(node: &Node<'_>) -> Result<ElementPath> {
+    let mut ancestors = super::control::Ancestors {
+        adding: false,
+        structural: true,
+        bound: false,
+    };
+    element_path_inner(node, Some(&mut ancestors))
 }
 
 fn element_path_inner(

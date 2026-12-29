@@ -14,6 +14,7 @@ mod snapshot;
 mod transaction;
 mod workbook;
 
+pub(crate) use codec::is_model_record;
 pub use codec::{
     HARD_MAX_CONNECTION_BYTES, HARD_MAX_CONNECTIONS, HARD_MAX_GRAPH_PARTS,
     HARD_MAX_GRAPH_RELATIONSHIPS, HARD_MAX_METADATA_BYTES, HARD_MAX_PART_BYTES, SemanticLimits,
