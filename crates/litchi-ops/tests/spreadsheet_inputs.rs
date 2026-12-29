@@ -358,3 +358,14 @@ fn a_mixed_bound_edit_updates_both_kinds_and_preserves_repeated_formulas() {
         );
     }
 }
+
+#[test]
+fn ambiguous_number_format_suffixes_explain_how_to_quote_the_unit() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    for code in ["0\" m²", "0\" °C", "0.00\" kg/m"] {
+        let error = file.apply(set("/Sheet1/B1", "NumFmt", code)).unwrap_err();
+        assert_eq!(error.property_wire(), Some("NumFmt"));
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert!(error.message().contains("closing quote"), "{error}");
+    }
+}

@@ -989,7 +989,7 @@ fn admit_number_format(value: &str, key: &str, limits: &SemanticLimits) -> Resul
     let closed = format_input::close_suffix(normalized).ok_or_else(|| {
         invalid_property(
             key,
-            "invalid number format. Check quotes, brackets, escapes and section separators",
+            "invalid number format. Add a missing closing quote or check brackets, escapes and section separators",
         )
     })?;
     check_format_text_staging(closed.len(), limits)?;
