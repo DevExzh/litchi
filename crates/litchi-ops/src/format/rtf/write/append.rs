@@ -27,7 +27,7 @@ pub(crate) struct Appends {
     runs: Vec<RunTextInsertion>,
     ordinal: usize,
     bytes: usize,
-    objects: Option<super::objects::Objects>,
+    objects: Option<Objects>,
     stories: Option<Box<super::story::Stories>>,
     sections: Option<super::sections::Sections>,
     rows: Option<(usize, Vec<usize>)>,
@@ -136,7 +136,7 @@ impl Appends {
             }));
         }
         let objects = super::objects::target(parent, node)
-            .map(|_| super::objects::Objects::new(base))
+            .map(|_| Objects::new(base))
             .transpose()?;
         if super::story::joins(parent, node) {
             return Self::stories(base, first, replay).map(Some);
@@ -255,7 +255,7 @@ impl Appends {
                         )?;
                     },
                     Some(ElementKind::Bookmark) => {
-                        super::objects::Objects::bookmark_fields(node.props())?;
+                        Objects::bookmark_fields(node.props())?;
                     },
                     _ => {},
                 }

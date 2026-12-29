@@ -1404,10 +1404,10 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     &["bookmark"],
                     &[K::Document],
                     &[],
-                    &["/bookmark[N]", "/bookmark[@name=X]", "/bookmark[@id=X]"],
+                    &["/bookmark[N]", "/bookmark[@name=X]"],
                     BOOKMARK_PROPS,
                 ),
-                &["name", "id"],
+                &["name"],
             ),
             element(
                 K::Field,

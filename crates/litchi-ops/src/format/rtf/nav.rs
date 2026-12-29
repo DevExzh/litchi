@@ -475,13 +475,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
             },
             (Kind::Document, Kind::Bookmark) => {
                 let bookmarks = package.raw().bookmarks().bookmarks();
-                let index = match identity(select, "name")
-                    .flatten()
-                    .or_else(|| identity(select, "id").flatten())
-                {
-                    Some(wanted) => bookmarks
+                let index = match identity(select, "name") {
+                    Some(Some(wanted)) => bookmarks
                         .iter()
                         .position(|bookmark| bookmark.name.as_ref() == wanted),
+                    Some(None) => return Ok(Lookup::NotApplicable),
                     None => {
                         let Some(index) = pick(select, bookmarks.len()) else {
                             return Ok(Lookup::NotApplicable);

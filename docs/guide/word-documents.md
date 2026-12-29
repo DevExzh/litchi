@@ -906,6 +906,27 @@ Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
 
+## Bookmarks in RTF documents
+
+Add a bookmark under a body paragraph. With just a name it marks a
+position. Giving `text` inserts a plain run between the markers. RTF
+uses the name as the identifier at both ends, so the read-only `id`
+changes when you rename the bookmark.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type bookmark --prop name=Intro --prop text=Introduction
+litchi get report.rtf '/bookmark[@name=Intro]'
+litchi query report.rtf 'bookmark[id=Intro]'
+litchi set report.rtf '/bookmark[1]' --prop name=Opening
+litchi move report.rtf '/bookmark[@name=Opening]' --to '/body/p[2]'
+```
+
+Use a numbered path when a source repeats a name. A move transfers a
+point or an isolated plain label with both markers. Removing a bookmark
+leaves the text in place. Dumps retain plain labels at paragraph edges
+when the whole runs can be replayed together. A warning identifies
+omitted bookmarks, including ranges across paragraphs or styled runs.
+
 ## Hyperlinks in RTF documents
 
 Add a `hyperlink` under a body paragraph. Use `url` for a file or web
