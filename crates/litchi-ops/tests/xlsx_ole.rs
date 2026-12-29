@@ -6,6 +6,8 @@ use litchi_ops::{
     BatchMode, Code, File, ItemResult, Key, NewNode, OpenOptions, SourceMode, batch, props,
 };
 
+#[path = "xlsx_ole/grid.rs"]
+mod grid;
 #[path = "xlsx_ole/worksheet.rs"]
 mod worksheet;
 

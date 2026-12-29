@@ -1,0 +1,164 @@
+//! Embedded files keep their identity across worksheet grid edits.
+use super::*;
+
+const INSERT_ROW: &str = r#"{"command":"add","parent":"/Sheet1","type":"row","index":0}"#;
+const INSERT_COL: &str = r#"{"command":"add","parent":"/Sheet1","type":"column","index":0}"#;
+const UP: &str = r#"{"command":"remove","path":"/Sheet1/B1","props":{"shift":"up"}}"#;
+const LEFT: &str = r#"{"command":"remove","path":"/Sheet1/A2","props":{"shift":"left"}}"#;
+
+fn check(file: &File, command: &str, expected: &str) {
+    let before = file.to_bytes().unwrap();
+    let data = content(file);
+    let input = format!("[{command}]");
+    let items = batch::from_bytes(input.as_bytes(), &Default::default()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch_with(
+                &items,
+                &batch::Options::new()
+                    .mode(mode)
+                    .unsupported(batch::Unsupported::Warn),
+            )
+            .unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(item) if item.warnings.is_empty()))
+        );
+        let edited = result.file();
+        assert_eq!(prop(edited, PATH, "anchor"), expected, "{command}");
+        assert_eq!(content(edited), data);
+        assert!(
+            result
+                .patch()
+                .inverse()
+                .apply(edited)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == before
+        );
+        let replay = blank().batch(edited.dump().unwrap().items(), mode).unwrap();
+        assert_eq!(prop(replay.file(), PATH, "anchor"), expected);
+        assert_eq!(content(replay.file()), data);
+    }
+    if items.len() == 1 {
+        let edit = file.apply(&items[0]).unwrap();
+        assert_eq!(prop(edit.file(), PATH, "anchor"), expected);
+    }
+}
+
+#[test]
+fn move_one_cell_anchors_without_resizing_them() {
+    let file = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    check(&file, INSERT_ROW, "B3:F8");
+    check(&file, INSERT_COL, "C2:G7");
+    check(&file, UP, "B1:F6");
+    check(&file, LEFT, "A2:E7");
+    check(
+        &file,
+        r#"{"command":"remove","path":"/Sheet1/1:1"}"#,
+        "B1:F6",
+    );
+    check(
+        &file,
+        r#"{"command":"remove","path":"/Sheet1/A:A"}"#,
+        "A2:E7",
+    );
+    let commands = format!("{INSERT_ROW},{INSERT_COL}");
+    check(&file, &commands, "C3:G8");
+    let shifted = run(&file, &format!("[{commands}]"), BatchMode::Atomic);
+    assert!(
+        xml(&shifted, "/xl/drawings/vmlDrawing1.vml")
+            .contains("<x:Anchor>2, 0, 2, 0, 7, 0, 8, 0</x:Anchor>")
+    );
+    for part in ["/xl/worksheets/sheet1.xml", "/xl/drawings/drawing1.xml"] {
+        let body = xml(&shifted, part);
+        assert!(
+            body.contains("<xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row>")
+        );
+        assert!(
+            body.contains("<xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>8</xdr:row>")
+        );
+    }
+}
+
+#[test]
+fn excel_files_with_shared_previews_and_legacy_pictures() {
+    for (name, expected) in [("bug64512_embed", "C3:F5"), ("WithEmbeded", "B6:G12")] {
+        let file = litchi_ops::open(format!(
+            "{}/../../test-data/poi/test-data/spreadsheet/{name}.xlsx",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        check(&file, &format!("{INSERT_ROW},{INSERT_COL}"), expected);
+        let shifted = run(
+            &file,
+            &format!("[{INSERT_ROW},{INSERT_COL}]"),
+            BatchMode::Atomic,
+        );
+        let vml = xml(&shifted, "/xl/drawings/vmlDrawing1.vml");
+        if name == "WithEmbeded" {
+            assert!(vml.contains("1, 0, 5, 0, 6, 1, 11, 1"));
+        } else {
+            assert_eq!(prop(&shifted, "/Sheet1/ole[2]", "anchor"), "C7:F9");
+            assert!(
+                xml(&shifted, "/xl/drawings/drawing1.xml")
+                    .contains("<xdr:rowOff>156210</xdr:rowOff>")
+            );
+        }
+    }
+}
+
+fn placement(file: &File, resize: bool) -> File {
+    let worksheet = worksheet::change_part(file, "xl/worksheets/sheet1.xml", |s| {
+        s.replace(
+            r#" moveWithCells="1""#,
+            if resize {
+                r#" moveWithCells="1" sizeWithCells="1""#
+            } else {
+                ""
+            },
+        )
+    });
+    let drawing = worksheet::change_part(&worksheet, "xl/drawings/drawing1.xml", |s| {
+        s.replace(
+            r#" editAs="oneCell""#,
+            if resize { "" } else { r#" editAs="absolute""# },
+        )
+    });
+    worksheet::change_part(&drawing, "xl/drawings/vmlDrawing1.vml", |s| {
+        s.replace(
+            "<x:SizeWithCells/>",
+            if resize {
+                ""
+            } else {
+                "<x:MoveWithCells/><x:SizeWithCells/>"
+            },
+        )
+    })
+}
+
+#[test]
+fn fixed_and_resizable_attachments_follow_excel_placement() {
+    let file = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    let resizable = placement(&file, true);
+    let fixed = placement(&file, false);
+    check(&fixed, INSERT_ROW, "B2:F7");
+    check(&resizable, &INSERT_ROW.replace(":0", ":4"), "B2:F8");
+    check(&resizable, &INSERT_COL.replace(":0", ":6"), "B2:F7");
+    check(
+        &resizable,
+        r#"{"command":"remove","path":"/Sheet1/3:4"}"#,
+        "B2:F5",
+    );
+    check(
+        &resizable,
+        r#"{"command":"remove","path":"/Sheet1/B1:F1","props":{"shift":"up"}}"#,
+        "B1:F6",
+    );
+    let before = resizable.to_bytes().unwrap();
+    assert!(resizable.remove("/Sheet1/2:7").is_err());
+    assert!(resizable.to_bytes().unwrap() == before);
+}
