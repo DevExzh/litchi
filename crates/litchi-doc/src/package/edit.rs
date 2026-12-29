@@ -749,6 +749,7 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             ))
         };
         let mut builder = crate::Builder::new();
+        builder.set_template(self.package.document().fib().is_template());
         builder.add_paragraph("").map_err(|_error| invalid())?;
         let blank = builder.build().map_err(|_error| invalid())?;
         if self.package.source_len() != blank.source_len()

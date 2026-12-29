@@ -602,10 +602,8 @@ impl Patch {
         else {
             return None;
         };
-        if presentation_before.content_type
-            != litchi_opc::constants::content_type::PML_PRESENTATION_MAIN
-            || presentation_after.content_type
-                != litchi_opc::constants::content_type::PML_PRESENTATION_MAIN
+        if presentation_before.content_type != presentation_after.content_type
+            || crate::parts::validate_slide_edit_main(&presentation_before.content_type).is_err()
         {
             return None;
         }

@@ -307,7 +307,7 @@ impl Snapshot {
         }
 
         let presentation = self.package.get_part(&self.presentation_name)?;
-        crate::parts::validate_content_type(presentation, ct::PML_PRESENTATION_MAIN)?;
+        crate::parts::validate_slide_edit_main(presentation.content_type())?;
         reject_presentation_mce_use(presentation.blob())?;
         let presentation_text = std::str::from_utf8(presentation.blob())
             .map_err(|error| Error::Xml(format!("presentation XML is not UTF-8: {error}")))?;
@@ -1142,7 +1142,6 @@ fn has_macro_infrastructure(package: &OpcPackage) -> bool {
             part.content_type(),
             ct::PML_PRES_MACRO_MAIN
                 | ct::PML_SLIDESHOW_MACRO_MAIN
-                | ct::PML_TEMPLATE_MACRO_MAIN
                 | ct::OFC_VBA_PROJECT
                 | ct::OFC_VBA_PROJECT_SIGNATURE
                 | ct::OFC_VBA_PROJECT_SIGNATURE_AGILE

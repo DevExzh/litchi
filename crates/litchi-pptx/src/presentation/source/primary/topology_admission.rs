@@ -46,12 +46,7 @@ fn validate_inner(
         &key.relationship_id,
     )?;
     let presentation = prepared.part(presentation_uri)?;
-    if presentation.content_type() != ct::PML_PRESENTATION_MAIN {
-        return refuse(
-            SlideRemovalRefusal::AmbiguousTopology,
-            "unexpected presentation content type",
-        );
-    }
+    crate::parts::validate_slide_edit_main(presentation.content_type())?;
     let selected = presentation
         .rels()
         .get(&key.relationship_id)
