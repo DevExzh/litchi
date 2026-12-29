@@ -265,3 +265,33 @@ fn required_word_keys_are_named_on_reset() {
         ],
     );
 }
+
+#[test]
+fn unsupported_odt_reset_keeps_other_formatting_in_warning_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("format.odt");
+    let f = arg(&file);
+    let path = "/body/p[1]/r[1]";
+    let batch =
+        r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"BoLd":null,"italic":true}}]"#;
+    for mode in ["set", "--atomic", "--best-effort"] {
+        std::fs::copy(fixture("odf/corpus/writer-paragraph-styles.odt"), &file).unwrap();
+        let args = if mode == "set" {
+            vec!["set", f, path, "--clear", "BoLd", "--prop", "italic=true"]
+        } else {
+            vec!["batch", f, mode, "--commands", batch]
+        };
+        let report = expect(
+            9,
+            args.into_iter().chain(["--unsupported", "warn", "--json"]),
+        )
+        .json();
+        let warning = &report["results"][0]["warnings"][0];
+        assert_eq!(warning["property"], "BoLd");
+        assert_eq!(warning["code"], "unsupported_property");
+        assert_eq!(
+            expect(0, ["get", f, path, "--json"]).json()["format"]["italic"],
+            true
+        );
+    }
+}
