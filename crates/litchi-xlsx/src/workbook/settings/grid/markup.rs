@@ -58,7 +58,9 @@ pub(super) fn check_parts(
             use litchi_opc::constants::content_type as ct;
             match ty {
                 ct::SML_PIVOT_CACHE_DEFINITION => {
-                    shift.pivot_source(opc.get_part(part.partname())?.blob())?;
+                    shift
+                        .pivot_source(opc.get_part(part.partname())?.blob())
+                        .map_err(|e| shift.dependency(part.partname(), e))?;
                     continue;
                 },
                 ct::SML_PIVOT_TABLE | ct::SML_PIVOT_CACHE_RECORDS => continue,
@@ -109,11 +111,14 @@ pub(super) fn check_parts(
                 let owner = (!ty.contains("chart"))
                     .then(|| local.contains_key(&part.partname().as_str().to_ascii_lowercase()));
                 shift.links(bytes, name, owner).map_err(|_| {
-                    unsupported(if ty.contains("chart") {
-                        "chart reference"
-                    } else {
-                        "drawing or control formula"
-                    })
+                    shift.dependency(
+                        part.partname(),
+                        unsupported(if ty.contains("chart") {
+                            "chart reference"
+                        } else {
+                            "drawing or control formula"
+                        }),
+                    )
                 })?;
             }
         }

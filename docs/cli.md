@@ -178,6 +178,13 @@ totals row or last data row, or split a rule that would need different
 formulas for different cells. With `--unsupported warn`, the command
 reports the skipped shift and leaves those cells intact.
 
+This also applies to rules on other sheets. For example, a conditional
+format that compares each cell in A1:C5 with the corresponding cell on
+another sheet may need separate formulas after just column A moves.
+Revision history, web publishing settings and unknown workbook or
+worksheet extensions can also prevent a shift when Litchi cannot
+check their references.
+
 In XLS, `add book.xls /Sheet1/B2:C4 --type cell --prop shift=down`
 opens a gap in columns B and C. Use `shift=right` to move cells in rows
 2 through 4 instead. For a single cell you can include a value or formatting

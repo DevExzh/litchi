@@ -67,6 +67,19 @@ struct Shift<'a> {
 }
 
 impl Shift<'_> {
+    #[cold]
+    fn dependency(self, part: &litchi_opc::PackURI, error: crate::Error) -> crate::Error {
+        if self.band.is_some()
+            && let crate::Error::Refused(refusal) = &error
+        {
+            return crate::Error::GridDependency {
+                part: part.to_string(),
+                reason: refusal.reason(),
+            };
+        }
+        error
+    }
+
     fn limit(self) -> u32 {
         if self.rows { ROWS } else { COLUMNS }
     }
@@ -212,7 +225,9 @@ impl Package {
                 "hyperlink" | "printerSettings" => {},
                 "pivotTable" if band.is_some() => {
                     let part = self.opc().get_part(&rel.target_partname()?)?;
-                    shift.pivot_location(part.blob())?;
+                    shift
+                        .pivot_location(part.blob())
+                        .map_err(|e| shift.dependency(part.partname(), e))?;
                 },
                 "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp"
                     if band.is_some() && live.is_empty() =>
@@ -271,7 +286,9 @@ impl Package {
                     name,
                     sheet,
                     false,
-                )? {
+                )
+                .map_err(|e| shift.dependency(uri, e))?
+                {
                     changed |= staged.replace_blob(uri, bytes)?;
                 }
             }
@@ -282,7 +299,8 @@ impl Package {
                 )?)?;
             }
         }
-        let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)?;
+        let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)
+            .map_err(|e| shift.dependency(main.partname(), e))?;
         if changed || workbook.is_some() {
             if let Some(uri) = sst {
                 let items = book.inner.shared_strings()?.ok_or_else(invalid)?;

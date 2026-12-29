@@ -91,10 +91,15 @@ impl Shift<'_> {
                 "drawing" => self.anchors(bytes),
                 _ => self.references(bytes, sheet, Some(true)),
             }
-            .map_err(|error| match kind {
-                "drawing" => unsupported("cannot move a picture or drawing anchor"),
-                "table" => error,
-                _ => unsupported("cannot move a comment or its VML box"),
+            .map_err(|error| {
+                self.dependency(
+                    &name,
+                    match kind {
+                        "drawing" => unsupported("cannot move a picture or drawing anchor"),
+                        "table" => error,
+                        _ => unsupported("cannot move a comment or its VML box"),
+                    },
+                )
             })?;
             if updated != bytes {
                 changed |= staged.replace_blob(&name, updated)?;
@@ -129,11 +134,14 @@ impl Shift<'_> {
             let updated = self
                 .references(staged.blob(name)?, sheet, table.then_some(false))
                 .map_err(|_| {
-                    unsupported(if table {
-                        "cannot adjust a table formula"
-                    } else {
-                        "cannot adjust a chart reference"
-                    })
+                    self.dependency(
+                        name,
+                        unsupported(if table {
+                            "cannot adjust a table formula"
+                        } else {
+                            "cannot adjust a chart reference"
+                        }),
+                    )
                 })?;
             changed |= staged.replace_blob(name, updated)?;
         }
