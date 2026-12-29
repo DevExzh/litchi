@@ -757,7 +757,7 @@ fn word_keeps_protected_office_files_in_named_packages() {
             let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
             assert!(stream[6..].starts_with(format!("{name}\0").as_bytes()));
             let start = 6 + 3 * (name.len() + 1) + 12;
-            assert!(&stream[start..start + bytes.len()] == bytes);
+            assert!(stream[start..start + bytes.len()] == bytes);
             let before = file.0.to_bytes().unwrap();
             file.set(&target, &[("src", src)]).unwrap();
             assert!(file.0.to_bytes().unwrap() == before);
