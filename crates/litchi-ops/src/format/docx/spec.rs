@@ -2158,7 +2158,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs in cells and content controls are edited through proven element paths; paragraphs in w:customXml wrappers, wrapped rows or cells, or markup-compatibility content selected outside runs have no proven raw position; alternate content inside runs keeps every position",
+                reason: "Paragraphs inside custom XML wrappers cannot be located safely, so edit a direct paragraph or unwrap the content in Word.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2168,7 +2168,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "runs with ambiguous ownership, including deleted runs, cannot be edited by ordinal. Direct runs, hyperlink runs and literal text in smart tags, tracked insertions and custom XML can be edited",
+                reason: "A run in a paragraph wrapped in custom XML cannot be located safely. Unwrap the paragraph in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2178,7 +2178,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "homogeneous mutation fanout",
-                reason: "one DOCX mutation admits one target kind, so a paragraph/run union is refused before staging rather than applying a descendant ordinal to the wrong leaf",
+                reason: "A single edit cannot mix paragraphs and runs, so use a separate set for each kind.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2188,7 +2188,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "text-box stories",
-                reason: "text replacement cannot discard unmodeled run content such as text boxes inside markup-compatibility alternatives. Edit a literal field result through its text run",
+                reason: "Replacing text across a text box would overwrite its contents, so edit the surrounding runs separately.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2198,7 +2198,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs are added under the body, cells and block content controls; parents whose raw position is not proven are refused",
+                reason: "A paragraph needs a block container, so add it to the body, a table cell or a block content control.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2208,7 +2208,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "add runs under a paragraph or hyperlink, or beside a run inside inline custom XML or a smart tag. Unproven paragraph positions and revision interiors remain restricted",
+                reason: "A run needs an addressable parent. Choose a paragraph or a hyperlink in that paragraph.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2218,7 +2218,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "removing a run from a hyperlink, smart tag or inline custom XML keeps its wrapper. Unproven owners and the last required paragraph, cell or row cannot be removed",
+                reason: "The last paragraph of a cell cannot be removed, so clear its text or remove the row.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2228,7 +2228,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "removal cannot split a range or a complex field, orphan a story reference or discard a tracked paragraph mark",
+                reason: "Removing one end of a range breaks the range, so close or remove the range first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2238,7 +2238,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "relative run anchors include hyperlinks, inline custom XML and smart tags. Moving by numeric position or into a different container requires a supported parent and physical position",
+                reason: "A paragraph inside a custom XML wrapper has no safe move target, so unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2248,7 +2248,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "moves that split a range or complex field, change namespace bindings or detach a tracked paragraph mark are restricted",
+                reason: "A move cannot separate the ends of a range, so close or remove the range first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2258,7 +2258,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "paragraphs and runs in cells and rich text controls can be swapped, including runs in hyperlinks, smart tags and inline custom XML. Unproven block, row and cell positions remain restricted",
+                reason: "A swap cannot locate a paragraph wrapped in custom XML. Unwrap the paragraph in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2268,7 +2268,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "swaps that split a range or complex field, change namespace bindings or detach a tracked paragraph mark are restricted",
+                reason: "A swap cannot separate the ends of a range, so close or remove the range first.",
             },
             GapSpec {
                 subject: Subject::ViewWire("html"),
