@@ -21,8 +21,7 @@ pub use page::{PageSettings, SlideContent};
 mod table;
 use formatting::{Formats, fresh_style_name};
 
-use std::collections::BTreeMap;
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 use litchi_core::{Error, Result};
 use litchi_odf_common::drawing::{GraphicAttribute, style::properties_tag};
@@ -107,6 +106,8 @@ impl StoryRef {
 pub enum Attribute {
     /// `draw:name`.
     Name,
+    /// `presentation:class` of a text frame.
+    Placeholder,
     /// `draw:z-index`, a nonnegative integer.
     ZIndex,
     /// `svg:x`, an ODF length.
@@ -196,6 +197,7 @@ fn missing(what: &str) -> Error {
 
 struct Planner<'a> {
     source: Option<&'a crate::core::OwnedPackage>,
+    annotation_limits: &'a litchi_odf_common::XmlStreamLimits,
     roles: Option<Box<placeholders::Roles>>,
     xml: &'a str,
     scene: &'a Scene,
@@ -216,19 +218,29 @@ struct Planner<'a> {
 /// Plan `changes` against `scene`, the index of `xml`.
 #[cfg(test)]
 pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan> {
-    plan_in(xml, scene, changes, None)
+    plan_in(
+        xml,
+        scene,
+        changes,
+        None,
+        &mut Vec::new(),
+        &litchi_odf_common::XmlStreamLimits::owner_default_value(),
+    )
 }
 pub(super) fn plan_in(
     xml: &str,
     scene: &Scene,
     changes: &[Change],
     source: Option<&crate::core::OwnedPackage>,
+    unchanged: &mut Vec<usize>,
+    annotation_limits: &litchi_odf_common::XmlStreamLimits,
 ) -> Result<Plan> {
     if scene.len != xml.len() {
         return Err(invalid("the ODP scene does not index this content"));
     }
     let mut planner = Planner {
         source,
+        annotation_limits,
         roles: None,
         xml,
         scene,
@@ -245,7 +257,7 @@ pub(super) fn plan_in(
     for change in changes {
         planner.change(change)?;
     }
-    planner.finish_formats(changes)?;
+    planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
     let mut edits = planner.edits;
     let mut cursor = crate::attributes::Cursor::new(xml);
