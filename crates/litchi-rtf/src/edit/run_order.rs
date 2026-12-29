@@ -145,7 +145,20 @@ impl Edit {
         };
         let left = range(from)?;
         let right = range(to)?;
+        let exact = |run: Run<'_>| {
+            super::encoded_run_insertion(
+                run.text(),
+                RunFormatPatch::new(),
+                false,
+                Some(run.format().raw()),
+                source.limits(),
+            )
+        };
         let encode = |run: Run<'_>, context: Run<'_>| {
+            let ids = |f: &crate::Formatting| (f.insert_rsid, f.delete_rsid, f.char_style_rsid);
+            if ids(run.format().raw()) != ids(context.format().raw()) {
+                return exact(run);
+            }
             let patch = RunFormatPatch::changed_from(
                 RunFormatPatch::from_run(context),
                 RunFormatPatch::from_run(run),
@@ -162,8 +175,7 @@ impl Edit {
             let dest = *marks.get(paragraph).ok_or(Error::PatchConflict)?;
             let moved = expected.remove(i);
             expected.push(moved);
-            let patch = RunFormatPatch::from_plain(source, first.format().raw());
-            let data = super::encoded_run_insertion(first.text(), patch, true, source.limits())?;
+            let data = exact(first)?;
             [(left, b"{}".to_vec()), (dest..dest, data)]
         } else {
             // The insertion restores the adjacent run's state. An empty

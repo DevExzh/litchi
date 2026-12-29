@@ -364,3 +364,35 @@ fn an_insertion_inside_a_reviewed_group_is_refused() {
     );
     assert_eq!(file.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn different_insertion_ids_travel_with_the_text() {
+    for (input, ids) in [
+        (
+            r"{\rtf1\ansi {\insrsid1 A}{\insrsid2 B}\par}",
+            [Some(2), Some(1)],
+        ),
+        (r"{\rtf1\ansi A{\insrsid2 B}\par}", [Some(2), None]),
+    ] {
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let first = "/body/p[1]/r[1]";
+        let second = "/body/p[1]/r[2]";
+        for changed in [
+            file.move_to(first, litchi_ops::Placement::End),
+            file.swap(first, second),
+        ] {
+            let changed = changed.unwrap();
+            assert_eq!(text(&changed, "/body/p[1]"), "BA");
+            let bytes = changed.to_bytes().unwrap();
+            let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+            let got = doc
+                .raw()
+                .blocks()
+                .iter()
+                .filter(|b| b.text.contains(['A', 'B']))
+                .map(|b| b.formatting.insert_rsid)
+                .collect::<Vec<_>>();
+            assert_eq!(got, ids);
+        }
+    }
+}

@@ -598,10 +598,6 @@ impl RunFormatPatch {
         self.resolved(format)
     }
 
-    pub(super) fn from_plain(source: &Package, formatting: &crate::Formatting) -> Self {
-        Self::changed_from(Self::capture(&plain(source)), Self::capture(formatting))
-    }
-
     fn capture(formatting: &crate::types::Formatting) -> Self {
         Self {
             scripts: super::scripts::Scripts::capture(formatting),

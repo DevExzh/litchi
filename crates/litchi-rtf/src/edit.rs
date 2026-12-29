@@ -6082,9 +6082,7 @@ fn commit_body_run_insertions(
                     position: *paragraph,
                     count: paragraph_run_counts.len(),
                 })?;
-        let encoding_format = if *at_mark {
-            RunFormatPatch::from_plain(&edit.source, after)
-        } else if paragraph_run_count == 0 || replay_end.is_some() {
+        let encoding_format = if paragraph_run_count == 0 || replay_end.is_some() {
             RunFormatPatch::all_from_format(after, *format)
         } else {
             format.unwrap_or_default()
@@ -6092,7 +6090,8 @@ fn commit_body_run_insertions(
         let encoded = encoded_run_insertion(
             text,
             encoding_format,
-            *at_mark || (*plain && replay_end.is_none()),
+            *plain && replay_end.is_none(),
+            at_mark.then_some(after),
             edit.source.limits(),
         )?;
         replacements.push((*source_offset..*source_offset, encoded));
@@ -6291,6 +6290,7 @@ fn encoded_run_insertion(
     text: &str,
     format: RunFormatPatch,
     plain: bool,
+    exact: Option<&crate::Formatting>,
     limits: crate::SourceLimits,
 ) -> Result<Vec<u8>, Error> {
     // A long ASCII run can exhaust the event budget if emitted as a
@@ -6300,19 +6300,20 @@ fn encoded_run_insertion(
     } else {
         encoded_unicode_run_text(text, limits)?
     };
-    let controls = encoded_run_format_controls(format, limits)?;
-    let total = 7usize
-        .saturating_add(controls.len())
-        .saturating_add(encoded.len());
-    if total > limits.max_input_bytes() {
-        return Err(Error::InputTooLarge {
-            observed: total,
-            limit: limits.max_input_bytes(),
-        });
-    }
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    output.append(if plain { br"{\plain\uc0 " } else { br"{\uc0 " })?;
-    output.append(&controls)?;
+    if let Some(raw) = exact {
+        // A patch cannot express the absence of an inherited revision ID.
+        // Reset inside this group and carry the original run's metadata.
+        output.append(br"{\plain")?;
+        Writer::new(&mut output)
+            .shared()
+            .write_formatting(raw)
+            .map_err(|error| output.map_io_error(error))?;
+        output.append(br"\uc0 ")?;
+    } else {
+        output.append(if plain { br"{\plain\uc0 " } else { br"{\uc0 " })?;
+        output.append(&encoded_run_format_controls(format, limits)?)?;
+    }
     output.append(&encoded)?;
     output.append(b"}")?;
     Ok(output.into_inner())
@@ -6452,7 +6453,7 @@ fn encoded_run_text_replacement(
     // Mixing literal spans and Unicode controls creates separate run
     // paths. Use the same continuous UTF-16 sequence as a new run.
     if !text.is_ascii() {
-        return encoded_run_insertion(text, format, false, limits);
+        return encoded_run_insertion(text, format, false, None, limits);
     }
     let encoded = encoded_literal_run_text(text, limits)?;
     let controls = encoded_run_format_controls(format, limits)?;
