@@ -476,3 +476,20 @@ fn table_and_row_backgrounds_do_not_paint_unshaded_cells() {
         assert_eq!(cells[1].props.shading.unwrap().fill.unwrap().b, 255);
     }
 }
+
+#[test]
+fn a_repeated_header_with_a_different_inner_edge_reports_the_loss() {
+    let style = r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="double" w:sz="12" w:color="FF0000"/></w:tcBorders></w:tcPr></w:tblStylePr>"#;
+    let header = "<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p/></w:tc></w:tr>";
+    let (_, single) = table(style, "", header);
+    assert!(single.is_empty());
+    let (_, repeated) = table(style, "", &header.repeat(2));
+    assert_eq!(repeated.len(), 1);
+    let edge = r#"<w:tcPr><w:tcBorders><w:bottom w:val="nil"/></w:tcBorders></w:tcPr>"#;
+    let (_, direct) = table(
+        style,
+        "",
+        &header.repeat(2).replace("<w:p/>", &format!("{edge}<w:p/>")),
+    );
+    assert!(direct.is_empty(), "{direct:?}");
+}

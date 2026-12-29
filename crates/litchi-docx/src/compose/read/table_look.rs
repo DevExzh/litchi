@@ -144,6 +144,7 @@ impl Format {
 struct Regions {
     bands: Bands,
     layers: Vec<(usize, Format)>,
+    inside_horizontal: Option<crate::compose::Border>,
     unknown: bool,
 }
 
@@ -234,6 +235,10 @@ impl Styles {
             for &i in chain.iter().rev() {
                 let own = &self.entries[i].as_ref()?.own;
                 result.bands.overlay(own.bands);
+                if let Some(t) = &styles[i].table {
+                    result.inside_horizontal =
+                        t.borders.inside_horizontal.or(result.inside_horizontal);
+                }
                 result.unknown |= own.unknown;
                 for (at, layer) in &own.layers {
                     result.add(*at, layer);
@@ -348,12 +353,18 @@ impl Reader<'_, '_> {
                     let edges = [r == 0, c == 0, r + 1 == height, c + 1 == width];
                     fmt.borders = fmt.borders.for_cell(TableBorders::default(), edges);
                 }
+                let mut header_bottom = None;
                 let mut active = 0;
                 for &(region, mut layer) in &style.layers {
                     let Some(edges) = horizontal.edges(vertical, region) else {
                         continue;
                     };
                     active |= 1 << region;
+                    // Word repeats the bottom edge on each header row.
+                    // The cell model uses the inside line within a region.
+                    if !edges[2] && matches!(ORDER[region], "firstRow" | "nwCell" | "neCell") {
+                        header_bottom = layer.borders.bottom.or(header_bottom);
+                    }
                     if layer.lost {
                         whole |= region == 0;
                         conditional |= region != 0;
@@ -371,6 +382,18 @@ impl Reader<'_, '_> {
                     );
                 }
                 let direct = &mut cell.props;
+                if let Some(bottom) = header_bottom
+                    && direct.borders.bottom.is_none()
+                {
+                    let written = fmt
+                        .borders
+                        .bottom
+                        .or(table.borders.inside_horizontal)
+                        .or(style.inside_horizontal);
+                    conditional |= written != Some(bottom)
+                        && !(written.is_none()
+                            && bottom.style == crate::compose::BorderStyle::None);
+                }
                 direct.borders = direct.borders.over(fmt.borders);
                 direct.margins = direct.margins.over(fmt.margins);
                 direct.vertical_align = direct.vertical_align.or(fmt.align);
