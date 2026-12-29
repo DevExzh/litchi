@@ -35,6 +35,17 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     // PtgName counts every Lbl, including hidden functions and procedures.
     let names = reader.defined_name_records();
     let tabs = reader.sheets();
+    for (i, sheet) in tabs.iter().enumerate() {
+        if let Some(index) = sheet.parsed_worksheet_index()
+            && let Ok(ws) = reader.xls_worksheet(index)
+            && !ws.data_tables().is_empty()
+        {
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedElement,
+                format!("dump skipped what-if tables on /sheet[{}]", i + 1),
+            ));
+        }
+    }
     let mut plan = out
         .xls_runs
         .formulas
