@@ -191,6 +191,9 @@ fn added_table_cells_explicitly_disable_fill_without_changing_builder_defaults()
         assert_eq!(table.children().len(), count);
         for cell in table.children() {
             assert_eq!(cell.props().get_int(Id::NoFillHitTest), fill);
+            // PowerPoint uses divider shapes for borders and ignores a
+            // stroke on the cell rectangle. Keep the rectangle unlined.
+            assert_eq!(cell.props().get_int(Id::NoLineDrawDash), Some(0x0008_0000));
         }
     }
 }
