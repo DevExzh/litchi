@@ -16,6 +16,44 @@ impl StoryText {
 }
 
 impl RevisionEditor {
+    /// Resolve the depth of a boundary in the staged pieces. A nested row can
+    /// end in a CR or a bell, and its depth may be stored in the Data stream.
+    pub(crate) fn table_depth_at_mark(&self, cp: u32) -> Result<u32> {
+        use crate::parts::{pap::ParagraphProperties, pap_bin_table::PapBinTable};
+        use crate::tracked_revision::codec::papx_grpprl;
+
+        let body = self
+            .paragraph_papx_at(cp)?
+            .grpprl
+            .get(2..)
+            .ok_or_else(|| super::corrupted("PAPX has no style index"))?;
+        let parsed = papx_grpprl(body)?;
+        let expanded = PapBinTable::expand_parsed_indirections(
+            body,
+            parsed,
+            self.data(),
+            &mut Default::default(),
+            0,
+        )?;
+        let direct = match expanded.as_deref() {
+            Some(data) => papx_grpprl(data)?,
+            None => parsed,
+        };
+        Ok(ParagraphProperties::direct_table_marks(direct, papx_grpprl(&[])?)?.table_depth())
+    }
+
+    /// Removing the first row can leave an inner paragraph before the
+    /// first visible outer row. Resolve its depth at its own paragraph mark.
+    pub(crate) fn exposes_nested_table(&self, range: CpRange) -> Result<bool> {
+        if range.start != 0 && self.table_depth_at_mark(range.start - 1)? != 0 {
+            return Ok(false);
+        }
+        let Some(mark) = self.story_mark_after(range.end)? else {
+            return Ok(false);
+        };
+        Ok(self.table_depth_at_mark(mark)? > 1)
+    }
+
     /// PlcfTch caches table delimiters. Its old boundaries are obsolete
     /// after a structural edit and are not anchors ([MS-DOC] 2.8.29).
     pub(crate) fn table_candidate(&self) -> Result<Self> {

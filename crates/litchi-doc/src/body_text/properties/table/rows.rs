@@ -31,6 +31,15 @@ impl Edit {
                 .editor
                 .main_units(prev, r.start)
                 .map_err(Error::Invalid)?;
+            // The projection starts at the first depth-one paragraph.
+            // A preceding inner mark belongs to the same outer cell.
+            let depth = self
+                .editor
+                .table_depth_at_mark(prev)
+                .map_err(Error::Invalid)?;
+            if depth > 1 || (unit == [13] && depth != 0) {
+                return Err(Error::Refused(Refusal::NestedTable));
+            }
             match unit.as_slice() {
                 [7] => {
                     external::row_mark(&self.editor, prev)?;
@@ -87,8 +96,17 @@ impl Edit {
 
     pub(crate) fn remove_table_rows(&mut self, rows: &[Row]) -> Result<()> {
         let first = self.row_range(rows.first().ok_or(COMPLEX)?)?;
-        let last = self.row_range(rows.last().ok_or(COMPLEX)?)?;
-        let range = first.cover(last);
+        let range = match rows {
+            [_] => first,
+            _ => first.cover(self.row_range(rows.last().ok_or(COMPLEX)?)?),
+        };
+        if self
+            .editor
+            .exposes_nested_table(range)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::NestedTable));
+        }
         self.check_row_content(range)?;
         let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         self.splice_rows(editor, range, &StoryText::default())

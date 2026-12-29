@@ -304,3 +304,136 @@ fn word_table_character_cache_does_not_anchor_the_row() {
     let removed = copy.remove(FIRST).unwrap();
     assert_eq!(cell(&removed, 1), text);
 }
+
+// The builder starts each cell with a direct paragraph. Give that paragraph
+// depth two so the chosen cell starts inside the nested table. Exercise both
+// the builder's bell terminators and Word's nested paragraph marks.
+fn nested_at_start(row: usize, column: usize, count: usize, mark: u8) -> Vec<u8> {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("before").unwrap();
+    let table = builder.add_table_in_flow(3, 2).unwrap();
+    builder
+        .set_table_cell_paragraph_runs(
+            table,
+            row,
+            column,
+            vec![("inner".into(), Default::default())],
+            litchi_doc::ParagraphFormatting {
+                in_table: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for _ in 0..count {
+        builder
+            .add_nested_table_in_cell(table, row, column, 1, 1)
+            .unwrap()
+            .set_cell_paragraph_runs(
+                0,
+                0,
+                vec![("nest".into(), Default::default())],
+                Default::default(),
+            )
+            .unwrap();
+    }
+    builder.add_paragraph("after").unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    // The explicit and automatic sprmPFInTable flags precede sprmPItap.
+    let prefix = [0x16, 0x24, 1, 0x16, 0x24, 1, 0x49, 0x66, 1, 0, 0, 0];
+    let at = bytes
+        .windows(prefix.len())
+        .position(|s| s == prefix)
+        .unwrap();
+    bytes[at + 8] = 2;
+    if mark == 13 {
+        for _ in 0..count {
+            let at = bytes
+                .windows(12)
+                .position(|s| s == b"n\0e\0s\0t\0\x07\0\x07\0")
+                .unwrap();
+            bytes[at + 8] = mark;
+            bytes[at + 10] = mark;
+        }
+    }
+    bytes
+}
+
+#[test]
+fn nested_prefix_cannot_be_left_behind_or_copied_partially() {
+    use litchi_ops::{Code, ItemResult};
+    for mark in [13, 7] {
+        let bytes = nested_at_start(0, 0, 2, mark);
+        let file = open_bytes(bytes.clone()).unwrap();
+        let mut table = BatchItem::new("remove");
+        table.path = Some(TABLE.into());
+        let mut row = BatchItem::new("remove");
+        row.path = Some(FIRST.into());
+        let mut insert = BatchItem::new("add");
+        insert.parent = Some(TABLE.into());
+        insert.kind = Some("row".into());
+        insert.index = Some(0);
+        let mut copy = BatchItem::new("add");
+        copy.parent = Some(TABLE.into());
+        copy.from = Some(FIRST.into());
+        let mut before = copy.clone();
+        before.from = Some(SECOND.into());
+        before.before = Some(FIRST.into());
+        let items = [table, row, insert, copy, before];
+        for item in &items {
+            let error = file
+                .batch(std::slice::from_ref(item), BatchMode::Atomic)
+                .unwrap_err();
+            assert!(error.message().contains("nested table"), "{error}");
+        }
+        let result = file.batch(&items, BatchMode::BestEffort).unwrap();
+        for (i, result) in result.value().iter().enumerate() {
+            let ItemResult::Failed(err) = result else {
+                panic!("edit {i} split a nested table (mark {mark})")
+            };
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert!(err.message().contains("nested table"), "{i} {mark} {err}");
+        }
+        assert!(result.file().to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn later_nested_rows_and_last_cells_keep_their_full_extent() {
+    for (row, column) in [(1, 0), (1, 1), (2, 1)] {
+        let file = open_bytes(nested_at_start(row, column, 2, 13)).unwrap();
+        let path = format!("{TABLE}/tr[{}]", row + 1);
+        for node in [
+            NewNode::wire("row").at(Placement::before(&path).unwrap()),
+            NewNode::copy_from(&path),
+        ] {
+            let error = file.add(TABLE, node).unwrap_err();
+            assert!(error.message().contains("nested table"), "{error}");
+        }
+        for target in [path.as_str(), TABLE] {
+            let removed = file.remove(target).unwrap();
+            let package = litchi_doc::Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+            let paragraphs = package.document().paragraphs().unwrap();
+            assert!(paragraphs.iter().all(|p| p.properties().table_depth() <= 1));
+            assert_eq!(paragraphs.last().unwrap().text().unwrap(), "after");
+        }
+    }
+}
+
+#[test]
+fn removing_a_row_cannot_orphan_a_following_nested_table() {
+    let file = open_bytes(nested_at_start(1, 0, 1, 13)).unwrap();
+    let error = file.remove(FIRST).unwrap_err();
+    assert!(error.message().contains("nested table"), "{error}");
+
+    // The same removal in the middle leaves the enclosing table open.
+    let file = open_bytes(nested_at_start(2, 0, 1, 13)).unwrap();
+    let removed = file.remove(SECOND).unwrap();
+    let package = litchi_doc::Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+    let rows = package.document().tables().unwrap()[0].rows().unwrap();
+    assert_eq!(rows.len(), 2);
+    let cells = rows[1].cells().unwrap();
+    assert_eq!(
+        cells[0].paragraphs_including_nested()[0].text().unwrap(),
+        "inner"
+    );
+}
