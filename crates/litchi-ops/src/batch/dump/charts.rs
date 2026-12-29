@@ -331,3 +331,29 @@ fn layouts_leave_room_for_existing_chart_commands() {
         assert!(out.warnings[0].message().contains("/sheet[1]/chart[1]"));
     }
 }
+
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn a_shortened_series_list_does_not_retry_the_workbook() {
+    use super::trial;
+    use crate::{ElementKind, Key, Props};
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let chart = Props::from_wire([
+        ("chartType", "boxWhisker"),
+        ("series1.name", "A"),
+        ("series1.values", "1,2,3"),
+        ("series2.name", "B"),
+        ("series2.values", "7,8,9"),
+    ]);
+    out.add("/sheet[1]", ElementKind::Chart, chart.clone());
+    out.add(
+        "/sheet[1]",
+        ElementKind::Chart,
+        chart.with(Key::wire("unknown"), "x".repeat(3 << 20)),
+    );
+    trial::REPLAYS.set(0);
+    Charts::default().extend(&mut out, 0);
+    assert_eq!(out.items.len(), 1);
+    assert_eq!(trial::REPLAYS.get(), 1);
+    assert!(trial::accepts(out.format, &out.items));
+}
