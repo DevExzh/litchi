@@ -164,12 +164,52 @@ mod xls {
 
     #[test]
     fn repaired_worksheets_are_shifted() {
-        // WINDOW2 page-break zoom 1, read as the default zoom.
-        round_trips("ole/xls/SingleLetterRanges.xls");
         // Stale fShrFmla flags on formulas with their own tokens.
         round_trips_sheet("ole/xls/DateTimeToNumberTestCases.xls", 2);
         // An empty sheet whose producer wrote a lone DBCELL.
         round_trips_sheet("ole/xls/SimpleWithColours.xls", 2);
+    }
+
+    #[test]
+    fn undo_restores_whole_column_index_and_preserves_the_original_zoom() {
+        // WINDOW2 page-break zoom 1 is read as the default zoom.
+        let (file, bytes) = input("ole/xls/SingleLetterRanges.xls");
+        for kind in ["column", "row"] {
+            let added = file
+                .edit(|tx| tx.add("/sheet[1]", NewNode::wire(kind).at(Placement::Start)))
+                .unwrap();
+            assert_ne!(added.file().to_bytes().unwrap(), bytes);
+            let index = if kind == "row" { "A5" } else { "B4" };
+            let cached = added
+                .file()
+                .get(&format!("/sheet[1]/{index}"))
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "cachedValue")
+                .map(|p| p.value().to_string());
+            assert_eq!(cached.as_deref(), (kind == "column").then_some("2"));
+            let undone = added.patch().inverse().apply(added.file()).unwrap();
+            assert_eq!(undone.to_bytes().unwrap(), bytes);
+
+            // A fresh deletion cannot recover the discarded result. Only the
+            // row insertion changes which value INDEX(C:C,2,1) selects.
+            let mut expected = bytes.clone();
+            if kind == "row" {
+                // BIFF Formula at A4, followed by its XF and cached number.
+                let at = bytes
+                    .windows(8)
+                    .position(|w| w == [6, 0, 41, 0, 3, 0, 0, 0])
+                    .unwrap()
+                    + 10;
+                assert_eq!(expected[at..at + 8], 2f64.to_le_bytes());
+                expected[at..at + 8].copy_from_slice(&[3, 0, 0, 0, 0, 0, 255, 255]);
+                expected[at + 8] |= 1;
+            }
+            let removed = added.file().remove(added.value()).unwrap();
+            assert_eq!(removed.to_bytes().unwrap(), expected);
+        }
     }
 
     #[test]

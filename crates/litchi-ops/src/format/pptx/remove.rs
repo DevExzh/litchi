@@ -55,6 +55,9 @@ impl Pptx {
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
         self.admit_remove_owner()?;
+        if super::write::request::target_kind(&target) == Some(super::spec::Kind::Zoom) {
+            return self.edit_zoom(&target, None, limits);
+        }
         if super::write::request::target_kind(&target) == Some(super::spec::Kind::Animation) {
             return self.edit_animation(&target, None, limits);
         }
