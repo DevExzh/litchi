@@ -348,6 +348,7 @@ pub enum Source {
         feature = "doc",
         feature = "docx",
         feature = "pptx",
+        feature = "xlsx",
         feature = "xls",
         feature = "ppt",
         feature = "encryption"
@@ -487,6 +488,7 @@ impl Source {
                 feature = "doc",
                 feature = "docx",
                 feature = "pptx",
+                feature = "xlsx",
                 feature = "xls",
                 feature = "ppt",
                 feature = "encryption"
@@ -1720,6 +1722,7 @@ impl Classify for litchi_opc::OpcError {
     feature = "doc",
     feature = "docx",
     feature = "pptx",
+    feature = "xlsx",
     feature = "xls",
     feature = "ppt",
     feature = "encryption"
@@ -3080,6 +3083,7 @@ impl Classify for litchi_rtf::Error {
 impl Classify for litchi_rtf::edit::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::DuplicateBookmark => Class::of(Code::DuplicateName),
             Self::Update { source, .. } => source.classify(),
             Self::PictureCrop { .. } => Class::of(Code::UnsupportedProperty),
             Self::Refused(refusal) => refusal.kind().classify(),
@@ -3374,7 +3378,7 @@ from_leaf!(
     litchi_opc::OpcError => Opc, None
 );
 from_leaf!(
-    #[cfg(any(feature = "doc", feature = "docx", feature = "pptx", feature = "xls", feature = "ppt", feature = "encryption"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "pptx", feature = "xlsx", feature = "xls", feature = "ppt", feature = "encryption"))]
     litchi_cfb::OleError => Cfb, None
 );
 from_leaf!(#[cfg(feature = "docx")] litchi_docx::Error => Docx, Some(FileFormat::Docx));

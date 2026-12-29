@@ -57,6 +57,8 @@ impl<'a> Bookmark<'a> {
 pub struct BookmarkTable<'a> {
     /// All bookmarks in the document
     bookmarks: Vec<Bookmark<'a>>,
+    /// Offsets of the paired control words in the lexer view. Zero means no source marker.
+    pub(crate) markers: Vec<(u32, u32)>,
 }
 
 impl<'a> BookmarkTable<'a> {
@@ -66,6 +68,25 @@ impl<'a> BookmarkTable<'a> {
     pub fn new() -> Self {
         Self {
             bookmarks: Vec::new(),
+            markers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn into_owned(self) -> BookmarkTable<'static> {
+        BookmarkTable {
+            markers: self.markers,
+            bookmarks: self
+                .bookmarks
+                .into_iter()
+                .map(|mark| Bookmark {
+                    name: Cow::Owned(mark.name.into_owned()),
+                    content: Cow::Owned(mark.content.into_owned()),
+                    position: mark.position,
+                    first_column: mark.first_column,
+                    last_column: mark.last_column,
+                    is_public: mark.is_public,
+                })
+                .collect(),
         }
     }
 
@@ -93,5 +114,29 @@ impl<'a> BookmarkTable<'a> {
     #[must_use]
     pub fn contains(&self, name: &str) -> bool {
         self.get(name).is_some()
+    }
+}
+
+pub(crate) fn nested_target(code: &[u8]) -> Option<String> {
+    local_target(std::str::from_utf8(code).ok()?).map(Cow::into_owned)
+}
+
+fn local_target(instruction: &str) -> Option<Cow<'_, str>> {
+    use crate::field::ParsedFieldCode as Code;
+    match crate::field::parse_field_code(instruction) {
+        Code::Hyperlink(link) if link.external_target.is_none() => link.bookmark,
+        Code::Reference(r) | Code::PageReference(r) | Code::NoteReference(r) => Some(r.bookmark),
+        _ => None,
+    }
+}
+
+impl crate::Package {
+    /// Local bookmark operands of references and links, including nested instructions.
+    pub fn bookmark_references(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let nested = &self.model().text_provenance().nested_targets;
+        self.fields()
+            .iter()
+            .filter_map(|f| local_target(&f.instruction))
+            .chain(nested.iter().map(|s| Cow::Borrowed(s.as_str())))
     }
 }

@@ -8,6 +8,7 @@
 
 mod binary;
 mod package;
+mod patch;
 mod semantic;
 
 pub(super) use binary::{
