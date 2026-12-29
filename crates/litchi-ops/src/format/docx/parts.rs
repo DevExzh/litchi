@@ -49,7 +49,8 @@ pub(crate) struct Cache {
     pub(super) text_boxes: OnceLock<Vec<super::shape::TextBox>>,
     pub(super) revisions: OnceLock<Vec<Arc<litchi_docx::revision::Revision>>>,
     pub(super) sections: OnceLock<litchi_docx::section::Inventory>,
-    styles: OnceLock<Option<StyleCatalog>>,
+    styles: OnceLock<Option<Arc<StyleCatalog>>>,
+    pub(super) effective: super::effective::Cache,
     numbering: OnceLock<Option<NumberingCatalog>>,
     stories: OnceLock<Vec<Story>>,
     /// The section kind of each story, read from the section inventory
@@ -104,6 +105,10 @@ pub(super) fn source_or<T>(
 
 /// The styles part of `docx`, or `None` when it has none.
 pub(super) fn styles(docx: &Docx) -> Result<Option<&StyleCatalog>> {
+    Ok(shared_styles(docx)?.map(Arc::as_ref))
+}
+
+pub(super) fn shared_styles(docx: &Docx) -> Result<Option<&Arc<StyleCatalog>>> {
     let cache = docx.parts();
     if let Some(catalog) = cache.styles.get() {
         docx.owner().check_source()?;
@@ -112,7 +117,7 @@ pub(super) fn styles(docx: &Docx) -> Result<Option<&StyleCatalog>> {
     let loaded = source_or(docx, litchi_docx::Package::style_catalog, |package| {
         package.style_catalog()
     })?;
-    Ok(cache.styles.get_or_init(|| loaded).as_ref())
+    Ok(cache.styles.get_or_init(|| loaded.map(Arc::new)).as_ref())
 }
 
 /// The numbering part of `docx`, or `None` when it has none.
@@ -1252,8 +1257,10 @@ macro_rules! seeded_registry {
 
 // The style node, in `WordHandler.Query` `/styles/<id>` order: identity
 // and UI flags, then the run properties, then the paragraph properties.
+pub(crate) const STYLE_PROPS: &[PropSpec] =
+    super::effective::keys::STYLES.split_at(STYLE_LOCAL.len()).0;
 crate::registry::registry! {
-    pub(crate) STYLE_PROPS, STYLE_REGISTRY: PartSetter {
+    pub(crate) STYLE_LOCAL, STYLE_REGISTRY: PartSetter {
     ra("id", ValueType::Text, PartSetter::Style(StyleKey::Id), Constraint::NotEmpty),
     rsa("name", ValueType::Text, PartSetter::Style(StyleKey::Name), Constraint::None),
     ra("type", ValueType::Token(&STYLE_TYPE), PartSetter::Style(StyleKey::Type), Constraint::None),

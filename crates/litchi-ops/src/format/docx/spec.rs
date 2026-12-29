@@ -918,11 +918,21 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 155, { alia
     write_set_add("border", ValueType::Text, Setter::StyleBorder(None), Constraint::NotEmpty),
     ], aliases::CHARACTER, aliases::PARAGRAPH);
 
-pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
+// Keep the empty mark alias outside the write registry. Paragraph add
+// already accepts kern through the initial run's registry.
+pub(super) const PARAGRAPH_LOCAL: &[PropSpec] =
+    &super::effective::keys::append::<{ PARAGRAPH_REGISTRY.readable().len() + 1 }>(
+        &PARAGRAPH_REGISTRY.readable(),
+        &[PropSpec::new("kern", ValueType::Int)],
+    );
+pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = super::effective::keys::PARAGRAPH
+    .split_at(PARAGRAPH_LOCAL.len())
+    .0;
+pub(crate) const RUN_PROPS: &[PropSpec] = super::effective::keys::RUN.split_at(RUN_LOCAL.len()).0;
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
 #[rustfmt::skip]
-pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 55, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
+pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 58, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
     writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
     writable("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty, true),
     writable("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty, true),
@@ -977,9 +987,12 @@ pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 55, { aliases::CH
     writable("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty, true),
     writable("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty, true),
     writable("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty, true),
+    crate::registry::Entry::read(PropSpec::new("shading.val", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
+    crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
     ], aliases::CHARACTER, aliases::RUN);
-pub(crate) static RUN_PROPS: &[PropSpec] = &RUN_REGISTRY.readable();
+pub(super) const RUN_LOCAL: &[PropSpec] = &RUN_REGISTRY.readable();
 
 // `HyperlinkToNode`, in its order: the link's attributes, then the
 // formatting of its first run that holds text.
@@ -1589,7 +1602,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         "/header[N]/p[M]",
                         "/footnote[N]/p[M]",
                     ],
-                    PARAGRAPH_PROPS,
+                    super::effective::keys::PARAGRAPH,
                 ),
                 &["paraId", "textId"],
             ),
@@ -1600,7 +1613,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Paragraph],
                 &[],
                 &["/body/p[N]/r[M]"],
-                RUN_PROPS,
+                super::effective::keys::RUN,
             ),
             element(
                 K::Hyperlink,
@@ -1789,7 +1802,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Styles],
                 &[],
                 &["/styles/<id or name>"],
-                super::parts::STYLE_PROPS,
+                super::effective::keys::STYLES,
             ),
             element(
                 K::Numbering,

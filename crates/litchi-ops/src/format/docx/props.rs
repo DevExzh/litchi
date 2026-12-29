@@ -4,8 +4,8 @@
 //! `format` reads the node's typed direct properties once
 //! (`Paragraph::direct_properties`, `Run::direct_properties`,
 //! `Table::properties`, `Row::properties`, `Cell::properties`) and yields
-//! the entries by table index. Values are local, never effective: nothing
-//! is inherited from styles or document defaults. An
+//! the entries by table index. Direct values stay local. The optional
+//! effective properties follow them in a separate projection. An
 //! explicitly-off flag is `false`, an unset one absent; theme colours stay
 //! theme references. Each value is printed the way OfficeCLI prints its key
 //! (`12pt`, `1.15x`, `#1F4E79`, `"2880dxa"`).
@@ -182,11 +182,12 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
-    entries(node, None, true)
+    entries(node, None, true, false)
 }
 
 pub(super) fn property<'n>(node: &'n Node<'_>, index: usize) -> Result<Option<NodeValue<'n>>> {
-    Ok(entries(node, None, (P_FRAME..P_TEXT).contains(&index))?.get(index))
+    let inherited = super::effective::start(node.kind).is_some_and(|start| index >= start);
+    Ok(entries(node, None, (P_FRAME..P_TEXT).contains(&index), inherited)?.get(index))
 }
 
 impl Node<'_> {
@@ -198,17 +199,19 @@ impl Node<'_> {
     ) -> Result<Format<'_>> {
         let owner = self.document().owner();
         owner.check_source()?;
-        owner.finish(entries(self, Some(frames), true))
+        owner.finish(entries(self, Some(frames), true, false))
     }
 }
 
 /// The node's `format` entries, with what the runs of a paragraph have in
 /// common only outside a dump.
-fn entries<'n>(
+pub(super) fn entries<'n>(
     node: &'n Node<'_>,
     dump: Option<&mut super::setters::frame::Dump>,
     include_frame: bool,
+    resolve: bool,
 ) -> Result<Format<'n>> {
+    let runs = dump.is_none();
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
             docx: node.docx,
@@ -225,7 +228,7 @@ fn entries<'n>(
             } else {
                 paragraph.direct_properties_without_frame()?
             }),
-            text: super::paragraph_text::Text::new(dump.is_none().then_some(paragraph)),
+            text: super::paragraph_text::Text::new(runs.then_some(paragraph)),
             id: litchi_docx::document::raw::paragraph_ids(paragraph)?
                 .para_id()
                 .map(|id| format!("{:08X}", id.get())),
@@ -379,6 +382,11 @@ fn entries<'n>(
         _ => false,
     };
     require_valid(invalid)?;
+    if resolve && let Some(start) = super::effective::start(node.kind) {
+        let values = super::effective::read(node, &props);
+        let source = Source::Docx(Props::Resolved(Box::new((props, start, values))));
+        return Ok(Format::new(node.kind.spec().props, source).without(node.kind.spec().identities));
+    }
     // A part element's semantic identity (`type`) is an ordinary property;
     // its native identifiers (`id`, `ilvl`) are raw-only, as list ids are
     // for RTF.
@@ -402,6 +410,13 @@ fn entries<'n>(
     // Skip the initial-run add keys and, on ordinary paragraphs, all
     // paragraph-mark keys. The prefix keeps query indices unchanged.
     let table = match &props {
+        Props::Run(_) if !runs => &RUN_PROPS[..R_PATTERN],
+        Props::Run(_) => RUN_PROPS,
+        Props::Paragraph { props, .. }
+            if runs && props.mark.as_ref().is_some_and(|m| m.kerning.is_some()) =>
+        {
+            PARAGRAPH_PROPS
+        },
         Props::Paragraph { props, .. } if props.frame.is_none() => {
             &table[..if props.mark.is_none() {
                 P_MARK
@@ -465,6 +480,7 @@ pub(crate) struct SdtProps {
 /// A DOCX node's parsed property set, read once per `format` request; the
 /// node view's and the query walker's source of `format` values.
 pub(crate) enum Props<'a> {
+    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
     /// No readable properties.
     None,
     /// An equation: its mode, its LaTeX and its OMML.
@@ -525,6 +541,13 @@ impl<'a> Props<'a> {
     /// The value of the property at `index` in the node kind's table.
     pub(crate) fn get(&self, index: usize) -> Option<NodeValue<'a>> {
         match self {
+            Self::Resolved(full) => {
+                if index < full.1 {
+                    full.0.get(index)
+                } else {
+                    full.2.get(index - full.1)?.clone()
+                }
+            },
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
             Self::Document(props) => props.value(index),
@@ -534,6 +557,10 @@ impl<'a> Props<'a> {
                 text,
                 id,
             } => match index {
+                P_KERN => {
+                    let value = props.mark.as_ref()?.kerning?;
+                    text.empty().then_some(NodeValue::Int(value.0))
+                },
                 P_RUNS..P_MARK => text.value(docx, index - P_RUNS),
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)
@@ -572,6 +599,7 @@ impl<'a> Props<'a> {
 impl std::fmt::Debug for Props<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::Resolved(_) => "Props::Resolved",
             Self::None => "Props::None",
             Self::Equation(_) => "Props::Equation",
             Self::Document(..) => "Props::Document",
@@ -611,7 +639,7 @@ fn twips(value: i64) -> Option<NodeValue<'static>> {
         .map(|twips| NodeValue::Length(Length::from_twips(twips)))
 }
 
-fn half_points(value: i64) -> Option<NodeValue<'static>> {
+pub(super) fn half_points(value: i64) -> Option<NodeValue<'static>> {
     i32::try_from(value)
         .ok()
         .map(|half| NodeValue::Length(Length::from_half_points(half)))
@@ -659,7 +687,7 @@ const fn scheme(theme: Theme) -> Option<Scheme> {
     })
 }
 
-const fn hex_color(value: HexColor) -> Color {
+pub(super) const fn hex_color(value: HexColor) -> Color {
     match value {
         HexColor::Auto => Color::AUTO,
         HexColor::Rgb([red, green, blue]) => Color::rgb(red, green, blue),
@@ -901,6 +929,7 @@ const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
 const P_FRAME: usize = index_of(PARAGRAPH_PROPS, "framePr.w");
 const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
 const P_RUNS: usize = index_of(PARAGRAPH_PROPS, "font.latin");
+const P_KERN: usize = index_of(PARAGRAPH_PROPS, "kern");
 const P_MARK: usize = index_of(PARAGRAPH_PROPS, "markRPr.rtl");
 const P_TABS: usize = index_of(PARAGRAPH_PROPS, "tabs");
 const P_KEEP_NEXT: usize = index_of(PARAGRAPH_PROPS, "keepNext");
@@ -1107,6 +1136,9 @@ const R_CHAR_SPACING: usize = index_of(RUN_PROPS, "charSpacing");
 const R_STYLE: usize = index_of(RUN_PROPS, "rStyle");
 const R_RTL: usize = index_of(RUN_PROPS, "rtl");
 const R_VERT_ALIGN: usize = index_of(RUN_PROPS, "vertAlign");
+const R_PATTERN: usize = index_of(RUN_PROPS, "shading.val");
+const R_BACKGROUND: usize = index_of(RUN_PROPS, "shading.fill");
+const R_FOREGROUND: usize = index_of(RUN_PROPS, "shading.color");
 const R_KERN: usize = index_of(RUN_PROPS, "kern");
 const R_FILL: usize = index_of(RUN_PROPS, "fill");
 const R_SHADING: usize = index_of(RUN_PROPS, "shading");
@@ -1204,6 +1236,18 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_STYLE => props.style.as_deref().map(owned),
         R_RTL => Character::Rtl.read(props),
         R_VERT_ALIGN => Character::Vertical.read(props),
+        R_PATTERN | R_BACKGROUND | R_FOREGROUND => {
+            use direct::ShadingPattern::{Clear, Nil, Solid};
+            let s = props.shading?;
+            if matches!(s.pattern, Clear | Nil | Solid) {
+                return None;
+            }
+            match index {
+                R_PATTERN => Some(NodeValue::Token(s.pattern.as_str())),
+                R_BACKGROUND => shading_fill(s),
+                _ => shading_color(s),
+            }
+        },
         R_KERN => Character::Kern.read(props),
         R_FILL => Character::Fill.read(props),
         R_SHADING => Character::Shading.read(props),

@@ -536,6 +536,13 @@ fn validate_lambda(element: &Element) -> Result<()> {
     validate_no_character_data(element)?;
     let children: Vec<_> = element.children().collect();
     let mut index = consume_bound_variables(&children, 0);
+    // A final interval can itself be the lambda body. In this position
+    // MathML 3 §4.4.1.1 requires two endpoint expressions.
+    if let [body] = &children[index..]
+        && is_named(Some(body), "interval")
+    {
+        return validate_exact_content_expressions(body, 2);
+    }
     index = consume_domain_qualifier(&children, index);
     if children.len() != index.saturating_add(1)
         || !children
