@@ -853,6 +853,7 @@ pub struct Draft {
     entries: Vec<Entry>,
     metadata: Option<SourceMetadata>,
     inserted: BTreeMap<Reference, StoredCell>,
+    had_cells_on_first_insert: bool,
     removed: BTreeSet<Reference>,
     // Sorted, unique input is already its own binary-search index.
     unordered_index: Option<BTreeMap<Reference, CellIndex>>,
@@ -885,6 +886,7 @@ impl Draft {
             entries,
             metadata: None,
             inserted: BTreeMap::new(),
+            had_cells_on_first_insert: false,
             removed: BTreeSet::new(),
             unordered_index,
             limits,
@@ -1354,6 +1356,12 @@ impl Draft {
                 observed: self.inserted.len().saturating_add(1),
                 maximum: self.limits.cells,
             });
+        }
+        // BrtWsDim starts over if a removal emptied the sheet before
+        // the first insertion. Later removals cannot change that decision.
+        if self.inserted.is_empty() {
+            self.had_cells_on_first_insert =
+                self.source_metadata()?.source_cells.len() > self.removed.len();
         }
         self.inserted.insert(
             reference,
@@ -2604,7 +2612,6 @@ fn xnum_error(_context: &'static str) -> Error {
 fn rebuild_stream(edit: &Draft) -> Result<Vec<u8>> {
     let final_columns = final_row_columns(edit)?;
     let existing_rows = source_rows(&edit.source, edit.limits)?;
-    let source_has_cells = source_contains_cells(&edit.source, edit.limits)?;
     let structural_rows = edit
         .inserted
         .keys()
@@ -2814,7 +2821,7 @@ fn rebuild_stream(edit: &Draft) -> Result<Vec<u8>> {
                 let payload = expanded_dimensions(
                     record.payload(),
                     edit.inserted.values(),
-                    source_has_cells,
+                    edit.had_cells_on_first_insert,
                 )?;
                 Encoder::new(&mut output, edit.limits.raw).write_record(kind::WS_DIM, &payload)?;
             },
@@ -2907,29 +2914,6 @@ fn source_rows(source: &[u8], limits: Limits) -> Result<BTreeSet<u32>> {
         }
     }
     Ok(rows)
-}
-
-fn source_contains_cells(source: &[u8], limits: Limits) -> Result<bool> {
-    let mut in_sheet_data = false;
-    let mut frt_depth = 0usize;
-    for item in Records::new(source, limits.raw) {
-        let record = item?;
-        match record.kind() {
-            kind::BEGIN_SHEET_DATA => in_sheet_data = true,
-            kind::END_SHEET_DATA => in_sheet_data = false,
-            kind::FRT_BEGIN if in_sheet_data => {
-                frt_depth = frt_depth.checked_add(1).ok_or(Error::CapacityOverflow {
-                    resource: "worksheet FRT nesting depth",
-                })?;
-            },
-            kind::FRT_END if in_sheet_data => frt_depth = frt_depth.saturating_sub(1),
-            cell_kind if in_sheet_data && frt_depth == 0 && is_any_cell(cell_kind) => {
-                return Ok(true);
-            },
-            _ => {},
-        }
-    }
-    Ok(false)
 }
 
 fn encode_row_header(source: &[u8], columns: Option<&BTreeSet<u32>>) -> Result<Vec<u8>> {
