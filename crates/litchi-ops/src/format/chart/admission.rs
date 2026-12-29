@@ -70,6 +70,7 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
         for (pos, (key, _)) in props.as_slice().iter().enumerate().rev() {
             if let Some((index, entry)) = self.lookup(key.as_str())
                 && entry.spec.name != "preset"
+                && !self.format_key(index).is_some_and(FormatKey::is_layout)
                 && !seen.insert(index)
             {
                 skipped.push(pos);

@@ -63,10 +63,7 @@ fuzz_target!(|data: &[u8]| {
     }
     text.push('}');
     if rtf_bound::too_deep(deepest) {
-        assert!(matches!(
-            Package::from_bytes(text.as_bytes()),
-            Err(rtf::Error::MalformedDocument(_))
-        ));
+        rtf_bound::assert_depth_limit(Package::from_bytes(text.as_bytes()));
         return;
     }
     let open = |max_events| {

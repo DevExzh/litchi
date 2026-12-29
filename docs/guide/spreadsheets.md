@@ -630,7 +630,8 @@ set either to `none` to remove it. On a chart with a title, use
 An XLSB dump replays the charts that `add` can build with exactly the same
 content. It warns once per sheet about others, such as charts from another
 program or with values from formulas. An XLSX dump also replays extended
-charts with inline data when it can reproduce their markup and placement.
+charts and ordinary charts with a [manual layout](editing.md#chart-layout)
+when they use inline data and it can reproduce their markup and placement.
 It warns about other charts.
 
 ## Excel rule formulas

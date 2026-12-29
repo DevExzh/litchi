@@ -244,6 +244,7 @@ fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
         .ok_or_else(|| Error::Invalid("the chart family has no authoring form".into()))?;
     let mut named = Vec::new();
     let mut spec = Spec::new(variant).with_legend(chart.legend.as_ref().map(|l| l.position));
+    spec.read_layouts(chart);
     if let Some(title) = title_text(chart.title.as_ref()) {
         spec = spec.with_title(title);
     }
