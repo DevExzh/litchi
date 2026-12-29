@@ -3,6 +3,38 @@ use super::{Arc, Edit, Position, SlideEditSurface, SourcePayload};
 use crate::opened::ShapeBatch;
 use crate::{Error, Result};
 
+/// Unwrapping an equation can leave its namespace on the surviving
+/// shape. The scene is rewritten even though the block has disappeared.
+/// A declaration on the tree itself or a URI in text proves nothing.
+pub(super) fn has_unwrapped_shape(xml: &[u8]) -> Result<bool> {
+    use litchi_ooxml_common::mce::NAMESPACE;
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+
+    if memchr::memmem::find(xml, NAMESPACE.as_bytes()).is_none() {
+        return Ok(false);
+    }
+    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
+    loop {
+        match reader.read_resolved_event()? {
+            (ns, Event::Start(tag))
+                if crate::namespace::is_presentationml_name(&ns, tag.name(), b"sp") =>
+            {
+                for attribute in tag.checked_attributes() {
+                    let attribute = attribute.map_err(quick_xml::Error::from)?;
+                    if attribute.key.as_namespace_binding().is_some()
+                        && attribute.value.as_ref() == NAMESPACE.as_bytes()
+                    {
+                        return Ok(true);
+                    }
+                }
+            },
+            (_, Event::Eof) => return Ok(false),
+            _ => {},
+        }
+    }
+}
+
 enum Change<'a> {
     Splice(ShapeBatch<'a>),
     Move(Position, Position),

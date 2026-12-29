@@ -104,6 +104,21 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+In a DOCX, `swap` exchanges two paragraphs or two runs, including those
+in table cells and rich text content controls. For example, swapping
+`/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
+exchanges the first paragraphs of two cells while keeping each cell's
+formatting in place.
+
+Address runs inside hyperlinks, smart tags and inline custom XML by their
+position in the paragraph. When the parent is the paragraph, adding
+after the last run of a hyperlink puts the new text outside the link.
+To make the new text clickable, use the hyperlink as the parent, for
+example `/body/p[1]/hyperlink[1]`. You can append or specify a run in
+that link as an anchor. The returned path uses the paragraph's `r[N]`
+numbering. Removing a run leaves its wrapper in place. To move a whole
+field or bookmark, select a paragraph that contains both ends.
+
 Setting `bold`, `italic`, `underline`, `strike`, `size`, `font`, `color` or
 `highlight` on a DOCX paragraph formats all its runs, and its paragraph mark
 when the mark has formatting of its own. An empty paragraph keeps the

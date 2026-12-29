@@ -76,11 +76,8 @@ pub(super) fn role(stream: Stream, k: Kind) -> Role {
             | kind::BEGIN_TIMELINE_CACHE_ID
             | kind::END_TIMELINE_CACHE_ID,
         ) => Metadata,
-        // WbFactoid, FileRecover, UserBookView, function groups, WbProp14,
-        // WorkBookPr15, RevisionPtr and the calculation feature directory.
-        (Book, k) if matches!(k.get(), 154 | 155 | 397 | 664..=666 | 1117 | 2091 | 3073 | 5095..=5097) => {
-            Metadata
-        },
+        // Also allow user workbook views and function groups for grid edits.
+        (Book, k) if kind::workbook_metadata(k) || matches!(k.get(), 397 | 664..=666) => Metadata,
         (Sheet | Table, kind::BEGIN_A_FILTER) => Address,
         (
             Sheet | Table,
