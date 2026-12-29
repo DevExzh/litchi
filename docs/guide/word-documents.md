@@ -221,7 +221,17 @@ IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
-to review one DOCX change, or on `/revision` to review the main story atomically.
+to review one DOCX change. The unfiltered `/revision` command also reviews
+headers, footers, footnotes, endnotes and comments. A header or footer
+shared by several sections is reviewed once. Indexed and filtered paths
+still address the main story.
+
+If a change cannot be reviewed safely, a bulk command leaves it in place
+and reports its original position and the reason in a warning. The same
+warnings appear in both batch modes. Use `File::apply` to inspect them in
+Rust. Direct `File::set` and `Edit::set` calls have no warning result and
+require the entire selection to succeed.
+
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
 works with `get` and as a review target in single commands, batches and
 transactions. Keep the XML names and their casing exactly
@@ -238,7 +248,8 @@ joined paragraph takes the style, numbering and other formatting of the
 following paragraph, even if either paragraph is empty. For consecutive
 marks, the last paragraph supplies the formatting. A section break on a
 removed mark disappears. Immediately before a table, the text joins the
-first paragraph of the first cell. Bookmarks and other range boundaries
+first paragraph of the first cell. A bookmark at the start of the cell
+still covers just the original text. Bookmarks and other range boundaries
 between the paragraphs stay between their runs. A single-paragraph content
 control can become an inline control around its own runs.
 
@@ -247,8 +258,8 @@ mark keeps the paragraph in place. Rejecting an inserted final paragraph
 in a cell leaves an empty paragraph. Accepting its full deletion removes
 it if the cell still has a preceding paragraph. A fully removed paragraph
 before a table of contents leaves the contents unchanged. If joining text
-would discard a custom XML block or split a control, review fails without
-changing the document.
+would discard a custom XML block or split a control, the mark stays
+open for review in Word.
 
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
@@ -256,8 +267,8 @@ complete named inline move or a whole-paragraph move reviews both sides,
 including the moved paragraph marks. Text before the move range stays
 at its original location and joins the following paragraph when the mark
 goes. If text inside the outgoing range would spill into another paragraph,
-review names the affected move and leaves the document unchanged. An ambiguous historical list definition also returns
-`unsupported_capability` and preserves the document. Review works while
+review names the affected move. An ambiguous historical list definition
+also needs manual review. Review works while
 Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to
 review.
