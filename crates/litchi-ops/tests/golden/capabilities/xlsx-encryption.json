@@ -6177,60 +6177,6 @@
       "reason": "sheet creation supports name, hidden and explicit placement, defaulting name to Sheet plus catalog count plus one; ifExists, placeholder claiming and additional sheet properties remain pending"
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "an encrypted XLSX requires explicit re-encryption for publication; ordinary output never silently emits plaintext"
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

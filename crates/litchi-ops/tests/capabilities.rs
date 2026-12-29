@@ -802,10 +802,7 @@ fn docx_write_context_gaps_are_explicit() {
             )
         })
         .collect();
-    assert_eq!(
-        operation_gaps.len(),
-        25 + if cfg!(feature = "encryption") { 8 } else { 0 }
-    );
+    assert_eq!(operation_gaps.len(), 25);
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
@@ -907,13 +904,6 @@ fn docx_write_context_gaps_are_explicit() {
     ] {
         assert!(subjects.contains(&expected), "missing {expected:?}");
     }
-    #[cfg(feature = "encryption")]
-    assert!(subjects.contains(&Subject::OperationWire {
-        verb: "save",
-        element: "document",
-        context: "encrypted-without-reencrypt",
-    }));
-
     let json = serde_json::to_value(caps).unwrap();
     let json_gaps = json["gaps"].as_array().unwrap();
     assert!(json_gaps.iter().any(|gap| {
@@ -936,28 +926,6 @@ fn docx_write_context_gaps_are_explicit() {
             }),
             "missing serialized create gap {context}"
         );
-    }
-    #[cfg(feature = "encryption")]
-    {
-        let encrypted_gap = operation_gaps
-            .iter()
-            .find(|gap| {
-                gap.subject()
-                    == Subject::OperationWire {
-                        verb: "save",
-                        element: "document",
-                        context: "encrypted-without-reencrypt",
-                    }
-            })
-            .expect("missing encrypted publication gap");
-        assert_eq!(encrypted_gap.code(), Code::DocumentProtected);
-        assert!(json_gaps.iter().any(|gap| {
-            gap["subject"] == "operation"
-                && gap["verb"] == "save"
-                && gap["element"] == "document"
-                && gap["context"] == "encrypted-without-reencrypt"
-                && gap["code"] == "document_protected"
-        }));
     }
     assert!(
         caps.element(litchi_ops::ElementKind::Paragraph)

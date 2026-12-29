@@ -675,25 +675,9 @@ impl Capabilities {
                         protected = handle.is_encrypted();
                     }
                 }
-                #[cfg(feature = "encryption")]
+                #[cfg(encrypted_ooxml)]
                 {
-                    let file = match file {
-                        File::Signed(signed) => signed.file(),
-                        file => file,
-                    };
-                    #[cfg(feature = "xlsb")]
-                    if let File::Xlsb(handle) = file {
-                        protected = handle.requires_reencryption();
-                    }
-                    #[cfg(feature = "xlsx")]
-                    if let File::Xlsx(handle) = file {
-                        protected = handle.requires_reencryption();
-                    }
-                    #[cfg(feature = "pptx")]
-                    if let File::Pptx(handle) = file {
-                        protected = handle.requires_reencryption();
-                    }
-                    let _ = file;
+                    protected |= file.protection().is_some();
                 }
                 let _ = &mut protected;
                 protected
@@ -801,6 +785,7 @@ impl Capabilities {
         }
         if self.ordinary_output_protected
             && (verb.is_edit() || matches!(verb, Verb::Save | Verb::Export))
+            && matches!(self.format, Some(FileFormat::Xls | FileFormat::Ppt))
         {
             if self.format == Some(FileFormat::Xls) {
                 return Refusal {
@@ -809,23 +794,10 @@ impl Capabilities {
                     reason: "the unlocked XLS owner refuses ordinary publication to prevent plaintext output",
                 }.support();
             }
-            #[cfg(feature = "ppt")]
-            if self.format == Some(FileFormat::Ppt) {
-                return Refusal {
-                    code: Code::DocumentProtected,
-                    follow_up: "password-preserving PPT publication",
-                    reason: "the unlocked encrypted presentation refuses ordinary plaintext publication",
-                }
-                .support();
-            }
-            #[cfg(feature = "pptx")]
-            if self.adapter() == Some(Adapter::Pptx) {
-                return Refusal { code: Code::DocumentProtected, follow_up: "use SaveOptions::reencrypt for encrypted publication; native encrypted edits remain pending", reason: "the unlocked encrypted presentation refuses ordinary plaintext publication and native editing" }.support();
-            }
             return Refusal {
                 code: Code::DocumentProtected,
-                follow_up: "SaveOptions::reencrypt; encryption-profile-preserving native edits",
-                reason: "the unlocked encrypted workbook requires re-encryption for publication and refuses native editing",
+                follow_up: "password-preserving PPT publication",
+                reason: "the unlocked encrypted presentation refuses ordinary plaintext publication",
             }.support();
         }
         if matches!(verb, Verb::Import | Verb::Evaluate) {
@@ -1122,6 +1094,15 @@ impl Capabilities {
 
     /// Whether this report's format has an integrated publisher.
     fn export_support(&self) -> Support {
+        #[cfg(encrypted_ooxml)]
+        if self.ordinary_output_protected {
+            return Refusal {
+                code: Code::DocumentProtected,
+                follow_up: "explicitly save a plaintext copy before converting",
+                reason: "conversion would remove the document password",
+            }
+            .support();
+        }
         #[cfg(feature = "conversion")]
         {
             if matches!(
@@ -2287,75 +2268,6 @@ static XLSX_MANAGED_PUBLICATION_GAP: GapSpec = GapSpec {
     reason: "OpenOptions::execution checks open-boundary cancellation only; unified opens do not yet retain a managed owner for publication budgeting",
 };
 
-#[cfg(all(feature = "xlsx", feature = "encryption"))]
-static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 6] = [
-    encrypted_xlsx_edit_gap(Verb::Set),
-    encrypted_xlsx_edit_gap(Verb::Add),
-    encrypted_xlsx_edit_gap(Verb::Remove),
-    encrypted_xlsx_edit_gap(Verb::Edit),
-    encrypted_xlsx_edit_gap(Verb::Batch),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Save,
-            element: ElementKind::Workbook,
-            context: "encrypted-without-reencrypt",
-        },
-        code: Code::DocumentProtected,
-        follow_up: "SaveOptions::reencrypt",
-        reason: "an encrypted XLSX requires explicit re-encryption for publication; ordinary output never silently emits plaintext",
-    },
-];
-
-/// A decrypted XLSB keeps its encryption profile: edits are refused, and
-/// publication needs explicit re-encryption. These gaps only exist in builds
-/// that expose encryption.
-#[cfg(all(feature = "xlsb", feature = "encryption"))]
-static XLSB_SECURITY_OPTION_GAPS: [GapSpec; 6] = [
-    encrypted_xlsb_edit_gap(Verb::Set),
-    encrypted_xlsb_edit_gap(Verb::Add),
-    encrypted_xlsb_edit_gap(Verb::Remove),
-    encrypted_xlsb_edit_gap(Verb::Edit),
-    encrypted_xlsb_edit_gap(Verb::Batch),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Save,
-            element: ElementKind::Workbook,
-            context: "encrypted-without-reencrypt",
-        },
-        code: Code::DocumentProtected,
-        follow_up: "SaveOptions::reencrypt",
-        reason: "an encrypted XLSB requires explicit re-encryption for publication; ordinary output never silently emits plaintext",
-    },
-];
-
-#[cfg(all(feature = "xlsb", feature = "encryption"))]
-const fn encrypted_xlsb_edit_gap(verb: Verb) -> GapSpec {
-    GapSpec {
-        subject: Subject::Operation {
-            verb,
-            element: ElementKind::Workbook,
-            context: "unlocked-encrypted-owner",
-        },
-        code: Code::DocumentProtected,
-        follow_up: "XLSB encryption-profile-preserving native edits",
-        reason: "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile",
-    }
-}
-
-#[cfg(all(feature = "xlsx", feature = "encryption"))]
-const fn encrypted_xlsx_edit_gap(verb: Verb) -> GapSpec {
-    GapSpec {
-        subject: Subject::Operation {
-            verb,
-            element: ElementKind::Workbook,
-            context: "unlocked-encrypted-owner",
-        },
-        code: Code::DocumentProtected,
-        follow_up: "XLSX encryption-profile-preserving native edits",
-        reason: "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile",
-    }
-}
-
 #[cfg(feature = "xlsx")]
 const fn xlsx_creation_gap(
     context: &'static str,
@@ -2619,44 +2531,6 @@ const fn batch_gap(context: &'static str, reason: &'static str) -> GapSpec {
     }
 }
 
-/// Decrypted DOCX owners currently refuse native editing. Publication requires
-/// explicit re-encryption to preserve protection. These gaps only exist in
-/// builds that expose encryption.
-#[cfg(all(feature = "docx", feature = "encryption"))]
-static DOCX_SECURITY_OPTION_GAPS: [GapSpec; 8] = [
-    encrypted_docx_edit_gap(Verb::Set),
-    encrypted_docx_edit_gap(Verb::Add),
-    encrypted_docx_edit_gap(Verb::Remove),
-    encrypted_docx_edit_gap(Verb::Move),
-    encrypted_docx_edit_gap(Verb::Swap),
-    encrypted_docx_edit_gap(Verb::Edit),
-    encrypted_docx_edit_gap(Verb::Batch),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Save,
-            element: ElementKind::Document,
-            context: "encrypted-without-reencrypt",
-        },
-        code: Code::DocumentProtected,
-        follow_up: "SaveOptions::reencrypt",
-        reason: "an encrypted DOCX cannot be published as plain bytes because that would silently downgrade its protection profile",
-    },
-];
-
-#[cfg(all(feature = "docx", feature = "encryption"))]
-const fn encrypted_docx_edit_gap(verb: Verb) -> GapSpec {
-    GapSpec {
-        subject: Subject::Operation {
-            verb,
-            element: ElementKind::Document,
-            context: "unlocked-encrypted-owner",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOCX encryption-profile-preserving native edits",
-        reason: "the DOCX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile",
-    }
-}
-
 #[cfg(feature = "doc")]
 const _: () = {
     let mut index = 0;
@@ -2686,16 +2560,6 @@ const _: () = {
     while index < DOCX_BATCH_GAPS.len() {
         assert!(crate::node::spec::gap_valid(&DOCX_BATCH_GAPS[index]));
         index += 1;
-    }
-    #[cfg(feature = "encryption")]
-    {
-        let mut index = 0;
-        while index < DOCX_SECURITY_OPTION_GAPS.len() {
-            assert!(crate::node::spec::gap_valid(
-                &DOCX_SECURITY_OPTION_GAPS[index]
-            ));
-            index += 1;
-        }
     }
 };
 
@@ -4063,10 +3927,6 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
         if let Some(gap) = DOCX_BATCH_GAPS.get(index) {
             return Some(Some(gap));
         }
-        #[cfg(feature = "encryption")]
-        return DOCX_SECURITY_OPTION_GAPS
-            .get(index - DOCX_BATCH_GAPS.len())
-            .map(Some);
     }
     #[cfg(feature = "xlsx")]
     if adapter == Adapter::Xlsx {
@@ -4080,10 +3940,6 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
         if let Some(gap) = XLSX_WRITE_GAPS.get(index) {
             return Some(Some(gap));
         }
-        #[cfg(feature = "encryption")]
-        return XLSX_SECURITY_OPTION_GAPS
-            .get(index - XLSX_WRITE_GAPS.len())
-            .map(Some);
     }
     #[cfg(feature = "xlsb")]
     if adapter == Adapter::Xlsb {
@@ -4094,11 +3950,6 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
         if let Some(gap) = XLSB_WRITE_GAPS.get(index) {
             return Some(Some(gap));
         }
-        #[cfg(feature = "encryption")]
-        return XLSB_SECURITY_OPTION_GAPS
-            .get(index - XLSB_WRITE_GAPS.len())
-            .map(Some);
-        #[cfg(not(feature = "encryption"))]
         return None;
     }
     #[cfg(feature = "xls")]

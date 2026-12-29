@@ -5876,60 +5876,6 @@
       "reason": "sheet ordering refuses a permutation that would make an internal 3-D reference noncontiguous"
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile"
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "an encrypted XLSB requires explicit re-encryption for publication; ordinary output never silently emits plaintext"
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

@@ -1377,7 +1377,7 @@ fn paired_excel_objects_report_their_source_and_destination_ranges() {
 #[cfg(all(feature = "xlsx", feature = "encryption"))]
 #[test]
 fn excel_encrypted_workbooks_report_the_same_edit_verbs() {
-    use litchi_ops::capabilities::Capabilities;
+    use litchi_ops::capabilities::Verb;
     for ext in ["xlsx", "xlsb"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
             "../../test-data/microsoft-office/excel/excel-encrypted.{ext}"
@@ -1388,17 +1388,19 @@ fn excel_encrypted_workbooks_report_the_same_edit_verbs() {
         let book = locked
             .unlock(litchi_ops::Password::new("OfficeFixture42!".into()))
             .unwrap();
-        let caps = serde_json::to_value(Capabilities::of(book.format().unwrap())).unwrap();
-        let gaps = caps["gaps"].as_array().unwrap();
-        for verb in ["add", "remove", "edit", "set", "batch"] {
-            assert!(gaps.iter().any(|g| g["verb"] == verb
-                && g["context"] == "unlocked-encrypted-owner"
-                && g["code"] == "document_protected"));
+        for verb in [
+            Verb::Add,
+            Verb::Remove,
+            Verb::Edit,
+            Verb::Set,
+            Verb::Batch,
+            Verb::Save,
+        ] {
+            assert!(
+                book.capabilities().verb(verb).is_supported(),
+                "{ext} {verb:?}"
+            );
         }
-        assert!(
-            gaps.iter()
-                .any(|g| g["verb"] == "save" && g["context"] == "encrypted-without-reencrypt")
-        );
     }
 }
 
