@@ -123,7 +123,11 @@ pub(in crate::format::xls) fn publish(
             e.with_property_wire(key)
         }
     })?;
-    file.publish_features(result, limits)
+    let mut changes = write::table_cells::Changes::default();
+    for c in cells {
+        changes.track(file, c.sheet, c.cell)?;
+    }
+    changes.finish(file.publish_features(result, limits)?, Some(key), limits)
 }
 
 /// Run font properties are relative to the current XF. The font budget

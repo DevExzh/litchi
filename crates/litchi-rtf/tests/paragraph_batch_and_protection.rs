@@ -361,10 +361,10 @@ fn paragraph_batch_preserves_transport_encoding_and_opaque_guards() {
     compressed_edit
         .replace_body_paragraph_texts(&replacements(&[(1, "Changed")]))
         .unwrap();
-    assert!(matches!(
-        compressed_edit.commit(),
-        Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
-    ));
+    assert_eq!(
+        compressed_edit.commit().unwrap().package().text(),
+        "First\nChanged"
+    );
 
     // The unknown control word stays byte-exact in the paragraph the edit
     // does not touch: the producer splice replaces only the edited

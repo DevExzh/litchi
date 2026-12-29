@@ -1689,15 +1689,15 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "A run in compressed RTF or inside a field cannot be edited directly, so use uncompressed RTF and edit ordinary text.",
+        "A detached field result cannot be edited as a run, so select the text beside it or correct the field in Word.",
     ),
     operation_gap(
-        crate::Code::UnsupportedCapability,
+        crate::Code::UnsupportedProperty,
         "set",
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraphs in compressed RTF or containing fields cannot be replaced directly, so use uncompressed RTF and edit plain runs.",
+        "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1705,7 +1705,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraph removal requires uncompressed RTF with clear paragraph boundaries, so save a plain RTF copy first.",
+        "A paragraph with unrecognized RTF commands cannot be removed safely, so clear its text instead.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1713,7 +1713,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraph insertion requires uncompressed RTF with clear paragraph boundaries, so save a plain RTF copy first.",
+        "If a missing final paragraph mark prevents insertion, add the mark in Word and try again.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1721,7 +1721,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "body",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraphs cannot be swapped in compressed RTF, so save an uncompressed copy first.",
+        "If the last paragraph has no clear boundary, add a paragraph mark in Word before swapping it.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1729,7 +1729,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "A run in compressed RTF or inside a field cannot be removed directly, so use uncompressed RTF and remove ordinary runs.",
+        "A detached field result cannot be removed as a run, so delete the result in Word.",
     ),
     operation_gap(
         crate::Code::UnsupportedType,
@@ -1737,7 +1737,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "run",
         "native-run-edit",
         "RTF atomic native run edits",
-        "Individual runs cannot be moved, so move the containing paragraph.",
+        "Runs cannot be moved between paragraphs, so choose a position in the same paragraph.",
     ),
     operation_gap(
         crate::Code::UnsupportedType,
@@ -1745,7 +1745,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "run",
         "native-run-edit",
         "RTF atomic native run edits",
-        "Individual runs cannot be swapped, so swap the containing paragraphs.",
+        "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph.",
     ),
     operation_gap(
         crate::Code::UnsupportedProperty,
@@ -1769,7 +1769,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "cell",
         "native-source-closure",
         TABLE_EDITOR,
-        "Formatting merged or nested cells is unsupported, so edit an unmerged cell in a simple table.",
+        "Use Word to replace cell text split by paragraph resets or to format merged cells.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1801,7 +1801,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "picture",
         "native-source-closure",
         PICTURE_EDITOR,
-        "Picture removal requires an isolated picture in an uncompressed body, so save an uncompressed copy or remove the picture in Word.",
+        "If tracked changes prevent picture removal, accept or reject them in Word first.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,

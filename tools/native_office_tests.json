@@ -2199,7 +2199,7 @@
     {
       "crate": "litchi-rtf",
       "target": "microsoft_office_native_visuals",
-      "name": "native_rtf_visual_snapshots_preserve_bytes_and_refuse_ordinary_run_edits",
+      "name": "native_rtf_visual_snapshots_keep_pictures_across_ordinary_run_edits",
       "fixtures": [
         "word/word-visual-objects.rtf",
         "word/word-vector-diagram.rtf"
