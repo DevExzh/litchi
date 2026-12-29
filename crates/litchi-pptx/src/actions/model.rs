@@ -289,7 +289,7 @@ impl Setting {
     }
 }
 
-pub(super) fn classify(action: Option<&str>, has_relationship: bool) -> Kind {
+pub(crate) fn classify(action: Option<&str>, has_relationship: bool) -> Kind {
     let Some(action) = action else {
         return if has_relationship {
             Kind::Hyperlink

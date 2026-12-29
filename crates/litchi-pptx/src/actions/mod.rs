@@ -12,6 +12,7 @@ mod package;
 mod tests;
 
 pub(crate) use codec::parse_boolean;
+pub(crate) use model::classify;
 pub use model::{Flag, Jump, Kind, Setting, Sound, SoundFile, Target, Trigger};
 pub use package::{Limits, load_slide_action_settings};
 
