@@ -16,15 +16,19 @@ fn workbook() -> Vec<u8> {
 }
 
 fn package(part: &str) -> Vec<u8> {
+    use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     let main = if part.starts_with("xl/") {
-        litchi_opc::constants::content_type::SML_SHEET_MAIN
+        ct::SML_SHEET_MAIN
     } else {
-        litchi_opc::constants::content_type::WML_DOCUMENT_MAIN
+        ct::WML_DOCUMENT_MAIN
     };
     writer.start_file("[Content_Types].xml", options).unwrap();
-    write!(writer, r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/{part}" ContentType="{main}"/></Types>"#).unwrap();
+    write!(writer, r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="{}"/><Override PartName="/{part}" ContentType="{main}"/></Types>"#, ct::OPC_RELATIONSHIPS).unwrap();
+    writer.start_file("_rels/.rels", options).unwrap();
+    write!(writer, r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{}" Target="{part}"/></Relationships>"#, rt::OFFICE_DOCUMENT).unwrap();
     writer.start_file(part, options).unwrap();
     writer.write_all(b"<x/>").unwrap();
     writer.finish().unwrap().into_inner()
