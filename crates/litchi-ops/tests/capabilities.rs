@@ -328,7 +328,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                             | "w14reflection"
                             | "rStyle"
                     );
-                if paragraph_initial_run {
+                if matches!(
+                    property.name(),
+                    "revision.author" | "revision.date" | "revision.id" | "revision.type"
+                ) {
+                    assert!(property.add() && !property.set() && !property.get());
+                } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
                         property.name(),
@@ -992,6 +997,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 | "mergeCell"
                 | "pivottable"
                 | "sparkline"
+                | "ole"
                 | "slicer"
         ) {
             continue;

@@ -243,6 +243,49 @@ and `tcPrChange` respectively with the same three suffixes. Their prefixed
 IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
+To track a DOCX insertion, add a paragraph to `/body` or a run to a
+direct body paragraph without hyperlinks. Tracking is unavailable in cells,
+headers, footers, notes and content controls. Supply `revision.author`
+alongside the usual text and formatting. For example, these commands add a paragraph and then
+append a run to the first paragraph.
+
+```sh
+litchi add draft.docx /body --type paragraph --prop text="Proposed wording" --prop revision.author=Ada --prop revision.date=2026-05-25T10:15:00Z
+litchi add draft.docx '/body/p[1]' --type run --prop text=" edited" --prop revision.author=Ada --prop revision.type=ins --prop revision.id=9001
+litchi query draft.docx revision
+```
+
+The timestamp is optional. Use an XML date and time. Word displays year
+0001 as 1900, so litchi refuses year 0001. `revision.type` defaults to
+`ins`. Without an explicit `revision.id`, each marker gets a
+free ID. An explicit ID from 0 through 2147483647 must be unused in the
+main story. It identifies the text insertion or, for a paragraph with no
+run, the paragraph mark. Read the author, date and ID on the revision.
+When you append another run immediately after a litchi insertion with
+the same author and date, it shares that insertion unless you give it
+a new ID. A lone empty author leaves the addition untracked. When you
+supply only a date, ID or type, the default author is `OfficeCLI`.
+
+At the end of a document, the new paragraph break belongs to the
+preceding paragraph. The first paragraph in a blank document tracks
+only the text and any formatting changes. Its final mark stays in place.
+The final mark retains its character formatting, including its font and
+language. These settings do not apply to the newly added text. Rejection
+restores the previous paragraph formatting.
+
+Add one paragraph per command. If an intervening block, pending change
+or new list definition prevents tracking, insert before the last paragraph
+or settle the pending change first. Explicitly tracked insertions also work
+when the document's Track Changes setting is on. Use the default strict
+mode if the addition must be tracked. With `--unsupported warn`, a command
+that can still add the text without tracking warns when it does so.
+
+When the new final paragraph has different formatting, Word 2024 can
+leave a formatting revision pending after Reject All removes the inserted
+text, even with one author. If that happens, use Reject All again to
+restore the original formatting. Litchi rejects both together with
+`action=reject` on `/revision`.
+
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
@@ -531,6 +574,24 @@ On `/footnote[1]` or `/endnote[1]`, set `font`, `size`, `bold`, `italic`,
 The note reference keeps its own formatting. On a table cell, set `font`,
 `size`, `bold`, `italic`, `color`, `underline`, `strike` or `highlight` to
 format the cell text.
+
+In a binary DOC, add a `row` under `/body/tbl[1]` with optional comma-separated
+`data`. Unspecified cells are empty. The new row inherits the layout of the
+following row, or the last row when appending. You can also supply `header`,
+`cantSplit` and either `height` or `height.exact`. To copy text and formatting
+together, use the source row path with `--from`.
+
+```sh
+litchi add report.doc '/body/tbl[1]' --type row --index 1 --prop 'data=Apples,3'
+litchi add report.doc '/body/tbl[1]' --from '/body/tbl[1]/tr[2]' --after '/body/tbl[1]/tr[3]'
+litchi remove report.doc '/body/tbl[1]/tr[1]'
+```
+
+Removing the last row removes its table. To remove a whole table directly,
+use `remove` on its path. A template row or copy source must have no nested
+table or merged cells. Edits that would split a vertical merge or detach a
+bookmark, note, comment, drawing or tracked change fail before the file is saved.
+A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
 
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
