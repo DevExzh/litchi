@@ -277,7 +277,7 @@ impl Resolver {
             Box::new(Defaults {
                 paragraph: c.paragraph_properties(e).unwrap_or_default(),
                 run: if normal_table {
-                    properties::Run::default()
+                    Run::default()
                 } else {
                     c.run_properties_xml(e)
                         .and_then(|(xml, bindings)| {
