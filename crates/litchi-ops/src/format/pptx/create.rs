@@ -3,33 +3,41 @@
 use litchi_core::FileFormat;
 
 use super::Pptx;
-use crate::create::{Conformance, CreateOptions, Flavor};
-use crate::error::{Code, Error, Result};
+use crate::Result;
+use crate::create::{CreateOptions, Flavor};
 use crate::options::OpenOptions;
+
+impl Pptx {
+    pub(crate) fn template_info(&self) -> Result<(Option<&'static str>, bool)> {
+        self.finish(|| {
+            Ok(match &self.0.owner {
+                super::PptxOwner::Source(deck) => {
+                    let main = deck.source_backed_package().main_document_part()?;
+                    crate::create::ooxml::template_info(main.content_type(), main.rels())
+                },
+                super::PptxOwner::Eager(deck) => {
+                    let main = deck.opc()?.main_document_part()?;
+                    crate::create::ooxml::template_info(main.content_type(), main.rels())
+                },
+            })
+        })
+    }
+}
 
 /// Build and adopt the native minimal PPTX presentation directly.
 pub(crate) fn create(options: &CreateOptions) -> Result<Pptx> {
-    if options.flavor_value() != Flavor::Document {
-        return Err(unsupported_option(
-            "the PPTX creator does not author template presentations",
-            "use Flavor::Document; template authoring is not integrated",
-        ));
-    }
-    if options.conformance_value() == Conformance::Strict {
-        return Err(unsupported_option(
-            "the PPTX creator does not author Strict conformance",
-            "use Conformance::Transitional; Strict authoring is not integrated",
-        ));
-    }
     let presentation = litchi_pptx::Package::new()?;
+    let presentation = if options.flavor == Flavor::Document {
+        presentation
+    } else {
+        litchi_pptx::Package::from_opc_package(crate::create::ooxml::blank(
+            presentation.opc()?.clone(),
+            FileFormat::Pptx,
+            options.flavor,
+        )?)?
+    };
     match options.metadata_value() {
         Some(metadata) => super::metadata::create(presentation, metadata),
         None => Pptx::from_package(presentation, &OpenOptions::new()),
     }
-}
-
-fn unsupported_option(message: &'static str, suggestion: &'static str) -> Error {
-    Error::new(Code::UnsupportedCapability, message)
-        .with_format(FileFormat::Pptx)
-        .with_suggestion(suggestion)
 }

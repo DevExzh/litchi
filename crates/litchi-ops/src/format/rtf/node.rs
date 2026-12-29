@@ -114,7 +114,7 @@ pub(crate) enum Item<'f> {
         value: &'f Annotation<'f>,
     },
     /// A main-story `HYPERLINK` field.
-    Hyperlink(usize, &'f Field<'f>),
+    Hyperlink(usize),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -350,7 +350,7 @@ impl<'f> Node<'f> {
     /// The node's visible text. Paragraph text remains borrowed when the
     /// native story stores it contiguously; fragmented paragraphs and
     /// multi-paragraph header/footer stories use an owned fallback. Runs,
-    /// cells, notes, comments and hyperlink results always borrow.
+    /// cells, notes and comments always borrow. A link can include shape text.
     pub fn text(&self) -> Result<Option<Cow<'f, str>>> {
         Ok(match self.item {
             Item::Run(run) => Some(Cow::Borrowed(run.text())),
@@ -368,7 +368,7 @@ impl<'f> Node<'f> {
             }),
             Item::Note { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
-            Item::Hyperlink(_, field) => Some(Cow::Borrowed(field.result.as_ref())),
+            Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
             Item::Bookmark { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::ShapeTextBox { value, .. } | Item::Shape { value, .. } => {
@@ -507,7 +507,7 @@ impl<'f> Node<'f> {
                 },
             ),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
-            Item::Hyperlink(_, field) => (spec::HYPERLINK_PROPS, Props::Hyperlink(field)),
+            Item::Hyperlink(index) => (spec::HYPERLINK_PROPS, Props::Hyperlink(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
                 spec::STYLE_PROPS,
@@ -617,7 +617,7 @@ pub(crate) enum Props<'a> {
         value: &'a Note<'a>,
     },
     Comment(&'a Annotation<'a>),
-    Hyperlink(&'a Field<'a>),
+    Hyperlink(&'a Rtf, usize),
     Picture(&'a Picture<'a>),
     Style {
         doc: &'a Rtf,
@@ -825,22 +825,7 @@ impl<'a> Props<'a> {
                     .map(|date| Value::Text(Cow::Borrowed(date))),
                 _ => None,
             },
-            Self::Hyperlink(field) => {
-                if index == 0 {
-                    return Some(Value::Text(Cow::Borrowed(field.result.as_ref())));
-                }
-                let link = field.hyperlink()?;
-                let text = |value: Option<&str>| {
-                    value.map(|value| Value::Text(Cow::Owned(value.to_owned())))
-                };
-                match index {
-                    1 => text(link.external_target()),
-                    2 => text(link.bookmark()),
-                    3 => text(link.screen_tip()),
-                    4 => text(link.target_frame()),
-                    _ => None,
-                }
-            },
+            Self::Hyperlink(file, i) => super::links::get(file, i, index),
             Self::Picture(picture) => match index {
                 0 | 1 => picture.display_twips()[index]
                     .map(Length::from_twips)
@@ -953,7 +938,7 @@ impl<'a> Props<'a> {
             },
             Self::Section(section) => super::parts::section_value(&section.properties, index),
             Self::Bookmark(bookmark) => match index {
-                0 => Some(Value::Text(Cow::Borrowed(bookmark.name.as_ref()))),
+                0 | 1 => Some(Value::Text(Cow::Borrowed(bookmark.name.as_ref()))),
                 _ => None,
             },
             Self::Field(field) => super::parts::field_value(field, index),

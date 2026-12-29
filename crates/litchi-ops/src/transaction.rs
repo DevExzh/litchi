@@ -3722,7 +3722,7 @@ impl Edit {
             return self.execute_steps(|file| match file {
                 File::Xls(handle) => {
                     let (commits, matched) = crate::format::xls::write::find::find_replace(
-                        handle, target, &spec, &limits,
+                        handle, target, &spec, props, &limits,
                     )?;
                     Ok((xls_steps(commits)?, matched))
                 },

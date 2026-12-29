@@ -53,6 +53,7 @@ mod pivot;
 mod priority;
 mod settings;
 mod shift;
+mod tables;
 pub use shift::CellShift;
 mod workbook;
 pub use workbook::WorkbookSettings;
@@ -1099,6 +1100,9 @@ impl Edit {
             .map(|_| read::filter_database(&self.stream, &globals, sheet).map(|(_, area)| area));
         if current == Some(area.map(Some).unwrap_or(None)) && area.is_some() {
             return Ok(());
+        }
+        if let Some(area) = area {
+            tables::check_filter(&layout, &self.stream, area)?;
         }
         if let Some(Some(old)) = current
             && layout.find(FILTER_MODE).is_some()

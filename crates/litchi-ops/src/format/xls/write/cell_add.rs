@@ -218,6 +218,7 @@ pub(crate) fn add_cell(
     if merges.is_some() {
         super::merges::check_anchor(file, sheet, (at.row().into(), at.column().into()))?;
     }
+    let mut tables = super::table_cells::Changes::default();
     let mut rich = None;
     match payload.assignment {
         CellAssignment::Runs(runs) => {
@@ -226,6 +227,7 @@ pub(crate) fn add_cell(
                 .map_err(native_edit_error)?;
         },
         CellAssignment::Formula(expression) => {
+            tables.track(file, sheet, at)?;
             edit.insert_formula(sheet, at, &expression).map_err(|e| {
                 let key = node
                     .props()
@@ -237,11 +239,16 @@ pub(crate) fn add_cell(
         },
         CellAssignment::Value(value) => {
             let text = matches!(&format.assignment, CellAssignment::Format(f) if f.number_format.as_deref() == Some("@"));
-            let value = inferred
+            let mut value = inferred
                 .filter(|_| !text)
                 .map_or(value, NativeValue::Number);
-            edit.insert_cell(sheet, at, value)
-                .map_err(native_edit_error)?
+            if let Some(formula) = tables.scalar(file, sheet, at, &mut value)? {
+                edit.insert_formula(sheet, at, &formula)
+                    .map_err(formula_error)?;
+            } else {
+                edit.insert_cell(sheet, at, value)
+                    .map_err(native_edit_error)?;
+            }
         },
         CellAssignment::Retype(_) => {
             return Err(invalid(Code::MissingProperty, "a cell type needs a value")
@@ -270,6 +277,7 @@ pub(crate) fn add_cell(
     } else {
         finish_commit(file, native, 1, limits)?
     };
+    let commit = tables.finish(commit, Some(super::table_cells::key(node.props())), limits)?;
     let commit = if let Some(ranges) = merges {
         super::merges::apply(
             file,

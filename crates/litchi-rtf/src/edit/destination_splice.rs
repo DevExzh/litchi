@@ -7,9 +7,8 @@
 //! the parser recorded for the destination story.  Every byte outside the
 //! selected stories is copied verbatim.
 //!
-//! The located range must contain only text-producing tokens at its own
-//! group depth and balanced character-formatting groups below it, so the
-//! splice cannot change parser state for following content.  The candidate is
+//! When text starts or ends inside a formatting group, retain its braces
+//! and controls so the edit cannot change the following state. The candidate is
 //! reparsed with the source's open policy and compared with the source on
 //! every retained story before it is published.
 
@@ -54,18 +53,21 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             "compressed RTF needs a transport-aware destination rewrite",
         ));
     }
-    if !source_bytes.is_ascii() {
-        return Err(Error::unsupported_source(
-            "exact destination editing requires an ASCII RTF transport",
-        ));
-    }
-    let input = std::str::from_utf8(source_bytes)
-        .map_err(|_error| Error::unsupported_source("destination source is not ASCII"))?;
+    let view = super::run_transport(source_bytes)?;
+    let input = match view.as_deref() {
+        Some(text) => text,
+        None => std::str::from_utf8(source_bytes).map_err(|_| Error::PatchConflict)?,
+    };
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let provenance = source.model().text_provenance();
+    let hidden = if input.contains(r"\v") {
+        hidden_tokens(&tokens)
+    } else {
+        Vec::new()
+    };
 
     let mut splices = Vec::new();
     splices
@@ -105,9 +107,10 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             "destination text has no exact source provenance",
         ))?;
         splices.push(locate(
-            source_bytes,
+            input.as_bytes(),
             &tokens,
             &spans,
+            &hidden,
             story,
             after,
             paragraphs,
@@ -124,6 +127,14 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         }
     }
 
+    if view.is_some() {
+        super::byte_offsets(
+            input,
+            &mut splices
+                .iter_mut()
+                .flat_map(|s| [&mut s.range.start, &mut s.range.end]),
+        )?;
+    }
     let removed = splices
         .iter()
         .map(|splice| splice.range.len())
@@ -178,11 +189,32 @@ fn header_footer_source<'p>(
     provenance.header_footer_paragraph((target.section(), story, target.paragraph()))
 }
 
+/// The first retained text range can start inside a hidden group. Follow
+/// scopes once for all edits, including groups opened before that range.
+fn hidden_tokens(tokens: &[Token<'_>]) -> Vec<bool> {
+    use crate::lexer::ControlWord as C;
+    let mut stack = Vec::new();
+    let mut hidden = false;
+    let mut flags = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        flags.push(hidden);
+        match token {
+            Token::OpenBrace => stack.push(hidden),
+            Token::CloseBrace => hidden = stack.pop().unwrap_or_default(),
+            Token::Control(C::Hidden(on)) => hidden = *on,
+            Token::Control(C::Plain) => hidden = false,
+            _ => {},
+        }
+    }
+    flags
+}
+
 /// Find the exact source range of one story and render its replacement.
 fn locate(
     source: &[u8],
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
+    hidden: &[bool],
     story: &StorySource,
     after: &str,
     paragraphs: bool,
@@ -201,17 +233,29 @@ fn locate(
             "destination provenance is outside the source",
         ));
     }
-    validate_range(source, tokens, spans, &range)?;
-
-    let mut bytes = Vec::new();
+    let Placement {
+        mut bytes,
+        retained,
+        at,
+    } = formatting(source, tokens, spans, hidden, &range)?;
+    let prefix = bytes.len();
+    // If only hidden text remains, scope an explicit reset to the new
+    // text so it never changes visibility outside the replacement.
+    let reset = at.is_none() && !after.is_empty();
+    if reset {
+        bytes.extend_from_slice(br"{\v0 ");
+    }
     encode_text(after, paragraphs, &mut bytes)?;
-    if needs_delimiter(source, tokens, spans, range.start)
+    if reset {
+        bytes.push(b'}');
+    } else if needs_delimiter(source, tokens, spans, at.unwrap_or(range.start))
         && bytes
-            .first()
+            .get(prefix)
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-'))
     {
-        bytes.insert(0, b' ');
+        bytes.insert(prefix, b' ');
     }
+    bytes.extend(retained);
     Ok(Splice { range, bytes })
 }
 
@@ -246,20 +290,30 @@ fn needs_delimiter(
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
 }
 
-/// Accept only text-producing tokens at the range's own depth and balanced
-/// character-formatting groups below it.
-fn validate_range(
+struct Placement {
+    bytes: Vec<u8>,
+    retained: Vec<u8>,
+    at: Option<usize>,
+}
+
+/// Leave every group and formatting control of a fragmented selection
+/// in its original order. Keep the first visible token’s source offset
+/// for the delimiter check even when earlier hidden text was removed.
+fn formatting(
     source: &[u8],
     tokens: &[Token<'_>],
     spans: &[Range<usize>],
+    hidden: &[bool],
     range: &Range<usize>,
-) -> Result<(), Error> {
-    if range.is_empty() {
-        return Ok(());
-    }
+) -> Result<Placement, Error> {
     let first = first_token_at_or_after(spans, range.start);
-    let mut depth = 0usize;
-    for (token, span) in tokens.iter().zip(spans).skip(first) {
+    let mut at =
+        (range.is_empty() && !hidden.get(first).copied().unwrap_or(false)).then_some(range.start);
+    let mut prefix = Vec::new();
+    let mut suffix = Vec::new();
+    let mut depth = 0isize;
+    let mut keep = false;
+    for (i, (token, span)) in tokens.iter().zip(spans).enumerate().skip(first) {
         if span.start >= range.end {
             break;
         }
@@ -268,41 +322,67 @@ fn validate_range(
                 "destination provenance splits a source token",
             ));
         }
-        let word = source.get(span.clone()).unwrap_or_default();
+        let word = source.get(span.clone()).ok_or(Error::PatchConflict)?;
+        let mut observe = || {
+            if !hidden.get(i).copied().unwrap_or(false) {
+                at.get_or_insert(span.start);
+            }
+        };
         match token {
-            Token::Text(_) => {},
-            Token::OpenBrace => depth = depth.saturating_add(1),
+            Token::Text(text) => {
+                if !text.is_empty() {
+                    observe();
+                }
+                continue;
+            },
+            Token::OpenBrace => depth += 1,
             Token::CloseBrace => {
-                depth = depth.checked_sub(1).ok_or(Error::unsupported_source(
-                    "destination text closes an enclosing group",
-                ))?;
+                depth -= 1;
+                keep |= depth < 0;
             },
             Token::Binary(_) => {
                 return Err(Error::unsupported_source(
                     "destination text contains binary data",
                 ));
             },
-            Token::Control(_) => {
-                let name = control_name(word);
-                let admitted = match name {
-                    None => true,
-                    Some(name) if is_text_control(name) => true,
-                    Some(name) => depth > 0 && is_character_format_control(name),
-                };
-                if word == br"\*" || !admitted {
+            Token::Control(_) => match control_name(word) {
+                None if word != br"\*" => {
+                    observe();
+                    continue;
+                },
+                Some(name) if is_text_control(name) => {
+                    observe();
+                    continue;
+                },
+                // The writer scopes Unicode fallbacks in their own groups.
+                // These belong to the text and disappear with it on undo.
+                Some(b"uc") if depth > 0 => {},
+                Some(name) if is_character_format_control(name) => keep = true,
+                _ => {
                     return Err(Error::unsupported_source(
                         "destination text contains a structural or state-changing control",
                     ));
-                }
+                },
             },
         }
+        if at.is_none() {
+            prefix.extend_from_slice(word);
+        } else {
+            suffix.extend_from_slice(word);
+        }
     }
-    if depth != 0 {
-        return Err(Error::unsupported_source(
-            "destination text leaves a group open",
-        ));
+    if !keep && depth == 0 {
+        prefix.clear();
+        suffix.clear();
+        if at.is_some() {
+            at = Some(range.start);
+        }
     }
-    Ok(())
+    Ok(Placement {
+        bytes: prefix,
+        retained: suffix,
+        at,
+    })
 }
 
 /// The letters of a control word, or `None` for a control symbol.
