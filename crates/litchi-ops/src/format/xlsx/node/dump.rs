@@ -265,7 +265,7 @@ impl super::Node<'_> {
     }
 
     /// Compare the complete sparse result, including absent intersections.
-    /// Treat an explicit cell format as a reason to keep the saved grid.
+    /// A rebuilt date label may have a source-derived number format.
     #[cold]
     pub(crate) fn same_pivot_output(
         &self,
@@ -294,16 +294,25 @@ impl super::Node<'_> {
         {
             return None;
         }
+        use litchi_core::sheet::WorkbookTrait as _;
+        use litchi_xlsx::{Cell, Value};
+        let date1904 = self.file().is_1904_date_system();
         let a = a.grid().ok()?;
         let b = b.grid().ok()?;
         for range in [Some(area), pages].into_iter().flatten() {
             let mut actual = b.cells(range).ok()?;
             for (at, cell) in a.cells(range).ok()? {
-                if actual.next() != Some((at, cell))
-                    || a.format(at).ok()?.is_some()
-                    || b.format(at).ok()?.is_some()
-                {
+                let (address, rebuilt) = actual.next()?;
+                if address != at {
                     return None;
+                }
+                let saved = a.format(at).ok()?;
+                match (cell, rebuilt, b.format(at).ok()?) {
+                    (Cell::Value(v), Cell::Value(Value::Number(n)), Some(style)) => {
+                        pivot::date_label(v, saved.as_ref(), n.as_f64()?, &style, date1904)?;
+                    },
+                    (_, _, None) if saved.is_none() && cell == rebuilt => {},
+                    _ => return None,
                 }
             }
             if actual.next().is_some() {

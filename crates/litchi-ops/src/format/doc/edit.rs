@@ -1646,7 +1646,9 @@ impl Doc {
             for target in &targets {
                 match target {
                     Target::Paragraph { slot, .. } => edit.remove_paragraph(*slot)?,
-                    Target::Run { .. } => edit.replace_text(target.leaf(), "")?,
+                    Target::Run { run, .. } => edit
+                        .replace_text(target.leaf(), "")
+                        .map_err(|e| tracked::removal_error(self, run, e))?,
                 }
             }
             self.publish(edit, targets.len(), limits)

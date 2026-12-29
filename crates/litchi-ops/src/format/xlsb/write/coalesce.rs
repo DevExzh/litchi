@@ -5,9 +5,8 @@
 use super::super::feature_write::table::headers::{Headers, Renamed};
 use super::{
     CellTarget, Commit, FileFormat, NativeCellEdit, NativeScalar, NativeSelector, Result,
-    SemanticLimits, TargetArg, WRITE_ENTRY_OVERHEAD, Xlsb, admit_cell_properties,
-    check_cell_limits, check_remove_limits, native_error, package_from_editor,
-    resolve_cell_targets,
+    SemanticLimits, TargetArg, WRITE_ENTRY_OVERHEAD, Xlsb, cell_assignments, check_cell_limits,
+    check_remove_limits, native_error, package_from_editor, resolve_cell_targets,
 };
 use crate::error::{Code, Error};
 use crate::props::Props;
@@ -19,7 +18,7 @@ use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
-    Set(NativeScalar),
+    Set(NativeScalar, Option<super::DateFormat>),
     Remove,
     Format {
         targets: Vec<CellTarget>,
@@ -55,11 +54,24 @@ impl Plan {
         }
     }
 
-    fn apply(&self, edit: &mut NativeCellEdit) -> Result<bool> {
+    fn apply(&self, edit: &mut NativeCellEdit, source: &litchi_xlsb::Package) -> Result<bool> {
         match &self.action {
-            Action::Set(value) => edit
-                .set_scalar(self.target.reference, value.clone())
-                .map_err(super::value_error),
+            Action::Set(value, date) => {
+                let at = self.target.reference;
+                let code = match date {
+                    Some(kind) => super::date::resolve(source, edit, at, *kind)?.apply,
+                    None => None,
+                };
+                let mut changed = edit
+                    .set_scalar(at, value.clone())
+                    .map_err(super::value_error)?;
+                if let Some(code) = code {
+                    let mut format = super::NativeFormat::default();
+                    format.number_format = Some(code.to_owned());
+                    changed |= edit.set_format(at, &format).map_err(native_error)?;
+                }
+                Ok(changed)
+            },
             Action::Remove => edit.remove(self.target.reference).map_err(native_error),
             Action::Format { targets, format } => {
                 let mut changed = false;
@@ -124,9 +136,11 @@ impl Xlsb {
             }) {
                 return Ok(None);
             }
-            let assignments = admit_cell_properties(props, limits)
+            let assignments = cell_assignments(self, props, limits)
                 .map_err(|error| super::content::spelled(error, props))?;
             if assignments.formula.is_some()
+                || (assignments.date.is_some()
+                    && self.signature() == crate::format::signature::Signature::Signed)
                 || assignments.retype.is_some()
                 || props.cell_decimal().is_some()
             {
@@ -183,7 +197,7 @@ impl Xlsb {
             };
             Ok(Some(Plan {
                 target,
-                action: Action::Set(value),
+                action: Action::Set(value, assignments.date),
                 staged_bytes: assignments.staged_bytes,
                 original,
                 original_known,
@@ -326,9 +340,9 @@ impl Run {
     /// Turn a value for a table header into text and rename its column.
     fn rename(&mut self, plan: &mut Plan) -> Result<Option<Renamed>> {
         let mut blank = NativeScalar::Blank;
-        let value = match &mut plan.action {
-            Action::Set(value) => value,
-            Action::Remove => &mut blank,
+        let (value, date) = match &mut plan.action {
+            Action::Set(value, date) => (value, *date),
+            Action::Remove => (&mut blank, None),
             Action::Format { .. } => return Ok(None),
         };
         let headers = match &mut self.headers {
@@ -339,7 +353,15 @@ impl Run {
             return Ok(None);
         };
         let key = plan.key.as_deref();
-        let old = headers.take(&self.base, plan.target.reference, Some(value), None, key)?;
+        let at = plan.target.reference;
+        let code = if let Some(kind) = date
+            && headers.holds(at)
+        {
+            Some(super::date::resolve(&self.source, &mut self.edit, at, kind)?.display)
+        } else {
+            None
+        };
+        let old = headers.take(&self.base, at, Some(value), code, key)?;
         if let Err(error) = headers.check(key) {
             old.map(|old| headers.rename(old));
             return Err(error);
@@ -363,13 +385,13 @@ impl Run {
             .try_reserve(plan.targets().len())
             .map_err(|source| TransactionError::Allocation { source })?;
         let renamed = self.rename(&mut plan)?;
-        let changed = match plan.apply(&mut self.edit) {
+        let changed = match plan.apply(&mut self.edit, &self.source) {
             Ok(changed) => changed,
             Err(error) => {
                 if let (Some(old), Some(Some(headers))) = (renamed, &mut self.headers) {
                     headers.rename(old);
                 }
-                if plan.is_format() {
+                if plan.is_format() || matches!(plan.action, Action::Set(_, Some(_))) {
                     // A later cell can reject a format. Restore the accepted
                     // prefix before a warning policy can flush or retry it.
                     self.edit =
@@ -491,7 +513,7 @@ fn logical_noop(items: &[Item]) -> bool {
             .entry(plan.key())
             .or_insert((plan.original_known, plan.original.clone()));
         let final_value = match &plan.action {
-            Action::Set(value) => Some(value.clone()),
+            Action::Set(value, _) => Some(value.clone()),
             Action::Remove if plan.present => None,
             Action::Remove => plan.original.clone(),
             Action::Format { .. } => return false,
@@ -570,7 +592,7 @@ fn staged_edit(
     let mut edit = open_edit(source, sheet, limits)?;
     for item in items {
         item.plan
-            .apply(&mut edit)
+            .apply(&mut edit, source)
             .map_err(|error| error.with_item(item.index))?;
     }
     Ok(edit)

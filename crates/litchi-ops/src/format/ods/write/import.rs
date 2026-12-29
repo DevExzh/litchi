@@ -3,8 +3,8 @@
 //!
 //! Inferred values take their native ODF types: numbers are `float`
 //! cells, `TRUE`/`FALSE` `boolean` cells, and ISO dates `date` cells with
-//! their `office:date-value` (an ODF date needs no serial or number
-//! format). An existing cell keeps its style; an empty field clears a
+//! their `office:date-value` and a default date style where needed.
+//! An empty field clears a
 //! stored cell's content. Formulas need translation into OpenFormula
 //! syntax and are refused (`unsupported_capability`).
 
@@ -133,6 +133,9 @@ pub(crate) fn import(
         let mut staged = BTreeMap::new();
         if let Ok(position) = u32::try_from(sheet) {
             staged.insert(position, cells);
+        }
+        if summary.dates() != 0 {
+            super::date::format(file, &mut edit, &mut staged)?;
         }
         stage_cells(&mut edit, staged)?;
         Ok((finish(file, edit, operations, limits)?, summary))

@@ -818,3 +818,46 @@ fn manual_layout_keeps_unedited_modes_extensions_and_numeric_spellings() {
         src.replace("0.70", "0.65").as_bytes()
     );
 }
+
+#[test]
+fn reset_layout_preserves_opaque_markup_and_cleans_empty_containers() {
+    use super::LayoutReset;
+    use crate::chart::authoring::Layouts;
+    let bare = std::str::from_utf8(CHART).unwrap();
+    let position = r#"<c:xMode val="edge"/><c:x val="0.12"/>"#;
+    let ext = r#"<c:extLst><c:ext uri="opaque"><x:future/></c:ext></c:extLst>"#;
+    for (extra, expected) in [
+        ("", "<c:layout/>".to_owned()),
+        (
+            ext,
+            format!("<c:layout><c:manualLayout>{ext}</c:manualLayout></c:layout>"),
+        ),
+    ] {
+        let src = bare.replace("<c:plotArea>", &format!(r#"<c:plotArea><c:layout><c:manualLayout><c:layoutTarget val="outer"/>{position}<c:w val="0.70"/>{extra}</c:manualLayout></c:layout>"#));
+        let pkg = Package::from_xml(src.as_bytes()).unwrap();
+        let reset = |pkg: &Package, plot| {
+            let mut edit = pkg.edit();
+            edit.update_layouts(
+                &Layouts::default(),
+                &LayoutReset {
+                    plot,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            edit.commit().unwrap()
+        };
+        let first = reset(&pkg, [true, false, false, false]);
+        assert_eq!(
+            first.package().xml_bytes(),
+            src.replace(position, "").as_bytes()
+        );
+        let second = reset(first.package(), [false, false, true, false]);
+        assert_eq!(
+            second.package().xml_bytes(),
+            bare.replace("<c:plotArea>", &format!("<c:plotArea>{expected}"))
+                .as_bytes()
+        );
+        assert!(!reset(second.package(), [true; 4]).diagnostics().changed());
+    }
+}
