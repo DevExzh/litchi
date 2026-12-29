@@ -3897,7 +3897,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -4726,7 +4726,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -7254,15 +7254,6 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API"
-    },
-    {
-      "subject": "operation",
-      "verb": "create",
-      "element": "document",
-      "context": "template",
-      "code": "unsupported_capability",
-      "followUp": "CreateOptions::flavor(Flavor::Document)",
-      "reason": "Templates cannot be created here, so create an ordinary file and save it as a template in Office."
     },
     {
       "subject": "operation",

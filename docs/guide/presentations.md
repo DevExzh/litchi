@@ -153,6 +153,8 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in
 `src` (also `path`). Word, Excel and PowerPoint files keep their native
 format, including older binary files, macro-enabled files and templates.
+For a renamed Office Open XML file, the main part identifies the program
+and file type. The frame keeps the original file name unless you set `name`.
 Other files, including ZIP archives and OpenDocument files, go inside an
 OLE Package with their file name. Supply a `preview` image for the slide
 or keep the neutral page icon. The file, preview and other properties
@@ -499,9 +501,20 @@ without it can still use `lineDash=solid` or clear a marker with `none`.
 
 ## Grouping and stacking in ODP and FODP
 
+When adding a shape, picture, connector or group, use `--index`, `--before`
+or `--after` to choose its drawing order. Index zero is the back of the
+slide. Count all top-level drawings together, including tables. For example,
+`--before '/slide[1]/picture[2]'` places the new drawing immediately behind
+the second picture. The anchor must be a top-level drawing on the same
+slide. If you also give a shape or connector a `zorder` value, it must
+select the same position.
+
 Add a `group` under a slide with `shapes=1,3` to group the first and third
 drawings. You can also give a comma-separated list of drawing paths.
-The group replaces the last member in drawing order. Address a member
+By default the group replaces the last member in drawing order. An explicit
+index counts the drawings left after removing the members. A relative
+position marks a gap in the original order, even if its anchor joins the
+group. Members keep their relative order. Address a member
 with a path such as `/slide[1]/group[1]/shape[1]`. Set `ungroup=true`
 on its own to dissolve a plain group. Grouping refuses drawings wrapped
 in hyperlinks because PowerPoint drops those members. A group with its
@@ -509,8 +522,8 @@ own title, description, listener or glue point cannot be dissolved safely.
 A dump can recreate plain groups
 of text boxes.
 
-Use `zorder` on shapes and connectors or move a drawing before or after
-another drawing on the slide. The first position is at the back.
+To reorder existing drawings, set `zorder` on shapes and connectors or
+move a drawing before or after another drawing on the slide.
 
 ## Rotation and mirroring in ODP and FODP
 
@@ -926,7 +939,9 @@ to append an effect. For example, `--prop effect=fade --prop class=exit
 --prop trigger=afterPrevious --prop duration=400` makes the object fade
 out after the preceding effect. Finite `duration` and `delay` are in
 milliseconds. Use `set` or `remove` at the effect path to change or
-delete one main-sequence effect. On a shape, `set` with
+delete one main-sequence effect. You can also remove an effect triggered
+by a click on another shape. Removing the last effect in the sequence
+releases its trigger. On a shape, `set` with
 `--prop animation=fly-in-left-500-after` replaces its main effects with
 one fly-in. Use `--prop animation=none` to clear them. Chart animations
 apply to the whole chart. A dump warns when a target or timing sequence

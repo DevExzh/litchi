@@ -72,10 +72,10 @@ step 0 word/run-formatting.sh:58 add "$DOCX" /body --type paragraph --prop "text
 step 0 word/run-formatting.sh:59 add "$DOCX" /body --type paragraph --prop "text=Highlighted" --prop highlight=yellow
 step 0 word/run-formatting.sh:67 add "$DOCX" /body --type paragraph --prop "text=emboss" --prop emboss=true
 step 0 word/run-formatting.sh:74 add "$DOCX" /body --type paragraph --prop "text=expanded spacing" --prop charSpacing=2pt
-# Deltas: per-script fonts and language tags are not in Litchi's paragraph
-# add vocabulary yet; the strict default refuses them (unsupported_property).
-step 4 word/run-formatting.sh:63 add "$DOCX" /body --type paragraph --prop "text=Latin Georgia + CJK 宋体" --prop font.latin=Georgia --prop font.eastAsia=SimSun --prop size=14
-step 4 word/run-formatting.sh:79 add "$DOCX" /body --type paragraph --prop "text=Tagged en-US for spellcheck" --prop lang=en-US
+step 0 word/run-formatting.sh:63 add "$DOCX" /body --type paragraph --prop "text=Latin Georgia + CJK 宋体" --prop font.latin=Georgia --prop font.eastAsia=SimSun --prop size=14
+step 0 word/run-formatting.sh:79 add "$DOCX" /body --type paragraph --prop "text=Tagged en-US for spellcheck" --prop lang=en-US
+check word/run-formatting.sh:63 '"matches": 1,' query "$DOCX" 'r[font.latin=Georgia][font.ea=SimSun]' --json --depth 0
+check word/run-formatting.sh:79 '"matches": 1,' query "$DOCX" 'r[lang.latin=en-US]' --json --depth 0
 check word/run-formatting.sh:51 '"text": "2"' get "$DOCX" "/body/p[9]/r[2]" --json --depth 0
 check word/run-formatting.sh:26 'Bold text' view "$DOCX" text
 check word/run-formatting.sh:26 '"matches": 1,' query "$DOCX" 'p:contains(Bold text)' --json --depth 0
