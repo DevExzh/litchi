@@ -274,6 +274,7 @@ struct NodeEdit {
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
     update_headers: bool,
+    update_merges: bool,
     /// Raw replacement of the whole element (move source, swap).
     replacement: Option<Replacement>,
 }
@@ -301,6 +302,7 @@ enum Claim {
 #[derive(Clone, Debug)]
 enum Fragment {
     Markup(String),
+    Row(String),
     Copy(Range<usize>),
 }
 
@@ -721,8 +723,18 @@ impl BodyEdits {
     /// Remove one node and everything inside it.
     pub(crate) fn remove(&mut self, body: Body<'_>, id: NodeId) -> Result<()> {
         let target = node(body, id)?;
-        check_detachable(target)?;
+        if target.kind() != Kind::Row {
+            check_detachable(target)?;
+        }
         self.detach(body, target)?;
+        if target.kind() == Kind::Row
+            && let Some(table) = target.parent()
+            && table::rows::merged(target)
+        {
+            let edit = self.edit_mut(table.id());
+            edit.update_merges = true;
+            edit.update_headers |= body.data(id).header_row;
+        }
         self.removed_pictures(target);
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
@@ -767,8 +779,12 @@ impl BodyEdits {
             return self.insert_comment(body, location, comment);
         }
         let markup = self.render(body, parent, new)?;
-        self.place(body, parent, location.placement, Fragment::Markup(markup))?;
-        Ok(())
+        let fragment = if new.kind() == Kind::Row {
+            Fragment::Row(markup)
+        } else {
+            Fragment::Markup(markup)
+        };
+        self.place(body, parent, location.placement, fragment)
     }
 
     /// Preserve the style allocation order of separately committed paragraph
@@ -817,9 +833,13 @@ impl BodyEdits {
         location: Location,
     ) -> Result<()> {
         let target = node(body, id)?;
-        check_detachable(target)?;
         let parent = node(body, location.parent)?;
         let same_parent = target.parent().map(Node::id) == Some(parent.id());
+        if target.kind() == Kind::Row && same_parent && table::rows::merged(target) {
+            table::rows::check_move(target)?;
+        } else {
+            check_detachable(target)?;
+        }
         let fits = admits(parent.kind(), target.kind()) && parent.admits_content(target);
         if !(same_parent || fits) {
             return Err(invalid(format!(
@@ -979,6 +999,12 @@ impl BodyEdits {
                 return Err(invalid("ODT body insertion splits a removed marker"));
             }
         }
+        if parent.kind() == Kind::Table
+            && let Placement::Before(anchor) | Placement::After(anchor) = placement
+            && table::rows::merged(node(body, anchor)?)
+        {
+            self.edit_mut(parent.id()).update_merges = true;
+        }
         let list = self.inserts.entry(offset).or_default();
         if prepend {
             list.insert(0, fragment);
@@ -1103,7 +1129,7 @@ impl BodyEdits {
                 }
                 out.push_str("/>");
                 for _ in 0..*rows {
-                    render_row(&mut out, prefixes, *columns, None);
+                    render_row(&mut out, prefixes, *columns, None, &[]);
                 }
                 prefixes.tag(&mut out, "</", Ns::Table, "table", ">");
             },
@@ -1120,7 +1146,7 @@ impl BodyEdits {
                     },
                     _ => None,
                 };
-                render_row(&mut out, prefixes, columns, style.as_deref());
+                render_row(&mut out, prefixes, columns, style.as_deref(), &[]);
             },
             NewNode::List { items } => {
                 if items.is_empty() || items.len() > MAX_GENERATED_CELLS {
@@ -1301,21 +1327,9 @@ fn check_detachable(node: Node<'_>) -> Result<()> {
         Kind::Cell | Kind::CoveredCell => Err(invalid(
             "ODT table cells keep the table grid: remove or move the row instead",
         )),
-        Kind::Row => {
-            let spans = node.children().any(|cell| {
-                cell.kind() == Kind::CoveredCell
-                    || cell
-                        .attribute(Attribute::RowsSpanned)
-                        .is_some_and(|rows| rows.parse::<u32>().is_ok_and(|rows| rows > 1))
-            });
-            if spans {
-                Err(invalid(
-                    "an ODT row with vertically merged cells cannot be removed or moved",
-                ))
-            } else {
-                Ok(())
-            }
-        },
+        Kind::Row if table::rows::merged(node) => Err(invalid(
+            "unmerge the cells in this ODT row before moving or swapping it",
+        )),
         _ => Ok(()),
     }
 }
@@ -1489,13 +1503,23 @@ fn render_item(out: &mut String, prefixes: &Prefixes, text: &str) {
     prefixes.tag(out, "</", Ns::Text, "list-item", ">");
 }
 
-fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize, style: Option<&str>) {
+fn render_row(
+    out: &mut String,
+    prefixes: &Prefixes,
+    columns: usize,
+    style: Option<&str>,
+    covered: &[bool],
+) {
     prefixes.tag(out, "<", Ns::Table, "table-row", "");
     if let Some(name) = style {
         push_attribute(out, prefixes, Ns::Table, "style-name", name);
     }
     out.push('>');
-    for _ in 0..columns {
+    for column in 0..columns {
+        if covered.get(column) == Some(&true) {
+            prefixes.tag(out, "<", Ns::Table, "covered-table-cell", "/>");
+            continue;
+        }
         prefixes.tag(out, "<", Ns::Table, "table-cell", "");
         push_attribute(out, prefixes, Ns::Office, "value-type", "string");
         prefixes.tag(out, "><", Ns::Text, "p", "/>");
@@ -2009,6 +2033,15 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
+        if edit.update_merges {
+            table::rows::repair(
+                target,
+                &node_edits,
+                &mut edits.inserts,
+                &mut splices,
+                &mut moves,
+            )?;
+        }
         if edit.update_headers {
             table::headers(target, &node_edits, &mut splices)?;
         }
@@ -2265,7 +2298,7 @@ fn push_fragment(
     index: usize,
 ) {
     match fragment {
-        Fragment::Markup(markup) => out.push_str(markup),
+        Fragment::Markup(markup) | Fragment::Row(markup) => out.push_str(markup),
         Fragment::Copy(range) => {
             moves.copied(range, index, out.len());
             out.push_str(&content[range.clone()]);
