@@ -130,6 +130,7 @@ pub(super) enum Protection {
     #[default]
     None,
     FieldResult,
+    TableBoundary,
     WholeEntry,
     InsideEntry,
 }
@@ -144,7 +145,10 @@ impl Protection {
             Self::FieldResult => Err(Error::unsupported_source(
                 "the RTF run contains a detached field result",
             )),
-            Self::WholeEntry if !replace => Ok(()),
+            Self::WholeEntry | Self::TableBoundary if !replace => Ok(()),
+            Self::TableBoundary => Err(blocked_text(
+                "the run crosses a stray table boundary, repair the table in Word first",
+            )),
             Self::WholeEntry | Self::InsideEntry => Err(blocked_text(IN_ENTRY)),
         }
     }

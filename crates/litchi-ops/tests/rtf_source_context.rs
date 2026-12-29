@@ -563,3 +563,27 @@ fn append_between_a_tracked_run_and_its_tracked_mark() {
         assert_eq!(text(&added.file, "/body/p[2]"), "End");
     }
 }
+
+#[test]
+fn run_replacement_preserves_stray_table_boundaries() {
+    for boundary in [r"\cell", r"\row"] {
+        let input = format!(r"{{\rtf1\ansi\pard One{boundary} two\par Next\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        assert_eq!(text(&file, path), "Onetwo");
+        for result in [
+            file.remove(path),
+            file.set(path, wire_props! {"text"=>"New"}),
+        ] {
+            assert!(result.is_err(), "{boundary}");
+        }
+        let next = file
+            .set("/body/p[2]/r[1]", wire_props! {"text"=>"OK"})
+            .unwrap();
+        assert!(
+            String::from_utf8(next.to_bytes().unwrap())
+                .unwrap()
+                .contains(boundary)
+        );
+    }
+}

@@ -493,3 +493,13 @@ fn an_entry_can_keep_its_text_and_take_the_requested_emphasis() {
         ("TeXt", "New"),
     );
 }
+
+#[test]
+fn a_stray_table_boundary_blocks_replacement_but_keeps_emphasis() {
+    check(
+        br"{\rtf1\ansi\pard One\cell two\par}",
+        "/body/p[1]/r[1]",
+        ("italic", "true"),
+        ("TexT", "New"),
+    );
+}

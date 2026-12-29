@@ -8676,6 +8676,10 @@ fn scan_run_sources(
                 visible = Some("\t".to_owned());
             },
             crate::lexer::Token::Control(control) => {
+                use crate::lexer::ControlWord as C;
+                if run_offset != 0 && matches!(control, C::TableCell | C::TableRow) {
+                    protection = run_fields::Protection::TableBoundary;
+                }
                 scope.control(control);
                 encoding = encoding
                     .with_control(control)
