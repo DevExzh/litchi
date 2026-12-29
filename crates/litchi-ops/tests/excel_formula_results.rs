@@ -364,3 +364,16 @@ fn only_a_name_whose_definition_changed_loses_its_readers() {
     assert_eq!(cached(&after, "/Other/B1").as_deref(), Some("5"));
     assert_eq!(cached(&after, "/Other/C1").as_deref(), Some("7"));
 }
+
+#[test]
+fn xlsb_offset_reads_the_selected_cell_not_the_entire_sheet() {
+    let f = binary(&book(
+        r#"<row r="1"><c r="A1"><v>3</v></c><c r="B1"><f>OFFSET(A1,1,0)</f><v>5</v></c></row>
+        <row r="2"><c r="A2"><v>5</v></c></row>"#,
+        "",
+        "",
+    ));
+    let far = set(&f, "/Notes/A1");
+    assert_eq!(cached(&far, "/Sheet1/B1").as_deref(), Some("5"));
+    assert!(cached(&set(&f, "/Sheet1/A2"), "/Sheet1/B1").is_none());
+}

@@ -216,14 +216,21 @@ impl Inputs<'_> {
         for (i, (token, _)) in tokens.iter().enumerate() {
             if let Some(function) = future(context, token) {
                 all |= self.renamed && matches!(function, "SHEET" | "SHEETS" | "FORMULATEXT");
-                text |= function == "FORMULATEXT";
+                text |= matches!(function, "FORMULATEXT" | "ISFORMULA");
                 visible |= function == "AGGREGATE";
                 all |= matches!(function, "RANDARRAY" | "ANCHORARRAY");
                 continue;
             }
-            if let Token::Function { index, .. } = *token {
+            if let Token::Function {
+                index, arg_count, ..
+            } = *token
+            {
+                if index == super::OFFSET {
+                    all |= !offset(graph, &tokens[..i], arg_count);
+                    continue;
+                }
                 visible |= index == 344;
-                all |= matches!(index, 63 | 74 | 78 | 125 | 148 | 221 | 244 | 464)
+                all |= matches!(index, 63 | 74 | 125 | 148 | 221 | 244 | 464)
                     || self.dates && litchi_sheet::formula::results::date_sensitive(index)
                     || Shift::stretches(&tokens[..=i]);
                 continue;
@@ -307,4 +314,53 @@ impl Edit {
         self.set_workbook_settings(None, Some(&calc))?;
         Ok(())
     }
+}
+
+// The reference and all literal arguments of an OFFSET call occur
+// consecutively in the token stream. Other expressions remain dynamic.
+fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u8) -> bool {
+    if !(3..=5).contains(&count) {
+        return false;
+    }
+    let Some(start) = prior.len().checked_sub(usize::from(count)) else {
+        return false;
+    };
+    if !matches!(
+        prior[start].0,
+        Token::CellRef { .. }
+            | Token::AreaRef { .. }
+            | Token::CellRef3d { .. }
+            | Token::AreaRef3d { .. }
+    ) {
+        return false;
+    }
+    let Some(&(_, _, area)) = graph.areas.last() else {
+        return false;
+    };
+    let mut args = [0, 0, area[1] - area[0] + 1, area[3] - area[2] + 1];
+    for ((token, _), value) in prior[start + 1..].iter().zip(&mut args) {
+        match token {
+            Token::Int(n) => *value = u32::from(*n),
+            Token::Number(n)
+                if n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(litchi_sheet::ROWS) =>
+            {
+                *value = *n as u32
+            },
+            Token::MissingArg => {},
+            _ => return false,
+        }
+    }
+    let [dr, dc, h, w] = args;
+    let (top, left) = (area[0].saturating_add(dr), area[2].saturating_add(dc));
+    if h == 0
+        || w == 0
+        || top.saturating_add(h) > litchi_sheet::ROWS
+        || left.saturating_add(w) > litchi_sheet::COLUMNS
+    {
+        return false;
+    }
+    if let Some((_, _, target)) = graph.areas.last_mut() {
+        *target = [top, top + h - 1, left, left + w - 1];
+    }
+    true
 }
