@@ -297,3 +297,26 @@ fn ods_dates_keep_a_numeric_override_and_other_cell_properties() {
         );
     }
 }
+
+#[test]
+fn pre_epoch_xls_dates_leave_the_other_properties_in_warning_mode() {
+    use litchi_ops::batch::{BatchItem, Options as BatchOptions, Unsupported};
+    let file = create(Xls).unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some(A.into());
+    item.props = Some(Props::from_wire([
+        ("value", "1899-12-31"),
+        ("TyPe", "date"),
+        ("numberformat", "0.00"),
+    ]));
+    assert_eq!(
+        file.apply(&item).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+    let edit = file
+        .apply_with(&item, &BatchOptions::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("TyPe"));
+    assert_eq!(read(edit.file(), A, "text"), "1899-12-31");
+    assert_eq!(read(edit.file(), A, "numberformat"), "0.00");
+}

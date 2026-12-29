@@ -96,7 +96,14 @@ pub(super) fn convert(
                     let epoch = super::super::node::styles(file)?.formatting.date_system()
                         == litchi_xls::DateSystem::Excel1904;
                     let (kind, serial) = date::serial(text.trim(), epoch).ok_or_else(bad_date)?;
-                    (kind, serial.ok_or_else(bad_date)?)
+                    let serial = serial.ok_or_else(|| {
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "the date precedes the workbook date system",
+                        )
+                        .with_property_wire(key)
+                    })?;
+                    (kind, serial)
                 },
                 _ => return Err(bad_date()),
             };
