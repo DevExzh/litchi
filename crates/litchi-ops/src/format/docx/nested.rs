@@ -553,11 +553,14 @@ impl Docx {
         let moved = edit.move_element_at(&path, &container, anchor)?;
         if parent != container
             && matches!(node.kind, Kind::Paragraph | Kind::Run)
-            && path
-                .steps()
-                .iter()
-                .chain(container.steps())
-                .any(|step| matches!(step, ElementStep::CustomXml(_) | ElementStep::Cell(_)))
+            && path.steps().iter().chain(container.steps()).any(|step| {
+                matches!(
+                    step,
+                    ElementStep::CustomXml(_)
+                        | ElementStep::Cell(_)
+                        | ElementStep::ContentControl(_)
+                )
+            })
         {
             edit.check_moved_scope(&path, &moved)?;
         }

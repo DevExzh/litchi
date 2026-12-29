@@ -2708,9 +2708,9 @@ impl Edit {
     /// Move the element at `path` into `container` at `anchor` (evaluated
     /// before the move), and return its new path.
     ///
-    /// The element's bytes move unchanged, so references and ranges travel
-    /// with it; it is refused for an element holding one end of a range
-    /// whose other end is outside it.
+    /// References and ranges travel with the element. A table or its
+    /// structural children retain inherited bindings on their root when the
+    /// new parent would change them. A move cannot split an open range.
     ///
     /// # Errors
     ///
@@ -2787,6 +2787,28 @@ impl Edit {
         let destination = shifted_after_removal(container, &parent, step);
         let (moved_children, _) = container_children(&candidate.projected, &destination)?;
         let position = moved_children.count_before(step.local(), target_child);
+        let xml = if !same
+            && matches!(
+                step,
+                ElementStep::Table(_)
+                    | ElementStep::Row(_)
+                    | ElementStep::Cell(_)
+                    | ElementStep::ContentControl(_)
+                    | ElementStep::CustomXml(_)
+            ) {
+            let at = moved_children
+                .insertion_offset(target_child)
+                .ok_or_else(not_found)?;
+            wrappers::retain_bindings(
+                &self.projected,
+                located.start,
+                &candidate.projected,
+                at,
+                xml,
+            )?
+        } else {
+            xml
+        };
         candidate.insert_element(&destination, Position::new(target_child), &xml)?;
         if let Some(cell) = cell_end::cell(&destination) {
             candidate.finish_cell(&cell, Some(step))?;

@@ -365,3 +365,47 @@ fn indexed_placement_skips_markers_in_the_flattened_cell() {
         }
     }
 }
+
+#[test]
+fn moved_table_keeps_its_inherited_prefix_even_when_the_destination_rebinds_it() {
+    let inner = table(&paragraph("Inner")).replace("<w:p>", r#"<w:p x:keep="yes">"#);
+    for (wrapper, source) in [
+        (custom(&inner), "/body/tbl[1]"),
+        (control(&inner), "/body/sdt[1]/tbl[1]"),
+    ] {
+        let wrapper = wrapper.replacen('>', r#" xmlns:x="urn:source">"#, 1);
+        for dest in ["", r#" xmlns:x="urn:other""#] {
+            let xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"{dest}><w:body>{wrapper}<w:p/></w:body></w:document>"#
+            );
+            let file = open(false, package(&xml));
+            let result = file
+                .edit(|tx| tx.move_to(source, Placement::after("/body/p[1]")?))
+                .unwrap();
+            let after = document_xml(&reopen(result.file(), false));
+            assert!(after.contains(r#"<w:tbl xmlns:x="urn:source">"#), "{after}");
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_control_cannot_export_a_paragraph_with_unbound_attributes() {
+    let content =
+        control(r#"<w:p x:keep="yes"/>"#).replacen("<w:sdt>", r#"<w:sdt xmlns:x="urn:source">"#, 1);
+    let file = open(false, document(&format!("{content}<w:p/>")));
+    let e = file
+        .move_to("/body/sdt[1]/p[1]", Placement::after("/body/p[1]").unwrap())
+        .unwrap_err();
+    assert_eq!(e.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(e.message().contains("namespace"), "{e}");
+}

@@ -126,3 +126,37 @@ pub(super) fn check_destination(snapshot: &Snapshot, path: &super::ElementPath) 
     }
     Ok(())
 }
+
+// Resolve both scopes before inserting any bytes. Declarations on the moved
+// root itself take precedence, including a local default namespace reset.
+pub(super) fn retain_bindings(
+    before: &Snapshot,
+    from: usize,
+    after: &Snapshot,
+    to: usize,
+    xml: std::sync::Arc<Vec<u8>>,
+) -> Result<std::sync::Arc<Vec<u8>>> {
+    use litchi_ooxml_common::mce::InScopeNamespaces;
+    let limits = Default::default();
+    let source = InScopeNamespaces::at_offset(before.xml_bytes(), from, &limits)
+        .map_err(crate::Error::from)?;
+    let target =
+        InScopeNamespaces::at_offset(after.xml_bytes(), to, &limits).map_err(crate::Error::from)?;
+    let mut missing = Vec::new();
+    for (prefix, ns) in source.iter() {
+        if target.namespace(prefix) != Some(ns) {
+            missing.push((prefix.into(), ns.into()));
+        }
+    }
+    if source.namespace(b"").is_none() && target.namespace(b"").is_some() {
+        missing.push((b"".as_slice().into(), b"".as_slice().into()));
+    }
+    let scope = InScopeNamespaces::from_declarations(missing);
+    match scope
+        .make_self_contained(&xml, &limits)
+        .map_err(crate::Error::from)?
+    {
+        std::borrow::Cow::Borrowed(_) => Ok(xml),
+        std::borrow::Cow::Owned(bytes) => Ok(std::sync::Arc::new(bytes)),
+    }
+}
