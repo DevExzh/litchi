@@ -151,15 +151,15 @@ impl<'a> Review<'a> {
                         i + 1
                     ),
                     error.message(),
-                )?;
+                );
             }
         }
         Ok(after)
     }
 
-    pub(super) fn skipped(&mut self, part: &str, reason: &str) -> Result<()> {
+    pub(super) fn skipped(&mut self, part: &str, reason: &str) {
         let Some((warnings, index)) = self.warnings.as_mut() else {
-            return Err(Error::new(Code::UnsupportedCapability, reason.to_owned()));
+            return;
         };
         warnings.push(
             Error::new(
@@ -170,7 +170,6 @@ impl<'a> Review<'a> {
             .with_property_wire(self.key)
             .with_format(litchi_core::FileFormat::Docx),
         );
-        Ok(())
     }
 }
 

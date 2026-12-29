@@ -337,8 +337,14 @@ still address the main story.
 If a change cannot be reviewed safely, a bulk command leaves it in place
 and reports its original position and the reason in a warning. The same
 warnings appear in both batch modes. Use `File::apply` to inspect them in
-Rust. Direct `File::set` and `Edit::set` calls have no warning result and
-require the entire selection to succeed.
+Rust.
+
+Direct `File::set` and `Edit::set` calls require the main story to succeed.
+They review each related header, footer, notes or comments part as a unit.
+If any change in that part is unsafe, the entire part stays unchanged.
+Run `query revision` again for the remaining main-story changes and their
+current positions. For pending changes in other parts, use the warnings
+from `File::apply` or a batch, or inspect the document in Word.
 
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
 works with `get` and as a review target in single commands, batches and

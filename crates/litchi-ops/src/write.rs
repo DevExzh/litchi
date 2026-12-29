@@ -518,6 +518,12 @@ impl File {
     /// Default [`crate::transaction::SemanticLimits`] bound expanded targets
     /// and staged payloads. Use [`Self::edit_with_options`] to select those bounds.
     ///
+    /// A DOCX `/revision` action requires the main story to succeed. Each
+    /// related header, footer, notes or comments part is reviewed only if
+    /// all its changes can be settled safely. Otherwise it stays unchanged.
+    /// Query `revision` for the remaining main-story markers. Use
+    /// [`Self::apply`] for warnings about pending changes in all stories.
+    ///
     /// A `find` property turns the call into a text search over the target's subtree, as
     /// OfficeCLI's `set --find`: `replace` gives the replacement (empty deletes),
     /// `matchCase` (default `true`) and `wholeWord` (default `false`) tune matching, and

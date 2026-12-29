@@ -912,6 +912,10 @@ impl Edit {
     /// at the next barrier or when the outer closure finishes, with the original
     /// mutation index. Any mutation or flush failure poisons the transaction.
     ///
+    /// For DOCX `/revision`, the main story must succeed. Each secondary
+    /// story part is reviewed in full or left unchanged, as in [`File::set`].
+    /// Query `revision` on the result to list pending main-story changes.
+    ///
     /// A `find` property searches the target's subtree, as [`File::set`]
     /// describes, in one native commit that never joins a coalesced run.
     ///

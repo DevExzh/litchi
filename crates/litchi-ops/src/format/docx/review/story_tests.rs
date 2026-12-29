@@ -198,3 +198,41 @@ fn dense_conflicts_in_a_header_leave_the_body_and_other_stories_editable() {
         );
     }
 }
+
+#[test]
+fn direct_setters_skip_an_unsafe_secondary_story_as_a_unit() {
+    let paragraph = format!("<w:p>{REV}</w:p>");
+    let mark = marked("del", "<w:r><w:t>A</w:t></w:r>");
+    for header in [
+        format!("{paragraph}{mark}{CONTROL}"),
+        "<w:p><w:ins></w:p>".to_owned(),
+    ] {
+        for source in [SourceMode::Auto, SourceMode::Eager] {
+            let file = crate::open_bytes_with(
+                package_with_header(&paragraph, REV, Some(&header)),
+                &OpenOptions::new().source_mode(source),
+            )
+            .unwrap();
+            let props = || crate::Props::from_wire([("action", "accept")]);
+            let updated = file.set("/revision", props()).unwrap();
+            assert!(super::doc_xml(&updated).contains(">new<"));
+            assert_eq!(part(&updated, 0), part(&file, 0));
+            assert!(part(&updated, 1).contains(">new<"));
+            let commit = file.edit(|edit| edit.set("/revision", props())).unwrap();
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                updated.to_bytes().unwrap()
+            );
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
