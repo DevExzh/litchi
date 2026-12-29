@@ -36,7 +36,8 @@ fn free_name(opc: &OpcPackage, prefix: &str, suffix: &str) -> Result<PackURI> {
     for index in 1_u32..=1_000_000 {
         let candidate = PackURI::new(format!("{prefix}{index}{suffix}"))
             .map_err(|error| invalid(error.to_string()))?;
-        if opc.get_part(&candidate).is_err() {
+        // A missing target can still belong to an existing object or preview.
+        if opc.part_metadata(&candidate).is_none() && !opc.inbound(&candidate).any() {
             return Ok(candidate);
         }
     }

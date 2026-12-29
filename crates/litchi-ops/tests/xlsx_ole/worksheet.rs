@@ -153,3 +153,40 @@ fn dump_identifies_unrepresentable_object_attributes() {
         );
     }
 }
+
+#[test]
+fn add_and_replace_leave_dangling_targets_unresolved() {
+    let source = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    let rels = "xl/worksheets/_rels/sheet1.xml.rels";
+    let damaged = change_part(&source, rels, |s| {
+        s.replace("oleObject1.bin", "oleObject2.bin")
+            .replace("image1.png", "image2.png")
+    });
+    let added = damaged
+        .add("/Sheet1", NewNode::wire("ole").prop(Key::wire("src"), DATA))
+        .unwrap()
+        .file;
+    for file in [
+        &added,
+        &added
+            .set(
+                "/Sheet1/ole[2]",
+                props! {Key::wire("src")=>"data:text/plain;base64,WA=="},
+            )
+            .unwrap(),
+    ] {
+        let item = file.get(PATH).unwrap();
+        assert!(
+            !item
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| matches!(p.key(), "partName" | "previewPart"))
+        );
+        assert_eq!(file.query("ole").unwrap().count(), 2);
+        assert_ne!(
+            prop(file, "/Sheet1/ole[2]", "partName"),
+            "/xl/embeddings/oleObject2.bin"
+        );
+    }
+}
