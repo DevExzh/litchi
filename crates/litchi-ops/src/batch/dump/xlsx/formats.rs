@@ -67,6 +67,15 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
+        // A complete grid far beyond the replay budget already needs
+        // the ordinary reduction pass. A trial with more edits would
+        // pay for the same grid twice. Count each column span as one
+        // command here, even when it reaches the end of the worksheet.
+        let limit = SemanticLimits::default().max_snapshot_bytes();
+        if verify && trial::far(super::order::history(&mut out.items.iter()), limit) {
+            self.omitted.emit(out);
+            return false;
+        }
         let extra: usize = self
             .replacements
             .values()
@@ -212,4 +221,49 @@ fn protect_cells(
         }
     }
     explicit
+}
+
+#[cfg(test)]
+#[test]
+fn oversized_grid_does_not_try_column_formats_before_the_layout() {
+    use litchi_sheet::Column;
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.items.push(super::super::meta());
+    let mut formats = Formats::default();
+    let band = |format| Band {
+        sheet: 1,
+        first: Column::FIRST,
+        last: Column::FIRST,
+        width: Some(litchi_xlsx::Width::new(10.0).unwrap()),
+        format,
+        level: 0,
+        hidden: false,
+        collapsed: false,
+    };
+    let layout = band(None);
+    formats.record(&layout, vec![band(Some("0.0%".to_owned()))]);
+    out.items.push(layout.command());
+    for row in 1..=5000 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new()
+                .with(Key::wire("font.bold"), true)
+                .with(Key::wire("value"), row),
+        );
+    }
+    trial::REPLAYS.set(0);
+    assert!(!formats.apply(&mut out, 0, true));
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.message().contains("column number formats"))
+    );
+    assert_eq!(out.items[1].path.as_deref(), Some("/sheet[1]/col[A]"));
+    assert!(
+        out.items
+            .iter()
+            .filter_map(|i| i.props.as_ref())
+            .all(|p| p.get(Key::wire("numberformat")).is_none())
+    );
 }
