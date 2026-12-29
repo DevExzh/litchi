@@ -8,8 +8,8 @@ Oracles, strongest first:
   order counts too. ``capabilities()`` must equal
   ``crates/litchi-ops/tests/golden/capabilities/<format>.json``, apart from
   ``retainsSource``, which only a file's report carries.
-* **Round trips.** Every node a view or query lists re-resolves, through its
-  ``path``, to an equal view.
+* **Round trips.** Following a listed node's ``path`` reproduces its local
+  properties. Direct DOCX reads can also show inherited formatting.
 * **Facts of real fixtures** under ``test-data/``: paths, counts, texts.
 
 DOCX, XLSX, PPTX, XLSB, DOC, XLS, PPT and RTF have unified readers; ODT,
@@ -429,7 +429,17 @@ class NodeViewTests(ErrorAssertions):
             parent = file.get(path, 2, max_nodes=10_000)
             for child in parent["children"]:
                 with self.subTest(fixture=relative, path=child["path"]):
-                    self.assertEqual(file.get(child["path"], 1), child)
+                    direct = file.get(child["path"], 1)
+                    if relative == DRAWING and child["type"] == "paragraph":
+                        # Only a directly addressed paragraph resolves inherited formatting.
+                        local = file.get(child["path"], 0)["format"]
+                        self.assertEqual(child["format"], local)
+                        self.assertEqual(
+                            {k: v for k, v in direct["format"].items() if not k.startswith("effective.")},
+                            local,
+                        )
+                        direct["format"] = local
+                    self.assertEqual(direct, child)
 
     def test_find(self) -> None:
         file = open_fixture(HYPERLINK)

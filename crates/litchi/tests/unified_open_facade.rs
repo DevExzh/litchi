@@ -325,6 +325,33 @@ fn assert_recorded_reports(family: &str, prepare: impl Fn(&litchi::File)) -> usi
     compared
 }
 
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_group_limit_counts_the_root_and_reports_the_first_excess_group() {
+    use litchi::rtf::{Error, ValidationLimits};
+
+    let limit = ValidationLimits::MAX_GROUP_DEPTH;
+    let document = |nested| {
+        format!(
+            r"{{\rtf1\ansi {}Note{}\par }}",
+            r"{\b ".repeat(nested),
+            "}".repeat(nested)
+        )
+    };
+    let file = litchi::open_bytes(document(limit - 1).into_bytes()).unwrap();
+    assert!(file.text().unwrap().contains("Note"));
+    for nested in [limit, limit + 8] {
+        let error = litchi::open_bytes(document(nested).into_bytes()).unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert!(matches!(
+            error.leaf(),
+            litchi::error::Source::Rtf(Error::LimitExceeded {
+                resource: "group nesting depth", observed, limit: maximum
+            }) if *observed == limit + 1 && *maximum == limit
+        ));
+    }
+}
+
 /// Every fixture `tolerance_report_facade.rs` reads, through `File`: the
 /// same report as the facade type, defects included.
 #[cfg(all(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
