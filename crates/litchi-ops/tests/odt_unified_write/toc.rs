@@ -309,3 +309,83 @@ fn two_indexes_with_different_depths_share_the_right_heading_anchor() {
         );
     }
 }
+
+const SIMPLE_INDEX: &str = r#"<text:table-of-content text:name="Table of Contents1"><text:table-of-content-source text:outline-level="3"/><text:index-body/></text:table-of-content>"#;
+
+#[test]
+fn heading_controls_and_inline_content_replay() {
+    let mut headings = String::from(
+        r#"<text:h text:outline-level="1">A<text:line-break/>B<text:tab/>C<text:s text:c="3"/>D</text:h>"#,
+    );
+    let controls = (0u8..=159).map(char::from).filter(|c| c.is_control());
+    for c in controls {
+        let request = format!("a{c}b");
+        if c < ' ' && !matches!(c, '\t' | '\r' | '\n' | '\u{b}') {
+            assert!(
+                document("", "")
+                    .apply(add("/body", "heading", &[("text", &request)]))
+                    .is_err()
+            );
+            continue;
+        }
+        if c != '\u{b}' {
+            headings.push_str(&format!(
+                r#"<text:h text:outline-level="2">a&#{};b</text:h>"#,
+                u32::from(c)
+            ));
+        }
+    }
+    for inline in [
+        r#"<text:span text:style-name="B">styled</text:span>"#,
+        r##"<text:a xlink:href="#there">link</text:a>"##,
+        r#"<text:bookmark text:name="own"/><text:soft-page-break/>"#,
+        r#"<text:bookmark-start text:name="range"/>label<text:bookmark-end text:name="range"/>"#,
+        r#"<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note>"#,
+        r#"<text:note text:note-class="endnote"><text:note-body><text:p>end</text:p></text:note-body></text:note>"#,
+        "<office:annotation><text:p>comment</text:p></office:annotation>",
+        "<text:ruby><text:ruby-base>base</text:ruby-base><text:ruby-text>ruby</text:ruby-text></text:ruby>",
+        r#"<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><draw:image/></draw:frame>"#,
+        "<text:meta>metadata</text:meta><text:reference-mark text:name=\"ref\"/>",
+    ] {
+        headings.push_str(&format!(
+            r#"<text:h text:outline-level="2">x{inline}y</text:h>"#
+        ));
+    }
+    for field in "date time page-number page-count page-continuation title subject description keywords initial-creator creator author-name author-initials creation-date creation-time modification-date modification-time print-date print-time word-count character-count paragraph-count table-count image-count object-count file-name editing-cycles editing-duration printed-by user-defined variable-set variable-get variable-input user-field-get user-field-input sequence expression text-input page-variable-set page-variable-get placeholder chapter template-name sheet-name sender-firstname sender-lastname sender-initials sender-company sender-email sender-title bookmark-ref reference-ref sequence-ref note-ref conditional-text hidden-text database-display database-name execute-macro".split_whitespace() {
+        headings.push_str(&format!(r#"<text:h text:outline-level="2">x<text:{field}>field</text:{field}>y</text:h>"#));
+    }
+    let blank = create(FileFormat::Odt).unwrap();
+    for index in ["", SIMPLE_INDEX] {
+        let file = document("", &format!("{headings}<text:p>keep me</text:p>{index}"));
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let copy = blank.batch(dump.items(), mode).unwrap();
+            assert!(
+                copy.value()
+                    .iter()
+                    .all(|r| matches!(r, ItemResult::Applied(_)))
+            );
+            assert_eq!(text(copy.file(), "/body/p[1]"), "keep me");
+            if !index.is_empty() {
+                assert_eq!(text(copy.file(), "/body/h[1]"), "A\nB\tC   D");
+                assert_eq!(
+                    copy.file().query("heading").unwrap().count(),
+                    file.query("heading").unwrap().count()
+                );
+            } else {
+                assert!(
+                    dump.warnings()
+                        .iter()
+                        .any(|w| w.message().contains("heading"))
+                );
+            }
+        }
+    }
+    for kind in ["h", "heading"] {
+        let input = add("/body", kind, &[("text", "one\r\ntwo\u{b}three")]);
+        assert_eq!(
+            text(&apply(&blank, &[input]), "/body/h[1]"),
+            "one\ntwo\nthree"
+        );
+    }
+}
