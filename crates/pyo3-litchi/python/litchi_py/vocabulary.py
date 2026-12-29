@@ -351,6 +351,7 @@ NodeKindName: TypeAlias = Literal[
     "sheet",
     "slicer",
     "slide",
+    "slide-zoom",
     "slideLayout",
     "slideMaster",
     "slidezoom",
@@ -1743,6 +1744,7 @@ PropertyKey: TypeAlias = Literal[
     "resourceCount",
     "restart",
     "result",
+    "returnToParent",
     "reverse",
     "revision.beforeLost",
     "revisionNumber",
@@ -1922,6 +1924,7 @@ PropertyKey: TypeAlias = Literal[
     "size",
     "size.cs",
     "sizerepresents",
+    "slide",
     "slideCount",
     "slideHeight",
     "slideNumber",
@@ -1996,6 +1999,7 @@ PropertyKey: TypeAlias = Literal[
     "tag",
     "tailEnd",
     "tailEndWidth",
+    "target",
     "tblLook",
     "tblLook.bandCol",
     "tblLook.bandRow",
@@ -2076,6 +2080,7 @@ PropertyKey: TypeAlias = Literal[
     "trackChanges",
     "trackRevisions",
     "transition",
+    "transitionDur",
     "transitionDuration",
     "transitionSpeed",
     "transparency",
@@ -5045,7 +5050,21 @@ WatermarkProps = TypedDict(
 WorkbookProps = TypedDict("WorkbookProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Workbook``."""
 
-ZoomProps = TypedDict("ZoomProps", {}, total=False)
+ZoomProps = TypedDict(
+    "ZoomProps",
+    {
+        "height": Union[int, float, str, Length],
+        "name": str,
+        "returnToParent": bool,
+        "slide": int,
+        "target": int,
+        "transitionDur": int,
+        "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Zoom``."""
 
 DocxCellProps = TypedDict(

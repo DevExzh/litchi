@@ -297,10 +297,10 @@ impl File {
                 #[cfg(feature = "pptx")]
                 if matches!(self, File::Pptx(_))
                     && !appends.buffered()
-                    && pptx::candidate(&item, verb)
+                    && let Some(kind) = pptx::candidate(&item, verb)
                     && items
                         .peek()
-                        .is_some_and(|(_, next)| pptx::candidate(next, verb))
+                        .is_some_and(|(_, next)| pptx::candidate(next, verb) == Some(kind))
                     && edit.starts_pptx_shapes(&item)
                 {
                     let mut budget = limits.max_staged_bytes();
@@ -308,7 +308,7 @@ impl File {
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
                         room && *n < limits.max_operations()
-                            && pptx::candidate(next, verb)
+                            && pptx::candidate(next, verb) == Some(kind)
                             && (coalesce || buffer::fits(next, &mut budget))
                     }) {
                         group.push(next);
