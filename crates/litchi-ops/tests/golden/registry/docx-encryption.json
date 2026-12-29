@@ -11683,6 +11683,168 @@
           "set": false,
           "get": true
         },
+        "point1.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "constraint": {
