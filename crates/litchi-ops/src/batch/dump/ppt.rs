@@ -18,6 +18,27 @@ use litchi_ppt::{Presentation, Slide};
 use losses::{Kept, Loss, Losses};
 use placeholder::{Command, Placed, push};
 
+fn click_props(
+    click: litchi_ppt::hyperlink::Click,
+    slides: usize,
+    losses: &mut Losses,
+) -> Option<Props<'static>> {
+    let mut props = Props::new();
+    push(
+        &mut props,
+        "link",
+        replayed_link(&click.target, slides)?.into(),
+    );
+    if let Some(tip) = click.tooltip {
+        if matches!(click.target, litchi_ppt::hyperlink::Target::Jump(_)) {
+            losses.add(Loss::ScreenTips);
+        } else {
+            push(&mut props, "tooltip", tip.into());
+        }
+    }
+    Some(props)
+}
+
 pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     if let Some(error) = crate::format::ppt::powerpoint95_refusal(source, "dumping") {
         return Err(error);
@@ -257,17 +278,11 @@ fn bodies(
             if placeholder::altered(native, vertical) || slot == 0 && bodies[1].is_some() {
                 losses.add(Loss::Appearance);
             }
-            let click = reader.shape_click(index, shape.id()).ok().flatten();
-            if let Some(click) = &click
-                && let Some(text) = replayed_link(&click.target, reader.slide_count())
-            {
-                let mut props = Props::new();
-                push(&mut props, "link", text.into());
-                if let Some(tooltip) = &click.tooltip {
-                    push(&mut props, "tooltip", tooltip.clone().into());
-                }
-                link = Some(props);
-            }
+            link = reader
+                .shape_click(index, shape.id())
+                .ok()
+                .flatten()
+                .and_then(|click| click_props(click, reader.slide_count(), losses));
             if let Some(client) = native.client_data() {
                 losses.client(client.data(), link.is_some());
             }
