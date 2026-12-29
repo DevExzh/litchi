@@ -441,3 +441,69 @@ fn mixed_changes_in_one_footnote() {
         assert_eq!(saved.query("revision").unwrap().count(), count);
     }
 }
+
+#[test]
+fn deleted_reference_leaves_an_addressable_definition_until_review() {
+    use litchi_doc::tracked_revision::{RevisionKind, RevisionMetadata};
+    for endnote in [false, true] {
+        let mut writer = Builder::new();
+        writer.add_paragraph("before after").unwrap();
+        for (at, body, n) in [(1, "keep", 1), (6, "pending", 2)] {
+            let note = FootnoteEntry::new(at, body, n);
+            if endnote {
+                writer.add_endnote(note);
+            } else {
+                writer.add_footnote(note);
+            }
+        }
+        let bytes = writer.build().unwrap().to_bytes().unwrap();
+        let package = Package::from_bytes(&bytes).unwrap();
+        let doc = package.document();
+        let (name, notes) = if endnote {
+            ("endnote", doc.endnotes().unwrap())
+        } else {
+            ("footnote", doc.footnotes().unwrap())
+        };
+        let at = notes[1].reference_position;
+        let mut edit = package.edit_tracked_revisions().unwrap();
+        edit.add(
+            at,
+            at + 1,
+            RevisionKind::Deletion,
+            RevisionMetadata::new("Ada"),
+        )
+        .unwrap();
+        let original = edit.commit().unwrap().package().to_bytes().unwrap();
+        let file = open_bytes(original.clone()).unwrap();
+        let path = format!("/{name}[2]");
+        assert_eq!(text(&file, &path), "pending");
+        let property = |file: &litchi_ops::File| {
+            file.get(path.as_str())
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "referenceDeleted")
+                .map(|p| p.to_string())
+        };
+        assert_eq!(property(&file).as_deref(), Some("true"));
+        let restored = checked_edit(
+            &original,
+            set("/revision[1]", Props::from_wire([("action", "reject")])),
+        );
+        assert_eq!(text(&restored, &path), "pending");
+        assert_eq!(property(&restored), None);
+        let mut remove = litchi_ops::BatchItem::new("remove");
+        remove.path = Some(path.clone().into());
+        for item in [
+            remove,
+            set("/revision[1]", Props::from_wire([("action", "accept")])),
+        ] {
+            let saved = checked_edit(&original, item);
+            assert_eq!(text(&saved, &format!("/{name}[1]")), "keep");
+            assert!(saved.get(path.as_str()).is_err());
+            assert_eq!(saved.query("revision").unwrap().count(), 0);
+            assert_eq!(text(&saved, "/body/p[1]"), text(&file, "/body/p[1]"));
+        }
+    }
+}

@@ -253,15 +253,29 @@ characters. Its `type` is `ins`, `del`, `moveFrom`, `moveTo` or `format`.
 The `author` and `date` come from the document when available. The `start`
 and `end` positions count stored UTF-16 units from zero, including deletions.
 
-Set `action=accept` or `action=reject` on `/revision[N]` to review an ordinary
-DOC insertion or deletion in the main story. Changes in other stories have
-read-only `/revision[N]` paths. Read the paths again after a change. DOCX export
-can retain these revisions with their authors and dates. A DOC dump replays
-the visible text and warns that it omits the revision history.
+Set `action=accept` or `action=reject` on `/revision[N]` to review a DOC
+insertion, deletion or formatting change. Body changes come first, followed
+by changes in footnotes, headers and footers, comments, endnotes and text
+boxes. Read the paths again after an edit.
+
+Use `/revision` to review all changes together, or filter by author and type.
+For example, setting `action=reject` on `/revision[@author=Ada][@type=del]`
+restores Ada's deleted text. Both filters ignore case. If a selection includes
+a read-only text box revision or removing text would split a field or erase
+another revision, the whole selection stays unchanged.
 
 In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
-text keeps tracked deletions. Removing a paragraph or story that contains
-a tracked deletion is refused. Comment and text box text is read-only.
+text keeps tracked deletions. You can remove the entire header, footer or
+note with its tracked changes. Removing just a paragraph containing a tracked
+deletion is refused. Ordinary text edits in comments and text boxes are read-only.
+
+A note whose reference is marked for deletion keeps its original
+`/footnote[N]` or `/endnote[N]` path and shows `referenceDeleted=true`.
+Reject the deletion to restore the reference. Accepting the deletion of
+the reference alone or removing the whole note removes both the reference
+and its definition. Undo restores both. DOCX export can retain revisions
+with their authors and dates. A DOC dump replays the visible text and warns
+that it omits the revision history.
 
 In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.

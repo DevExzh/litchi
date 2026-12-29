@@ -930,7 +930,7 @@ const REVISION: ElementSpec<Kind> = element(
     &[Kind::Document],
     &[],
     &["id", "type"],
-    &["/revision[N]"],
+    &["/revision[N]", "/revision", "/revision[@type=X]"],
     REVISION_PROPS,
 );
 
