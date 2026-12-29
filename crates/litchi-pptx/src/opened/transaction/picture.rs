@@ -97,6 +97,32 @@ fn attribute_matching(
 }
 
 impl Edit {
+    /// Add a picture referencing an image already stored in this presentation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for missing or non-image media, an invalid frame,
+    /// or a slide that does not admit the new picture.
+    pub fn add_picture_from_part(
+        &mut self,
+        slide: usize,
+        name: &str,
+        image: &PackURI,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<u32> {
+        let selected = self.resolve_slide(slide.into())?;
+        super::validate_bounds(bounds, "picture")?;
+        super::validate_shape_text(name, self.source_ref()?.limits, "picture name")?;
+        let part = self.working.get_part(image)?;
+        if !image.as_str().starts_with("/ppt/media/")
+            || !part.content_type().starts_with("image/")
+            || part.payload_len()? == 0
+        {
+            return Err(invalid("the referenced part must be an embedded image"));
+        }
+        self.insert_picture(selected, name, image.clone(), None, bounds)
+    }
+
     /// Replace the image a picture shows: the picture's `a:blip@r:embed`
     /// points at a new image part holding `resource`, and the old
     /// relationship and image part are removed when nothing else uses them.

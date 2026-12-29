@@ -232,18 +232,14 @@ fn dump_preserves_uniform_shape_formatting_without_a_paragraph_warning() {
 #[test]
 fn dump_warns_once_per_slide_for_unrepresented_paragraph_properties() {
     for ppr in [
-        r#"<a:pPr lvl="0"/>"#,
         r#"<a:pPr><a:tabLst><a:tab pos="914400"/></a:tabLst></a:pPr>"#,
-        r#"<a:pPr><a:defRPr lang="en-US"/></a:pPr>"#,
         r#"<a:pPr><a:buAutoNum type="arabicPeriod" startAt="3"/></a:pPr>"#,
         r#"<a:pPr><a:buBlip><a:blip r:embed="rId1"/></a:buBlip></a:pPr>"#,
     ] {
         assert_eq!(paragraph_warnings(with_paragraphs(&[ppr, ppr])), 1, "{ppr}");
     }
+    // Only a whole box can take these.
     for ppr in [
-        r#"<a:pPr marL="342900"/>"#,
-        r#"<a:pPr><a:buChar char="•"/></a:pPr>"#,
-        r#"<a:pPr algn="ctr"/>"#,
         r#"<a:pPr rtl="1"/>"#,
         r#"<a:pPr><a:spcBef><a:spcPts val="500"/></a:spcBef></a:pPr>"#,
         r#"<a:pPr><a:spcAft><a:spcPts val="500"/></a:spcAft></a:pPr>"#,
@@ -259,17 +255,44 @@ fn dump_warns_once_per_slide_for_unrepresented_paragraph_properties() {
 }
 
 #[test]
+fn replay_restores_the_formatting_of_each_paragraph_without_a_warning() {
+    for (key, ppr) in [
+        ("level", r#"<a:pPr lvl="0"/>"#),
+        ("lang", r#"<a:pPr><a:defRPr lang="en-US"/></a:pPr>"#),
+        ("marginLeft", r#"<a:pPr marL="342900"/>"#),
+        ("list", r#"<a:pPr><a:buChar char="•"/></a:pPr>"#),
+        ("align", r#"<a:pPr algn="ctr"/>"#),
+    ] {
+        for values in [[ppr, ppr, ppr], [ppr, "", ppr], ["", ppr, ppr]] {
+            let bytes = with_paragraphs(&values);
+            assert_eq!(paragraph_warnings(bytes.clone()), 0, "{values:?}");
+            let source = open_bytes(bytes).unwrap();
+            let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+            let items = source.dump().unwrap().into_items();
+            let output = blank.batch(items, litchi_ops::BatchMode::Atomic).unwrap();
+            for (number, ppr) in (1..).zip(values) {
+                let path = format!("/slide[1]/shape[1]/paragraph[{number}]");
+                let expected = value(&source, &path, key);
+                assert_eq!(expected.is_some(), !ppr.is_empty(), "{path} {key}");
+                assert_eq!(value(output.file(), &path, key), expected, "{path} {key}");
+            }
+        }
+    }
+}
+
+#[test]
 fn omitted_placeholder_properties_warn_on_the_source_slide_after_a_skipped_layout() {
     // Only the first layout is available on replay. Remove the subtitle's
-    // spacing so the title margin is the only paragraph property lost.
+    // spacing so the tab stops of the title are the only paragraph property lost.
     let plain = edit_part(&fixture("ooxml/pptx/sample.pptx"), SLIDE, |xml| {
         replace(xml, r#"<a:spcAft><a:spcPct val="10000"/></a:spcAft>"#, "")
     });
-    let margin = edit_part(&plain, SLIDE, |xml| {
-        replace(xml, r#"hangingPunct="1""#, r#"marR="342900""#)
+    let tabs = edit_part(&plain, SLIDE, |xml| {
+        let stops = r#"<a:pPr><a:tabLst><a:tab pos="914400"/></a:tabLst></a:pPr><a:r>"#;
+        replace(xml, r#"<a:pPr hangingPunct="1"/><a:r>"#, stops)
     });
     assert_eq!(paragraph_warnings(plain), 0);
-    let file = open_bytes(margin)
+    let file = open_bytes(tabs)
         .unwrap()
         .swap("/slide[1]", "/slide[2]")
         .unwrap();

@@ -20,9 +20,11 @@ use litchi_ops::path::{IntoPath, Path};
 // read them without allocating or recursing.
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    static ALLOCATED_BYTES: Cell<usize> = const { Cell::new(0) };
 }
 
-fn record() {
+fn record(size: usize) {
+    let _ = ALLOCATED_BYTES.try_with(|cell| cell.set(cell.get().wrapping_add(size)));
     let _ = ALLOCATIONS.try_with(|cell| cell.set(cell.get().wrapping_add(1)));
 }
 
@@ -32,22 +34,22 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 struct CountingAllocator;
 
 // SAFETY: Every operation delegates to the platform allocator after recording
-// only a count; the allocator does not alter pointer ownership.
+// only counts; the allocator does not alter pointer ownership.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record();
+        record(layout.size());
         // SAFETY: `layout` is supplied by the standard library allocator API.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        record();
+        record(layout.size());
         // SAFETY: `layout` is supplied by the standard library allocator API.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record();
+        record(new_size);
         // SAFETY: `pointer` and `layout` are exactly the pair returned by a
         // previous allocation delegated to `System`.
         unsafe { System.realloc(pointer, layout, new_size) }
@@ -235,6 +237,53 @@ fn capability_construction_and_iteration_allocate_nothing() {
         }),
         0
     );
+}
+
+#[cfg(feature = "docx")]
+#[test]
+fn docx_effective_filters_reuse_ancestor_blocks() {
+    use litchi_core::FileFormat;
+    use litchi_ops::raw::Action;
+    fn control(s: &str) -> String {
+        format!("<w:sdt><w:sdtContent>{s}</w:sdtContent></w:sdt>")
+    }
+    fn cell(s: &str) -> String {
+        format!("<w:tbl><w:tr><w:tc>{s}<w:p/></w:tc></w:tr></w:tbl>")
+    }
+    let p = "<w:p><w:r><w:rPr><w:rtl/></w:rPr><w:t>T</w:t></w:r></w:p>";
+    for case in 0..6 {
+        let work = [32, 256].map(|n| {
+            let body = match case {
+                0 => control(&p.repeat(n)),
+                1 => control(&cell(p).repeat(n)),
+                2 => cell(&control(&p.repeat(n))),
+                3 => cell(&control(p).repeat(n)),
+                4 => cell(&cell(p).repeat(n)),
+                _ => cell(&control(&cell(&control(&cell(p).repeat(n))))),
+            };
+            let file = litchi_ops::create(FileFormat::Docx)
+                .unwrap()
+                .raw_set("/document", "//w:body", Action::Prepend, Some(&body))
+                .unwrap()
+                .file;
+            // Rebuilding a block index copies all sibling ranges. Count their
+            // allocation volume, including reallocations, across the walk.
+            let before = ALLOCATED_BYTES.with(Cell::get);
+            allocations(|| {
+                let matches = file
+                    .query("r[effective.rtl=true]")
+                    .unwrap()
+                    .inspect(|v| assert!(v.is_ok()))
+                    .count();
+                assert_eq!(matches, n);
+            });
+            ALLOCATED_BYTES.with(Cell::get) - before
+        });
+        assert!(
+            work[1] <= 10 * work[0],
+            "case {case}, allocated bytes {work:?}"
+        );
+    }
 }
 
 #[cfg(feature = "docx")]

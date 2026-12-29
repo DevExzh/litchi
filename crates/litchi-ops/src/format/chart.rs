@@ -35,6 +35,7 @@ mod compatibility_tests;
 pub(crate) mod defaults;
 mod extended;
 pub(super) mod formatting;
+pub(crate) mod layout;
 mod plot;
 mod preset;
 mod series;
@@ -1481,7 +1482,10 @@ impl AddProps {
         admission::extended(&mut spec, &mut changes, &mut formatting)?;
         axis::validate_spec(&spec, &mut changes)?;
         if let Some(change) = &mut formatting {
-            change.check_spec(&spec)?;
+            change.check_spec(&mut spec)?;
+            if change.only_layouts() {
+                formatting = None;
+            }
         }
         Ok((spec, changes, formatting))
     }
@@ -1922,6 +1926,9 @@ impl Summary {
                 return extended::value(self.spec()?, index);
             }
             let chart = self.chart.as_ref()?;
+            if index.is_layout() {
+                return layout::value(chart, index);
+            }
             if index.is_plot() {
                 return plot::value(chart, index);
             }
@@ -2663,8 +2670,14 @@ impl ChartEdit {
                 edit.set_group_style(change.gap, change.labels, change.vary)
                     .map_err(|error| native(error, "preset"))?;
             }
-            edit.format(&change.format)
-                .map_err(|error| native(error, change.property()))?;
+            if let Some(layouts) = &change.layouts {
+                edit.set_layouts(layouts)
+                    .map_err(|error| native(error, change.property()))?;
+            }
+            if !change.only_layouts() {
+                edit.format(&change.format)
+                    .map_err(|error| native(error, change.property()))?;
+            }
         }
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {

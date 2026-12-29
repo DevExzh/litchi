@@ -2933,6 +2933,72 @@
           "set": true,
           "get": true
         },
+        "plotArea.x": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotArea.y": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotArea.w": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotArea.h": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legend.x": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legend.y": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legend.w": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legend.h": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.x": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "title.y": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "add": true,

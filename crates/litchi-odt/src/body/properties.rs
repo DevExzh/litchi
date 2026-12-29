@@ -280,6 +280,9 @@ pub struct ParagraphProperties<'a> {
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
+    after_last: bool,
+    master: bool,
+    restart: bool,
 }
 
 impl<'a> ParagraphProperties<'a> {
@@ -312,9 +315,20 @@ impl<'a> ParagraphProperties<'a> {
                     continue;
                 },
                 (Ns::Fo, b"keep-with-next") => 7,
-                (Ns::Fo, b"break-before") => 8,
+                (Ns::Fo, b"break-before") => {
+                    self.after_last = false;
+                    8
+                },
+                (Ns::Fo, b"break-after") => {
+                    self.after_last = true;
+                    11
+                },
                 (Ns::Fo, b"background-color") => 9,
                 (Ns::Style, b"contextual-spacing") => 10,
+                (Ns::Style, b"page-number") => {
+                    self.restart = xml::unescape(raw).parse::<u32>().is_ok_and(|n| n > 0);
+                    continue;
+                },
                 (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
                     super::edit::edges::overlay(
                         self.edges.to_mut(),
@@ -461,11 +475,57 @@ impl<'a> ParagraphProperties<'a> {
         self.widows.filter(|&widows| self.orphans == Some(widows))
     }
 
+    /// Whether a page style change or page number restart accompanies the break.
+    #[must_use]
+    pub fn has_page_transition(&self) -> bool {
+        self.master || self.restart
+    }
+
+    /// A declared break other than an automatic page transition.
+    #[must_use]
+    pub fn has_hard_break(&self, after: bool) -> bool {
+        self.fields[if after { 11 } else { 8 }]
+            .as_deref()
+            .is_some_and(|kind| kind != "auto")
+            || !after && self.has_page_transition()
+    }
+
+    /// The hard break before or after this paragraph, true for a column
+    /// and false for a page. A master page can force a transition even with auto.
+    #[must_use]
+    pub fn column_break(&self, after: bool) -> Option<bool> {
+        if after != self.after_last && self.has_hard_break(!after) {
+            return None;
+        }
+        if !after
+            && matches!(self.fields[8].as_deref(), None | Some("auto"))
+            && self.has_page_transition()
+        {
+            return Some(false);
+        }
+        match self.fields[if after { 11 } else { 8 }].as_deref()? {
+            "column" => Some(true),
+            "page" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The explicit page-break flag, without an inferred master-page change.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn explicit_page_break_before(&self) -> Option<bool> {
+        self.fields[8].as_deref().map(|value| value == "page")
+    }
+
     /// Whether a page break precedes the paragraph (`fo:break-before`
     /// `page`).
     #[must_use]
     pub fn page_break_before(&self) -> Option<bool> {
-        self.fields[8].as_deref().map(|value| value == "page")
+        if self.after_last && self.has_hard_break(true) {
+            return None;
+        }
+        self.explicit_page_break_before()
+            .or_else(|| self.has_page_transition().then_some(true))
     }
 
     /// `fo:background-color`; `None` when absent or malformed.
@@ -596,6 +656,8 @@ pub struct ParagraphPropertyUpdate {
     pub widow_control: Option<bool>,
     /// Start on a new page.
     pub page_break_before: Option<bool>,
+    pub(super) column_before: bool,
+    pub(super) column_after: Option<bool>,
     /// Background colour, or transparent.
     pub shading: Option<ColorOrTransparent>,
     /// Suppress spacing between adjacent paragraphs of the same style.
@@ -698,6 +760,15 @@ impl ParagraphPropertyUpdate {
         *self == Self::default()
     }
 
+    /// Set a hard break on one edge of this paragraph.
+    pub fn set_hard_break(&mut self, after: bool, column: bool) {
+        if after {
+            self.column_after = Some(column);
+        } else {
+            self.page_break_before = Some(!column);
+            self.column_before = column;
+        }
+    }
     /// Merge `later` over this edit: its set fields win.
     pub fn merge(&mut self, later: &Self) {
         macro_rules! take {
@@ -720,12 +791,16 @@ impl ParagraphPropertyUpdate {
             keep_lines,
             widow_control,
             page_break_before,
+            column_after,
             shading,
             contextual_spacing,
             numbering,
             list_index,
             tab_stops
         );
+        if later.page_break_before.is_some() {
+            self.column_before = later.column_before;
+        }
         for (side, value) in &later.edges {
             self.put_edge(*side, value.clone());
         }
@@ -838,8 +913,22 @@ impl ParagraphPropertyUpdate {
             push_token(&mut out, Ns::Fo, "orphans", count);
         }
         if let Some(page) = self.page_break_before {
-            let value = if page { "page" } else { "auto" };
+            let value = if self.column_before {
+                "column"
+            } else if page {
+                "page"
+            } else {
+                "auto"
+            };
             push_token(&mut out, Ns::Fo, "break-before", value);
+        }
+        if let Some(column) = self.column_after {
+            push_token(
+                &mut out,
+                Ns::Fo,
+                "break-after",
+                if column { "column" } else { "page" },
+            );
         }
         for (side, value) in &self.edges {
             out.push((Ns::Fo, side.attribute().2, value.clone()));

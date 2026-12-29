@@ -46,6 +46,8 @@ fn values(format: FileFormat, prop: &Property) -> (&'static str, &'static str) {
     };
     let first = match last {
         "line" => "bar",
+        "0.1,0.2,0.7,0.6" => "0.1,0.2,0.4,0.4",
+        "0.2" => "0.1",
         "Final" | "Units" => "First",
         "top" => "left",
         "Mar,Apr" => "May,Jun",
@@ -127,6 +129,9 @@ fn repeated_chart_values_follow_the_property_contract() {
                 .prop(Key::wire("chartType"), kind)
                 .prop(Key::wire("title"), "Original")
                 .prop(Key::wire("data"), data);
+            if matches!(key, "plotArea.x" | "plotArea.y") {
+                node = node.prop(Key::wire("plotLayout"), "0.1,0.1,0.8,0.8");
+            }
             if key == "leaderlines" {
                 node = node.prop(Key::wire("dataLabels"), "true");
             }
@@ -153,7 +158,7 @@ fn repeated_chart_values_follow_the_property_contract() {
                         Options::new().unsupported(Unsupported::Warn),
                     ] {
                         let result = added.file.apply_with(&set, &options);
-                        if key == "preset" {
+                        if key == "preset" || super::super::layout::is_layout_key(key) {
                             let error = result.unwrap_err();
                             assert_eq!(error.code(), crate::Code::InvalidArgument);
                             assert_eq!(error.property_wire(), Some(spelling));
