@@ -182,6 +182,7 @@ fn staged_values_and_replay() {
         let result = run(&file, &format!("[{change},{equal}]"), mode);
         assert_eq!(content(&result), content(&file));
         let dump = result.dump().unwrap();
+        assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
         let replay = blank().batch(dump.items(), mode).unwrap().into_file();
         assert_eq!(content(&replay), content(&file));
         for key in ["anchor", "progId", "contentType", "embedExt"] {

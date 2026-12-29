@@ -14,6 +14,7 @@ impl Node<'_> {
         &self,
         media: &mut HashSet<String>,
         bytes: &mut usize,
+        attachments: &HashSet<u32>,
         add: &mut dyn FnMut(Kind, Props<'static>),
     ) -> Option<(bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
@@ -31,6 +32,7 @@ impl Node<'_> {
                 ElementKind::Picture => true,
                 ElementKind::Shape => false,
                 ElementKind::Frame => continue,
+                ElementKind::Other if e.id.is_some_and(|id| attachments.contains(&id)) => continue,
                 // Slicer omissions are reported by the pivot planner.
                 ElementKind::Other if e.slicer_frame && self.has_slicers() => continue,
                 _ => {
@@ -79,6 +81,7 @@ impl Node<'_> {
         &self,
         media: &mut HashSet<String>,
         bytes: &mut usize,
+        shapes: &mut HashSet<u32>,
         add: &mut dyn FnMut(Props<'static>),
     ) -> bool {
         use super::super::feature_write::ole;
@@ -104,6 +107,7 @@ impl Node<'_> {
             self.part_uri(part.name.as_str(), &eager, Some((part, image)))
         };
         for item in objects {
+            shapes.insert(item.object.shape_id);
             let props = (|| {
                 let content = item.content.as_ref()?;
                 let anchor = ole::area(&item)?;

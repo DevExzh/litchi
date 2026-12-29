@@ -51,43 +51,46 @@ pub(super) struct Drawings {
 }
 
 impl Drawings {
-    pub(super) fn attachments(
-        &mut self,
-        node: &crate::format::xlsx::Node<'_>,
-        index: usize,
-    ) -> bool {
-        let mut full = false;
-        let skipped = node.dump_attachments(&mut self.media, &mut self.bytes, &mut |props| {
-            if self.items.len() < SemanticLimits::default().max_operations() {
-                self.items.push((index, ElementKind::Ole, props));
-            } else {
-                full = true;
-            }
-        });
-        skipped || full
-    }
-
     pub(super) fn collect(
         &mut self,
         node: &crate::format::xlsx::Node<'_>,
         index: usize,
-        images: bool,
-    ) -> (bool, bool) {
+        links: litchi_xlsx::drawing::DrawingLinks,
+    ) -> (bool, bool, bool) {
+        let mut ids = std::collections::HashSet::new();
+        let mut full = false;
+        let skipped =
+            node.dump_attachments(&mut self.media, &mut self.bytes, &mut ids, &mut |props| {
+                if self.items.len() < SemanticLimits::default().max_operations() {
+                    self.items.push((index, ElementKind::Ole, props));
+                } else {
+                    full = true;
+                }
+            });
+        if !links.present {
+            return (false, false, skipped || full);
+        }
+        let images = links.images;
         let (mut image, mut shape) = (false, false);
         let (mut pictures, mut drawings) = node
-            .dump_objects(&mut self.media, &mut self.bytes, &mut |kind, props| {
-                if self.items.len() < SemanticLimits::default().max_operations() {
-                    self.items.push((index, kind, props));
-                } else if kind == ElementKind::Picture {
-                    image = true;
-                } else {
-                    shape = true;
-                }
-            })
+            .dump_objects(
+                &mut self.media,
+                &mut self.bytes,
+                &ids,
+                &mut |kind, props| {
+                    if self.items.len() < SemanticLimits::default().max_operations() {
+                        self.items.push((index, kind, props));
+                    } else if kind == ElementKind::Picture {
+                        image = true;
+                    } else {
+                        shape = true;
+                    }
+                },
+            )
             .unwrap_or((images, !images));
         pictures |= image;
         drawings |= shape;
-        (pictures, drawings)
+        (pictures, drawings, skipped || full)
     }
 }
 

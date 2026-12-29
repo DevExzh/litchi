@@ -156,17 +156,15 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
             if out.xlsx_core {
                 return;
             }
-            if out.xlsx_drawings.attachments(node, index) {
+            let links = node.dump_drawing_links();
+            let (pictures, objects, attachments) = out.xlsx_drawings.collect(node, index, links);
+            if attachments {
                 out.warnings.push(Error::new(
                     Code::UnsupportedElement,
                     format!("dump skipped embedded objects or previews on /sheet[{index}]"),
                 ));
             }
-            let links = node.dump_drawing_links();
-            if links.present {
-                let (pictures, objects) = out.xlsx_drawings.collect(node, index, links.images);
-                warn_objects(out, index, pictures, objects);
-            }
+            warn_objects(out, index, pictures, objects);
             if !links.charts {
                 return;
             }
