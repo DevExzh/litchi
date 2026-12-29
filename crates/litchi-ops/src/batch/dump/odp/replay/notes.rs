@@ -4,7 +4,11 @@ use crate::{BatchMode, create, open_bytes};
 use litchi_core::FileFormat;
 use std::fmt::Write;
 
-fn check(slides: usize, boxes: usize, runs: usize, mut seed: u32) {
+fn check(slides: usize, boxes: usize, runs: usize, seed: u32) {
+    verify(deck(slides, boxes, runs, seed), slides);
+}
+
+fn deck(slides: usize, boxes: usize, runs: usize, mut seed: u32) -> String {
     let varied = seed != 0;
     let mut random = || {
         seed ^= seed << 13;
@@ -49,10 +53,14 @@ fn check(slides: usize, boxes: usize, runs: usize, mut seed: u32) {
         xml.push_str("</d:text-box></d:frame></p:notes></d:page>");
     }
     xml.push_str("</office:presentation></office:body></office:document>");
+    xml
+}
+
+fn verify(xml: String, slides: usize) {
     let source = open_bytes(xml.into_bytes()).unwrap();
     trial::REPLAYS.set(0);
     let dump = source.dump().unwrap();
-    assert_eq!(trial::REPLAYS.get(), 0, "{slides} slides, {runs} runs");
+    assert_eq!(trial::REPLAYS.get(), 0, "{slides} slides");
     assert_eq!(
         dump.items()
             .iter()
@@ -88,4 +96,16 @@ fn random_note_history_stays_within_the_bound() {
     for seed in 1usize..=8 {
         check(seed, seed % 5, seed % 9, seed as u32);
     }
+}
+
+#[test]
+fn interleaved_comments_and_links_need_no_trial() {
+    let comments = r#"<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Ann</dc:creator><text:p>Check</text:p></office:annotation>"#.repeat(3);
+    let links = r#"<text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.com">link</text:a>"#;
+    let xml = deck(50, 1, 0, 0).replace("Plain", &format!("See {links} and {links}"));
+    verify(xml, 50);
+    verify(
+        deck(100, 1, 0, 0).replace("<p:notes>", &format!("{comments}<p:notes>")),
+        100,
+    );
 }
