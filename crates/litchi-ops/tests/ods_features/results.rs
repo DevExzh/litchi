@@ -558,3 +558,149 @@ fn unresolved_names_and_labels_expire_but_literals_do_not() {
     }
     assert!(part(&out, "content.xml").contains(&stable));
 }
+
+fn set(
+    path: &'static str,
+    key: &'static str,
+    value: impl Into<litchi_ops::PropValue<'static>>,
+) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(litchi_ops::Props::from_wire([(key, value)]));
+    item
+}
+
+#[test]
+fn changed_inputs_reach_names_and_other_sheets_without_discarding_unrelated_results() {
+    let formulas = [
+        cell("SUM(Sales)", 3663),
+        cell("Total+1", 3664),
+        cell("[.B1]+1", 3665),
+        cell("ROWS(Sales)", 6),
+        cell("SUM([Data.B:.B])", 780),
+        cell("SUM([Data.A:.A])", 78),
+        cell("SUM([Data.A5:.A6])", 11),
+        cell("SUM([Data.A3:.A4])", 7),
+        cell("ROW([Data.A4])", 4),
+        cell("SUM(Region)", 7),
+        cell("INDIRECT(&quot;Data.A4&quot;)", 4),
+        cell("INDIRECT(&quot;Data.B4&quot;)", 40),
+    ]
+    .concat();
+    let names = r#"<table:named-expressions><table:named-expression table:name="Total" table:base-cell-address="$Data.$A$1" table:expression="of:=SUM(sales)"/><table:named-range table:name="Region" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$3:.$A$4"/></table:named-expressions>"#;
+    let file = sales(&formulas, names);
+    for edit in [
+        set("/Data/A4", "value", 99),
+        set("/Data/A4", "clear", true),
+        set("/Data/A4", "formula", "2+3"),
+    ] {
+        let edited = file.apply(edit.clone()).must();
+        for col in ['A', 'B', 'C', 'F', 'H', 'J', 'K'] {
+            assert_eq!(
+                cache(edited.file(), &format!("/Refs/{col}1")),
+                None,
+                "{col}"
+            );
+        }
+        for (col, value) in [
+            ('D', "6"),
+            ('E', "780"),
+            ('G', "11"),
+            ('I', "4"),
+            ('L', "40"),
+        ] {
+            assert_eq!(
+                cache(edited.file(), &format!("/Refs/{col}1")).as_deref(),
+                Some(value),
+                "{col}"
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let group = file
+                .batch([set("/Data/A5", "value", 5), edit.clone()], mode)
+                .must();
+            assert_eq!(
+                part(group.file(), "content.xml"),
+                part(edited.file(), "content.xml")
+            );
+            assert_eq!(
+                group
+                    .patch()
+                    .inverse()
+                    .apply(group.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}
+
+#[test]
+fn moving_copying_renaming_and_dropping_tabs_clear_only_affected_results() {
+    let refs = format!(
+        r#"<table:table-row>{}</table:table-row></table:table><table:table table:name="Third"><table:table-row>{}</table:table-row>"#,
+        [
+            cell("SHEETS()", 3),
+            cell("SHEET()", 2),
+            cell("SHEET([Third.A1])", 3),
+            cell("SUM([Data.A1:Third.A1])", 9),
+            cell("SHEETS([Data.A1:Third.A1])", 3),
+            cell("[Third.A1]", 5),
+            cell("INDIRECT(&quot;Third.A1&quot;)", 5),
+            cell("[.C1]*2", 6),
+        ]
+        .concat(),
+        cell("", 5),
+    );
+    let file = sheet(&refs, &SALES.replace("Data.A3:Data.C8", "Data.A3:Data.B5"));
+    let moved = file.move_to("/Third", pos(0)).must();
+    for c in ['B', 'C', 'D', 'E', 'H'] {
+        assert_eq!(cache(&moved, &format!("/Refs/{c}1")), None, "{c}");
+    }
+    assert_eq!(cache(&moved, "/Refs/A1").as_deref(), Some("3"));
+    assert_eq!(cache(&moved, "/Refs/F1").as_deref(), Some("5"));
+    let renamed = file.apply(set("/Third", "name", "Renamed")).must();
+    assert_eq!(cache(renamed.file(), "/Refs/G1"), None);
+    assert_eq!(cache(renamed.file(), "/Refs/F1").as_deref(), Some("5"));
+    let mut copy = BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Third".into());
+    let copied = file.apply(copy).must();
+    assert_eq!(cache(copied.file(), "/Refs/A1"), None);
+    assert_eq!(cache(copied.file(), "/Refs/B1").as_deref(), Some("2"));
+    let short = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell("SHEETS()", 2),
+            cell("SHEET()", 2)
+        ),
+        "",
+    );
+    let dropped = short.remove("/Data").must();
+    assert_eq!(cache(&dropped, "/Refs/A1"), None);
+    assert_eq!(cache(&dropped, "/Refs/B1"), None);
+}
+
+#[test]
+fn refused_cell_names_its_wire_item_even_after_noops_and_other_sheets() {
+    let bad = r#"<table:table-row><table:table-cell table:formula="of:=NA()" office:value-type="string" calcext:value-type="error"><text:p>#N/A</text:p></table:table-cell></table:table-row>"#;
+    let file = sheet(bad, "");
+    let items = [
+        set("/Data/A2", "value", 2),
+        set("/Data/B1", "value", 55),
+        set("/Refs/A1", "value", 77),
+        set("/Data/B2", "value", 44),
+    ];
+    assert_eq!(
+        file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+        Some(2)
+    );
+    let best = file.batch(&items, BatchMode::BestEffort).must();
+    assert!(matches!(&best.value()[2], litchi_ops::ItemResult::Failed(e) if e.item()==Some(2)));
+    assert_eq!(
+        prop(best.file(), "/Data/B2", "value").as_deref(),
+        Some("44")
+    );
+}
