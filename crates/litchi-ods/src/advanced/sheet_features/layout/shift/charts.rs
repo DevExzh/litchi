@@ -148,13 +148,24 @@ impl Grid<'_> {
                 .map_err(|_| sf::invalid_error("invalid embedded ODS chart encoding"))?;
             let spans = sf::scan(xml)?;
             let chart = crate::advanced::one(&spans, CHARTNS, "chart")?;
-            if resolved_attribute(xml, &spans, chart, XLINK, "href")?
-                .is_some_and(|link| link != "..")
-            {
+            let link = resolved_attribute(xml, &spans, chart, XLINK, "href")?;
+            if link.as_deref().is_some_and(|link| link != "..") {
                 continue;
             }
+            // Excel can omit the link on both local and worksheet charts.
+            // A chart's own table supplies its series when there is no
+            // link or plot range pointing back to the workbook.
+            let mut local = None;
+            let mut workbook = link.is_some();
             let mut edits = Vec::new();
             for (i, s) in spans.iter().enumerate() {
+                if s.parent == Some(chart) && is_element(s, TABLE, "table") {
+                    local = resolved_attribute(xml, &spans, i, TABLE, "name")?;
+                }
+                if !workbook && is_element(s, CHARTNS, "plot-area") {
+                    workbook =
+                        resolved_attribute(xml, &spans, i, TABLE, "cell-range-address")?.is_some();
+                }
                 let tag = &xml[s.start..s.tag_end];
                 if tag.contains("-address") || tag.contains("-range") {
                     self.chart_addresses(xml, &spans, i, change, &mut edits)?;
@@ -180,6 +191,18 @@ impl Grid<'_> {
                 }
             }
             if !edits.is_empty() {
+                if let (Some(name), Change::Rename(to)) = (local, change)
+                    && (self.is_sheet(&name) || name.to_lowercase() == to.to_lowercase())
+                {
+                    if !workbook && self.is_sheet(&name) {
+                        continue;
+                    }
+                    // Calc resolves the sheet and Excel resolves the cache.
+                    return invalid(format!(
+                        "the worksheet name '{name}' conflicts with the data table in '{}'. Give the chart and worksheet distinct table names",
+                        part.path()
+                    ));
+                }
                 parts.push(sf::publication(&part, edits)?);
             }
         }

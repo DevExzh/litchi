@@ -308,6 +308,22 @@ fn charts_on_other_sheets_keep_their_data_source() {
 }
 
 #[test]
+fn a_chart_table_can_have_the_same_name_as_a_sheet() {
+    let path = "Sales/content.xml";
+    let linked = part(&super::chart_book(), path).replace("local-table", "Sheet1");
+    let local = linked
+        .replace(r#" xlink:href="..""#, "")
+        .replace(r#" table:cell-range-address="Sheet1.A1:Sheet1.C4""#, "");
+    let rename = |xml: &str| {
+        with_member(path, xml, false).set("/Sheet1", props! {Key::wire("name")=>"West"})
+    };
+    assert_eq!(part(&rename(&local).must(), path), local);
+    let error = rename(&linked).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(reason(&error).contains(path));
+}
+
+#[test]
 fn unreadable_chart_address_only_blocks_the_rename() {
     use litchi_ops::batch::{Options, Unsupported};
     let path = "Sales/content.xml";
