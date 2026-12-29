@@ -2737,35 +2737,12 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
     reader.config_mut().trim_text(false);
     let decoder = reader.decoder();
     let mut references = BTreeSet::new();
-    let mut controls = false;
-    let mut fallback = false;
+    let mut controls = alternate::ControlFallback::default();
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
-        if controls && let Event::End(end) = &event {
-            if end.local_name().as_ref() == b"controls" {
-                controls = false;
-                fallback = false;
-            } else if end.local_name().as_ref() == b"Fallback" {
-                fallback = false;
-            }
-        }
-        if let Event::Start(tag) = &event {
-            if tag.local_name().as_ref() == b"controls" && is_presentation_namespace(&namespace) {
-                controls = true;
-            } else if controls
-                && tag.local_name().as_ref() == b"Fallback"
-                && matches!(
-                    namespace,
-                    ResolveResult::Bound(Namespace(
-                        b"http://schemas.openxmlformats.org/markup-compatibility/2006"
-                    ))
-                )
-            {
-                fallback = true;
-            }
-        }
+        let preview = controls.visit(&namespace, &event);
         let (Event::Start(element) | Event::Empty(element)) = event else {
             if matches!(event, Event::DocType(_)) {
                 return Err(invalid(
@@ -2859,7 +2836,7 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
         } else if attribute_name.is_some() {
             // A control's picture fallback has no VML spid of its own.
             if local.as_ref() == b"control" {
-                if fallback {
+                if preview {
                     continue;
                 }
                 return Err(Error::refused(

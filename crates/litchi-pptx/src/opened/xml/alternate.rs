@@ -81,3 +81,42 @@ impl Branches {
         Ok(())
     }
 }
+
+/// Only a control's fallback picture may omit the VML shape reference.
+/// Track how much of its path is open, including across sibling choices.
+#[derive(Default)]
+pub(super) struct ControlFallback {
+    depth: usize,
+    matched: usize,
+}
+
+impl ControlFallback {
+    pub(super) fn visit(&mut self, ns: &ResolveResult<'_>, event: &Event<'_>) -> bool {
+        match event {
+            Event::Start(tag) => {
+                let parent = self.depth;
+                self.depth += 1;
+                if self.matched != parent {
+                    return false;
+                }
+                let matches = match (parent, tag.local_name().as_ref()) {
+                    (0, b"sld") | (1, b"cSld") | (2, b"controls") => {
+                        super::is_presentation_namespace(ns)
+                    },
+                    (3, b"AlternateContent") | (4, b"Fallback") => {
+                        matches!(ns, ResolveResult::Bound(Namespace(MC)))
+                    },
+                    (5, b"control") => return super::is_presentation_namespace(ns),
+                    _ => false,
+                };
+                self.matched += usize::from(matches);
+            },
+            Event::End(_) => {
+                self.depth = self.depth.saturating_sub(1);
+                self.matched = self.matched.min(self.depth);
+            },
+            _ => {},
+        }
+        false
+    }
+}

@@ -16,17 +16,14 @@ pub(super) fn mixed_slide(
 ) -> Result<bool> {
     use crate::presentation::transition::{SlideMce, admit_source_with_limits};
 
-    let original = package
-        .topology
-        .as_ref()
-        .and_then(|revision| {
-            revision
-                .data
-                .changes
-                .iter()
-                .find(|change| &change.key == key)
-        })
-        .and_then(|change| change.before.as_ref());
+    let original = package.topology.as_ref().and_then(|revision| {
+        let changes = &revision.data.changes;
+        let index = changes
+            .binary_search_by(|change| change.key.part_uri.as_str().cmp(key.part_uri.as_str()))
+            .ok()?;
+        let change = &changes[index];
+        change.before.as_ref().filter(|_| &change.key == key)
+    });
     let has_block = |xml: &[u8]| memchr::memmem::find(xml, b"AlternateContent").is_some();
     if !has_block(before)
         && !has_block(after)
