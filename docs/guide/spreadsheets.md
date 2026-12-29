@@ -713,6 +713,35 @@ priority order, including multiple rules on the same range. Warnings identify
 sheets with skipped rule settings or data bars. An XLSB dump warns that it leaves conditional
 formatting out.
 
+## XLSX embedded objects
+
+Use `query ole` to list worksheet attachments. Each `/Sheet1/ole[N]` has a
+`shapeId` and a relationship ID (`relId`). For a resolved attachment, `get`
+reports the stored `partName`, `contentType`, `fileSize` in bytes,
+`oleKind` and `embedExt`. The preview image has its own `previewPart`.
+Pass either part name to `raw` with `--out` to extract that part.
+
+```sh
+litchi add book.xlsx /Sheet1 --type ole --prop src=memo.docx --prop anchor=B2:F7
+litchi get book.xlsx '/Sheet1/ole[1]'
+litchi set book.xlsx '/Sheet1/ole[1]' --prop src=totals.xlsx --prop ref=C4:G9
+litchi remove book.xlsx '/Sheet1/ole[1]'
+```
+
+The element aliases are `object`, `oleobject` and `embed`. Supply a local
+file or base64 data URI as `src` (alias `path`). Office files keep their
+bytes. Other files, including ZIP archives and OpenDocument files, are
+stored inside an OLE Package with a file name. Set `progId` to override
+the program inferred from the file. Use `preview` on add to supply an
+image. Replacing the file keeps the existing image.
+
+Use an inclusive cell range for `anchor` (alias `ref`), or give zero-based
+`x` and `y` and positive `width` and `height` in cells. The default is four
+columns and two rows at A1. A range reports all covered cells, including
+partial cells. A dump carries the file and preview as data URIs with
+`oleKind` and `embedExt`. It reports skipped content, including shared
+parts that would have to be repeated and parts beyond the replay budget.
+
 ## XLS, XLSX and XLSB pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,

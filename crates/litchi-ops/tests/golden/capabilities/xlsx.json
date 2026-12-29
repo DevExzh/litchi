@@ -5565,22 +5565,124 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/<sheet>/ole[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "OLE objects are not projected into nodes yet"
+      "properties": {
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "progId": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "oleKind": {
+          "type": "enum",
+          "values": [
+            "package",
+            "object"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "embedExt": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "anchor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "x": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "y": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "width": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "height": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "shapeId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "relId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "partName": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "previewPart": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
       }
     },
     {
@@ -5923,13 +6025,6 @@
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "ole",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "OLE objects are not projected into nodes yet"
-    },
     {
       "subject": "property",
       "element": "cell",
