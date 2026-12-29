@@ -290,7 +290,7 @@ impl Formats {
         let explicit = protect_cells(&mut result, &selected);
         out.items = result;
         let bound = history::with_reports(&out.items, growth);
-        if bound.fits() || (verify && bound.check(out) == Some(trial::Modes::Both)) {
+        if bound.fits() || (verify && verify_formats(out, bound)) {
             return true;
         }
         self.omitted.emit(out);
@@ -318,6 +318,32 @@ impl Formats {
             }
         });
         false
+    }
+}
+
+/// Both modes commit sheet creation, renames and number-formatted
+/// assignments individually. Only atomic replay also checks publication.
+/// Keep both checks for plain cells, rows, typed dates and other commands
+/// whose grouping or replay can depend on the mode.
+fn verify_formats(out: &Out, bound: history::Bound) -> bool {
+    let independent = out.items.iter().all(|item| {
+        if item.dump_version.is_some() || item.kind.as_deref() == Some("sheet") {
+            return true;
+        }
+        let Some(props) = &item.props else {
+            return false;
+        };
+        item.command == "set"
+            && ((item.path.as_deref() == Some("/sheet[1]")
+                && props.len() == 1
+                && props.get(Key::wire("name")).is_some())
+                || (props.get(Key::wire("numberformat")).is_some()
+                    && props.get(Key::wire("type")).is_none()))
+    });
+    if independent {
+        trial::Modes::Atomic.accepts(out.format, &out.items)
+    } else {
+        bound.check(out) == Some(trial::Modes::Both)
     }
 }
 
@@ -537,4 +563,65 @@ fn column_budget_counts_layout_and_the_edits_between_rule_groups() {
         out.items.push(rule.clone());
     }
     assert!(formats.too_large(&out.items, 0, &selected));
+}
+
+#[cfg(test)]
+#[test]
+fn independent_format_assignments_share_one_verification() {
+    use crate::BatchMode;
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.items.push(super::super::meta());
+    out.set("/sheet[1]", Props::from_wire([("name", "Costs")]));
+    // The estimate allows for an expanded width. The writer keeps it
+    // in one span, so the actual plan fits comfortably.
+    let layout = Band {
+        sheet: 1,
+        first: Column::FIRST,
+        last: Column::LAST,
+        width: Some(litchi_xlsx::Width::new(12.0).unwrap()),
+        format: None,
+        level: 0,
+        hidden: false,
+        collapsed: false,
+    };
+    let mut formats = Formats::default();
+    let band = Band {
+        format: Some("0%".into()),
+        ..layout
+    };
+    formats.record(&layout, vec![band]);
+    out.items.push(layout.command());
+    for row in 1..=125 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), row),
+        );
+    }
+    out.add(
+        "/",
+        crate::ElementKind::Sheet,
+        Props::from_wire([("name", "Other")]),
+    );
+    trial::REPLAYS.set(0);
+    assert!(formats.apply(&mut out, 0, true));
+    assert_eq!(trial::REPLAYS.get(), 1);
+    let blank = crate::create(out.format).unwrap();
+    let replay = |mode| {
+        let commit = blank.batch(&out.items, mode).unwrap();
+        let diagnostics = commit.diagnostics();
+        (
+            diagnostics.commits(),
+            diagnostics.snapshot_bytes(),
+            commit.file().to_bytes().unwrap(),
+        )
+    };
+    assert!(replay(BatchMode::Atomic) == replay(BatchMode::BestEffort));
+
+    // Plain cells can stream or share a staged row edit. Verify them in
+    // both modes even when the two estimates happen to be equal.
+    out.set("/sheet[2]/A1", Props::new().with(Key::wire("value"), 7));
+    out.set("/sheet[2]/A2", Props::new().with(Key::wire("value"), 8));
+    trial::REPLAYS.set(0);
+    assert!(verify_formats(&out, history::estimate(&out.items)));
+    assert_eq!(trial::REPLAYS.get(), 2);
 }
