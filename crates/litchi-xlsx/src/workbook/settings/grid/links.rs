@@ -110,7 +110,16 @@ impl Shift<'_> {
                     }
                     let key = attr.key.local_name();
                     let key = key.as_ref();
-                    if key.starts_with(b"fmla")
+                    if key == b"link" && tag.local_name().as_ref() == b"oleObject" {
+                        let expr = attr
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .map_err(|_| INVALID)?;
+                        if Self::formula(&expr, sheet, local, &[(self, Offsets::default())])?
+                            .is_some()
+                        {
+                            return Err(INVALID);
+                        }
+                    } else if key.starts_with(b"fmla")
                         || matches!(
                             key,
                             b"textlink" | b"linkedCell" | b"listFillRange" | b"macro"

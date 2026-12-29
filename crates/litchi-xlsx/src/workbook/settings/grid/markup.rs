@@ -62,6 +62,9 @@ pub(super) fn check_parts(
                     continue;
                 },
                 ct::SML_PIVOT_TABLE | ct::SML_PIVOT_CACHE_RECORDS => continue,
+                // The containing table owns the result range. The query
+                // definition has connection and column IDs only.
+                crate::QUERY_TABLE_CONTENT_TYPE => continue,
                 _ => {},
             }
         }
@@ -214,6 +217,26 @@ pub(super) fn references_sheet(
     index(first)
         .zip(index(last))
         .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&sheet))
+}
+
+// Relationship lists and data model identifiers have no grid coordinates.
+// Their drawing anchors and pivot sources are checked at the owning parts.
+pub(super) fn identifiers(uri: &str, book: bool) -> bool {
+    static BOOK: &[&str] = &[
+        "{BBE1A952-AA13-448E-AADC-164F8A28A991}",
+        "{46BE6895-7355-4A93-B00E-2C351335B9C9}",
+        crate::timelines::TIMELINE_CACHE_EXTENSION_URI,
+        crate::workbook::data_model::DATA_MODEL_EXTENSION_URI,
+        "{841E416B-1EF1-43B6-AB56-02D37102CBD5}",
+        "{983426D0-5260-488C-9760-48F4B6AC55F4}",
+    ];
+    static SHEET: &[&str] = &[
+        "{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}",
+        crate::timelines::TIMELINES_EXTENSION_URI,
+    ];
+    (if book { BOOK } else { SHEET })
+        .iter()
+        .any(|id| uri.eq_ignore_ascii_case(id))
 }
 
 pub(super) fn uri(value: &str, book: bool) -> GridResult<()> {

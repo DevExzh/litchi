@@ -146,10 +146,12 @@ fn scan(
                         && local.as_ref() == b"AlternateContent"
                         && !empty
                     {
-                        let reason = "cannot check controls in alternate content";
+                        let reason = "cannot check controls or OLE links in alternate content";
                         reader.read_to_end(tag.name()).map_err(|_| reason)?;
                         let body = &bytes[start..bytes.len() - reader.get_ref().len()];
-                        if memchr::memmem::find(body, b"controls").is_none() {
+                        if memchr::memmem::find(body, b"controls").is_none()
+                            && (selected || memchr::memmem::find(body, b"oleObject").is_none())
+                        {
                             return Err(reason);
                         }
                         shift
@@ -320,13 +322,28 @@ fn scan(
                     .map_err(|_| reason)?;
                 continue;
             }
+            if shift.band.is_some() && markup::identifiers(uri, workbook) {
+                if !empty {
+                    reader
+                        .read_to_end(tag.name())
+                        .map_err(|_| "unreadable workbook or sheet extension")?;
+                }
+                continue;
+            }
             markup::uri(uri, workbook)?;
         }
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
         }
-        if name == "controls" && !empty && !selected && shift.band.is_some() {
-            let reason = "cannot check worksheet control links";
+        if matches!(name, "controls" | "oleObjects") && !selected && shift.band.is_some() {
+            if empty {
+                continue;
+            }
+            let reason = if name == "controls" {
+                "cannot check worksheet control links"
+            } else {
+                "cannot shift worksheet OLE links"
+            };
             reader.read_to_end(tag.name()).map_err(|_| reason)?;
             shift
                 .links(
