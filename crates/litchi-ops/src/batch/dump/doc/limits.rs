@@ -164,7 +164,9 @@ struct History {
 }
 
 /// Both endpoints of every edit. Atomic replay can share more of them.
-pub(super) fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+pub(in crate::batch::dump) fn retained(
+    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
+) -> usize {
     history(items).total
 }
 

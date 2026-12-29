@@ -48,7 +48,7 @@ const SLIDE: usize = 768;
 
 impl History {
     /// The bytes held when the revision under way is complete.
-    fn total(&self) -> usize {
+    pub(super) fn total(&self) -> usize {
         self.past + 2 * (self.file + self.list)
     }
 

@@ -195,3 +195,55 @@ fn typed_creation_keeps_text_keywords_and_clocks() {
         );
     }
 }
+
+#[test]
+fn document_properties_replay_in_one_edit_in_both_modes() {
+    use litchi_ops::BatchMode;
+    for format in [Doc, Docx, Xls, Xlsx, Xlsb, Ppt, Pptx, Rtf, Ods, Odp] {
+        let mut fields = litchi_ops::Props::from_props(props! {Key::wire("title")=>"Test",Key::wire("author")=>"Kim",Key::wire("keywords")=>"West,Blue"}).unwrap();
+        if !matches!(format, Ods | Odp) {
+            fields.push(Key::wire("lastPrinted"), "2026-01-02T10:20:00Z");
+            fields.push(Key::wire("version"), "11");
+        }
+        if matches!(format, Doc | Docx | Ppt | Pptx | Xls | Xlsx | Xlsb) {
+            fields.push(Key::wire("custom.Reviewed"), true);
+            fields.push(Key::wire("application"), "Publisher");
+        }
+        let file = create(format).unwrap().set("/metadata", fields).unwrap();
+        let before = read(&file, "/metadata");
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(format)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap_or_else(|e| panic!("{format:?} {mode:?} {e}"));
+            assert_eq!(
+                read(replay.file(), "/metadata"),
+                before,
+                "{format:?} {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn conflicting_spellings_do_not_win_by_order() {
+    for format in [Doc, Docx, Xls, Xlsx, Xlsb, Ppt, Pptx, Rtf, Ods, Odp, Odt] {
+        let (a, b) = match format {
+            Ods | Odp => ("author", "creator"),
+            Odt => ("title", "Title"),
+            _ => ("company", "extended.company"),
+        };
+        for (left, right) in [(a, b), (b, a)] {
+            let file = create(format).unwrap();
+            assert!(
+                file.set(
+                    "/metadata",
+                    props! {Key::wire(left)=>"X",Key::wire(right)=>"Y"}
+                )
+                .is_err(),
+                "{format:?}"
+            );
+        }
+    }
+}

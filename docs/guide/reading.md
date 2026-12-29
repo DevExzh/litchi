@@ -103,6 +103,13 @@ For example, `/metadata/custom.Reviewed` selects the value named
 file-defined keys separately from the static keys in `view().format()`.
 Numbers and Keynote expose their document properties for reading only.
 
+For formats with a replayable dump, `dump` includes writable properties
+alongside the content. Dates use the format's existing precision and time
+zone conventions. Replay preserves stored dates and the application name
+where the format can write them. It does not stamp the current time.
+RTF stores times without a zone and Word reads them to the minute. A dump
+warns when properties cannot be restored within the replay limits.
+
 ## Family views
 
 Family reads go through the view of the file's family: `document()`,

@@ -234,7 +234,7 @@ fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
 }
 
 /// Estimated history and resulting workbook size.
-fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
+pub(super) fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
     let mut size = EMPTY_BOOK;
     // The sizes of the workbook at each edit, and all patches.
     let mut sizes = 0_usize;
