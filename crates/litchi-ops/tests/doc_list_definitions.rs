@@ -629,3 +629,18 @@ fn a_zero_style_index_in_no_list_survives_instance_removal() {
         saved.document().stylesheet().unwrap().get(12)
     );
 }
+
+#[test]
+fn repeated_template_codes_do_not_block_removing_one_definition() {
+    let source = include_bytes!("../../../test-data/govdocs1/doc/828223.doc");
+    let file = open_bytes(source.to_vec()).unwrap();
+    let removed = file.remove("/numbering/abstractNum[1]").unwrap();
+    assert_eq!(
+        prop(&removed, "/numbering", "abstractNumCount").as_deref(),
+        Some("12")
+    );
+    assert_eq!(
+        prop(&removed, "/numbering", "numCount").as_deref(),
+        Some("12")
+    );
+}

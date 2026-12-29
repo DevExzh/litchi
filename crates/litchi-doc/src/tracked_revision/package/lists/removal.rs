@@ -3,7 +3,6 @@
 
 use super::super::{Result, RevisionEditor, append_table_block, corrupted, u16_at, u32_at};
 use super::{INSTANCES, TEMPLATES};
-use crate::parts::list_templates::ListTemplateTable;
 use crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY;
 use crate::parts::styles::StyleKind;
 use crate::sprm_operations as op;
@@ -17,14 +16,45 @@ impl RevisionEditor {
         let Some(bytes) = self.table_slice(TEMPLATES)? else {
             return Ok(());
         };
-        let mut codes = ListTemplateTable::parse_bytes(bytes)?.entries().to_vec();
+        // Preserve each SttbRgtplc entry verbatim. Word files can repeat
+        // template codes that the authoring API requires to be unique.
+        if u16_at(bytes, 0)? != u16::MAX {
+            return Err(corrupted(
+                "the DOC list template table has no extended header",
+            ));
+        }
+        let count = u16_at(bytes, 2)?;
+        let extra = usize::from(u16_at(bytes, 4)?);
+        let mut rest = &bytes[6..];
+        let mut codes = Vec::new();
+        for _ in 0..count {
+            let units = u16_at(rest, 0)?;
+            let len = if units == u16::MAX {
+                0
+            } else {
+                usize::from(units) * 2
+            };
+            let (entry, tail) = rest
+                .split_at_checked(2 + len + extra)
+                .ok_or_else(|| corrupted("truncated DOC list template entry"))?;
+            codes.push(entry);
+            rest = tail;
+        }
         for &index in removed {
             if index < codes.len() {
                 codes.remove(index);
             }
         }
-        let bytes = ListTemplateTable::try_new(codes)?.to_bytes()?;
-        append_table_block(&mut self.word, &mut self.table, TEMPLATES, &bytes)
+        if codes.len() == usize::from(count) {
+            return Ok(());
+        }
+        let mut output = bytes[..6].to_vec();
+        output[2..4].copy_from_slice(&(codes.len() as u16).to_le_bytes());
+        for entry in codes {
+            output.extend_from_slice(entry);
+        }
+        output.extend_from_slice(rest);
+        append_table_block(&mut self.word, &mut self.table, TEMPLATES, &output)
     }
 
     pub(super) fn renumber_instances(&mut self, removed: &[usize]) -> Result<()> {
