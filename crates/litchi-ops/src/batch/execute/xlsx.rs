@@ -63,6 +63,51 @@ impl<'a, 'i> Input<'a, 'i> {
         }
     }
 
+    /// Inspect a bounded tail of direct cell and array assignments.
+    /// Leave calculation to Excel when the tail is unknown.
+    #[cfg(feature = "eval")]
+    pub(super) fn array_budget(
+        &mut self,
+        formula: &str,
+        limits: crate::transaction::SemanticLimits,
+    ) -> usize {
+        let mut bytes = 0usize;
+        while let Some((i, item)) = self.source.peek() {
+            bytes = bytes.saturating_add(input_bytes(item));
+            if *i >= limits.max_operations()
+                || self.cells.len() >= 32
+                || bytes > limits.max_staged_bytes()
+                || assignment_target(item).is_none()
+            {
+                return 0;
+            }
+            self.cells
+                .push_back(self.source.next().expect("peeked assignment"));
+        }
+        if self.cells.is_empty() {
+            return usize::MAX;
+        }
+        let Some(inputs) = crate::calc::array::inputs(formula) else {
+            return 0;
+        };
+        for (_, item) in &self.cells {
+            let Some(target) = assignment_target(item) else {
+                return 0;
+            };
+            if inputs
+                .iter()
+                .any(|r| crate::calc::array::overlap(*r, target))
+            {
+                return 0;
+            }
+        }
+        // Each remaining edit retains the earlier caches on both sides
+        // of its snapshot and patch. Divide the available room among
+        // the edits as well as the snapshots that retain each result.
+        let steps = self.cells.len() + 1;
+        limits.max_snapshot_bytes() / steps / steps / 8
+    }
+
     #[inline(never)]
     pub(super) fn try_group(
         &mut self,
@@ -71,6 +116,10 @@ impl<'a, 'i> Input<'a, 'i> {
         options: &Options,
         results: &mut Vec<ItemResult>,
     ) -> Result<bool> {
+        // Do not pull commands past a buffered tail into an earlier group.
+        if !self.cells.is_empty() {
+            return Ok(false);
+        }
         let Some((run, sheet)) = candidate(first) else {
             return Ok(false);
         };
@@ -340,4 +389,19 @@ fn single(
         Err(error) => return Err(error),
     });
     Ok(())
+}
+
+#[cfg(feature = "eval")]
+fn assignment_target(item: &BatchItem<'_>) -> Option<litchi_xlsx::Rect> {
+    let props = item.props.as_ref()?;
+    if Verb::of(item) != Verb::Set
+        || props.len() != 1
+        || !props
+            .iter()
+            .all(|(k, _)| matches!(k.as_str(), "arrayformula" | "value" | "formula" | "clear"))
+    {
+        return None;
+    }
+    let (_, at) = item.path.as_deref()?.rsplit_once('/')?;
+    litchi_xlsx::Rect::from_a1(at).ok()
 }
