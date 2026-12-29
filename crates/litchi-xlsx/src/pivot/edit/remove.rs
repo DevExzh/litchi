@@ -40,6 +40,7 @@ impl Package {
         let xml = rewrite(&xml, target.name(), vacated(&target, &areas)?)?;
         stage.replace_blob(&owner, xml)?;
         unlink(&mut stage, &owner, &pivot.uri)?;
+        crate::workbook::edit::arrays::invalidate_region(book, &mut stage, sheet, &areas)?;
         recalculate(&mut stage, book)?;
         Ok(Commit::new(stage.commit()?))
     }
@@ -135,7 +136,7 @@ pub(super) fn tab(stage: &Staged, position: usize) -> Result<u32> {
 }
 
 /// Let formulas that read the report be calculated again.
-pub(super) fn recalculate(stage: &mut Staged, book: &crate::Workbook) -> Result<()> {
+pub(in crate::pivot) fn recalculate(stage: &mut Staged, book: &crate::Workbook) -> Result<()> {
     let main = stage.opc().main_document_part()?;
     let uri = main.partname().clone();
     let xml = crate::raw::recalc::invalidate(main.blob())?;

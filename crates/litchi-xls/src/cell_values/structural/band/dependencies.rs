@@ -182,6 +182,7 @@ impl Band {
         let mut changed = false;
         let mut depth = 0usize;
         let mut results = results::Results::new(&bounds, tab);
+        results.track_text = !xti.observers.is_empty();
         let mut ruleset = rule::Rules::default();
         for (i, rec) in records.iter().enumerate() {
             match rec.kind {
@@ -198,7 +199,7 @@ impl Band {
             let p = &mut workbook[rec.start + 4..rec.end];
             let k = rec.kind;
             if depth == 1 {
-                results.begin(i, rec, p)?;
+                results.begin(i, rec, p, self)?;
             }
             if local && is_cell_record(k) {
                 let row = binary::read_u16_le_at(p, 0)?;
@@ -246,31 +247,7 @@ impl Band {
                         return Err(refused("shift cannot preserve an XLS table"));
                     }
                 },
-                TABLE if local => {
-                    if p.len() != 16 {
-                        return Err(refused("invalid XLS data table"));
-                    }
-                    let flags = binary::read_u16_le_at(p, 6)?;
-                    let area = Area::new(
-                        binary::read_u16_le_at(p, 0)?.saturating_sub(1),
-                        p[4].saturating_sub(1).into(),
-                        binary::read_u16_le_at(p, 2)?,
-                        p[5].into(),
-                    );
-                    if self.touches(area) {
-                        return Err(refused("shift would move or split a data table"));
-                    }
-                    for (at, used) in [(8, flags & 0x10 == 0), (12, flags & 0x28 == 0x08)] {
-                        if !used {
-                            continue;
-                        }
-                        let row = binary::read_u16_le_at(p, at)?;
-                        let col = binary::read_u16_le_at(p, at + 2)?;
-                        if col <= 255 && self.touches(Area::cell(row, col)) {
-                            return Err(refused("shift would move a data table input"));
-                        }
-                    }
-                },
+                TABLE if local => changed |= self.shift_table(p)?,
                 0x009e | 0x009d if local => {
                     return Err(refused("shift cannot preserve an AutoFilter"));
                 },

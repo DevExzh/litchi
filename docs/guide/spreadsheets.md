@@ -17,6 +17,39 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
 properties.
 
+In XLSX, set `arrayformula` to an expression without a leading `=` to
+enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
+`/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
+cell, omit `ref`. You can also add a `cell` with these properties if the
+entire range is vacant. The anchor reports `arrayformula=true`, the
+expression in `formula` and the range in `arrayref`. Use the entire range
+to replace the formula, set `clear=true` or remove the cells. Litchi
+preserves existing dynamic arrays with Excel cell metadata. Automatic cell
+placement skips every position in an array, including cells with no stored
+result. CSV and TSV imports that would overwrite part of an array fail
+before any fields are applied.
+
+With `eval`, Litchi stores results for supported expressions when it can
+verify the inputs and the entire result fits. When a later edit changes
+an input, Litchi discards the affected array results and requests
+recalculation in Excel, even if you set the same array formula again in
+the same batch. If a dump cannot reproduce an array, it
+keeps the available cached values and warns about the omitted formula.
+
+The Rust cell key takes formula text on write and returns a boolean on read.
+
+```rust
+use litchi::{FileFormat, keys, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1:A3", props! { keys::cell::VALUE => 5 })?
+        .set("/Sheet1/B1:B3", props! { keys::cell::ARRAYFORMULA => "A1:A3*2" })?;
+    assert_eq!(book.get("/Sheet1/B1")?.get(keys::cell::ARRAYFORMULA)?, Some(true));
+    Ok(())
+}
+```
+
 ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
 You can write a formula in this syntax or the way Excel shows it:
@@ -920,6 +953,10 @@ also skips formulas that read a secondary result of an array or what-if
 table. For example, if an array in `A4` fills `A4:B6`, refresh preserves the
 cached result of `SUM(B4:B6)`. Refresh also preserves the date attached to
 a `TIME` result exported as a single-cell array by Numbers.
+
+In XLS files, `refresh` cannot calculate what-if tables or formulas that
+depend on their results. If an edit cleared those cached values, they stay
+empty until Excel recalculates the workbook.
 
 For XLS workbooks, `WorkbookTrait::current_country_code` reports the
 regional setting. `DOLLAR` uses the pound sign for UK workbooks and the
