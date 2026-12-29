@@ -54,7 +54,13 @@ pub fn package_compound_file(
         let name = match name {
             Some(name) => name,
             None => {
-                fallback = format!("embedded.{}", office.map_or("bin", |o| o.0));
+                let ext = office.map_or(extension, |o| o.0);
+                let ext = if ObjectContent::accepts_extension(ext) {
+                    ext
+                } else {
+                    "bin"
+                };
+                fallback = format!("embedded.{ext}");
                 &fallback
             },
         };

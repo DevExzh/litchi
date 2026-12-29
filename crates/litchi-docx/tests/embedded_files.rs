@@ -133,3 +133,28 @@ fn generic_package_builds_a_native_stream_for_bare_compound_files() {
     let start = 18 + 3 * b"embedded.bin\0".len();
     assert_eq!(&stream[start..start + XLS.len()], XLS);
 }
+
+#[test]
+fn replacing_a_packaged_file_uses_the_supplied_extension() {
+    let saved = build(ENCRYPTED);
+    let mut edit = saved.edit().unwrap();
+    let first = Position::new(0);
+    let path = ElementPath::new([ElementStep::Paragraph(first)]);
+    let change = EmbeddedObjectChange::new().with_content(ObjectContent::compound_file(
+        XLS.to_vec(),
+        "application/vnd.ms-excel",
+        "xls",
+    ));
+    assert!(
+        edit.set_embedded_object_at(None, &path, first, &change)
+            .unwrap()
+    );
+    let file = edit.commit().unwrap().into_package();
+    let entries = file.embedded().unwrap();
+    let Target::Internal(part) = entries[0].target() else {
+        panic!("expected an internal part")
+    };
+    let mut ole = litchi_cfb::OleFile::open_slice(part.bytes(), Default::default()).unwrap();
+    let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+    assert!(stream[6..].starts_with(b"embedded.xls\0"));
+}
