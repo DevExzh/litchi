@@ -52,6 +52,16 @@ pub enum SeriesFormat {
     MatchMarkerOutline,
     /// Solid fill of a pie or doughnut slice at its zero-based point index.
     SliceColor(u32, crate::color::Argb),
+    /// Fill of a data point, or its marker on a line, radar or scatter plot.
+    PointColor(u32, crate::color::Argb),
+    /// Outline of a data point or its marker.
+    PointLine(u32, crate::color::Argb),
+    /// Offset of a pie or doughnut slice in percent.
+    PointExplosion(u32, u32),
+    /// Marker symbol at a zero-based data point index.
+    PointMarker(u32, crate::chart::types::MarkerStyle),
+    /// Marker symbol of a series selected by its stable index.
+    SeriesMarker(u32, crate::chart::types::MarkerStyle),
     /// Line width in English metric units.
     Width(u32),
     /// Preset line dash.

@@ -861,3 +861,41 @@ fn reset_layout_preserves_opaque_markup_and_cleans_empty_containers() {
         assert!(!reset(second.package(), [true; 4]).diagnostics().changed());
     }
 }
+
+#[test]
+fn point_edits_follow_sparse_indices_and_keep_the_existing_outline() {
+    use super::SeriesFormat;
+    use crate::color::Argb;
+    let point = concat!(
+        r#"<c:dPt><c:idx val="1"/><c:spPr>"#,
+        r#"<a:solidFill><a:srgbClr val="abcdef"></a:srgbClr></a:solidFill>"#,
+        r#"<a:ln w="20320"><a:prstDash val="dot"/></a:ln></c:spPr>"#,
+        r#"<c:extLst><c:ext uri="other"><x:future/></c:ext></c:extLst></c:dPt>"#
+    );
+    let cache = r#"<c:numCache><c:ptCount val="2"/><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache>"#;
+    let xml = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace("<c:cat>", &format!("{point}<c:cat>"))
+        .replace("</c:numRef>", &format!("{cache}</c:numRef>"))
+        .replace(r#"<c:idx val="0"/>"#, r#"<c:idx val="7"/>"#);
+    let snapshot = Package::from_xml(xml.clone().into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    let rgb = Argb::parse("ABCDEF").unwrap();
+    assert!(
+        edit.format_series(Some(7), SeriesFormat::PointColor(0, rgb))
+            .is_err()
+    );
+    edit.format_series(Some(7), SeriesFormat::PointColor(1, rgb))
+        .unwrap();
+    edit.format_series(Some(7), SeriesFormat::PointLine(1, rgb))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let expected = xml.replace(
+        "<a:prstDash",
+        r#"<a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill><a:prstDash"#,
+    );
+    assert_eq!(
+        std::str::from_utf8(commit.package().xml_bytes()).unwrap(),
+        expected
+    );
+}

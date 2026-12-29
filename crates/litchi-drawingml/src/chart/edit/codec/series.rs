@@ -151,6 +151,37 @@ impl Update<'_> {
         String::from_utf8(out).map_err(|_| invalid())
     }
 
+    // A sparse cache can skip positions even below ptCount. Never attach
+    // an override to a missing value, or to a label at the same index.
+    fn has_value(&self, ser: usize, index: u32) -> Result<bool> {
+        let values = self
+            .find(ser, "val", Chart)
+            .or_else(|| self.find(ser, "yVal", Chart))
+            .ok_or_else(invalid)?;
+        let data = self
+            .find(values, "numLit", Chart)
+            .or_else(|| {
+                self.find(values, "numRef", Chart)
+                    .and_then(|r| self.find(r, "numCache", Chart))
+            })
+            .ok_or_else(invalid)?;
+        for i in self.children(data) {
+            let n = self.doc.node(i);
+            if n.local == b"pt"
+                && self.doc.matches_namespace(n, Chart)
+                && parse_u32(
+                    &self
+                        .doc
+                        .attribute_from(self.xml, i, b"idx")?
+                        .ok_or_else(invalid)?,
+                )? == index
+            {
+                return Ok(self.find(i, "v", Chart).is_some());
+            }
+        }
+        Ok(false)
+    }
+
     fn patch(
         &self,
         ser: usize,
@@ -164,6 +195,7 @@ impl Update<'_> {
         let line = matches!(family, b"lineChart" | b"scatterChart");
         let supported = match change {
             F::SliceColor(..) => matches!(family, b"pieChart" | b"pie3DChart" | b"doughnutChart"),
+            F::SeriesMarker(..) => line || family == b"radarChart",
             F::Marker(_) | F::MarkerSize(_) | F::MarkerColor(_) => {
                 line || matches!(family, b"radarChart" | b"line3DChart")
             },
@@ -186,8 +218,9 @@ impl Update<'_> {
         let mut clear = false;
         let mut parameters = None;
         let mut parent = ser;
+        let mut new_point = None;
         let path = match change {
-            F::Marker(v) => {
+            F::Marker(v) | F::SeriesMarker(_, v) => {
                 value = v.xml_value().into();
                 "marker symbol"
             },
@@ -210,30 +243,47 @@ impl Update<'_> {
                 body = color(v);
                 "marker spPr solidFill"
             },
-            F::SliceColor(index, value) => {
-                body = Self {
-                    worksheet: false,
-                    ..*self
+            F::SliceColor(index, _)
+            | F::PointColor(index, _)
+            | F::PointLine(index, _)
+            | F::PointExplosion(index, _)
+            | F::PointMarker(index, _) => {
+                let slice = matches!(change, F::SliceColor(..));
+                let marker = line || family == b"radarChart";
+                let pie = matches!(family, b"pieChart" | b"pie3DChart" | b"doughnutChart");
+                if !slice && !self.has_value(ser, index)? {
+                    return Err(invalid());
                 }
-                .solid_fill(drawing, value);
+                let mut before = None;
                 for point in self.children(ser) {
                     let node = self.doc.node(point);
                     if node.local != b"dPt" || !self.doc.matches_namespace(node, Chart) {
                         continue;
                     }
-                    let id = self.find(point, "idx", Chart).ok_or_else(invalid)?;
+                    let mut ids = self.children(point).filter(|&i| {
+                        let n = self.doc.node(i);
+                        n.local == b"idx" && self.doc.matches_namespace(n, Chart)
+                    });
+                    let id = ids.next().ok_or_else(invalid)?;
+                    if !slice && ids.next().is_some() {
+                        return Err(invalid());
+                    }
                     let val = self
                         .doc
                         .attribute_from(self.xml, id, b"val")?
                         .ok_or_else(invalid)?;
-                    if parse_u32(&val)? == index {
+                    let current = parse_u32(&val)?;
+                    if current > index && before.is_none() {
+                        before = Some(node.start);
+                    }
+                    if current == index {
                         if parent != ser {
                             return Err(invalid());
                         }
                         parent = point;
                     }
                 }
-                if parent == ser {
+                if parent == ser && slice {
                     // Rings can have different numbers of slices.
                     if let Some(values) = self.find(ser, "val", Chart)
                         && let Some(cache) = self.find(values, "numLit", Chart).or_else(|| {
@@ -246,16 +296,38 @@ impl Update<'_> {
                     {
                         return Ok(Some((0..0, String::new())));
                     }
-                    let point = c("idx", &index.to_string()) + &element(chart, "spPr", "", &body);
-                    let fragment = element(chart, "dPt", "", &point);
-                    return self.insert_ordered(ser, "dPt", Chart, fragment).map(Some);
                 }
-                if let Some(shape) = self.find(parent, "spPr", Chart)
-                    && self.shows(shape, value)?
-                {
-                    return Ok(Some((0..0, String::new())));
+                if parent == ser {
+                    new_point = Some((index, if slice { None } else { before }));
                 }
-                "spPr solidFill"
+                match change {
+                    F::PointExplosion(_, n @ 0..=400) if pie => {
+                        value = n.to_string();
+                        "explosion"
+                    },
+                    F::PointMarker(_, symbol) if marker => {
+                        value = symbol.xml_value().into();
+                        "marker symbol"
+                    },
+                    F::PointColor(_, color) | F::PointLine(_, color) | F::SliceColor(_, color)
+                        if marker
+                            || pie
+                            || matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart") =>
+                    {
+                        body = Self {
+                            worksheet: false,
+                            ..*self
+                        }
+                        .solid_fill(drawing, color);
+                        match (marker, matches!(change, F::PointLine(..))) {
+                            (true, true) => "marker spPr ln solidFill",
+                            (true, false) => "marker spPr solidFill",
+                            (false, true) => "spPr ln solidFill",
+                            (false, false) => "spPr solidFill",
+                        }
+                    },
+                    _ => return Err(invalid()),
+                }
             },
             F::Width(v @ 1..=20_116_800) => {
                 attr = "w";
@@ -423,7 +495,9 @@ impl Update<'_> {
                         _ => node.local == name.as_bytes(),
                     }
             });
-            if let Some(i) = matching.next() {
+            if new_point.is_none()
+                && let Some(i) = matching.next()
+            {
                 let node = self.doc.node(i);
                 if matching.next().is_some() {
                     return Err(invalid());
@@ -437,6 +511,37 @@ impl Update<'_> {
                     }
                     parent = i;
                     continue;
+                }
+                if let F::PointColor(_, color) | F::PointLine(_, color) | F::SliceColor(_, color) =
+                    change
+                {
+                    if self.shows(parent, color)? {
+                        return Ok(Some((0..0, String::new())));
+                    }
+                    if !matches!(change, F::SliceColor(..))
+                        && node.local == b"solidFill"
+                        && let Some(rgb) = self.doc.child(i, b"srgbClr", Drawing)?
+                    {
+                        // A transformed color must not be mistaken for plain RGB.
+                        // Preserve unknown children instead of overwriting them.
+                        if self.children(rgb).any(|child| {
+                            let n = self.doc.node(child);
+                            n.local != b"alpha" || !self.doc.matches_namespace(n, Drawing)
+                        }) {
+                            return Err(invalid());
+                        }
+                        if color.alpha().is_none()
+                            && self.children(rgb).next().is_none()
+                            && self
+                                .doc
+                                .attribute_from(self.xml, rgb, b"val")?
+                                .is_some_and(|v| {
+                                    v.eq_ignore_ascii_case(color.rgb().to_string().as_bytes())
+                                })
+                        {
+                            return Ok(Some((0..0, String::new())));
+                        }
+                    }
                 }
                 if body.is_empty() && !clear && node.local == name.as_bytes() {
                     return self
@@ -498,7 +603,13 @@ impl Update<'_> {
                 };
                 let prefix = if matches!(
                     tag,
-                    "marker" | "symbol" | "size" | "spPr" | "smooth" | "invertIfNegative"
+                    "explosion"
+                        | "marker"
+                        | "symbol"
+                        | "size"
+                        | "spPr"
+                        | "smooth"
+                        | "invertIfNegative"
                 ) {
                     chart
                 } else {
@@ -509,6 +620,14 @@ impl Update<'_> {
                 } else {
                     element(prefix, tag, &attributes, &body)
                 };
+            }
+            if let Some((index, before)) = new_point {
+                let point = c("idx", &index.to_string()) + &body;
+                let fragment = element(chart, "dPt", "", &point);
+                if let Some(at) = before {
+                    return Ok(Some((at..at, fragment)));
+                }
+                return self.insert_ordered(ser, "dPt", Chart, fragment).map(Some);
             }
             return self.insert_ordered(parent, name, ns, body).map(Some);
         }
@@ -560,6 +679,19 @@ pub(crate) fn apply_one(
     change: SeriesFormat,
     worksheet: bool,
 ) -> Result<Vec<u8>> {
+    use SeriesFormat as F;
+    let (index, worksheet) = match change {
+        F::PointColor(..) | F::PointLine(..) | F::PointExplosion(..) | F::PointMarker(..) => {
+            (index.or(Some(0)), false)
+        },
+        F::SeriesMarker(id, _) => {
+            if index.is_some_and(|i| i != id) {
+                return Err(invalid());
+            }
+            (Some(id), false)
+        },
+        _ => (index, worksheet),
+    };
     let mut doc = Document::parse(xml)?;
     let (drawing, amended) = order::drawing_prefix(&mut doc, xml)?;
     let xml = amended.as_deref().unwrap_or(xml);
