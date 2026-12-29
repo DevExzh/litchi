@@ -1,0 +1,71 @@
+//! Template extensions select native kinds and macro-enabled copies retain VBA.
+use super::{arg, expect, fixture};
+use soapberry_zip::office::ArchiveReader;
+
+#[test]
+fn create_infers_template_names_and_rejects_conflicts() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in [
+        "dot", "xlt", "pot", "dotx", "xltx", "potx", "dotm", "xltm", "potm",
+    ] {
+        let path = dir.path().join(format!("created.{ext}"));
+        assert_eq!(
+            expect(0, ["create", arg(&path), "--json"]).json()["type"],
+            ext
+        );
+        let base = dir.path().join("by-type");
+        expect(
+            0,
+            [
+                "create",
+                arg(&base),
+                "--type",
+                &format!(".{}", ext.to_uppercase()),
+            ],
+        );
+        assert!(std::fs::read(&path).unwrap() == std::fs::read(base.with_extension(ext)).unwrap());
+        expect(0, ["dump", arg(&path)]);
+    }
+    let output = dir.path().join("conflict.dotx");
+    expect(4, ["create", arg(&output), "--type", "dotm"]);
+    expect(4, ["create", arg(&output), "--type", "docx"]);
+    let strict = expect(5, ["create", arg(&output), "--strict"]);
+    assert!(strict.stderr.contains("Transitional"));
+    let source = fixture("microsoft-office/word/word-recorded-macro.dotm");
+    let refused = expect(4, ["create", arg(&output), "--from", arg(&source)]);
+    assert!(refused.stderr.contains(".docm"));
+    assert!(!output.exists());
+}
+
+#[test]
+fn copying_an_office_template_changes_only_the_main_content_type() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, extension) in [
+        ("word/word-layout-extensions.dotx", "docx"),
+        ("word/word-recorded-macro.dotm", "docm"),
+        ("excel/excel-visual-analytics.xltx", "xlsx"),
+        ("excel/excel-recorded-macro.xltm", "xlsm"),
+        ("powerpoint/powerpoint-visual-objects.potx", "pptx"),
+        ("powerpoint/powerpoint-passive-macro.potm", "pptm"),
+    ] {
+        let source = fixture(&format!("microsoft-office/{name}"));
+        let output = dir.path().join(format!("copy.{extension}"));
+        let bytes = std::fs::read(&source).unwrap();
+        expect(0, ["create", arg(&output), "--from", arg(&source)]);
+        let copied = std::fs::read(&output).unwrap();
+        let original = ArchiveReader::new(&bytes, Default::default()).unwrap();
+        let document = ArchiveReader::new(&copied, Default::default()).unwrap();
+        for part in original.file_names() {
+            if part == "[Content_Types].xml" {
+                assert_ne!(original.read(part).unwrap(), document.read(part).unwrap());
+            } else {
+                assert!(
+                    original.read(part).unwrap() == document.read(part).unwrap(),
+                    "{part}"
+                );
+            }
+        }
+        expect(0, ["get", arg(&output), "/", "--depth", "0"]);
+        assert!(std::fs::read(&source).unwrap() == bytes);
+    }
+}
