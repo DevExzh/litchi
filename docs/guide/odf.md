@@ -44,6 +44,41 @@ layer: `parts()` and the explicit wire helper `raw_wire("/content")` (see
 The `litchi::odt`, `litchi::ods` and `litchi::odp` modules are the format
 crates for text, spreadsheet and presentation documents.
 
+## Tables of contents in Writer
+
+Add headings to the body, then insert a table of contents where you want it.
+For example, these commands put the table before the first heading.
+
+```sh
+litchi create guide.odt
+litchi add guide.odt /body --type heading --prop level=1 --prop text=Introduction
+litchi add guide.odt /body --type heading --prop level=2 --prop text=Scope
+litchi add guide.odt /body --type toc --index 0 --prop title=Contents --prop levels=1-2
+litchi set guide.odt '/toc[1]' --prop leader=dot --prop hyperlinks=true --prop pageNumbers=true
+litchi query guide.odt toc
+```
+
+The default range is `1-3`. ODT includes headings from level one through
+the chosen depth, up to `1-10`. Both switches default to true. The leader
+can be `none`, `dot`, `hyphen`, `underscore` or `middleDot`. To reuse
+existing paragraphs as the cached result, give `count` on insertion
+before the first of those paragraphs.
+
+After a heading changes, run `litchi refresh guide.odt` to rebuild the
+entries of a simple outline index. New entries leave page numbers blank.
+For pagination and custom templates, open the file in LibreOffice Writer,
+right-click the table, choose **Update Table of Contents**, and save.
+Writer also recalculates the entries after a change to a custom index's
+source settings.
+
+## Footnote and endnote numbering
+
+Set `footnotePr.numFmt` and `footnotePr.numStart` on `/` for footnotes.
+Use `endnotePr.numFmt` and `endnotePr.numStart` for endnotes. The first
+label is one-based. The formats are `decimal`, `upperRoman`, `lowerRoman`,
+`upperLetter` and `lowerLetter`. Explicit labels and section-specific
+settings stay in place.
+
 ## Embedded spreadsheet charts
 
 Add a chart to a sheet in an ODS or FODS workbook. For example, to plot
