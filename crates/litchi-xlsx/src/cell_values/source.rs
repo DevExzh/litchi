@@ -696,24 +696,31 @@ impl Edit {
                 resource: "multi-sheet candidate snapshots",
                 source,
             })?;
+        let mut plans = BTreeMap::new();
         let mut changed_cells = 0usize;
+        for snapshot in before.sheets() {
+            snapshot.check_execution()?;
+            if let Some(staged) = self.staged.get(&snapshot.sheet_position()) {
+                let actions = plans.entry(snapshot.sheet_position()).or_default();
+                for (address, value) in staged {
+                    append_actions(snapshot, *address, value, actions)?;
+                }
+                changed_cells += actions.len();
+            }
+        }
+        let before = if changed_cells != 0 {
+            let snapshot = before.invalidate(self.source.workbook(), &mut plans)?;
+            changed_cells = plans.values().map(BTreeMap::len).sum();
+            snapshot
+        } else {
+            before
+        };
         let mut touched_worksheets = 0usize;
         let mut aggregate_bytes = 0usize;
         for snapshot in before.sheets() {
             snapshot.check_execution()?;
-            let Some(staged) = self.staged.get(&snapshot.sheet_position()) else {
-                aggregate_bytes = super::snapshot::checked_multi_bytes(
-                    aggregate_bytes,
-                    snapshot.source_xml().len(),
-                    super::snapshot::MAX_MULTI_WORKSHEET_BYTES,
-                )?;
-                after.push(snapshot.clone());
-                continue;
-            };
-            let mut actions = BTreeMap::new();
-            for (address, value) in staged {
-                append_actions(snapshot, *address, value, &mut actions)?;
-            }
+            let position = snapshot.sheet_position();
+            let actions = plans.remove(&position).unwrap_or_default();
             if actions.is_empty() {
                 aggregate_bytes = super::snapshot::checked_multi_bytes(
                     aggregate_bytes,
@@ -723,7 +730,6 @@ impl Edit {
                 after.push(snapshot.clone());
                 continue;
             }
-            changed_cells += actions.len();
             touched_worksheets += 1;
             let output = rewrite_value_only_with_provenance(
                 snapshot.source_xml(),
@@ -737,7 +743,7 @@ impl Edit {
                 super::snapshot::MAX_MULTI_WORKSHEET_BYTES,
             )?;
             let candidate = Snapshot::from_rewritten_value_source(snapshot, output)?;
-            for (address, expected) in staged {
+            for (address, expected) in self.staged.get(&position).into_iter().flatten() {
                 let matches = match expected {
                     StagedValueEdit::Set(content) => {
                         candidate.cell(*address) == Some(&content.as_cell())

@@ -166,7 +166,7 @@ impl Order {
             .ne(self.area.start().row().get()..self.area.end().0)
     }
 
-    pub(super) fn destination(&self, row: u32) -> u32 {
+    pub(crate) fn destination(&self, row: u32) -> u32 {
         self.destinations[(row - self.area.start().row().get()) as usize]
     }
 }

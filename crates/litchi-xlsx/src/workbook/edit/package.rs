@@ -331,6 +331,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     scan_removal_dependencies(&base, &parts, &removed, &detached_workbook_relationships)?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
+    super::arrays::remove_tabs(&base, &removed, &mut parts, &mut strings)?;
     for position in &removed {
         let sheet = &base.inner.sheets[*position];
         strings.worksheet(

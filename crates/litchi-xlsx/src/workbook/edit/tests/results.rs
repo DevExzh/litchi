@@ -8,7 +8,11 @@ use crate::workbook::settings::{
 use crate::{Cell, EditOptions, Package, WorksheetKind};
 
 fn book(first: &str, second: &str) -> Package {
-    let source = two_sheet_workbook(WorksheetKind::Worksheet);
+    let source = if second.is_empty() {
+        Package::new().unwrap()
+    } else {
+        two_sheet_workbook(WorksheetKind::Worksheet)
+    };
     let mut opc = source.inner.package.clone();
     for (sheet, rows) in source.inner.sheets.iter().zip([first, second]) {
         opc.get_part_mut(&sheet.part_uri).unwrap().set_blob(format!(
@@ -79,7 +83,7 @@ fn change_follows_uncached_links_ranges_and_array_followers_in_both_orders() {
 fn position_changes_but_a_reference_translated_with_its_input_keeps_the_result() {
     let source = book(
         r#"<row r="2"><c r="A2"><v>4</v></c><c r="B2"><f>ROW()</f><v>2</v></c>
-      <c r="C2"><f>A2+2</f><v>6</v></c><c r="D2"><f t="array" ref="D2">COLUMN()</f><v>4</v></c></row>"#,
+      <c r="C2"><f>A2+2</f><v>6</v></c><c r="D2"><f>COLUMN()</f><v>4</v></c></row>"#,
         r#"<row r="1"><c r="A1"><f>ROW(Sheet1!A2)</f><v>2</v></c><c r="B1"><f>Sheet1!B2</f><v>2</v></c></row>"#,
     );
     let (after, patch) = source
@@ -199,4 +203,46 @@ fn source_editors_clear_scalar_and_array_results() {
             Some(Cell::Empty)
         ));
     }
+}
+
+#[test]
+fn source_batch_includes_a_dependent_sheet_in_the_patch() {
+    use crate::{Address, SourceBackedWorkbook, cell_values::SheetChange};
+    let source = book(
+        r#"<row r="1"><c r="A1"><v>3</v></c></row>"#,
+        r#"<row r="1"><c r="A1"><f>Sheet1!A1</f><v>3</v></c><c r="B1"><f>3+1</f><v>4</v></c></row>"#,
+    );
+    let bytes = source.to_bytes().unwrap();
+    let input = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+    let batch = input
+        .edit_cell_values_batch([SheetChange::set(
+            "Sheet1",
+            Address::from_a1("A1").unwrap(),
+            5,
+        )])
+        .unwrap();
+    let change = batch.commit().unwrap();
+    let after = Package::from_bytes(&change.package().to_bytes().unwrap()).unwrap();
+    assert!(!cached(&after, 1, "A1"));
+    assert!(cached(&after, 1, "B1"));
+}
+
+#[test]
+fn a_whole_array_shift_discards_its_old_row_number() {
+    let source = book(
+        r#"<row r="3"><c r="B3"><f t="array" ref="B3">ROW()</f><v>3</v></c></row>"#,
+        "",
+    );
+    let after = source
+        .edit_grid(
+            0,
+            Change::Cells {
+                area: crate::Rect::from_a1("B1").unwrap(),
+                up: true,
+            },
+            EditOptions::default(),
+        )
+        .unwrap()
+        .into_package();
+    assert!(!cached(&after, 0, "B2"));
 }

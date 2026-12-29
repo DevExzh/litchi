@@ -50,12 +50,14 @@ pub struct Change {
 /// A detached, part-level worksheet edit.
 pub struct Edit {
     staged: Staged,
+    inputs_changed: bool,
 }
 
 impl crate::Package {
     /// Start an edit of worksheet settings under explicit patch limits.
     pub fn edit_worksheet_settings(&self, options: crate::EditOptions) -> Result<Edit> {
         Ok(Edit {
+            inputs_changed: false,
             staged: Staged::new_with_options(self, "edit_worksheet_settings", options)?,
         })
     }
@@ -67,6 +69,7 @@ impl Edit {
         if change.print_area.is_some() {
             let mut candidate = Self {
                 staged: self.staged.clone(),
+                inputs_changed: self.inputs_changed,
             };
             candidate.apply(sheet, change)?;
             *self = candidate;
@@ -300,7 +303,9 @@ impl Edit {
         }
         let output = splice(xml, start..xml.len(), &body);
         crate::table::parse_table_xml(&output)?.ok_or_else(|| invalid("invalid edited table"))?;
-        self.staged.replace_blob(&uri, output)
+        let changed = self.staged.replace_blob(&uri, output)?;
+        self.inputs_changed |= changed;
+        Ok(changed)
     }
 
     /// Change a table's style options. Other properties and extensions retain their XML.
@@ -359,11 +364,18 @@ impl Edit {
         let catalog = crate::raw::parse_catalog(book.blob(), &self.staged.opc().read_limits())?;
         crate::workbook::name_use::CatalogChange::new(&catalog.defined_names, names)
             .guard(self.staged.opc())?;
-        self.staged.replace_blob(&uri, bytes)
+        let changed = self.staged.replace_blob(&uri, bytes)?;
+        self.inputs_changed |= changed;
+        Ok(changed)
     }
 
     /// Publish the changed parts.
-    pub fn commit(self) -> Result<Commit> {
+    pub fn commit(mut self) -> Result<Commit> {
+        if self.inputs_changed {
+            use crate::workbook::edit::arrays;
+            let book = self.staged.source_workbook().clone();
+            arrays::invalidate_settings(&book, &mut self.staged, arrays::Event::Values)?;
+        }
         Ok(Commit::new(self.staged.commit()?))
     }
 }

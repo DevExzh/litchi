@@ -397,6 +397,9 @@ impl Edit {
             let patch = SheetRecord::new(before.clone(), before, 0);
             return commit_change(self.source.workbook(), patch);
         }
+        let mut plans = BTreeMap::from([(before.sheet_position(), actions)]);
+        crate::workbook::edit::arrays::source_edits(std::slice::from_ref(&before), &mut plans);
+        let actions = plans.remove(&before.sheet_position()).unwrap_or_default();
         let changed = actions.len();
         let output = rewrite_value_only_with_provenance(
             before.source_xml(),

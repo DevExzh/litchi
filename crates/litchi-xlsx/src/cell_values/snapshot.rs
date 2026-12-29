@@ -1,5 +1,7 @@
 //! Immutable source closure for one value-only worksheet capability.
 
+mod results;
+
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
@@ -57,7 +59,7 @@ fn check_execution(context: Option<&ExecutionContext>) -> Result<()> {
 pub struct Snapshot {
     sheet_name: Box<str>,
     sheet_position: usize,
-    cells: Arc<Store>,
+    pub(crate) cells: Arc<Store>,
     source: SourceState,
     /// Compact source-bound worksheet facts captured by the planning
     /// traversal of exactly `source.worksheet.bytes`.

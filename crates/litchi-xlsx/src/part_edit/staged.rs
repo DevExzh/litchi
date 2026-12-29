@@ -38,6 +38,10 @@ impl Staged {
         })
     }
 
+    pub(crate) fn source_workbook(&self) -> &crate::Workbook {
+        self.source.workbook_ref()
+    }
+
     /// The staged OPC graph.
     pub(crate) fn opc(&self) -> &OpcPackage {
         self.staged.opc(self.source.opc())

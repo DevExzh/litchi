@@ -210,7 +210,13 @@ impl Package {
         }
         staged.replace_blob(&uri, bytes)?;
         if order.changed() {
-            crate::workbook::edit::arrays::invalidate_region(book, staged, position, &[area])?;
+            crate::workbook::edit::arrays::invalidate_parts(
+                book,
+                staged,
+                crate::workbook::edit::arrays::Event::Sort(position, area, &|row| {
+                    order.destination(row)
+                }),
+            )?;
         }
         Ok(skipped)
     }

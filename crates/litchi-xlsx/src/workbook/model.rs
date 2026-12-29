@@ -115,7 +115,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
-    pub(super) has_arrays: OnceLock<bool>,
+    pub(super) has_formulas: OnceLock<bool>,
     inline_runs: OnceCell<InlinePositions>,
     pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
@@ -362,7 +362,7 @@ fn sheet_caches(
     if let Some(sheet) = source
         && Arc::ptr_eq(&sheet.page_breaks.source, &blob)
     {
-        return Ok((Arc::clone(&sheet.page_breaks), sheet.has_arrays.clone()));
+        return Ok((Arc::clone(&sheet.page_breaks), sheet.has_formulas.clone()));
     }
     Ok((
         Arc::new(PageBreakProjection::new(Arc::clone(cache), blob)),
@@ -713,7 +713,7 @@ impl Workbook {
             .map(|(position, (sheet, part))| {
                 let name_key = crate::sheet::key(&sheet.name);
                 let part_uri = part.uri;
-                let (page_breaks, has_arrays) = sheet_caches(
+                let (page_breaks, has_formulas) = sheet_caches(
                     source_sheets.get(&part_uri).copied(),
                     &package,
                     &part_uri,
@@ -727,7 +727,7 @@ impl Workbook {
                     visibility: codec::visibility(sheet.visibility),
                     part_uri,
                     cells: OnceLock::new(),
-                    has_arrays,
+                    has_formulas,
                     inline_runs: OnceCell::new(),
                     scalar_rows: OnceLock::new(),
                     web_bindings: OnceCell::new(),

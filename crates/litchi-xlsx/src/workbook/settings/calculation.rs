@@ -167,6 +167,7 @@ impl Package {
         let edits = changes.edits(&layout, update)?;
         if !edits.is_empty() {
             staged.replace_blob(main.partname(), super::splice(xml, edits)?)?;
+            changes.invalidate_dates(self, &mut staged)?;
         }
         let commit = Commit::new(staged.commit()?);
         if workbook.changes(commit.package())? != Update::default() {
