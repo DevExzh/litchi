@@ -1,0 +1,318 @@
+//! Locate PowerPoint's graphic frames before compatibility processing
+//! replaces them with pictures or groups. Keep offsets only while editing.
+pub(crate) use super::codec::{MAIN, SLIDE_NS};
+use super::codec::{MC, SECTION_NS, SUMMARY_NS};
+use crate::{Error, Result};
+use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::{
+    NsReader,
+    events::Event,
+    name::{Namespace, ResolveResult},
+};
+use std::ops::Range;
+
+pub(crate) fn properties_namespace(uri: &[u8]) -> bool {
+    [MAIN, SLIDE_NS, SECTION_NS, SUMMARY_NS]
+        .iter()
+        .any(|ns| uri == ns.as_bytes())
+}
+
+/// A zoom frame paired with its picture or group fallback by shape ID.
+#[derive(Clone, Debug, Default)]
+pub struct Frame {
+    /// The fallback's nonvisual shape identifier.
+    pub id: u32,
+    /// `slide`, `section` or `summary`.
+    pub kind: &'static str,
+    /// Target presentation slide ID, independent of the slide order.
+    pub target: Option<u32>,
+    /// Whether to return to the parent after playing a slide zoom.
+    pub return_to_parent: Option<bool>,
+    /// Transition time in milliseconds.
+    pub transition_ms: Option<u32>,
+    /// Graphic frame name.
+    pub name: String,
+    /// Position and extent of the graphic frame in EMUs.
+    pub bounds: [i64; 4],
+}
+
+/// New or replacement values. Unspecified fields retain their original values.
+#[derive(Debug, Default)]
+pub struct Change {
+    /// Zero-based slide position.
+    pub target: Option<usize>,
+    /// Horizontal and vertical position, width and height, in EMUs.
+    pub bounds: [Option<i64>; 4],
+    /// Frame name.
+    pub name: Option<String>,
+    /// Return to the parent slide.
+    pub return_to_parent: Option<bool>,
+    /// Transition duration in milliseconds.
+    pub transition_ms: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Tag {
+    Root,
+    Slide,
+    Common,
+    Tree,
+    Block,
+    Choice,
+    Frame,
+    NonVisual,
+    Name,
+    Transform,
+    Offset,
+    Extent,
+    Graphic,
+    Data,
+    Zoom,
+    Object,
+    Props,
+    Preview,
+    PreviewFill,
+    PictureFill,
+    PreviewImage,
+    PictureImage,
+    Fallback,
+    Picture,
+    PicNonVisual,
+    PicName,
+    Click,
+    PicProps,
+    PicTransform,
+    PicOffset,
+    PicExtent,
+    InnerTransform,
+    InnerExtent,
+    Other,
+}
+
+#[derive(Default)]
+pub(crate) struct Site {
+    pub frame: Frame,
+    pub block: Range<usize>,
+    pub tags: Vec<(Tag, Range<usize>)>,
+    pub link_key: Vec<u8>,
+    pub image_keys: [Vec<u8>; 2],
+    pub cover: bool,
+    pub ambiguous: bool,
+    pub creation: Option<u32>,
+}
+
+pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
+    let mut frames = Vec::new();
+    let _ = scan_frames(xml, true, &mut |s| {
+        frames.push(s.frame);
+        Ok(())
+    });
+    litchi_core::private::sort_by_key(&mut frames, |f| f.id);
+    frames.into_boxed_slice()
+}
+
+pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
+    scan_frames(xml, false, visit)
+}
+
+// A dump can meet a zoom among the children of a group. The writer only
+// edits top-level frames, whose coordinates belong to the slide.
+fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
+    use Tag::*;
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    let mut stack = vec![Root];
+    let mut site = Site::default();
+    let mut choice_id = None;
+    let invalid = || Error::Invalid("malformed zoom frame".into());
+    loop {
+        let start = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(invalid)?;
+        let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
+        let end = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(invalid)?;
+        let empty = matches!(event, Event::Empty(_));
+        let e = match event {
+            Event::Start(e) | Event::Empty(e) => e,
+            Event::End(_) => {
+                if stack.pop() == Some(Block) && !site.frame.kind.is_empty() && site.frame.id != 0 {
+                    site.block.end = end;
+                    site.ambiguous |= choice_id != Some(site.frame.id)
+                        || site.frame.bounds[2..].iter().any(|v| *v <= 0)
+                        || !site.tags.iter().any(|(tag, _)| *tag == Offset)
+                        || (site.frame.kind == "slide"
+                            && (!site.tags.iter().any(|(tag, _)| *tag == PicProps)
+                                || site.frame.target.is_none()
+                                || site.frame.return_to_parent.is_none()
+                                || site.frame.transition_ms.is_none()));
+                    visit(std::mem::take(&mut site))?;
+                }
+                continue;
+            },
+            Event::Eof => return Ok(()),
+            _ => continue,
+        };
+        let (ns, local) = reader.resolver().resolve_element(e.name());
+        let ns = match ns {
+            ResolveResult::Bound(Namespace(b)) => std::str::from_utf8(b).unwrap_or_default(),
+            _ => "",
+        };
+        let attr = |key: &[u8]| {
+            e.checked_attributes().find_map(|a| {
+                let a = a.ok()?;
+                (a.key.as_ref() == key)
+                    .then(|| {
+                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .ok()
+                            .map(|v| v.into_owned())
+                    })
+                    .flatten()
+            })
+        };
+        let number = |key: &[u8]| attr(key)?.parse::<u32>().ok();
+        let coordinate = |key: &[u8], bad: &mut bool| {
+            attr(key).and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+                *bad = true;
+                0
+            })
+        };
+        let f = &mut site.frame;
+        let tag = match (*stack.last().ok_or_else(invalid)?, ns, local.as_ref()) {
+            (Root, super::codec::PML | super::codec::PML_STRICT, b"sld") => Slide,
+            (Slide, super::codec::PML | super::codec::PML_STRICT, b"cSld") => Common,
+            (Common, super::codec::PML | super::codec::PML_STRICT, b"spTree") => Tree,
+            (Tree, super::codec::PML | super::codec::PML_STRICT, b"grpSp") if grouped => Tree,
+            (Tree, MC, b"AlternateContent") => {
+                site = Site::default();
+                site.block.start = start;
+                choice_id = None;
+                Block
+            },
+            (Block, MC, b"Choice") => {
+                site.ambiguous |= attr(b"Requires").is_none_or(|requires| {
+                    !crate::opened::expanded::binds_as_spelled(
+                        reader.resolver(),
+                        requires.trim().as_bytes(),
+                        SLIDE_NS.as_bytes(),
+                    )
+                });
+                Choice
+            },
+            (Block, MC, b"Fallback") => Fallback,
+            (Data, SLIDE_NS, b"sldZm") => {
+                f.kind = "slide";
+                Zoom
+            },
+            (Data, SECTION_NS, b"sectionZm") => {
+                f.kind = "section";
+                Zoom
+            },
+            (Data, SUMMARY_NS, b"summaryZm") => {
+                f.kind = "summary";
+                Zoom
+            },
+            (Zoom, SLIDE_NS, b"sldZmObj") => {
+                f.target = number(b"sldId");
+                site.creation = number(b"cId");
+                Object
+            },
+            (Object, SLIDE_NS | MAIN, b"zmPr") => {
+                site.cover = attr(b"imageType").as_deref() == Some("cover");
+                f.return_to_parent = litchi_drawingml::lexical::boolean(
+                    attr(b"returnToParent").as_deref().unwrap_or("true"),
+                );
+                f.transition_ms = attr(b"transitionDur").map_or(Some(1000), |s| {
+                    crate::time::Offset::parse(&s).ok()?.as_str().parse().ok()
+                });
+                Props
+            },
+            (Props, MAIN | SLIDE_NS, b"spPr") => Preview,
+            (Props, MAIN | SLIDE_NS, b"blipFill") => PreviewFill,
+            (parent, super::codec::PML | super::codec::PML_STRICT, local) => {
+                match (parent, local) {
+                    (Choice, b"graphicFrame") => Frame,
+                    (Frame, b"nvGraphicFramePr") => NonVisual,
+                    (NonVisual, b"cNvPr") => {
+                        choice_id = number(b"id");
+                        f.name = attr(b"name").unwrap_or_default();
+                        Name
+                    },
+                    (Frame, b"xfrm") => Transform,
+                    (Fallback, b"pic" | b"grpSp") => Picture,
+                    (Picture, b"nvPicPr" | b"nvGrpSpPr") => PicNonVisual,
+                    (PicNonVisual, b"cNvPr") => {
+                        f.id = number(b"id").unwrap_or_default();
+                        PicName
+                    },
+                    (Picture, b"spPr") => PicProps,
+                    (Picture, b"blipFill") => PictureFill,
+                    _ => Other,
+                }
+            },
+            (parent, super::codec::DML | super::codec::DML_STRICT, local) => {
+                match (parent, local) {
+                    (Frame, b"graphic") => Graphic,
+                    (Graphic, b"graphicData") => {
+                        site.ambiguous |= attr(b"uri").as_deref() != Some(SLIDE_NS);
+                        Data
+                    },
+                    (Transform, b"off") => {
+                        f.bounds[0] = coordinate(b"x", &mut site.ambiguous);
+                        f.bounds[1] = coordinate(b"y", &mut site.ambiguous);
+                        Offset
+                    },
+                    (Transform, b"ext") => {
+                        f.bounds[2] = coordinate(b"cx", &mut site.ambiguous);
+                        f.bounds[3] = coordinate(b"cy", &mut site.ambiguous);
+                        Extent
+                    },
+                    (Preview, b"xfrm") => InnerTransform,
+                    (InnerTransform, b"ext") => InnerExtent,
+                    (PicProps, b"xfrm") => PicTransform,
+                    (PicTransform, b"off") => PicOffset,
+                    (PicTransform, b"ext") => PicExtent,
+                    (PicName, b"hlinkClick") => Click,
+                    (PreviewFill, b"blip") => PreviewImage,
+                    (PictureFill, b"blip") => PictureImage,
+                    _ => Other,
+                }
+            },
+            _ => Other,
+        };
+        if matches!(tag, Click | PreviewImage | PictureImage) {
+            let (name, dest) = match tag {
+                Click => (b"id".as_slice(), &mut site.link_key),
+                _ => (
+                    b"embed".as_slice(),
+                    &mut site.image_keys[usize::from(tag == PictureImage)],
+                ),
+            };
+            for a in e.checked_attributes() {
+                let a = a.map_err(|_| invalid())?;
+                let (space, key) = reader.resolver().resolve_attribute(a.key);
+                if matches!(space,ResolveResult::Bound(Namespace(uri)) if uri==super::codec::REL.as_bytes() || uri==super::codec::REL_STRICT.as_bytes())
+                {
+                    if key.as_ref() == name {
+                        *dest = a.key.as_ref().to_vec();
+                    } else if tag != Click && key.as_ref() == b"link" {
+                        dest.clear();
+                        break;
+                    }
+                }
+            }
+        }
+        if !matches!(tag, Other | Slide | Common | Tree | Block) {
+            if site.tags.iter().any(|(t, _)| *t == tag) {
+                site.ambiguous = true
+            } else {
+                site.tags.push((tag, start..end))
+            }
+        }
+        if !empty {
+            stack.push(tag)
+        }
+    }
+}

@@ -117,7 +117,7 @@ pub(super) fn check<'a>(
                 };
                 let data = STANDARD.decode(data).map_err(|_| bad())?;
                 if kind == "embeddings" {
-                    if !super::super::ole::content::admits(ext, ct, &data) {
+                    if !crate::format::embedded::admits(ext, ct, &data) {
                         return Err(bad());
                     }
                 } else if ext == "svg" {

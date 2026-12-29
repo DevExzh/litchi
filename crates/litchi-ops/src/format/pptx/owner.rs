@@ -160,7 +160,7 @@ impl Pptx {
 impl Pptx {
     /// Acquire a slide from the effective native revision, including Parts
     /// restored by inverse replay after reopening.
-    fn revised_slide(&self, position: usize) -> Result<Option<pptx::source::Slide>> {
+    pub(super) fn revised_slide(&self, position: usize) -> Result<Option<pptx::source::Slide>> {
         let Some(revision) = &self.0.revision else {
             return Ok(None);
         };

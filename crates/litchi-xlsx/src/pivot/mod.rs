@@ -7,6 +7,7 @@
 pub use litchi_sheet::pivot::{AxisType, ItemType, cache, fields};
 mod create;
 mod edit;
+pub(crate) use edit::positions;
 pub use litchi_sheet::pivot::{Create, Display, Order, Selection};
 pub mod chart;
 pub mod filters;

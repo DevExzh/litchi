@@ -125,6 +125,79 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Embedded files in PPTX
+
+Add an `ole` to a slide with a local file path or a base64 `data:` URI in
+`src` (also `path`). Word, Excel and PowerPoint files keep their native
+format, including older binary files, macro-enabled files and templates.
+Other files, including ZIP archives and OpenDocument files, go inside an
+OLE Package with their file name. Supply a `preview` image for the slide
+or keep the neutral page icon. The file, preview and other properties
+share the default 16 MiB staging limit. A Package also needs space for its
+compound-file wrapper.
+
+```sh
+litchi add deck.pptx "/slide[1]" --type ole --prop src=sales.xlsx --prop name=Sales --prop preview=sales.png --prop x=2cm --prop y=3cm --prop width=10cm --prop height=6cm
+litchi get deck.pptx "/slide[1]/ole[1]"
+litchi set deck.pptx "/slide[1]/ole[1]" --prop src=summary.docx
+```
+
+Changing the file updates the program and replaces the old preview. Use
+`progId` to specify a program explicitly. For a data URI without a useful
+media type, `embedExt`, `contentType` and `oleKind` (`package` or `object`)
+describe the part on insertion. For a ZIP archive, `oleKind=package`
+stores the archive directly. PowerPoint uses a `package` relationship for
+an Office ZIP package and `oleObject` for a compound file, including a
+password-protected workbook with an `.xlsx` extension. The stored bytes
+determine the relationship even when `oleKind` suggests another type.
+Reads show `objectType`, `progId`,
+`relId`, `contentType` and `fileSize` in bytes. Pass `relId` to the PPTX
+slide's `embedded_part` method to read or export the embedded part.
+Litchi never activates the program or follows external object links.
+Removing the frame keeps parts still used by other drawings.
+
+## Slide zooms in PPTX
+
+A slide zoom links a frame on one slide to another slide. Add a `zoom`
+(also `slidezoom` or `slide-zoom`) under a slide. Set `target` (alias
+`slide`) to the destination's one-based slide number. The target follows
+the slide when the deck is reordered.
+
+```rust
+fn main() -> litchi::Result<()> {
+    use litchi::{ElementKind, FileFormat, NewNode, keys};
+    let mut deck = litchi::create(FileFormat::Pptx)?;
+    for _ in 0..2 {
+        let slide = NewNode::new(ElementKind::Slide).prop(keys::slide::LAYOUT, "Blank");
+        deck = deck.add("/", slide)?.file;
+    }
+    let zoom = NewNode::new(ElementKind::Zoom)
+        .prop(keys::zoom::TARGET, 2)
+        .prop(keys::zoom::RETURN_TO_PARENT, true);
+    let deck = deck.add("/slide[1]", zoom)?.file;
+    let frame = deck.get("/slide[1]/zoom[1]")?;
+    println!("{}", frame.view().path());
+    Ok(())
+}
+```
+
+The default frame measures 8 cm × 4.5 cm and is centered on the slide.
+Set `name`, `x`, `y`, `width` and `height` to customize it.
+`returnToParent` controls the return to the source slide. `transitionDur`
+sets the transition time in milliseconds and defaults to 1000.
+New frames use a plain light-gray preview and a linked picture for older
+viewers. Changing the destination replaces the old slide preview with the
+same neutral picture. An image marked as a custom cover stays in place.
+
+PowerPoint stores each zoom and its fallback together in one block. You can
+edit zooms, change the stacking order, and add, change, move and remove other
+drawings beside them. To remove a picture, chart, SmartArt or embedded file
+from such a slide, remove the zoom first and add it again afterwards.
+
+Query `zoom` to list frames. The read-only `type` identifies `slide`,
+`section` and `summary` zooms. Only slide zooms can be edited, removed
+or recreated by a dump. A replay creates a new preview.
+
 ## Equations in PPTX
 
 With the `equation` feature, add Office Math to a slide to create a text
