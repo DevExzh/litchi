@@ -390,3 +390,16 @@ fn filter_range_refusal_identifies_the_range_when_criteria_are_present() {
         assert_eq!(err.property_wire(), Some("rAnge"));
     }
 }
+
+#[test]
+fn a_range_change_cannot_detach_a_totals_formula() {
+    let file = book()
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap()
+        .set("/Sheet1/B5", Props::from_wire([("formula", "SUM(B2:B4)")]))
+        .unwrap();
+    let error = file
+        .set(TABLE, Props::from_wire([("rAnge", "A1:B7")]))
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("rAnge"));
+}

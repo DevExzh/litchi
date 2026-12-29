@@ -401,6 +401,22 @@ impl Xls {
             }
             .ok_or_else(|| unsupported(key(9), "no room for a totals row"))?;
         }
+        // Setting ref changes the definition only. A formula left at
+        // the old address would disagree with the column's stored total.
+        if total
+            && let Some(t) = old.filter(|t| t.has_totals_row())
+            && (area.last_row, area.first_column)
+                != (t.range().last_row(), t.range().first_column())
+            && t.columns().iter().any(|c| {
+                c.total_aggregation() != litchi_xls::ListTotalAggregation::None
+                    || c.total_string().is_some()
+            })
+        {
+            return Err(unsupported(
+                range_key,
+                "clear the column totals before moving the totals row",
+            ));
+        }
         // An explicit range already includes its totals row. Only the
         // current totals cells may be occupied, in either key order.
         if total
