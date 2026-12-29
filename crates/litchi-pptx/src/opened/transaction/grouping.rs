@@ -162,7 +162,7 @@ impl Edit {
             .ok_or_else(|| refused("a member of the group has no position and size of its own"))?;
         let id = shape_id_floor(&scene, xml)?
             .checked_add(1)
-            .ok_or_else(|| invalid("group shape ID overflow"))?;
+            .ok_or_else(crate::opened::mixed::exhausted)?;
         let conformance = crate::media_parts::edit_conformance(
             xml,
             self.semantic_limits().media_parts(),

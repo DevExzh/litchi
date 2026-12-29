@@ -961,6 +961,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX single commands and batches can remove pictures, charts, SmartArt and embedded files without disturbing adjacent equations, embedded objects, zooms or shared media.
 - DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, theme colours and font size. Strict conversion reports circular styles and row layout differences.
 - `capabilities` and `schema` now recognize DOC structural edits and give more accurate reasons and error codes for refused operations across Word, Excel and PowerPoint formats.
 - XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.

@@ -393,7 +393,7 @@ impl Edit {
         let shape_id = max_raw_shape_id(xml)?
             .max(max_shape_reference_id(xml)?.unwrap_or(1))
             .checked_add(1)
-            .ok_or_else(|| invalid("opened-presentation equation shape ID overflow"))?;
+            .ok_or_else(crate::opened::mixed::exhausted)?;
         let before = sites::scan(xml)?.0.len();
         let part_name = free_part_name(&self.working, "/ppt/media/image", ".png")?;
         let mut candidate = self.working.clone();
