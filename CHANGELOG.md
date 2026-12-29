@@ -10,12 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- RTF users can edit and reorder runs beside tables, fields and pictures, including in compressed documents. Oversized document properties are skipped with a warning.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
-- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
-- PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.
 - XLSB workbooks with a calculation chain now support adding, moving, swapping and removing sheets and deleting ordinary formula cells.
 - DOCX users can swap paragraphs and runs across table cells and rich text controls. Runs in hyperlinks, smart tags and inline custom XML support swaps, removal, and insertion or movement before or after another run.

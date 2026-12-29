@@ -407,11 +407,17 @@ fn native_rtf_tail_append_keeps_latent_catalogs_for_dependent_and_table_owners()
             edit.replace_body_run_texts(&[litchi_rtf::edit::RunTextReplacement::new(
                 Position::new(0),
                 Position::new(0),
-                "Refused dependent-body edit",
+                "Changed title",
             )])
             .unwrap();
-            assert!(
-                matches!(edit.commit(),Err(litchi_rtf::edit::Error::Refused(r)) if r.kind()==litchi_core::edit::RefusalKind::UnsupportedContent && r.operation()=="edit" && r.reason()=="run-format editing refuses dependent body destinations or review content")
+            let changed = edit.commit().unwrap();
+            assert_eq!(
+                changed.package().body().runs().next().unwrap().text(),
+                "Changed title"
+            );
+            assert_eq!(
+                latent_group(&changed.package().to_bytes().unwrap()),
+                latent_group(&bytes)
             );
         }
         let mut edit = p.edit_tail_append(litchi_rtf::tail_append::TailSelector::Body);
