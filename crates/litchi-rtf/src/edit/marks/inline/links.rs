@@ -39,7 +39,8 @@ impl Package {
     /// Cached link text suitable for replay without tracked-change markup.
     /// Deleted ranges refer to UTF-8 offsets in the original result.
     pub fn hyperlink_replay_text(&self, index: usize) -> Option<Cow<'_, str>> {
-        let result = self.fields().get(index)?.result.as_ref();
+        let field = self.fields().get(index)?;
+        let result = field.result.as_ref();
         let ranges = &self.model().text_provenance().link_deletions;
         let start = ranges.partition_point(|(i, _)| usize::from(*i) < index);
         let mut text = String::new();
@@ -52,7 +53,12 @@ impl Package {
             at = range.end as usize;
         }
         if at == 0 {
-            return Some(Cow::Borrowed(result));
+            return Some(field.hyperlink_text());
+        }
+        // Revision offsets refer to the native result, before any drawing
+        // text is inserted. Do not flatten a drawing across a deleted range.
+        if !field.result_events.is_empty() {
+            return None;
         }
         text.push_str(result.get(at..)?);
         Some(Cow::Owned(text))
@@ -119,7 +125,7 @@ impl RunTables {
                 let code = &field.instruction;
                 instruction(&view, code, spans, &targets(code, addr, local)?, &mut edits)?;
             }
-            let replace = text.filter(|t| *t != field.result);
+            let replace = text.filter(|t| *t != field.hyperlink_text());
             if (!format.is_empty() || replace.is_some())
                 && (!spans.iter().any(|s| matches!(s.part, LinkPart::Text(_)))
                     || !field.result_events.is_empty()
@@ -199,7 +205,7 @@ impl RunTables {
                 || location.or(original.bookmark()) != link.bookmark()
                 || original.screen_tip() != link.screen_tip()
                 || original.target_frame() != link.target_frame()
-                || text.unwrap_or(&old.result) != new.result
+                || text.map_or_else(|| old.result != new.result, |t| t != new.hyperlink_text())
                 || (!format.is_empty()
                     && (new.result.is_empty()
                         || next.hyperlink_formats(i).next().is_none()

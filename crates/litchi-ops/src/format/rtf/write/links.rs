@@ -221,7 +221,7 @@ pub(super) fn set(
         };
         let blocked = package.hyperlink_formats(i).next().is_none();
         if (blocked || !field.result_events.is_empty() || v.multiline)
-            && v.text.is_some_and(|t| t != field.result)
+            && v.text.is_some_and(|t| t != field.hyperlink_text())
             && let Some(key) = v.label
         {
             return Err(unsupported(

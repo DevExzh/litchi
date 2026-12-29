@@ -425,3 +425,44 @@ fn deleted_runs_do_not_supply_the_replayed_format() {
     assert_eq!(label(replay.file()), "New");
     assert_eq!(property(replay.file(), LINK, "italic"), "true");
 }
+
+#[test]
+fn shape_text_belongs_at_the_drawing_offset_in_the_label() {
+    let shape = r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Bo{\footnote note}{\*\bkmkstart mark}{\v hidden}{\*\annotation comment}x\par}}}";
+    for result in [
+        format!("A{shape}B"),
+        format!(r"A{{\*\shppict{shape}}}{{\nonshppict fallback}}B"),
+    ] {
+        let raw = source(&result).replace(" tail\\par}", "\\par}");
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), "ABoxB");
+        assert_eq!(
+            file.apply(set(&[("text", "ABoxB")]))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
+        for (key, value) in EDITS {
+            let cmd = set(&[("url", "https://new/"), (key, value)]);
+            let err = file.apply(&cmd).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let updated = file.apply_with(&cmd, &warn).unwrap();
+            assert_eq!(
+                updated.file().to_bytes().unwrap(),
+                raw.replace("old", "new").as_bytes()
+            );
+        }
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(label(replay.file()), "ABoxB");
+        }
+    }
+}

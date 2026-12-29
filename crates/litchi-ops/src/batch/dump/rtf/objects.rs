@@ -344,7 +344,11 @@ fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
     } else {
         std::borrow::Cow::Borrowed(field.result.as_ref())
     };
-    if !field.result_events.is_empty()
+    if field
+        .result_events
+        .iter()
+        .any(|&event| field.hyperlink_drawing(event).is_none())
+        || text.len() > litchi_rtf::field::MAX_RESULT_LEN
         || code.is_empty()
         || code.chars().any(char::is_control)
         || text.chars().any(|c| c.is_control() && c != '\t')

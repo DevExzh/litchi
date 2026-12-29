@@ -41,7 +41,7 @@ pub(super) fn keyword(matched: &mut usize, link: &mut Option<Capture>, text: &[u
 /// Nested fields and shapes are parsed as result events. Other destinations
 /// have independent text stories, even inside a formatting group.
 #[rustfmt::skip]
-fn destination(token: Option<&Token<'_>>) -> bool {
+pub(in super::super) fn destination(token: Option<&Token<'_>>) -> bool {
     use ControlWord as C;
     let Some(Token::Control(word)) = token else { return false };
     matches!(word,

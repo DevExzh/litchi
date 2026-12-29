@@ -211,7 +211,12 @@ fn field(
                 },
                 r::StoryEvent::Drawing(_) => {
                     unsupported(rec, Category::Shapes)?;
-                    continue;
+                    let Some((position, text)) = f.hyperlink_drawing(*event) else {
+                        continue;
+                    };
+                    let mut label = Vec::new();
+                    text_items(&mut label, text, p, budget)?;
+                    (position, label)
                 },
             };
             if let Some(s) = f.result.get(cursor..position) {
