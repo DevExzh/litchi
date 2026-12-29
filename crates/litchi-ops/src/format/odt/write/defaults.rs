@@ -496,6 +496,11 @@ impl<'a> Assignments<'a> {
         {
             d.tab_stop = None;
         }
+        if held.footnotes_restart() && d.notes[0].start.is_some_and(|n| n > 1) {
+            return Err(
+                unsupported().with_property_wire(self.names[17].unwrap_or("footnotePr.numStart"))
+            );
+        }
         for (index, note) in d.notes.iter_mut().enumerate() {
             if *note == Default::default() {
                 continue;

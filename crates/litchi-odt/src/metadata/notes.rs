@@ -17,6 +17,7 @@ pub struct NoteNumbering {
 pub(crate) struct Notes<'a> {
     pub(crate) tags: [&'a str; 2],
     pub(crate) values: [NoteNumbering; 2],
+    pub(crate) restarts: bool,
     pub(crate) ambiguous: [bool; 2],
 }
 
@@ -42,9 +43,15 @@ impl<'a> Notes<'a> {
             };
             notes.ambiguous[i] |= !notes.tags[i].is_empty();
             notes.tags[i] = tag;
+            // Writer ignores the offset when numbering restarts on each page.
+            let scope = attr(Ns::Text, "start-numbering-at");
+            if i == 0 {
+                notes.restarts = scope.as_deref().is_some_and(|s| s != "document");
+            }
             notes.values[i] = NoteNumbering {
                 start: attr(Ns::Text, "start-value")
-                    .and_then(|s| s.parse::<u16>().ok()?.checked_add(1)),
+                    .and_then(|s| s.parse::<u16>().ok()?.checked_add(1))
+                    .filter(|&n| i == 1 || n == 1 || scope.as_deref() == Some("document")),
                 format: attr(Ns::Style, "num-format").and_then(|s| s.parse().ok()),
             };
         }

@@ -27,6 +27,20 @@ impl BodyEdits {
                 old.to_owned()
             };
             layout::bind(&mut tag, p, &[Ns::Text, Ns::Style]);
+            if i == 0 && (old.is_empty() || change.start.is_some_and(|n| n > 1)) {
+                if held.footnotes_restart() {
+                    return Err(invalid(
+                        "a noninitial footnote offset requires document numbering",
+                    ));
+                }
+                apply_attribute(
+                    &mut tag,
+                    p,
+                    Ns::Text,
+                    "start-numbering-at",
+                    Some("document"),
+                );
+            }
             if let Some(code) = change.format {
                 if !matches!(code, '1' | 'I' | 'i' | 'A' | 'a') {
                     return Err(invalid("unknown note number format"));

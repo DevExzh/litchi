@@ -77,7 +77,8 @@ Set `footnotePr.numFmt` and `footnotePr.numStart` on `/` for footnotes.
 Use `endnotePr.numFmt` and `endnotePr.numStart` for endnotes. The first
 label is one-based. The formats are `decimal`, `upperRoman`, `lowerRoman`,
 `upperLetter` and `lowerLetter`. Explicit labels and section-specific
-settings stay in place.
+settings stay in place. Writer needs document-wide numbering to start above
+one. An explicit page or chapter restart prevents that change.
 
 ## Embedded spreadsheet charts
 

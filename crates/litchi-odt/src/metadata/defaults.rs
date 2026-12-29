@@ -260,6 +260,12 @@ pub struct Defaults<'a> {
 }
 
 impl Defaults<'_> {
+    /// Whether footnotes explicitly restart within the document.
+    #[must_use]
+    pub fn footnotes_restart(&self) -> bool {
+        self.notes.restarts
+    }
+
     /// Numbering for footnotes and endnotes, in that order. An ambiguous
     /// declaration has no usable value.
     #[must_use]
