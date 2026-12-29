@@ -178,20 +178,31 @@ impl<'a> Changes<'a> {
                 .ok_or_else(unsupported_target)?;
             let position = block.transaction_position()?;
             let range = doc.element_range(&paragraph_at(position))?;
-            if &self.xml[range.clone()] != block.xml_bytes() {
-                return Err(unsupported_target());
-            }
             let whole = group[0].1.is_none();
             let mut runs = HashSet::new();
             if !whole {
-                let paragraph = block.paragraph().ok_or_else(unsupported_target)?;
+                // Compatibility processing can normalize or drop attributes.
+                // Only the raw paragraph's run offsets address the splice.
+                let paragraph = doc.paragraph(position).ok_or_else(unsupported_target)?;
+                let mut count = 0;
                 let mut requested = group.iter().peekable();
                 for (index, start) in paragraph.addressable_run_starts()?.enumerate() {
+                    count += 1;
                     if requested.next_if(|(_, n)| *n == Some(index)).is_some() {
                         runs.insert(range.start + start);
                     }
                 }
                 if requested.peek().is_some() {
+                    return Err(unsupported_target());
+                }
+                if &self.xml[range.clone()] != block.xml_bytes()
+                    && block
+                        .paragraph()
+                        .ok_or_else(unsupported_target)?
+                        .addressable_run_starts()?
+                        .count()
+                        != count
+                {
                     return Err(unsupported_target());
                 }
             }

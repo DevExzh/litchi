@@ -143,6 +143,12 @@ fn wrapped_runs_retain_namespace_and_warning_retries_only_valid_properties() {
         );
         assert_eq!(changed.file().text().unwrap().trim(), remaining);
         assert_eq!(accept(changed.file()).text().unwrap().trim(), remaining);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch_with([&item], &options.mode(mode)).unwrap();
+            let result = applied(&commit.value()[0]);
+            assert_eq!(result.warnings[0].property_wire(), Some("Revision.Type"));
+            assert_eq!(xml(commit.file()), xml(changed.file()));
+        }
         assert_eq!(
             reject(changed.file(), "/revision").text().unwrap(),
             file.text().unwrap()
@@ -185,11 +191,13 @@ fn picture_and_note_references_stay_in_the_original_package() {
             .unwrap()
             .file;
     }
-    let edit = file.apply(remove("/body/p[1]")).unwrap();
+    let edit = file
+        .apply(remove("/body/p[1]"))
+        .unwrap_or_else(|e| panic!("{}", e.message()));
     let changed = edit.file();
     let rejected = xml(&reject(changed, "/revision"));
     let accepted = xml(&accept(changed));
-    for child in ["drawing", "footnoteReference", "endnoteReference"] {
+    for child in ["<w:drawing", "<w:footnoteReference", "<w:endnoteReference"] {
         assert!(xml(changed).contains(child));
         assert!(rejected.contains(child));
         assert!(!accepted.contains(child));
@@ -200,7 +208,7 @@ fn picture_and_note_references_stay_in_the_original_package() {
         (0..zip.len())
             .filter_map(|i| {
                 let mut item = zip.by_index(i).unwrap();
-                let name = item.name().unwrap().to_owned();
+                let name = item.name().unwrap().into_owned();
                 if name == "word/document.xml" {
                     return None;
                 }
@@ -211,6 +219,13 @@ fn picture_and_note_references_stay_in_the_original_package() {
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     assert_eq!(parts(&file), parts(changed));
+    for index in 2..=4 {
+        let single = file
+            .apply(remove(&format!("/body/p[1]/r[{index}]")))
+            .unwrap();
+        assert_eq!(single.file().query("revision").unwrap().count(), 1);
+        assert_eq!(parts(&file), parts(single.file()));
+    }
 }
 
 #[test]
