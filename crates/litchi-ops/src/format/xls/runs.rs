@@ -285,7 +285,12 @@ pub(super) fn set(
         },
     )
     .map_err(|e| refusal(e, props))?;
-    file.publish_features(edit.commit().map_err(native)?, limits)
+    let commit = file.publish_features(edit.commit().map_err(native)?, limits)?;
+    if text.is_none() {
+        return Ok(commit);
+    }
+    let key = write::table_cells::key(props);
+    commit.follow_table_cell(sheet, run.reference()?, Some(key), limits)
 }
 
 pub(super) fn add(
@@ -344,8 +349,10 @@ pub(super) fn add(
         Step::new(cell.label().as_str().to_owned()),
         Step::new("run").with(Predicate::Index(Position::new(placed))),
     ]);
+    let key = write::table_cells::key(node.props());
     Ok((
-        file.publish_features(edit.commit().map_err(native)?, limits)?,
+        file.publish_features(edit.commit().map_err(native)?, limits)?
+            .follow_table_cell(sheet, reference, Some(key), limits)?,
         path,
     ))
 }

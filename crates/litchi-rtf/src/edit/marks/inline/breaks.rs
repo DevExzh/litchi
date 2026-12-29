@@ -55,11 +55,15 @@ pub(super) fn same_text(old: &str, new: &str, items: &[(InlinePlace, InlineObjec
     let mut rest = new;
     let mut start = 0;
     for (place, object) in items {
-        if matches!(object.expected, Expected::Break(BreakKind::Line)) {
+        let inserted = object.expected.inserted();
+        if !inserted.is_empty() {
             let Some(before) = old.get(start..place.position) else {
                 return false;
             };
-            let Some(after) = rest.strip_prefix(before).and_then(|s| s.strip_prefix('\n')) else {
+            let Some(after) = rest
+                .strip_prefix(before)
+                .and_then(|s| s.strip_prefix(inserted))
+            else {
                 return false;
             };
             rest = after;

@@ -87,17 +87,7 @@ impl Checks {
             &["rows=2", "cols=2", "data=a,b;c,d"],
             "align=center",
         );
-        self.check(
-            "row",
-            &table,
-            if fmt == Doc {
-                "/body/tbl[1]/tr[1]"
-            } else {
-                TABLE
-            },
-            &[],
-            "header=true",
-        );
+        self.check("row", &table, TABLE, &[], "header=true");
         self.check(
             "cell",
             &table,
@@ -336,6 +326,20 @@ impl Checks {
                 "bold=true",
             );
         }
+        let mut sales = f.clone();
+        for (cell, value) in [
+            ("A1", "Region"),
+            ("B1", "Sales"),
+            ("A2", "West"),
+            ("B2", "3"),
+        ] {
+            sales = set(
+                &sales,
+                &format!("/Sheet1/{cell}"),
+                &[&format!("value={value}")],
+            );
+        }
+        self.check("table", &sales, TAB, &["ref=A1:B2"], "name=Orders");
         if self.format == Xls {
             let book = fixture("poi/test-data/spreadsheet/50939.xls");
             self.check("chart", &book, "/sheet[2]/chart[1]", &[], "title=Sales");
@@ -370,20 +374,6 @@ impl Checks {
             &["dataRange=A1:A4", "location=B1"],
             "type=column",
         );
-        let mut sales = f.clone();
-        for (cell, value) in [
-            ("A1", "Region"),
-            ("B1", "Sales"),
-            ("A2", "West"),
-            ("B2", "3"),
-        ] {
-            sales = set(
-                &sales,
-                &format!("/Sheet1/{cell}"),
-                &[&format!("value={value}")],
-            );
-        }
-        self.check("table", &sales, TAB, &["ref=A1:B2"], "name=Orders");
         let pivot = self.check(
             "pivottable",
             &sales,
@@ -397,6 +387,13 @@ impl Checks {
             "name=Report",
         );
         if self.format == Xlsx {
+            self.check(
+                "ole",
+                f,
+                TAB,
+                &["src=data:text/plain;base64,TGl0Y2hp", "anchor=B2:E7"],
+                "anchor=C3:F8",
+            );
             self.check(
                 "slicer",
                 &pivot,
@@ -456,6 +453,7 @@ impl Checks {
             "background=FF0000",
         );
         self.check("theme", &deck, "/theme", &[], "accent1=123456");
+        let grid = self.check("table", &deck, S, &["rows=2", "cols=2"], "width=4in");
         if self.format == Ppt {
             let other = fixture("poi/test-data/slideshow/bug61881.ppt");
             self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
@@ -486,7 +484,6 @@ impl Checks {
                 "x=1in",
             );
             let elements = fixture("unified-ops/acceptance-fixtures/elements.ppt");
-            self.check("table", &elements, GRID, &[], "width=4in");
             self.check("tr", &elements, GRID, &[], "c1=New");
             self.check("col", &elements, GRID, &[], "");
             self.check(
@@ -562,7 +559,6 @@ impl Checks {
             &[],
             "",
         );
-        let grid = self.check("table", &deck, S, &["rows=2", "cols=2"], "width=4in");
         self.check("tr", &grid, GRID, &[], "height=36pt");
         self.check("col", &grid, GRID, &[], "width=2in");
         self.check(

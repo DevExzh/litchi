@@ -126,6 +126,7 @@ const SPECS: &[Spec] = &[
             // Pivot tables, slicers and sparklines; merged ranges.
             "microsoft-office/excel/excel-pivot-controls.xlsx",
             "microsoft-office/excel/excel-values-formulas-chart.xlsx",
+            "microsoft-office/excel/excel-links-objects.xlsx",
         ],
     },
     Spec {
@@ -496,6 +497,17 @@ const WRITER_BOX: Recipe = Recipe {
     ..WRITER_PICTURE
 };
 
+const fn worksheet_table(format: &'static str) -> Recipe {
+    Recipe {
+        format,
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    }
+}
+
 const RECIPES: &[Recipe] = &[
     Recipe {
         format: "rtf",
@@ -687,14 +699,6 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
-        element: "table",
-        fixture: "create()",
-        parent: "/sheet[1]",
-        props: &[("ref", "A1:B3")],
-        start: false,
-    },
-    Recipe {
-        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
@@ -702,14 +706,9 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     // A table names its range, a header row included.
-    Recipe {
-        format: "xlsx",
-        element: "table",
-        fixture: "create()",
-        parent: "/sheet[1]",
-        props: &[("ref", "A1:B3")],
-        start: false,
-    },
+    worksheet_table("xls"),
+    worksheet_table("xlsb"),
+    worksheet_table("xlsx"),
     Recipe {
         format: "xlsx",
         element: "pivottable",
@@ -720,6 +719,17 @@ const RECIPES: &[Recipe] = &[
             ("position", "G3"),
             ("rows", "Region"),
             ("values", "Revenue"),
+        ],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "ole",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("anchor", "B2:F7"),
         ],
         start: false,
     },
