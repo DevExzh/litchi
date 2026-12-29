@@ -26,6 +26,8 @@ mod ppt_chart;
 mod ppt_navigation;
 #[path = "cli/property_reset.rs"]
 mod property_reset;
+#[path = "cli/templates.rs"]
+mod templates;
 #[path = "cli/xls_cell_runs.rs"]
 mod xls_cell_runs;
 #[path = "cli/xls_picture.rs"]

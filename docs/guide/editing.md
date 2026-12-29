@@ -29,6 +29,27 @@ first slide (`docProps/thumbnail.*`), the document properties such as the title
 pivot tables (`xl/pivotCache/`). These do not appear on the slides or in the
 cells, so inspect the files inside the converted package before sharing it.
 
+## Office templates
+
+Use `Flavor::Template` for DOT, XLT, POT, DOTX, XLTX or POTX. Use
+`Flavor::MacroTemplate` for DOTM, XLTM or POTM. The latter allows macros
+and starts with no VBA project.
+
+```rust,no_run
+use litchi::{CreateOptions, FileFormat, Flavor, create_with};
+
+fn main() -> litchi::Result<()> {
+    let options = CreateOptions::new().flavor(Flavor::Template);
+    create_with(FileFormat::Xlsx, &options)?.save_as("invoice.xltx")?;
+    Ok(())
+}
+```
+
+Edits preserve the template kind. Keep its extension when saving a copy.
+PowerPoint 97–2003 uses the filename to distinguish POT from PPT.
+For XML templates, `File::from_template` returns a new document with
+the template content and the extension to use when saving it.
+
 ## The write verbs
 
 | Verb | Effect |
