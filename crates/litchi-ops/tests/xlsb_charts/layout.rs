@@ -118,10 +118,10 @@ fn a_chart_shown_twice_keeps_its_part_until_the_last_frame_goes() {
     }
 }
 
-/// What the last chart or shape leaves is an empty drawing part, which does
-/// not stop the sheet from being removed.
+/// Removing an object first leaves an empty drawing. Both paths should
+/// remove the drawing and keep the same surviving sheet.
 #[test]
-fn a_sheet_can_go_after_its_last_object() {
+fn sheet_removal_collects_both_populated_and_empty_drawings() {
     for (kind, list) in [("chart", &[DATA][..]), ("shape", &[("text", "s")])] {
         let mut file = run(&book(FileFormat::Xlsb), &Add("/Sheet1", kind, list)).unwrap();
         let full = file.clone();
@@ -130,8 +130,13 @@ fn a_sheet_can_go_after_its_last_object() {
         file = run(&file, &Remove("/Sheet1")).unwrap();
         assert!(!parts(&file).contains_key(DRAWING), "{kind}");
         assert_eq!(file.query("sheet").unwrap().count(), 1);
-        // A sheet with an object is refused as before.
-        assert!(run(&full, &Remove("/Sheet1")).is_err(), "{kind}");
+        let direct = full.edit(|edit| edit.remove("/Sheet1")).unwrap();
+        assert!(drawings(direct.file()).is_empty(), "{kind}");
+        assert_eq!(direct.file().query("sheet").unwrap().count(), 1);
+        let survivor = "/xl/worksheets/sheet2.bin";
+        assert_eq!(parts(direct.file())[survivor], parts(&file)[survivor]);
+        let undo = direct.patch().inverse().apply(direct.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), full.to_bytes().unwrap());
     }
 }
 
