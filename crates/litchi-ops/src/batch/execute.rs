@@ -897,8 +897,8 @@ fn set_fields<'a>(item: &'a BatchItem<'_>) -> Result<(&'a str, &'a Props<'a>)> {
     if props.is_empty() {
         return Err(invalid("set requires at least one property"));
     }
-    // A reset has no ordering relative to --prop on the command line.
-    // Reject the same ambiguity in JSON before joining a run of edits.
+    // Distinct properties can overlap in wire order, but a reset cannot
+    // repeat the same key. Check before joining a run of edits.
     if props.len() > 1 && props.iter().any(|(_, value)| value.is_null()) {
         let mut seen = std::collections::HashMap::new();
         for (key, value) in props.iter() {

@@ -118,8 +118,6 @@ mod run;
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use clap::Parser as _;
-
 /// Runs the `litchi` command line on the process arguments and returns its
 /// exit status. The `litchi` binary is this function.
 ///
@@ -130,7 +128,7 @@ use clap::Parser as _;
 /// ```
 #[must_use]
 pub fn main() -> ExitCode {
-    let cli = match cli::Cli::try_parse() {
+    let cli = match cli::Cli::parse_ordered() {
         Ok(cli) => cli,
         Err(error) => {
             // Help and version requests are successes; everything else is a

@@ -309,7 +309,11 @@ Use `set --clear KEY` for properties marked `"clearable": true` in
 `schema` or `capabilities` JSON. In a batch, give that key the JSON value
 `null`. Clearing a formatting property removes the local override so that
 the style or default applies. Clearing it again leaves the bytes unchanged.
-Use a key only once per command.
+Use a key only once per command. Litchi applies `--prop` and `--clear`
+in the order given, just like the keys of a batch item. When two accepted
+keys affect the same setting, the later one wins. For example,
+`--clear border.all --prop 'border.top=single;8;0000FF'` on a DOCX table
+leaves a blue top border. Reversing the order clears all the borders.
 
 ```sh
 litchi set report.docx '/body/p[1]/r[1]' --clear bold --prop italic=true

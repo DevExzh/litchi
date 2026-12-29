@@ -107,3 +107,110 @@ fn unremovable_table_flag_is_named_and_invalid_values_still_fail() {
         }
     }
 }
+
+fn ordered_pair(path: &str, reset: &str, key: &str, value: &str, status: i32) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = if path.starts_with("/slide") {
+        fixture("ooxml/pptx/shapes.pptx")
+    } else {
+        fixture("microsoft-office/word/word-tables-layout.docx")
+    };
+    let file = dir.path().join(source.file_name().unwrap());
+    let f = arg(&file);
+    let set = format!("--prop={key}={value}");
+    let clear = format!("--clear={reset}");
+    let assignment = format!(r#""{key}":"{value}""#);
+    let removal = format!(r#""{reset}":null"#);
+    for (first, last, a, b) in [
+        (&clear, &set, &removal, &assignment),
+        (&set, &clear, &assignment, &removal),
+    ] {
+        std::fs::copy(&source, &file).unwrap();
+        let flags = ["--json", "--unsupported", "warn"];
+        let single = expect(
+            status,
+            ["set", f, path, first, last].into_iter().chain(flags),
+        );
+        let expected = std::fs::read(&file).unwrap();
+        // Preserve the wire order even in builds where serde_json sorts map keys.
+        let batch = format!(r#"[{{"command":"set","path":"{path}","props":{{{a},{b}}}}}]"#);
+        for mode in ["--atomic", "--best-effort"] {
+            std::fs::copy(&source, &file).unwrap();
+            let result = expect(
+                status,
+                ["batch", f, mode, "--commands", &batch]
+                    .into_iter()
+                    .chain(flags),
+            );
+            assert_eq!(
+                single.json()["results"][0]["warnings"],
+                result.json()["results"][0]["warnings"]
+            );
+            assert!(
+                std::fs::read(&file).unwrap() == expected,
+                "{path} {first} {last} {mode}"
+            );
+        }
+    }
+}
+
+#[test]
+fn clear_and_prop_follow_the_same_order_as_json() {
+    for path in ["/body/tbl[1]", "/body/tbl[1]/tr[1]/tc[1]"] {
+        ordered_pair(path, "border.all", "border.top", "single;8;0000FF", 0);
+        ordered_pair(path, "border.top", "border.all", "single;8;0000FF", 0);
+    }
+    ordered_pair("/body/p[1]/r[1]", "font.latin", "font.ascii", "Aptos", 0);
+    ordered_pair(
+        "/body/p[1]/r[1]",
+        "underline",
+        "underline.color",
+        "0000FF",
+        0,
+    );
+    ordered_pair(
+        "/",
+        "docDefaults.font",
+        "docDefaults.font.hAnsi",
+        "Aptos",
+        0,
+    );
+    for part in ["textOutline.color", "textOutline.width"] {
+        ordered_pair("/slide[1]/shape[1]", part, "textOutline", "1pt:00FF00", 9);
+    }
+}
+
+#[test]
+fn interleaved_clears_preserve_their_positions_with_option_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = fixture("microsoft-office/word/word-tables-layout.docx");
+    let file = dir.path().join("mixed.docx");
+    let f = arg(&file);
+    let path = "/body/tbl[1]";
+    let props = r#"{"border.all":null,"border.top":"single;8;0000FF","caption":"none","direction":null,"border.left":"double;8;FF0000"}"#;
+    let json = format!(r#"[{{"command":"set","path":"{path}","props":{props}}}]"#);
+    std::fs::copy(&source, &file).unwrap();
+    expect(0, ["batch", f, "--commands", &json]);
+    let expected = std::fs::read(&file).unwrap();
+    for verb in ["set", "replace"] {
+        std::fs::copy(&source, &file).unwrap();
+        expect(
+            0,
+            [
+                verb,
+                f,
+                path,
+                "--clear",
+                "border.all",
+                "--prop",
+                "border.top=single;8;0000FF",
+                "--json",
+                "--prop=caption=none",
+                "--clear=direction",
+                "--prop",
+                "border.left=double;8;FF0000",
+            ],
+        );
+        assert!(std::fs::read(&file).unwrap() == expected);
+    }
+}
