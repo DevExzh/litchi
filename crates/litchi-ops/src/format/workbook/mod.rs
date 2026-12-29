@@ -38,7 +38,7 @@ pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;
 pub(crate) mod spec;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod table;
 pub(crate) use label::Label;
 

@@ -212,6 +212,7 @@ pub(super) mod filter;
 #[path = "name_write.rs"]
 mod name_write;
 pub(super) mod picture;
+pub(super) mod table;
 pub(crate) mod workbook;
 
 // ---------------------------------------------------------------------------
@@ -468,6 +469,10 @@ impl Xls {
         }
         let props = node.props();
         match kind {
+            Kind::Table if parent.reference.is_none() => {
+                let (commit, index) = self.table(parent.sheet, None, Some(props), limits)?;
+                Ok((commit, feature_path(parent.sheet, "table", Some(index))))
+            },
             Kind::Comment => self.add_comment(&parent, props, limits),
             Kind::Hyperlink => self.add_hyperlink(&parent, props, limits),
             Kind::Picture => self.add_picture(&parent, props, limits),
@@ -558,6 +563,10 @@ impl Xls {
                 });
                 commit
             },
+            Kind::Table => {
+                self.table(sheet, Some(feature.index as usize), Some(props), limits)?
+                    .0
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
@@ -594,6 +603,11 @@ impl Xls {
                 edit.edit_text_run(sheet, run.reference()?, sf::edit::RunEdit::Remove(index))
                     .map_err(native)?;
             }),
+            Data::Summary(_) if feature.kind == Kind::Table => {
+                return self
+                    .table(sheet, Some(index), None, limits)
+                    .map(|c| Some(c.0));
+            },
             Data::Pivot(view) => return view.remove(self, sheet, index, limits).map(Some),
             Data::Detected(_) | Data::Summary(_) | Data::Series(_) => {
                 return Err(error(

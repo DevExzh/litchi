@@ -1404,11 +1404,11 @@
         "listobject"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1422,68 +1422,108 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "displayName": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "range"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "style": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "tableStyle",
+            "tableStyleId"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "showRowStripes",
+            "showBandedRows",
+            "bandRows"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "showColumnStripes",
+            "showBandedColumns",
+            "bandedColumns",
+            "showColStripes",
+            "bandCols"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "showFirstColumn",
+            "firstColumn"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "showLastColumn",
+            "lastColumn"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "showHeader"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "totalsRow",
+            "showTotals"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "columns": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoFilter": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         }
       },

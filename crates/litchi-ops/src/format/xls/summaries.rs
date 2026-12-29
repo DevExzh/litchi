@@ -9,8 +9,6 @@ macro_rules! props {
     ($($name:literal => $ty:ident),+ $(,)?) => { &[$(PropSpec::new($name, ValueType::$ty)),+] };
 }
 pub(in super::super) const MERGE: &[PropSpec] = props!("ref"=>Text);
-pub(in super::super) const TABLE: &[PropSpec] = props!("name"=>Text, "displayName"=>Text, "ref"=>Text, "style"=>Text,
-    "bandedRows"=>Bool,"bandedCols"=>Bool,"firstCol"=>Bool,"lastCol"=>Bool,"headerRow"=>Bool,"totalRow"=>Bool,"columns"=>Text);
 
 #[derive(Clone)]
 pub(crate) struct Summary {
@@ -113,6 +111,7 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
                                 .collect::<Vec<_>>()
                                 .join(","),
                         )),
+                        Some(Value::Bool(table.shows_autofilter())),
                     ],
                     None,
                     vec![],

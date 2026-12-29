@@ -4,7 +4,9 @@ use crate::error::{Code, Error, Result};
 use crate::format::workbook::spec;
 use crate::node::spec::PropSpec;
 use crate::props::Props;
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, PropAlias, Table};
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+use crate::registry::PropAlias;
+use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
 use crate::value::{Scalar, ValueType};
 
 #[derive(Clone, Copy)]
@@ -141,6 +143,7 @@ impl Change {
     }
 }
 
+#[cfg(any(feature = "xls", feature = "xlsx"))]
 const fn alias(alias: &'static str, entry: usize) -> PropAlias {
     PropAlias {
         alias,
@@ -148,6 +151,7 @@ const fn alias(alias: &'static str, entry: usize) -> PropAlias {
     }
 }
 
+#[cfg(any(feature = "xls", feature = "xlsx"))]
 pub(crate) static ALIASES: &[PropAlias] = &[
     alias("range", 2),
     alias("tableStyle", 3),
@@ -169,6 +173,7 @@ pub(crate) static ALIASES: &[PropAlias] = &[
     alias("showTotals", 9),
 ];
 
+#[cfg(any(feature = "xls", feature = "xlsx"))]
 pub(crate) fn canonical(spelling: &str) -> &str {
     ALIASES
         .iter()

@@ -17,8 +17,9 @@
 
 #[path = "summaries.rs"]
 mod summaries;
+pub(super) use super::feature_write::table::PROPS as TABLE;
 pub(super) use super::series::PROPS as SERIES;
-pub(super) use summaries::{MERGE, TABLE};
+pub(super) use summaries::MERGE;
 pub(super) mod pivots;
 pub(super) use crate::format::workbook::pivot::XLS as PIVOT;
 
