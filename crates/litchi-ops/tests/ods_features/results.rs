@@ -760,3 +760,30 @@ fn many_supplied_results_share_one_edit_across_sheets() {
     assert_eq!(batch.diagnostics().commits(), 1);
     assert_eq!(cache(batch.file(), "/Refs/A200"), None);
 }
+
+#[test]
+fn a_matrix_has_one_origin_even_for_relative_inputs() {
+    let anchor = cell("[Data.A1:.A2]*2",2).replace(" table:formula",r#" table:number-matrix-rows-spanned="2" table:number-matrix-columns-spanned="1" table:formula"#);
+    let file = sheet(
+        &format!(
+            "<table:table-row>{anchor}{}</table:table-row><table:table-row>{}</table:table-row>",
+            cell("SUM([.A1:.A2])", 6),
+            cell("", 4)
+        ),
+        "",
+    );
+    for at in ["/Data/B3", "/Data/A2"] {
+        let edited = file.apply(set(at, "value", 99)).must();
+        let changed = at == "/Data/A2";
+        assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), changed);
+        assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), changed);
+        assert_eq!(
+            part(edited.file(), "content.xml")
+                .rsplit_once("table:name=\"Refs\"")
+                .unwrap()
+                .1
+                .contains(&cell("", 4)),
+            !changed
+        );
+    }
+}

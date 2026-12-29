@@ -569,7 +569,7 @@ impl Results {
                 // A relative name denotes a displacement from its base cell.
                 // Its operand can point at a different cell at every call site.
                 // Repeated formulas likewise have only one shared cache.
-                if (named || addr != token || f.at.lo != f.at.hi)
+                if (named || addr != token || (!f.matrix && f.at.lo != f.at.hi))
                     && super::references::relative(addr)
                 {
                     dynamic.push(index);
