@@ -55,7 +55,7 @@ impl RevisionMetadata {
     }
 }
 
-/// A tracked range in main-story CP coordinates.
+/// A tracked range in document-wide UTF-16 character positions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Revision {
     pub kind: RevisionKind,

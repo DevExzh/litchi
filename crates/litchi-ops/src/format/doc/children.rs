@@ -246,8 +246,7 @@ fn root_children<'f>(doc: &'f Doc, wants: &dyn Fn(Kind) -> bool) -> Result<Vec<N
 pub(super) fn run_nodes<'f>(parent: &Node<'f>, paragraph: &litchi_doc::Paragraph) -> Vec<Node<'f>> {
     let start = paragraph.content_cp_range().map(|range| range.start());
     let body = parent.paragraph_position();
-    paragraph
-        .iter_runs()
+    let runs = super::tracked::runs(paragraph)
         .cloned()
         .enumerate()
         .map(|(index, run)| {
@@ -267,8 +266,10 @@ pub(super) fn run_nodes<'f>(parent: &Node<'f>, paragraph: &litchi_doc::Paragraph
                 },
                 Position::new(index),
             )
-        })
-        .collect()
+        });
+    let mut nodes = Vec::with_capacity(paragraph.iter_runs().len());
+    nodes.extend(runs);
+    nodes
 }
 
 fn paragraph_nodes<'f>(
