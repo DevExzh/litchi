@@ -587,3 +587,19 @@ fn run_replacement_preserves_stray_table_boundaries() {
         );
     }
 }
+
+#[test]
+fn ungrouped_entry_controls_do_not_capture_body_runs() {
+    for word in ["tc", "tcn", "xe", "txe", "rxe"] {
+        let input = format!(r"{{\rtf1\ansi\pard One\par \pa\{word} toc1\par Tail\par}}");
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let bold = file
+            .set("/body/p[2]/r[1]", wire_props! {"bold"=>true})
+            .unwrap();
+        assert_eq!(text(&bold, "/body/p[2]"), "toc1");
+        let next = bold
+            .set("/body/p[3]/r[1]", wire_props! {"text"=>"New"})
+            .unwrap();
+        assert_eq!(text(&next, "/body/p[3]"), "New");
+    }
+}

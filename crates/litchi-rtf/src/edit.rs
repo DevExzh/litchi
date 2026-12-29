@@ -8680,7 +8680,7 @@ fn scan_run_sources(
                 if run_offset != 0 && matches!(control, C::TableCell | C::TableRow) {
                     protection = run_fields::Protection::TableBoundary;
                 }
-                scope.control(control);
+                scope.control(control, !text_state_stack.is_empty());
                 encoding = encoding
                     .with_control(control)
                     .map_err(run_fields::uneditable)?;

@@ -214,12 +214,12 @@ impl Scope {
         false
     }
 
-    pub(super) fn control(&mut self, control: &C<'_>) {
+    pub(super) fn control(&mut self, control: &C<'_>, grouped: bool) {
         match control {
             C::Hidden(on) => self.hidden = *on,
             C::Plain => self.hidden = false,
             // An entry after a formatting prefix is read as ordinary text.
-            c if entry(c) => self.protection = Protection::InsideEntry,
+            c if grouped && entry(c) => self.protection = Protection::InsideEntry,
             _ => {},
         }
     }
