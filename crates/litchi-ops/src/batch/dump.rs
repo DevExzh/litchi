@@ -46,6 +46,7 @@ mod sorts;
     feature = "docx",
     feature = "odt",
     feature = "ods",
+    feature = "ppt",
     feature = "pptx",
     feature = "odp",
     feature = "xlsx"
@@ -2474,6 +2475,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         if !out.arrays.is_empty() {
             xlsx::arrays::finish(out, file);
+        }
+        if !out.xlsx_core {
+            xlsx::Drawings::emit_attachments(out);
         }
     }
     Ok(())

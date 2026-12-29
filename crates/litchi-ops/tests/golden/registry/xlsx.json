@@ -6537,22 +6537,137 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/<sheet>/ole[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "OLE objects are not projected into nodes yet"
+      "properties": {
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "progId": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "oleKind": {
+          "type": "enum",
+          "values": [
+            "package",
+            "object"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "embedExt": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "anchor": {
+          "type": "string",
+          "aliases": [
+            "ref"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "x": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "y": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "width": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "height": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "shapeId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "relId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "partName": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "previewPart": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -7026,15 +7141,6 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "column",
-      "context": "unit-qualified-width-input",
-      "code": "invalid_value",
-      "followUp": "XLSX OfficeCLI column width input conversion",
-      "reason": "Column widths cannot include measurement units, so enter a number of characters."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "workbook",
       "context": "row-column-table-targets",
       "code": "unsupported_property",
@@ -7054,19 +7160,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
-      "context": "officecli-input-conventions",
-      "code": "invalid_value",
-      "followUp": "XLSX OfficeCLI input policy",
-      "reason": "A cell formula cannot start with an equals sign, so supply the expression alone."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
       "context": "number-format-input-repair",
       "code": "invalid_value",
       "followUp": "XLSX explicit number-format compatibility input policy",
-      "reason": "Unbalanced quotes in a number format are invalid, so close each quoted string."
+      "reason": "Litchi can restore a missing closing quote only after a simple unit suffix."
     },
     {
       "subject": "operation",
@@ -7082,9 +7179,9 @@
       "verb": "set",
       "element": "cell",
       "context": "border-color-without-line",
-      "code": "invalid_value",
+      "code": "unsupported_property",
       "followUp": "XLSX explicit invisible-border color authoring policy",
-      "reason": "A border color needs a visible line, so set the line style before or alongside the color."
+      "reason": "Set a visible line before or alongside its border color, or warning mode will skip the color."
     },
     {
       "subject": "operation",
