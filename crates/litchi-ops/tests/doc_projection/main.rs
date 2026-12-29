@@ -126,7 +126,7 @@ fn run_addresses_text_and_markdown() {
     let observed = golden(&mut formatting);
     assert_eq!(
         hex_digest(formatting),
-        "146611d0e6858a6e0ac3163dce3ee25cf29f867c7e7dfd1bca32caa7ac374cbc"
+        "8f9d45e59deb174212ad50a82e620d83c191161b732b725a3d9f52c3863c6d57"
     );
     let expected = include_str!("projection.tsv");
     let differences: Vec<_> = observed

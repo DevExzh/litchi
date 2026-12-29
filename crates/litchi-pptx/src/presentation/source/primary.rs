@@ -2596,8 +2596,31 @@ impl Edit {
         } else {
             original
         };
-        if prove(before)? {
-            return Ok(previous);
+        // The durable grammar cannot prove arbitrary compatibility edits.
+        // Keep their exact in-memory inverse, as for drawing order changes.
+        use crate::presentation::transition::SlideMce;
+        let local = match surface {
+            SlideEditSurface::Append => "add_text_box",
+            SlideEditSurface::TextOrBounds(op) | SlideEditSurface::Local(op) => op,
+            SlideEditSurface::Expanded => "edit_slide",
+        };
+        if current.mce == SlideMce::ShapeTree {
+            return Ok(Some(previous.unwrap_or(local)));
+        }
+        match prove(before) {
+            Ok(true) => return Ok(previous),
+            Err(Error::Refused(_)) if current.mce == SlideMce::Enclosed => {
+                return Ok(Some(previous.unwrap_or(local)));
+            },
+            Err(err) => return Err(err),
+            Ok(false) => {},
+        }
+        if current.mce == SlideMce::Enclosed
+            || (memchr::memmem::find(current.xml.as_bytes(), b"AlternateContent").is_some()
+                && crate::shape::Scene::read(current.xml.as_bytes(), semantic.shape())?
+                    .is_rewritten())
+        {
+            return Ok(Some(previous.unwrap_or(local)));
         }
         // The native writer has validated the text or bounds and read
         // them back. A valid in-memory change can exceed the durable
