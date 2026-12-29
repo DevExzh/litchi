@@ -119,6 +119,15 @@ Separate cells with commas and rows with semicolons. Use `rows` and
 dimensions the grid is three by three. Each axis supports up to
 1,000 entries within the slide anchor range. Cell text is trimmed.
 
+PPT starts the table at the slide’s top left with 100 pt columns and
+40 pt rows. PPTX starts it 1.27 cm from the left and 126 pt from the top,
+with a total width of 22.86 cm and 29.2 pt rows. If you give two rows
+of data and specify `rows=1`, PPT rejects the edit and PPTX expands the
+grid. The same rule applies to columns. PPTX accepts `name`, `zorder` and
+`border.*` when adding a table. In PPT, set `name` and `zorder` separately
+after insertion. New PPT cells are transparent and have no borders.
+In PPT, `border.*` can restyle existing divider lines only.
+
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
 equal rows. An overall `width` or `height` divides that dimension evenly.
