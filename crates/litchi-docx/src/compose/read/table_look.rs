@@ -121,12 +121,9 @@ impl Format {
             return Self::default();
         };
         let mut borders = props::table_borders(t.child("tblBorders"));
-        let mut fill = props::shading(t.child("shd"));
-        let lost = context.borders(t.child("tblBorders"), &mut borders)
-            | context.shading(t.child("shd"), &mut fill);
+        let lost = context.borders(t.child("tblBorders"), &mut borders);
         Self {
             borders,
-            fill,
             lost,
             margins: props::margins(t.child("tblCellMar")),
             ..Self::default()
@@ -147,7 +144,6 @@ impl Format {
 struct Regions {
     bands: Bands,
     layers: Vec<(usize, Format)>,
-    table_fill: Option<Shading>,
     unknown: bool,
 }
 
@@ -197,7 +193,6 @@ impl Styles {
         let mut root = Format::read(node, false, context);
         if let Some(t) = node.child("tblPr") {
             root.lost |= context.borders(t.child("tblBorders"), &mut table.borders);
-            root.lost |= context.shading(t.child("shd"), &mut table.shading);
         }
         own.add(0, &root);
         for part in node.children_named("tblStylePr") {
@@ -239,9 +234,6 @@ impl Styles {
             for &i in chain.iter().rev() {
                 let own = &self.entries[i].as_ref()?.own;
                 result.bands.overlay(own.bands);
-                if let Some(fill) = styles[i].table.as_ref().and_then(|t| t.shading) {
-                    result.table_fill = Some(fill);
-                }
                 result.unknown |= own.unknown;
                 for (at, layer) in &own.layers {
                     result.add(*at, layer);
@@ -280,8 +272,6 @@ impl Reader<'_, '_> {
                 table.alignment = Some(TableAlignment::Left);
             }
         }
-        // Word retains tblPr/shd but does not paint the cells with it.
-        table.shading = None;
         table
     }
 
@@ -337,7 +327,6 @@ impl Reader<'_, '_> {
             return;
         };
         let look = Look::new(properties, rows, style.bands);
-        let table_fill = table.shading.or(style.table_fill);
         let (mut whole, mut conditional) = (false, style.unknown);
         let height = rows.len();
         let mut last = None;
@@ -385,11 +374,12 @@ impl Reader<'_, '_> {
                 direct.borders = direct.borders.over(fmt.borders);
                 direct.margins = direct.margins.over(fmt.margins);
                 direct.vertical_align = direct.vertical_align.or(fmt.align);
-                // A clear style only needs a cell record to hide a table fill.
+                // An automatic fill can cancel a parent layer without
+                // requiring a cell record in the target.
                 if direct.shading.is_none() {
-                    direct.shading = fmt.fill.filter(|s| {
-                        s.pattern != ShadingPattern(0) || s.fill.is_some() || table_fill.is_some()
-                    });
+                    direct.shading = fmt
+                        .fill
+                        .filter(|s| s.pattern != ShadingPattern(0) || s.fill.is_some());
                 }
             }
         }

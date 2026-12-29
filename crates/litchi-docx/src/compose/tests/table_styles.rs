@@ -441,3 +441,38 @@ fn conditional_whole_table_does_not_override_the_style_root() {
     let r = p.inlines[0].run_properties().unwrap();
     assert_eq!((r.bold, r.italic, r.size), (None, None, None));
 }
+
+#[test]
+fn table_and_row_backgrounds_do_not_paint_unshaded_cells() {
+    let style = r#"<w:style w:type="table" w:default="1" w:styleId="T"><w:tblPr><w:shd w:val="clear" w:fill="DD1100"/></w:tblPr></w:style>"#;
+    let styles = format!(r#"<w:styles {NAMESPACE}>{style}</w:styles>"#);
+    for (table_props, exception) in [
+        (r#"<w:shd w:val="clear" w:fill="FF0000"/>"#, ""),
+        (
+            "",
+            r#"<w:tblPrEx><w:shd w:val="clear" w:fill="00FF00"/></w:tblPrEx>"#,
+        ),
+    ] {
+        let doc = format!(
+            r#"<w:document {NAMESPACE}><w:body><w:tbl><w:tblPr>{table_props}</w:tblPr>
+            <w:tr>{exception}<w:tc><w:p/></w:tc><w:tc><w:tcPr><w:shd w:val="clear" w:fill="0000FF"/></w:tcPr><w:p/></w:tc></w:tr>
+            </w:tbl></w:body></w:document>"#
+        );
+        let package = with_parts(
+            &sample(),
+            &[
+                ("/word/styles.xml", styles.clone()),
+                ("/word/document.xml", doc),
+            ],
+        );
+        let (doc, lost) = compose::read(&package).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        let Block::Table(t) = &doc.body[0] else {
+            panic!("table")
+        };
+        let cells = &t.rows[0].cells;
+        assert_eq!(doc.styles[0].table.as_ref().unwrap().shading, None);
+        assert_eq!(cells[0].props.shading.or(t.props.shading), None);
+        assert_eq!(cells[1].props.shading.unwrap().fill.unwrap().b, 255);
+    }
+}

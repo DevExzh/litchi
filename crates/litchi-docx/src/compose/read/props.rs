@@ -464,7 +464,8 @@ pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
             .and_then(|layout| layout.attr("type"))
             == Some("fixed"),
         bidi_visual: toggle(node, "bidiVisual").unwrap_or(false),
-        shading: shading(node.child("shd")),
+        // Word paints tcPr/shd. A shd on tblPr or tblPrEx is not a cell fill.
+        shading: None,
     }
 }
 
