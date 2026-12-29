@@ -279,11 +279,11 @@ fn needs_relationships(bytes: &[u8]) -> bool {
     [
         ":embed",
         ":link",
+        ":id",
+        ":dm",
         "hlinkClick",
         "hlinkHover",
         "hlinkMouseOver",
-        "sldId",
-        "custShowLst",
     ]
     .iter()
     .any(|name| memchr::memmem::find(bytes, name.as_bytes()).is_some())
@@ -316,23 +316,26 @@ fn open(start: &BytesStart<'_>, reader: Option<&NsReader<&[u8]>>) -> Result<Elem
     for attribute in start.checked_attributes() {
         let attribute = attribute.map_err(|_| TreeError)?;
         let mut key = std::str::from_utf8(attribute.key.as_ref()).map_err(|_| TreeError)?;
-        // Canonicalize only bound relationships. In particular, a rebound
-        // literal r: prefix must not select an unrelated image or slide.
+        // A declaration such as xmlns:link names a prefix. Only ordinary
+        // qualified attributes can reference a relationship.
         if let Some(reader) = reader
             && key.len() >= 4
-            && let Some((_, local)) = key.split_once(':')
-            && let Some(canonical) = match local {
-                "id" if navigation => Some("r:id"),
-                "embed" => Some("r:embed"),
-                "link" => Some("r:link"),
+            && let (local, Some(prefix)) = attribute.key.decompose()
+            && !prefix.is_xmlns()
+            && let Some(canonical) = match local.as_ref() {
+                b"id" => Some("r:id"),
+                b"embed" => Some("r:embed"),
+                b"link" => Some("r:link"),
+                b"dm" => Some("r:dm"),
                 _ => None,
             }
         {
-            if !link::relationship_namespace(&reader.resolver().resolve_attribute(attribute.key).0)
-            {
+            if link::relationship_namespace(&reader.resolver().resolve_attribute(attribute.key).0) {
+                key = canonical;
+            } else if key == canonical {
+                // A foreign binding of r must not shadow a resolved reference.
                 continue;
             }
-            key = canonical;
         }
         let value = attribute
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
@@ -408,6 +411,38 @@ mod tests {
             <p:custShow><p:sldLst><p:sld rel:id="ref"/></p:sldLst></p:custShow>
         </p:custShowLst>"#).unwrap();
         assert_eq!(tree.descendant("sld").unwrap().attr("r:id"), Some("ref"));
+    }
+
+    #[test]
+    fn declarations_and_foreign_attributes_are_not_relationships() {
+        let tree = Element::parse(
+            br#"<link:sld xmlns="urn:default" xmlns:link="urn:slides"
+            xmlns:embed="urn:drawing" xmlns:id="urn:other" xmlns:dm="urn:diagram"
+            xmlns:p="http://purl.oclc.org/ooxml/officeDocument/relationships">
+            <link:sldMasterId id="1" p:id="master"/>
+            <embed:blip xmlns:r="urn:other" r:embed="wrong" p:link="picture"/>
+            <dm:relIds xmlns:r="urn:other" r:dm="wrong" p:dm="data"/>
+        </link:sld>"#,
+        )
+        .unwrap();
+        for key in [
+            "xmlns",
+            "xmlns:link",
+            "xmlns:embed",
+            "xmlns:id",
+            "xmlns:dm",
+            "xmlns:p",
+        ] {
+            assert!(tree.attr(key).is_some(), "{key}");
+        }
+        for key in ["r:id", "r:embed", "r:link", "r:dm"] {
+            assert!(tree.attr(key).is_none(), "{key}");
+        }
+        assert_eq!(tree.children[0].attr("id"), Some("1"));
+        assert_eq!(tree.children[0].attr("r:id"), Some("master"));
+        assert_eq!(tree.children[1].attr("r:embed"), None);
+        assert_eq!(tree.children[1].attr("r:link"), Some("picture"));
+        assert_eq!(tree.children[2].attr("r:dm"), Some("data"));
     }
 
     #[test]

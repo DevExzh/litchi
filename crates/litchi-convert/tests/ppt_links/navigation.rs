@@ -588,3 +588,71 @@ fn a_second_click_is_lost_independently_of_the_first() {
     assert_eq!(losses.len(), 1);
     assert!(losses[0].to_string().contains("slide2.xml"));
 }
+
+// Exchange prefixes in every XML part of these fixtures. Temporary names
+// allow "p", "a" and "r" themselves to trade places without a collision.
+fn with_prefixes(input: &[u8], prefixes: [&str; 3]) -> Vec<u8> {
+    let mut package = litchi_opc::OpcPackage::from_bytes(input, Default::default()).unwrap();
+    let mut replacements = Vec::new();
+    for part in package.try_iter_parts().map(Result::unwrap) {
+        if !part.partname().as_str().ends_with(".xml") {
+            continue;
+        }
+        let mut xml = String::from_utf8(part.blob().to_vec()).unwrap();
+        for (old, temporary) in [
+            ("p", "slides"),
+            ("a", "drawing"),
+            ("r", "rels"),
+            ("alias", "rels"),
+        ] {
+            xml = xml.replace(&format!("xmlns:{old}="), &format!("xmlns:{temporary}="));
+            for start in ["<", "</", " "] {
+                xml = xml.replace(&format!("{start}{old}:"), &format!("{start}{temporary}:"));
+            }
+        }
+        for (temporary, new) in ["slides", "drawing", "rels"].into_iter().zip(prefixes) {
+            xml = xml
+                .replace(&format!("xmlns:{temporary}="), &format!("xmlns:{new}="))
+                .replace(&format!("{temporary}:"), &format!("{new}:"));
+        }
+        replacements.push((part.partname().clone(), xml.into_bytes()));
+    }
+    package.replace_part_payloads(replacements).unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn whole_deck_prefixes_preserve_slides_text_and_links() {
+    let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    for (name, slides, links) in [
+        ("photos-alias", 4, 5),
+        ("plain-grid", 1, 0),
+        ("plain-group", 1, 0),
+    ] {
+        let input = deck(name);
+        let normal = convert(
+            &with_prefixes(&input, ["p", "a", "r"]),
+            FileFormat::Ppt,
+            &strict,
+        )
+        .unwrap();
+        assert_eq!(reopen(&normal.output).0.slides.len(), slides);
+        assert_eq!(normal.report.converted(Category::Hyperlinks), links);
+        for names in [
+            ["link", "embed", "id"],
+            ["embed", "id", "link"],
+            ["id", "link", "embed"],
+            ["r", "p", "a"],
+            ["a", "r", "p"],
+            ["link", "r", "p"],
+            ["id", "a", "r"],
+        ] {
+            let renamed = convert(&with_prefixes(&input, names), FileFormat::Ppt, &strict)
+                .unwrap_or_else(|e| panic!("{name} {names:?}: {e}"));
+            assert_eq!(renamed.report.converted(Category::Hyperlinks), links);
+            assert!(renamed.output == normal.output, "{name} {names:?}");
+        }
+    }
+}
