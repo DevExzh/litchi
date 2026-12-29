@@ -956,9 +956,21 @@ fn assert_insert_guard(package: Package, label: &str) {
 }
 
 #[test]
+fn inserting_a_sheet_drops_only_the_optional_calculation_order_and_undo_restores_it() {
+    let source = package_with_calc_chain();
+    let before = source.to_bytes().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.insert_sheet(Position::new(1), "New".to_owned(), State::Visible)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert!(!commit.package().calculation_chain().unwrap().is_present());
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
+}
+
+#[test]
 fn opaque_ordinal_owners_are_typed_insertion_guards() {
     let cases = [
-        ("calculation chain", package_with_calc_chain()),
         ("VBA project", package_with_vba_project()),
         ("shared workbook", package_with_shared_workbook()),
         ("connections", package_with_connections()),

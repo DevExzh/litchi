@@ -448,8 +448,6 @@ fn formula_assignment_refuses_transitional_and_strict_calculation_chains() {
             .set_scalar(a1(), Scalar::Number(2.0))
             .expect_err("chain guard");
         assert!(error.to_string().contains("calculation chain"));
-        let error = edit.remove(a1()).expect_err("removal chain guard");
-        assert!(error.to_string().contains("calculation chain"));
         edit.insert_formula(
             b1(),
             style_zero(),
@@ -465,6 +463,25 @@ fn formula_assignment_refuses_transitional_and_strict_calculation_chains() {
         .expect("staged insertion");
         assert!(edit.remove(b1()).expect("cancel insertion"));
         assert!(edit.commit().expect("unchanged").patch().is_noop());
+
+        let mut edit = source
+            .edit_cell_values(0)
+            .unwrap()
+            .resolve()
+            .unwrap()
+            .unwrap();
+        assert!(edit.remove(a1()).unwrap());
+        assert!(!edit.remove(a1()).unwrap());
+        let commit = edit.commit().unwrap();
+        assert!(!commit.package().calculation_chain().unwrap().is_present());
+        let undo = commit
+            .package()
+            .apply_cell_values(&commit.patch().inverse())
+            .unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
     }
 }
 

@@ -351,16 +351,30 @@ fn volatile_reference_ordinals_remap_and_inverse_restores_every_byte() {
 }
 
 #[test]
+fn reordering_invalidates_both_calculation_chain_flavors_only_on_change() {
+    for ty in [
+        relationship_type::CALC_CHAIN,
+        relationship_type::STRICT_CALC_CHAIN,
+    ] {
+        let source = package_with_calc_chain(ty);
+        let before = source.to_bytes().unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.reorder_sheets(&selectors(&["C", "A", "B"])).unwrap();
+        let commit = edit.commit().unwrap();
+        assert!(!commit.package().calculation_chain().unwrap().is_present());
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), before);
+
+        let mut edit = source.edit().unwrap();
+        edit.reorder_sheets(&selectors(&["C", "A", "B"])).unwrap();
+        edit.reorder_sheets(&selectors(&["A", "B", "C"])).unwrap();
+        assert_eq!(edit.commit().unwrap().package().to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
 fn opaque_reorder_dependencies_are_typed_guards_and_leave_sources_unchanged() {
     let cases = [
-        (
-            "calculation chain",
-            package_with_calc_chain(relationship_type::CALC_CHAIN),
-        ),
-        (
-            "strict calculation chain",
-            package_with_calc_chain(relationship_type::STRICT_CALC_CHAIN),
-        ),
         ("VBA project", package_with_vba_project()),
         ("shared workbook", package_with_shared_workbook()),
         ("connections", package_with_connections()),

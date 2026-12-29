@@ -907,11 +907,6 @@ impl Draft {
             .map(|index| &self.entries[index].cell))
     }
 
-    /// Whether this coordinate is an insertion staged by this edit.
-    pub(crate) fn is_inserted(&self, reference: Reference) -> bool {
-        self.inserted.contains_key(&reference)
-    }
-
     /// Whether a source cell has been staged for removal by this edit.
     pub(crate) fn is_removed(&self, reference: Reference) -> bool {
         self.removed.contains(&reference)

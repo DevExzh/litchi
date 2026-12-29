@@ -45,6 +45,7 @@
     reason = "new workbook transaction code uses checked wire conversions and explicit validation"
 )]
 
+mod catalog;
 mod merges;
 
 pub use super::LimitKind;
@@ -3055,7 +3056,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
     if workbook.sheets().any(|tab| excel_name_eq(tab.name(), name)) {
         return Err(Error::InvalidFormat("duplicate sheet name"));
     }
-    reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = reject_unmodeled_reorder_dependencies(&workbook.package)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -3092,7 +3093,7 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         binary_index_bytes,
     );
 
-    let mut package = workbook.package.clone();
+    let mut package = catalog::candidate(workbook, chain)?;
     package.try_add_part(Box::new(worksheet_part))?;
     package.try_add_part(Box::new(binary_index_part))?;
     let new_rel_id = {
@@ -3829,7 +3830,7 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
     if removed.iter().all(|value| !*value) {
         return Ok(false);
     }
-    reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = reject_unmodeled_reorder_dependencies(&workbook.package)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -3938,7 +3939,7 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
             }
         }
     }
-    let mut package = workbook.package.clone();
+    let mut package = catalog::candidate(workbook, chain)?;
     package.replace_part_payloads(replacements)?;
     apply_sheet_removal_view_dependencies(
         &workbook_source,
@@ -5317,7 +5318,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
     {
         return Ok(false);
     }
-    reject_unmodeled_reorder_dependencies(&workbook.package)?;
+    let chain = reject_unmodeled_reorder_dependencies(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
     let workbook_uri = workbook.package.main_document_part()?.partname().clone();
@@ -5384,7 +5385,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
         }
     }
 
-    let mut package = workbook.package.clone();
+    let mut package = catalog::candidate(workbook, chain)?;
     package.replace_part_payloads(replacements)?;
     let validated = workbook.reparse_candidate(package)?;
     *workbook = validated;
@@ -5422,7 +5423,8 @@ fn validate_sheet_order(order: &[usize], catalog_len: usize) -> Result<Vec<usize
     Ok(inverse)
 }
 
-fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Result<()> {
+fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Result<bool> {
+    let chain = crate::calculation_chain::present(package)?;
     for part in package.iter_parts() {
         let content_type = part.content_type().to_ascii_lowercase();
         let part_name = part.partname().as_str().to_ascii_lowercase();
@@ -5440,11 +5442,11 @@ fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Re
                 "sheet reordering is unsupported while a VBA project dependency is present",
             ));
         }
-        if content_type.contains("calcchain") || part_name.contains("calcchain") {
+        if !chain && (content_type.contains("calcchain") || part_name.contains("calcchain")) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "sheet reordering is unsupported while a calculation-chain dependency is present",
+                "the calculation chain has no workbook relationship. Repair the workbook in Excel before editing its sheets",
             ));
         }
         if content_type.eq_ignore_ascii_case(crate::slicer::package::CACHE_CONTENT_TYPE)
@@ -5471,7 +5473,7 @@ fn reject_unmodeled_reorder_dependencies(package: &litchi_opc::OpcPackage) -> Re
             ));
         }
     }
-    Ok(())
+    Ok(chain)
 }
 
 fn reject_shared_workbook_headers(package: &litchi_opc::OpcPackage) -> Result<()> {

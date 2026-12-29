@@ -1460,9 +1460,20 @@ fn surviving_xml_references_to_removed_sheet_refuse_atomically() {
 }
 
 #[test]
+fn removing_a_sheet_drops_only_the_optional_calculation_order_and_undo_restores_it() {
+    let source = package_with_calc_chain();
+    let before = source.to_bytes().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet(1_usize).unwrap();
+    let commit = edit.commit().unwrap();
+    assert!(!commit.package().calculation_chain().unwrap().is_present());
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
+}
+
+#[test]
 fn opaque_ordinal_owners_are_typed_removal_guards() {
     let cases = [
-        ("calculation chain", package_with_calc_chain()),
         ("VBA project", package_with_vba_project()),
         ("shared workbook", package_with_shared_workbook()),
         ("connections", package_with_connections()),

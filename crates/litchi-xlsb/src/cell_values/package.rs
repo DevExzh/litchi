@@ -293,7 +293,8 @@ impl Edit {
             self.worksheet_limits,
             self.base.leniency(),
         )?;
-        self.calculation_chain_present = Some(has_calculation_chain(self.base.opc_package())?);
+        self.calculation_chain_present =
+            Some(crate::calculation_chain::present(self.base.opc_package())?);
         self.raw = Some(snapshot.into_draft());
         Ok(())
     }
@@ -748,8 +749,8 @@ impl Edit {
     /// Returns `false` when the coordinate is already absent, including a
     /// repeated removal in this edit. The cell header, formula payload and
     /// cell/value metadata references are removed together; shared-string
-    /// occurrence counts are reconciled at commit. Formula-group members and
-    /// ordinary formulas with an opaque calculation chain are refused before staging.
+    /// occurrence counts are reconciled at commit. Removing a stored formula
+    /// invalidates the optional calculation order. Group members are refused.
     ///
     /// # Errors
     ///
@@ -760,7 +761,7 @@ impl Edit {
         if self.raw_mut()?.is_removed(reference) {
             return Ok(false);
         }
-        let Some(current) = self.raw_mut()?.current_cell(reference)? else {
+        if self.raw_mut()?.current_cell(reference)?.is_none() {
             if self.raw_mut()?.source_has_cell(reference)? {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -769,16 +770,6 @@ impl Edit {
                 ));
             }
             return Ok(false);
-        };
-        if (current.formula().is_some() || current.value().is_formula_cache())
-            && self.chain_present()?
-            && !self.raw_mut()?.is_inserted(reference)
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
-                "cell removal cannot remove a formula while an opaque calculation chain is present",
-            ));
         }
         self.raw_mut()?.remove(reference)?;
         Ok(true)
@@ -836,7 +827,7 @@ impl Edit {
         let (package, after) = match applied {
             Applied::Unchanged => (self.base.clone(), Arc::clone(&before)),
             Applied::Published { workbook, .. } => {
-                let workbook = if shared_string_delta(raw_commit.patch().changes()) != 0 {
+                let mut workbook = if shared_string_delta(raw_commit.patch().changes()) != 0 {
                     super::scalar_sst::reconcile_with_limits(
                         *workbook,
                         worksheet_limits,
@@ -845,6 +836,13 @@ impl Edit {
                 } else {
                     *workbook
                 };
+                if self.chain_present()? && raw_commit.patch().changes().iter().any(removed_formula)
+                {
+                    crate::calculation_chain::invalidate(
+                        &mut workbook.package,
+                        self.base.semantic_limits().calculation_chain_value(),
+                    )?;
+                }
                 let remaining = remaining_image_budget(
                     retained.saturating_add(before.len()),
                     self.transfer_limits,
@@ -1105,17 +1103,6 @@ fn own_selector<'a>(selector: Selector<'a>) -> Selector<'static> {
     }
 }
 
-fn has_calculation_chain(package: &OpcPackage) -> Result<bool> {
-    let workbook = package.main_document_part()?;
-    Ok(workbook.rels().iter().any(|relationship| {
-        matches!(
-            relationship.reltype(),
-            litchi_opc::constants::relationship_type::CALC_CHAIN
-                | litchi_opc::constants::relationship_type::STRICT_CALC_CHAIN
-        )
-    }))
-}
-
 fn scalar_value(scalar: Scalar) -> Value {
     match scalar {
         Scalar::Number(value) => Value::Number(value),
@@ -1125,6 +1112,13 @@ fn scalar_value(scalar: Scalar) -> Value {
         Scalar::Rich(runs) => Value::InlineString(runs.into_iter().map(|(text, _)| text).collect()),
         Scalar::Blank => Value::Blank,
     }
+}
+
+fn removed_formula(change: &Change) -> bool {
+    let formula = |cell: &super::worksheet::StoredCell| {
+        cell.formula().is_some() || cell.value().is_formula_cache()
+    };
+    change.before().is_some_and(formula) && !change.after().is_some_and(formula)
 }
 
 fn shared_string_delta(changes: &[Change]) -> i64 {
