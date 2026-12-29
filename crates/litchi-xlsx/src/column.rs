@@ -1,5 +1,7 @@
 //! Borrowed worksheet column views and bounded interval resolution.
 
+mod bands;
+
 use bitflags::bitflags;
 use litchi_sheet::{COLUMNS, Column as Index};
 use thiserror::Error;

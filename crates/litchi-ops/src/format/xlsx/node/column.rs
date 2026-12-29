@@ -34,6 +34,8 @@ impl Node<'_> {
             return None;
         };
         column.width()?;
+        #[cfg(test)]
+        DECODES.set(DECODES.get() + 1);
         let code = sheet.grid.get()?.column_code(column)?;
         let admitted = super::super::write::admit_number_format(
             &code,
@@ -43,4 +45,31 @@ impl Node<'_> {
         .ok()?;
         (admitted.as_ref() == code).then_some(code)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[test]
+fn dump_resolves_a_shared_column_style_once_per_sheet() {
+    // A has its own width. B:XFD shares its style with A.
+    let file = crate::open_bytes(
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-data/poi/test-data/spreadsheet/62834.xlsx"
+        ))
+        .to_vec(),
+    )
+    .unwrap();
+    DECODES.set(0);
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.path.as_deref() == Some("/sheet[1]/B:XFD"))
+    );
+    assert_eq!(DECODES.get(), 1);
 }

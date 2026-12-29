@@ -177,15 +177,16 @@ pub(super) fn push(
     groups: &mut Vec<Band>,
     sheet: usize,
     column: litchi_xlsx::Column<'_>,
+    end: litchi_sheet::Column,
     code: Option<String>,
 ) {
     if let Some(last) = groups.last_mut()
         && last.format == code
     {
-        last.last = column.index();
+        last.last = end;
         return;
     }
-    groups.push(Band::new(sheet, column, column.index(), code));
+    groups.push(Band::new(sheet, column, end, code));
 }
 
 /// A missing numberformat on a stored cell denotes General. Replaying

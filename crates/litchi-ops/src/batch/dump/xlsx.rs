@@ -283,16 +283,21 @@ impl Sheets {
         let Some((cols, merges)) = node.dump_grid() else {
             return;
         };
-        let mut cols = cols.peekable();
-        while let Some(col) = cols.next() {
+        let mut codes = std::collections::HashMap::new();
+        let mut code = |col: litchi_xlsx::Column<'_>| {
+            codes
+                .entry(col.style_key())
+                .or_insert_with(|| node.dump_column_code(col))
+                .clone()
+        };
+        let mut cols = cols.bands().peekable();
+        while let Some((col, mut last)) = cols.next() {
             if col.has_style() || col.best_fit() || col.phonetic() {
                 self.skipped
                     .count(index, "column styles, best fit or phonetics", 1, &|| {
                         format!("/sheet[{index}]/col[{}]", col.index().a1())
                     });
             }
-            let first = col.index();
-            let mut last = first;
             let same = |next: &litchi_xlsx::Column<'_>| {
                 next.has_style() == col.has_style()
                     && next.best_fit() == col.best_fit()
@@ -305,12 +310,14 @@ impl Sheets {
             let mut formats = Vec::new();
             let styled = col.has_style() && col.width().is_some() && !out.xlsx_core;
             if styled {
-                formats::push(&mut formats, index, col, node.dump_column_code(col));
+                formats::push(&mut formats, index, col, last, code(col));
             }
-            while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
-                last = next.index();
+            while let Some((next, end)) =
+                cols.next_if(|(c, _)| c.index().get() == last.get() + 1 && same(c))
+            {
+                last = end;
                 if styled {
-                    formats::push(&mut formats, index, next, node.dump_column_code(next));
+                    formats::push(&mut formats, index, next, last, code(next));
                 }
             }
             if col.width().is_none()
