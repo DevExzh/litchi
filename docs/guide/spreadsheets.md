@@ -151,7 +151,9 @@ to read or replace the lists in column order. For example,
 column and a sum in the second. Use `\,` for a literal comma in a label
 and `\\` for a backslash. Empty label slots and `none` functions clear
 their previous values. A label and a function cannot occupy the same cell.
-Set `totalRow=true` in the same edit if the totals row is hidden.
+Hiding the totals row leaves its cells in place. On a free row,
+`totalRow=true` restores the saved labels and functions. To change them
+when showing the row, include the new lists in the same edit.
 
 If you replace a total directly in its cell, repeating the same declaration
 keeps your replacement. To change or clear that column’s total through

@@ -201,3 +201,39 @@ fn wrong_subtotals_do_not_become_declared_totals_on_replay() {
         );
     }
 }
+
+#[test]
+fn showing_a_free_totals_row_restores_the_saved_declarations() {
+    let hidden = sales()
+        .apply(set(TABLE, &[("totalRow", "false")]))
+        .unwrap()
+        .into_file();
+    assert_eq!(prop(&hidden, TABLE, "totalFunction"), None);
+    assert_eq!(prop(&hidden, TABLE, "totalLabel"), None);
+    let empty = hidden
+        .set("/Sheet1/A6:D6", props! {Key::wire("clear")=>true})
+        .unwrap();
+    let shown = empty
+        .apply(set(TABLE, &[("totalRow", "true")]))
+        .unwrap()
+        .into_file();
+    assert_eq!(
+        prop(&shown, TABLE, "totalLabel").as_deref(),
+        Some("Total,,,")
+    );
+    assert_eq!(
+        shown
+            .get("/Sheet1/A6")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("Total")
+    );
+    assert!(
+        prop(&shown, "/Sheet1/C6", "formula")
+            .unwrap()
+            .contains("109,C2:C5")
+    );
+}

@@ -26,20 +26,16 @@ pub(in crate::format::xlsx) fn value(
     table: &Table,
     index: usize,
 ) -> Option<crate::node::Value<'_>> {
+    if table.totals_row_count != Some(1) || table.totals_row_shown == Some(false) {
+        return None;
+    }
     let text = match index {
-        13 if table.totals_row_count == Some(1)
-            || table
-                .columns
-                .iter()
-                .any(|c| c.totals_row_function.is_some()) =>
-        {
-            table
-                .columns
-                .iter()
-                .map(|c| c.totals_row_function.map_or("none", |f| f.as_str()))
-                .collect::<Vec<_>>()
-                .join(",")
-        },
+        13 => table
+            .columns
+            .iter()
+            .map(|c| c.totals_row_function.map_or("none", |f| f.as_str()))
+            .collect::<Vec<_>>()
+            .join(","),
         14 => labels(table)?,
         _ => return None,
     };
@@ -96,10 +92,12 @@ pub(in crate::format::xlsx) fn slot(name: &str) -> Option<usize> {
 pub(in crate::format::xlsx) fn apply(
     base: &Package,
     at: (usize, usize),
-    width: usize,
+    before: &Table,
+    showing: bool,
     props: &Props<'_>,
     limit: usize,
 ) -> Result<Option<litchi_xlsx::sheet::settings::Commit>> {
+    let width = before.columns.len();
     let mut keys = [None; 2];
     let mut labels = None;
     let mut functions = None;
@@ -121,7 +119,35 @@ pub(in crate::format::xlsx) fn apply(
             functions = Some(parse_functions(name, text, width)?);
         }
     }
-    let Some(key) = keys[1].or(keys[0]) else {
+    let mut restoring = None;
+    if showing
+        && before
+            .columns
+            .iter()
+            .any(|c| c.totals_row_label.is_some() || c.totals_row_function.is_some())
+    {
+        restoring = props
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .find(|name| super::canonical(name).eq_ignore_ascii_case("totalRow"));
+        functions.get_or_insert_with(|| {
+            before
+                .columns
+                .iter()
+                .map(|c| c.totals_row_function)
+                .collect()
+        });
+        if labels.is_none() {
+            labels = Some(
+                before
+                    .columns
+                    .iter()
+                    .map(|c| c.total_label().map(Option::unwrap_or_default))
+                    .collect::<litchi_xlsx::Result<_>>()?,
+            );
+        }
+    }
+    let Some(key) = keys[1].or(keys[0]).or(restoring) else {
         return Ok(None);
     };
     base.set_table_totals(

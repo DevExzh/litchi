@@ -51,7 +51,8 @@ impl Tables {
                             || table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
                                 c.calculated_column_formula.is_some()
-                                    || (c.totals_row_label.is_some()
+                                    || ((c.totals_row_label.is_some()
+                                        || c.totals_row_function.is_some())
                                         && table.totals_row_count != Some(1))
                             });
                     } else {

@@ -516,7 +516,8 @@ impl Xlsx {
         if let Some(commit) = super::tables::totals::apply(
             &target,
             (node.sheet_position(), table.index),
-            before.columns.len(),
+            before,
+            change.total == Some(true) && before.totals_row_count.unwrap_or(0) == 0,
             props,
             limits.max_snapshot_bytes(),
         )? {
