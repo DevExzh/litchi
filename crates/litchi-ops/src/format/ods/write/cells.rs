@@ -367,6 +367,8 @@ impl CellAssignments {
         existing: Option<&Cell>,
         sheet: &str,
         inferred: Option<&(CellValue, String)>,
+        file: &Ods,
+        (tab, row, column): (u32, u32, u32),
     ) -> Result<Option<Cell>> {
         let mut cell = existing.cloned().unwrap_or_else(Cell::empty);
         cell.repeat = NonZeroUsize::MIN;
@@ -478,7 +480,14 @@ impl CellAssignments {
             same.repeat = NonZeroUsize::MIN;
             same == cell
         }) || (existing.is_none() && cell == Cell::empty());
-        Ok((!unchanged).then_some(cell))
+        // Older ODS cells can carry a date and its display text but no
+        // data style. Excel shows the serial until the style is present.
+        let needs_style = unchanged
+            && self.kind == Some(CellType::Date)
+            && matches!(cell.value, CellValue::Date(_) | CellValue::Time(_))
+            && cell.style_name.is_none()
+            && file.default_cell_style(tab, row, column)?.is_none();
+        Ok((!unchanged || needs_style).then_some(cell))
     }
 }
 
@@ -615,7 +624,9 @@ fn cell_changes(
             } else {
                 None
             };
-            if let Some(cell) = assignments.apply(existing, &data.name, number)? {
+            if let Some(cell) =
+                assignments.apply(existing, &data.name, number, file, (sheet, row, column))?
+            {
                 entry.insert((row, column), cell);
             }
         }
@@ -783,7 +794,7 @@ pub(super) fn set_cells(
             staged = Some(edit);
         }
     }
-    let changes = cell_changes(file, targets, &assignments, limits)
+    let mut changes = cell_changes(file, targets, &assignments, limits)
         .map_err(|error| cell_type::spelled(props, error))?;
     // An explicit merge list may name rectangles away from the added cell.
     // Only publish the add if its own address also acquired content.
@@ -831,6 +842,10 @@ pub(super) fn set_cells(
         {
             return finish(file, edit, 1, limits);
         }
+    }
+    if assignments.kind == Some(CellType::Date) && typed::requested_text(&assignments).is_none() {
+        super::date::format(file, &mut edit, &mut changes)
+            .map_err(|e| cell_type::spelled(props, e))?;
     }
     stage_cells(&mut edit, changes)?;
     finish(file, edit, 1, limits)

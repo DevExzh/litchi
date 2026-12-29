@@ -465,7 +465,13 @@ impl<'f> Node<'f> {
                 };
                 let table = if let Some(omitted) = dump {
                     if !*omitted {
-                        *omitted = style.get().is_some_and(|s| s.has_extended_properties());
+                        *omitted = style.get().is_some_and(|s| {
+                            let code = cell
+                                .cell
+                                .and_then(|c| super::write::date::kind(&c.value))
+                                .map(|kind| kind.code());
+                            s.has_extended_properties_except(code)
+                        });
                     }
                     &CELL_PROPS[..16]
                 } else {

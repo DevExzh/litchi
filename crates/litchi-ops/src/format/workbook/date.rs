@@ -22,7 +22,6 @@ impl DateFormat {
         }
     }
 
-    #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Date => "yyyy-mm-dd",

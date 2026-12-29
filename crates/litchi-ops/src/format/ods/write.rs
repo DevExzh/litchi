@@ -11,6 +11,7 @@
 
 mod cells;
 pub(crate) mod coalesce;
+pub(super) mod date;
 pub(crate) mod find;
 pub(super) mod formatting;
 pub(super) mod formula;
