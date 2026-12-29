@@ -1,6 +1,7 @@
 //! Source ranges of the instruction and displayed runs of one hyperlink.
 
 mod cache;
+mod loss;
 
 use super::super::{ControlWord, Parser, State, Token, font_size};
 use super::SmallVec;
@@ -13,6 +14,7 @@ pub(super) struct Capture {
     format: LinkFormat,
     stack: SmallVec<[LinkFormat; 2]>,
     alternate: bool,
+    loss: loss::Loss,
 }
 
 /// The field keyword can itself span several runs. Start tracking offsets
@@ -101,6 +103,7 @@ impl Capture {
 
     pub(super) fn start(&mut self, format: crate::Formatting) {
         self.format = LinkFormat::inherited(format);
+        self.loss.start(format);
         self.stack.clear();
     }
 
@@ -121,6 +124,7 @@ impl Capture {
                         self.stack.push(self.format)
                     },
                     Some(Token::OpenBrace) => {
+                        self.loss.destination(parser, token);
                         // A Unicode alternative can supply visible text of its own.
                         // The flat splicer cannot update both representations.
                         self.alternate |= matches!(
@@ -136,11 +140,12 @@ impl Capture {
                         }
                     },
                     Some(Token::CloseBrace) => {
+                        self.loss.close(self.stack.len());
                         if let Some(f) = self.stack.pop() {
                             self.format = f;
                         }
                     },
-                    Some(Token::Control(control)) => self.control(control),
+                    Some(Token::Control(control)) => self.control(parser, control, token),
                     _ => {},
                 }
             }
@@ -149,6 +154,9 @@ impl Capture {
         let Some(bytes) = parser.token_bytes(&(token..parser.pos)) else {
             return;
         };
+        if result {
+            self.loss.text();
+        }
         if result && self.hidden() {
             self.spans.push(LinkSpan {
                 field: 0,
@@ -211,7 +219,16 @@ impl Capture {
         }
     }
 
-    pub(super) fn finish(mut self, index: usize, spans: &mut Vec<LinkSpan>) {
+    pub(super) fn finish(
+        mut self,
+        index: usize,
+        parser: &mut Parser<'_>,
+        owner: crate::FieldOwner,
+    ) {
+        if owner == crate::FieldOwner::Body {
+            self.loss.finish(parser);
+        }
+        let spans = &mut parser.text_provenance.links;
         if self.alternate {
             self.spans
                 .retain(|span| !matches!(span.part, LinkPart::Text(_)));
@@ -222,26 +239,54 @@ impl Capture {
         }));
     }
 
-    fn control(&mut self, word: &ControlWord<'_>) {
+    fn control(&mut self, parser: &Parser<'_>, word: &ControlWord<'_>, token: usize) {
         let f = &mut self.format;
         match *word {
-            ControlWord::Plain => *f = LinkFormat::default(),
-            ControlWord::Hidden(hidden) => f.hidden = hidden,
+            ControlWord::Plain => {
+                *f = LinkFormat::default();
+                self.loss.control(word, token, self.stack.len());
+            },
+            ControlWord::Hidden(hidden) => {
+                f.hidden = hidden;
+                self.loss.control(word, token, self.stack.len());
+            },
             ControlWord::Bold(b) => f.bold = Some(b),
             ControlWord::Italic(b) => f.italic = Some(b),
-            ControlWord::FontSize(n) => f.size = font_size(n).ok(),
-            ControlWord::FontNumber(n) => f.font = u16::try_from(n).ok(),
-            ControlWord::ColorForeground(n) => f.color = u16::try_from(n).ok(),
+            ControlWord::FontSize(n) => {
+                f.size = font_size(n).ok();
+                if f.size.is_none() {
+                    self.loss.omit(token);
+                }
+            },
+            ControlWord::FontNumber(n) => {
+                f.font = u16::try_from(n).ok();
+                if !f
+                    .font
+                    .is_some_and(|id| parser.font_table.borrow().is_defined(id))
+                {
+                    self.loss.omit(token);
+                }
+            },
+            ControlWord::ColorForeground(n) => {
+                f.color = u16::try_from(n).ok();
+                if n != 0
+                    && f.color
+                        .is_none_or(|id| parser.color_table.borrow().get(id).is_none())
+                {
+                    self.loss.omit(token);
+                }
+            },
+            ControlWord::Page(_) | ControlWord::FootnoteNumber(_) | ControlWord::AnnotationMark => {
+                self.loss.omit(token)
+            },
             ControlWord::Underline(true) => f.underline = Some(UnderlineStyle::Single),
             ControlWord::Underline(false) | ControlWord::UnderlineNone => {
                 f.underline = Some(UnderlineStyle::None)
             },
             _ => {
-                let mut state = State::default();
-                if Parser::apply_style_property(&mut state, word).is_ok()
-                    && state.formatting.underline != UnderlineStyle::None
-                {
-                    f.underline = Some(state.formatting.underline);
+                let line = self.loss.control(word, token, self.stack.len());
+                if line != UnderlineStyle::None {
+                    f.underline = Some(line);
                 }
             },
         }

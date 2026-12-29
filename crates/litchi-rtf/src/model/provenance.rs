@@ -56,6 +56,7 @@ pub(crate) struct TableSource {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
     pub(crate) links: Vec<LinkSpan>,
+    pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
@@ -293,6 +294,15 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
+    /// Names of unsupported character controls and destinations in body link labels.
+    pub fn hyperlink_omissions(&self) -> impl Iterator<Item = &str> {
+        self.model()
+            .text_provenance()
+            .link_omissions
+            .iter()
+            .map(AsRef::as_ref)
+    }
+
     /// Whether the comment at this index is anchored in a table cell.
     #[must_use]
     pub fn annotation_in_cell(&self, index: usize) -> bool {

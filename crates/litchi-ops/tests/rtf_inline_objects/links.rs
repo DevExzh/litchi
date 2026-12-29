@@ -302,3 +302,6 @@ mod cache;
 
 #[path = "links/budget.rs"]
 mod budget;
+
+#[path = "links/loss.rs"]
+mod loss;

@@ -506,7 +506,7 @@ impl Parser<'_> {
                 if let Some((range, data)) = data_range.zip(data_field.as_deref()) {
                     link.cache(range, data, code);
                 }
-                link.finish(field_index, &mut self.text_provenance.links);
+                link.finish(field_index, self, field.owner);
             }
             if field_format != Default::default() {
                 self.text_provenance

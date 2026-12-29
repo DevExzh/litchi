@@ -63,8 +63,8 @@ fn stale(mut data: &[u8], link: &HyperlinkCode<'_>) -> Option<bool> {
             return Some(true);
         }
         // Word adds a slash to a bare host.
-        if !rest.as_slice().starts_with(&[0, 0])
-            && !(url
+        if !(rest.as_slice().starts_with(&[0, 0])
+            || url
                 .split_once("://")
                 .is_some_and(|(_, host)| !host.contains(['/', '?', '#']))
                 && rest.as_slice().starts_with(&[47, 0, 0, 0]))
