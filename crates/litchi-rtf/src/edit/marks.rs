@@ -1008,6 +1008,31 @@ pub(super) fn commit(
         })?;
     let bytes = splice(&source, input, marks)?;
     if bytes == source_bytes {
+        // Without a leading \pard the first paragraph can inherit its stops
+        // from controls before its source segment. Reset inside that paragraph
+        // so the next paragraph still inherits the original stops.
+        if let [Mark::ParagraphTabs { paragraph, stops }] = marks
+            && stops.is_empty()
+            && source
+                .body()
+                .paragraphs()
+                .nth(*paragraph)
+                .is_some_and(|p| !p.format().tab_stops().is_empty())
+        {
+            return source.edit().commit_paragraph_appearance(
+                &[litchi_core::Position::new(*paragraph)],
+                &super::ParagraphAppearance {
+                    tabs: Some(Box::default()),
+                    ..Default::default()
+                },
+            );
+        }
+        if marks
+            .iter()
+            .any(|m| matches!(m, Mark::ParagraphTabs { .. }))
+        {
+            verify(&source, &source, marks)?;
+        }
         return Ok(Commit::new(
             source.clone(),
             source,
