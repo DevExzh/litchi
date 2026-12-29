@@ -1223,6 +1223,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 pub(crate) const REMOVABLE: &[&str] = &[
     "comment",
     "comments",
+    "abstractNum",
+    "num",
     "tbl",
     "tr",
     "section",

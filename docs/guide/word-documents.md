@@ -129,6 +129,9 @@ To see where DOCX text gets its formatting, use `get` or `find` on the
 paragraph or run at the default depth. Child listings and depth-zero views
 show local formatting only. For example, `effective.size` might be `14pt`
 and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
+When the document supplies no size, both keys are absent. Word can still
+display a fallback size. Word ignores run formatting on the built-in
+Normal Table style and honors it on custom table styles.
 A paragraph uses its first run or, if empty, its mark. Direct formatting
 appears under the ordinary key on the run. Only `effective.rtl` also
 reports a direct value and its path.
@@ -209,6 +212,34 @@ the role’s base font. A dump uses concrete names because the new file has its 
 font table. Near the RTF event limit, a dump keeps the primary font and
 warns when it omits script settings to allow replay.
 
+DOCX accepts OfficeCLI spellings on add and set. For example, use
+`font.size=14pt`, `font.color=224488`, `font.eastAsia=SimSun` or
+`letterSpacing=1pt` on a run. Readable settings use their usual names
+in the result, such as `size`, `color`, `font.ea` and `charSpacing`.
+Use one spelling per setting. For example, specifying both `align` and
+`alignment` fails by default. With `--unsupported warn`, the command applies
+`align` and warns about `alignment` in either order. If you supply only
+`alignment` and `halign` together, it skips both and warns for each.
+
+Bare numbers for `charSpacing`, `letterSpacing`,
+run `spacing`, `spaceBefore`, `spaceAfter` and paragraph indents such as
+`hanging` are EMUs (635 per twip), so use `2pt` for two points.
+
+Paragraphs, including those at `/body/textbox[1]/p[1]`, accept
+`leftIndent`, `indentRight`, `hanging`, `keepTogether` and `halign`.
+On a paragraph, `break=newPage` sets `pageBreakBefore=true`.
+Paragraphs and cells accept `bidi=true` for right-to-left text and
+`bidi=false` for left-to-right text. With `--unsupported warn`, an
+unsupported value for a new spelling is skipped and the other settings
+still apply. Use `border=single;8;FF0000` to set all four outside edges together.
+Each edge reads back separately, for example as `border.top`.
+Tables accept `tableStyleId`, `border.insideH` and `border.insideV`.
+On a cell, `gridspan` has the same merge restrictions as `colspan`.
+Use `numFmt`, `text` and `jc` for a list level's format, label and
+justification, or `level0.numFmt`, `level0.lvlText` and `level0.jc`
+when creating a list. On sections, `width`, `height`, `columns.count`
+and `columns.space` set page dimensions and column layout.
+
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
 replace the direct tab stops. It accepts comma-separated positions in twips
@@ -233,7 +264,11 @@ Word creates no frame from `framePr.hSpace`, `framePr.lines` or
 For a dropped initial, put the letter in its own paragraph before the
 remaining text. Set `framePr.dropCap` to `drop` or `margin` and
 `framePr.lines` to the number of lines (1 through 10). A new drop cap
-defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
+defaults to `framePr.wrap=around` when no wrapping is specified. Word
+drops the initial's drop-cap formatting when it cannot wrap the text,
+for example with automatic wrapping and no frame width. A dump warns
+when replay will supply `around` for a drop cap without stored wrapping.
+Use JSON
 `null` to clear an attribute. Clear a drop cap before or alongside its
 wrapping. Clearing the last setting removes the frame unless that would
 discard unrecognized XML. A dump warns when it leaves out unsupported
@@ -514,9 +549,18 @@ Set the levels of any definition at
 of the levels, down to the level itself. A bullet is a single character.
 `lvlRestart` accepts the number of upper levels that restart the level, or
 0 to never restart it, and `isLgl` shows the numbers of upper levels in
-decimal. Indents are in twips. To add a `level` with its `ilvl` replaces
-the level of that number. A list with one level gains the others when you
-set another `type`, but a list with nine levels keeps them.
+decimal. Restarting after every upper level is the default. For example,
+setting `lvlRestart=1` on `level[2]` restores that default, so `get`
+and `dump` omit the override. Indents are in twips. Adding a `level` with
+its `ilvl` replaces the level of that number. A list with one level gains
+the others when you set another `type`, but a list with nine levels keeps
+them.
+
+Removing `/numbering/num[N]` leaves the paragraphs that used that
+instance unnumbered, including paragraphs numbered through a style.
+Removing `/numbering/abstractNum[N]` also removes every instance of that
+definition. Other lists keep their numbering. Later positions and IDs
+shift down, so read them again before using them in another command.
 
 DOC dumps recreate list definitions, instances and the lists of body
 paragraphs. A warning names the first part of the definitions that the dump
