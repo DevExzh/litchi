@@ -9,7 +9,7 @@
 //! bytes.
 //!
 //! Formulas (CF values and rules, validation formulas) are written in A1
-//! syntax without a leading `=` and converted to OpenFormula references
+//! syntax with an optional leading `=` and converted to OpenFormula references
 //! (`[.A1]`). Drawings are placed on the sheet in lengths (`2cm`,
 //! `914400emu`) or anchored to cells.
 
@@ -42,6 +42,7 @@ use super::spec::Kind;
 use super::write::formula::rule::stored;
 use super::write::{Commit, finish, leaf, odf_leaf, stage_cells};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::formula_input;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
 use crate::props::Props;
@@ -903,14 +904,15 @@ fn cf_threshold(key: &'static str, value: Option<&str>, fallback: EntryType) -> 
     let Some(value) = value else {
         return Ok((fallback, "0".to_owned()));
     };
-    let (kind, text) = if let Some(rest) = value.strip_suffix('%') {
+    let (kind, text) = if let Some(body) = formula_input::threshold(value) {
+        (EntryType::Formula, body)
+    } else if let Some(rest) = value.strip_suffix('%') {
         (EntryType::Percent, rest)
     } else if let Some((prefix, rest)) = value.split_once(':') {
         let kind = match prefix.to_ascii_lowercase().as_str() {
             "percent" => EntryType::Percent,
             "percentile" => EntryType::Percentile,
             "num" | "number" => EntryType::Number,
-            "formula" => EntryType::Formula,
             "min" => EntryType::Minimum,
             "max" => EntryType::Maximum,
             _ => {
@@ -996,7 +998,12 @@ fn merge_style(target: &mut FormatStyle, change: &FormatStyle) {
 #[cold]
 fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in indexed(&features::CF_TABLE, operation, props)? {
+    for ((key, name, mut arg), (wire, _)) in
+        indexed(&features::CF_TABLE, operation, props)?.zip(props.iter())
+    {
+        if let Arg::Text(value) = &mut arg {
+            formula_input::conditional(FileFormat::Ods, wire.as_str(), name, value)?;
+        }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -1009,13 +1016,7 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
             CfKey::Operator => request.operator = Some(cf_operator(name, &text())?),
             CfKey::Value => request.value = arg.text(),
             CfKey::Value2 => request.value2 = arg.text(),
-            CfKey::Formula => {
-                let formula = text();
-                if formula.starts_with('=') {
-                    return Err(invalid(name, "a formula is written without a leading ="));
-                }
-                request.formula = Some(formula);
-            },
+            CfKey::Formula => request.formula = arg.text(),
             CfKey::Text => request.text = arg.text(),
             CfKey::Rank => {
                 request.rank = Some(

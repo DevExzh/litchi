@@ -11,7 +11,7 @@ use super::{
     invalid_scalar, native_edit_error, native_value_bytes, no_op, operation_limit,
     resolve_cell_targets, stage_format, staged_limit, validate_cell_text,
 };
-use crate::format::workbook::cell_type;
+use crate::format::workbook::{cell_type, formula_input};
 
 /// Formatting rewrites only the cell's XF reference, so formula cells and
 /// absent coordinates are admitted alike. The patch keeps the cell contents.
@@ -377,6 +377,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
         let Some(text) = value.as_text() else {
             return Err(invalid_formula().with_property_wire(key.as_str()));
         };
+        let text = formula_input::expression(text);
         if text.starts_with('=')
             || text.encode_utf16().count() > MAX_FORMULA_UNITS
             || litchi_sheet::formula::text::parse(text).is_err()
@@ -582,8 +583,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                     let Some(Scalar::Text(expression)) = value else {
                         return Err(invalid_formula());
                     };
-                    // OfficeCLI and the XLSX adapter spell formulas without
-                    // the leading `=`; the readback omits it as well.
+                    let expression = formula_input::expression(expression);
                     if expression.is_empty()
                         || expression.starts_with('=')
                         || expression.encode_utf16().count() > MAX_FORMULA_UNITS

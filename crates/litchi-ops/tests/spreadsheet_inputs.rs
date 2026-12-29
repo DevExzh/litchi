@@ -1,0 +1,110 @@
+//! Spreadsheet input conventions shared by individual and batch edits.
+#![cfg(all(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, Key, NewNode, Props, create, open_bytes, props,
+};
+
+fn property(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap_or_else(|| panic!("missing {key} on {path}"))
+        .value()
+        .to_string()
+}
+
+fn set(path: &'static str, key: &'static str, value: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([(key, value)]));
+    item
+}
+
+#[test]
+fn formula_marker_is_optional_and_comparisons_keep_their_equals_signs() {
+    for format in [
+        FileFormat::Xlsx,
+        FileFormat::Xls,
+        FileFormat::Xlsb,
+        FileFormat::Ods,
+    ] {
+        let file = create(format).unwrap();
+        let before = file.to_bytes().unwrap();
+        let first = set("/Sheet1/B1", "formula", "=A1+1");
+        let commit = file.apply(first.clone()).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let reopened = open_bytes(bytes).unwrap();
+        let stored = property(&reopened, "/Sheet1/B1", "formula");
+        assert!(!stored.starts_with('='), "{format:?}: {stored}");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let rule = NewNode::wire("cf")
+            .prop(Key::wire("type"), "expression")
+            .prop(Key::wire("formula"), "=A1=2");
+        let ruled = reopened.add("/Sheet1/C1:C3", rule).unwrap();
+        let ruled = open_bytes(ruled.to_bytes().unwrap()).unwrap();
+        let formula = property(&ruled, "/Sheet1/cf[1]", "formula");
+        assert_eq!(formula.trim_matches(['(', ')']), "A1=2", "{format:?}");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let second = set("/Sheet1/B1", "formula", "=A1+2");
+            let batch = file
+                .batch([first.clone(), second, first.clone()], mode)
+                .unwrap();
+            assert_eq!(property(batch.file(), "/Sheet1/B1", "formula"), stored);
+        }
+    }
+}
+
+#[test]
+fn xlsx_rule_operands_and_thresholds_use_the_native_spelling() {
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/Sheet1/C1:C4",
+            NewNode::wire("cf")
+                .prop(Key::wire("type"), "cellIs")
+                .prop(Key::wire("operator"), "between")
+                .prop(Key::wire("value1"), "=1")
+                .prop(Key::wire("formula2"), "=A1+3"),
+        )
+        .unwrap()
+        .add(
+            "/Sheet1/D1:D4",
+            NewNode::wire("dataBar")
+                .prop(Key::wire("min"), "formula:=$A$1")
+                .prop(Key::wire("max"), "formula:=50%"),
+        )
+        .unwrap();
+    let f = open_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(property(&f, "/Sheet1/cf[1]", "value"), "1");
+    assert_eq!(property(&f, "/Sheet1/cf[1]", "value2"), "A1+3");
+    assert_eq!(property(&f, "/Sheet1/cf[2]", "min"), "$A$1");
+    assert_eq!(property(&f, "/Sheet1/cf[2]", "max"), "50%");
+    let repeated = f
+        .set(
+            "/Sheet1/cf[2]",
+            props! { Key::wire("min") => "$A$1", Key::wire("max") => "50%" },
+        )
+        .unwrap();
+    assert_eq!(repeated.to_bytes().unwrap(), f.to_bytes().unwrap());
+    for text in ["=", "==1", "= =1"] {
+        let err = f
+            .set("/Sheet1/cf[1]", props! { Key::wire("VaLuE1") => text })
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("VaLuE1"));
+        assert_eq!(err.code(), Code::InvalidValue);
+    }
+}

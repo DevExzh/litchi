@@ -8,7 +8,7 @@
 //! substream (and of the drawing group for drawings), so every other record
 //! keeps its bytes.
 //!
-//! Formulas (CF values and rules, validation formulas) are text without a
+//! Formulas (CF values and rules, validation formulas) accept an optional
 //! leading `=`, compiled by the BIFF8 tokenizer: same-sheet references,
 //! numbers, strings, operators and built-in functions. Colors of a
 //! conditional format's formatting are palette entries of the workbook (the
@@ -34,6 +34,7 @@ use super::spec::Kind;
 use super::write::{StepPatch, WriteCommit};
 use super::{Nav, Xls};
 use crate::error::{Code, Error, Result, refusal_code};
+use crate::format::workbook::formula_input;
 use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
@@ -1775,14 +1776,15 @@ fn cf_threshold(
     let Some(value) = value else {
         return Ok((fallback, None));
     };
-    let (kind, text) = if let Some(rest) = value.strip_suffix('%') {
+    let (kind, text) = if let Some(body) = formula_input::threshold(value) {
+        (7, body)
+    } else if let Some(rest) = value.strip_suffix('%') {
         (4, rest)
     } else if let Some((prefix, rest)) = value.split_once(':') {
         let kind = match prefix.to_ascii_lowercase().as_str() {
             "percent" => 4,
             "percentile" => 5,
             "num" | "number" => 1,
-            "formula" => 7,
             _ => {
                 return Err(invalid(
                     key,
@@ -1958,8 +1960,8 @@ fn cf_request(
     let mut request = CfRequest::default();
     let operation = edit.operation();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
-    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
-        if let Arg::Text(value) = &arg
+    for ((key, name, mut arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &mut arg
             && rule_formula::conditional(
                 FileFormat::Xls,
                 edit,
@@ -1990,13 +1992,7 @@ fn cf_request(
             CfKey::Operator => request.operator = Some(cf_operator(name, &text())?),
             CfKey::Value => request.value = arg.text(),
             CfKey::Value2 => request.value2 = arg.text(),
-            CfKey::Formula => {
-                let formula = text();
-                if formula.starts_with('=') {
-                    return Err(invalid(name, "a formula is written without a leading ="));
-                }
-                request.formula = Some(formula);
-            },
+            CfKey::Formula => request.formula = arg.text(),
             CfKey::Text => request.text = arg.text(),
             CfKey::Rank => {
                 request.rank = Some(
@@ -2686,7 +2682,8 @@ fn validation_formula(
     origin: sf::Area,
 ) -> Result<(Vec<u8>, bool)> {
     let value = value.trim();
-    if value.encode_utf16().count() > 255 {
+    let marked = value.strip_prefix('=');
+    if marked.unwrap_or(value).encode_utf16().count() > 255 {
         return Err(invalid(
             key,
             "a validation formula holds at most 255 characters",
@@ -2700,7 +2697,7 @@ fn validation_formula(
         };
         rule_tokens(key, formula, origin, compile)
     };
-    if let Some(rest) = value.strip_prefix('=') {
+    if let Some(rest) = marked {
         return Ok((formula_tokens(key, rest, origin)?, false));
     }
     if list {

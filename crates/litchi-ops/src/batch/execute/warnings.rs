@@ -552,6 +552,7 @@ fn formula_warning(
     };
     let valid = |text: &str| {
         use litchi_sheet::formula::Expr;
+        let text = crate::format::workbook::formula_input::expression(text);
         !text.starts_with('=')
             && text.encode_utf16().count() <= 8192
             && litchi_sheet::formula::text::parse(text)

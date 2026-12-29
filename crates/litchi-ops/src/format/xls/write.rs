@@ -1230,7 +1230,7 @@ const MAX_FORMULA_UNITS: usize = 8_192;
 fn invalid_formula() -> Error {
     Error::new(
         Code::InvalidValue,
-        "an XLS formula requires nonempty expression text without a leading '='",
+        "an XLS formula requires a nonempty expression with at most one leading '='",
     )
     .with_format(FileFormat::Xls)
     .with_property_wire("formula")

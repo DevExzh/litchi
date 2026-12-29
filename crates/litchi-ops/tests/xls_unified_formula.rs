@@ -225,7 +225,7 @@ fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
     let overflow = "9".repeat(400);
     let cases: [(&str, Code); 5] = [
         (&overflow, Code::InvalidValue),
-        ("=A1", Code::InvalidValue),
+        ("==A1", Code::InvalidValue),
         ("", Code::InvalidValue),
         ("Other!A1", Code::InvalidValue),
         ("SUM(", Code::InvalidValue),

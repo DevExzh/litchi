@@ -50,6 +50,7 @@ use super::spec::Kind;
 use super::write::{Commit, snapshot_limit};
 use super::{Nav, Xlsb};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::formula_input;
 use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
@@ -1869,14 +1870,15 @@ fn cf_threshold(
     let Some(value) = value else {
         return Ok(Threshold::new(fallback, None));
     };
-    let (kind, text) = if let Some(rest) = value.strip_suffix('%') {
+    let (kind, text) = if let Some(body) = formula_input::threshold(value) {
+        (7, body)
+    } else if let Some(rest) = value.strip_suffix('%') {
         (4, rest)
     } else if let Some((prefix, rest)) = value.split_once(':') {
         let kind = match prefix.to_ascii_lowercase().as_str() {
             "percent" => 4,
             "percentile" => 5,
             "num" | "number" => 1,
-            "formula" => 7,
             _ => {
                 return Err(invalid(
                     key,
@@ -1944,8 +1946,8 @@ fn cf_request(
     let mut request = CfRequest::default();
     let operation = edit.operation();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
-    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
-        if let Arg::Text(value) = &arg
+    for ((key, name, mut arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &mut arg
             && rule_formula::conditional(
                 FileFormat::Xlsb,
                 edit,
@@ -1976,13 +1978,7 @@ fn cf_request(
             CfKey::Operator => request.operator = Some(cf_operator(name, &text())?),
             CfKey::Value => request.value = arg.text(),
             CfKey::Value2 => request.value2 = arg.text(),
-            CfKey::Formula => {
-                let formula = text();
-                if formula.starts_with('=') {
-                    return Err(invalid(name, "a formula is written without a leading ="));
-                }
-                request.formula = Some(formula);
-            },
+            CfKey::Formula => request.formula = arg.text(),
             CfKey::Text => request.text = arg.text(),
             CfKey::Rank => {
                 request.rank = Some(
@@ -2628,13 +2624,14 @@ fn overlaps(left: &[Area], right: &[Area]) -> bool {
 /// options are quoted.
 fn validation_formula(key: &'static str, value: &str, list: bool) -> Result<String> {
     let value = value.trim();
-    if value.len() > 255 {
+    let marked = value.strip_prefix('=');
+    if marked.unwrap_or(value).len() > 255 {
         return Err(invalid(
             key,
             "a validation formula holds at most 255 characters",
         ));
     }
-    Ok(if let Some(rest) = value.strip_prefix('=') {
+    Ok(if let Some(rest) = marked {
         rest.to_owned()
     } else if list && !value.starts_with('"') {
         if value.contains('"') {

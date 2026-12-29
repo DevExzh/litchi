@@ -50,19 +50,19 @@ pub(crate) fn conditional<'a>(
     edit: Edit<'_>,
     wire: &str,
     name: &str,
-    value: &str,
+    value: &mut String,
     external_books: Option<usize>,
     previous: &dyn Fn() -> Option<crate::node::Value<'a>>,
 ) -> Result<bool> {
+    super::formula_input::conditional(format, wire, name, value)?;
     let (operation, operand) = match name {
-        "formula" | "value" | "value2" => (edit.operation(), value),
+        "formula" | "value" | "value2" => (edit.operation(), value.as_str()),
         "min" | "max" | "midpoint" => {
-            let Some((kind, expression)) = value.trim().split_once(':') else {
-                return Ok(false);
+            let Some(expression) = super::formula_input::threshold(value.trim()) else {
+                // A read exposes the operand without its kind. Reusing it
+                // must keep a formula threshold, even when it looks numeric.
+                return Ok(previous().as_ref().and_then(|v| v.as_str()) == Some(value.as_str()));
             };
-            if !kind.eq_ignore_ascii_case("formula") {
-                return Ok(false);
-            }
             // A threshold is optional, so warning mode can use its default.
             (Operation::Set, expression)
         },

@@ -15,7 +15,8 @@ Before sharing an edited XLS workbook, see
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
-properties.
+properties. Write a formula with or without its initial `=`. For example,
+`formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
 ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
@@ -636,7 +637,8 @@ It warns about other charts.
 
 ## Excel rule formulas
 
-Use a formula without a leading `=` for a conditional format. For a list
+Conditional formats accept an optional leading `=` in the formula, comparison
+values and formula thresholds such as `min=formula:=$A$1`. For a list
 validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
 also be a condition. In XLSX, a `time` validation accepts clock bounds such

@@ -2472,7 +2472,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 18] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSX OfficeCLI input policy",
-        reason: "numeric cell input is stored as a number unless type=string is requested. Formulas require text without a leading equals sign. Extended clear modes remain pending",
+        reason: "numeric cell input is stored as a number unless type=string is requested. Formulas accept an optional leading equals sign. Extended clear modes remain pending",
     },
     GapSpec {
         subject: Subject::Operation {

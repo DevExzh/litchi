@@ -1976,7 +1976,7 @@ fn authored_formula(value: Option<Scalar<'_>>, key: &str) -> Result<CellOperatio
         return Err(invalid_property(key, "formula must be text or null"));
     };
     validate_xml_text(value, key)?;
-    let formula = xlsx::Formula::new(value.to_owned().into_boxed_str())
+    let formula = xlsx::Formula::new(crate::format::workbook::formula_input::expression(value))
         .map_err(|error| native_property_error(error, key))?;
     Ok(CellOperation::Set(xlsx::cell::Content::from(formula)))
 }
@@ -3821,7 +3821,7 @@ mod tests {
     #[test]
     fn native_formula_validation_keeps_leaf_source() {
         let error =
-            authored_formula(Some(Scalar::Text("=A1")), "formula").expect_err("leading equals");
+            authored_formula(Some(Scalar::Text("==A1")), "formula").expect_err("repeated equals");
         assert_eq!(error.code(), Code::InvalidValue);
         assert!(std::error::Error::source(&error).is_some());
     }

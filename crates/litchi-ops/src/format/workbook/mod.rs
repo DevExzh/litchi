@@ -17,6 +17,7 @@ pub(crate) mod drawing;
 pub(crate) mod feature;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod fill;
+pub(crate) mod formula_input;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;

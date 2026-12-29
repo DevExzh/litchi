@@ -3003,9 +3003,9 @@ fn malformed_xlsx_cell_props_are_rejected_without_partial_writes() {
             original
                 .set(
                     CELL_C1,
-                    props! { litchi_ops::Key::wire("formula") => "=B1" },
+                    props! { litchi_ops::Key::wire("formula") => "==B1" },
                 )
-                .expect_err("leading equals must be refused"),
+                .expect_err("repeated equals must be refused"),
         );
         assert_value_refusal(
             original
