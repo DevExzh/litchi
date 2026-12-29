@@ -225,7 +225,7 @@ fn field(element: &Element, members: &[Item], table: Layout) -> Result<Kept> {
 }
 
 /// The members of a cache field.
-fn members(field: &Element) -> Result<Vec<Item>> {
+pub(super) fn members(field: &Element) -> Result<Vec<Item>> {
     (field.list("sharedItems").iter())
         .map(|item| {
             let text = item.text("v")?.unwrap_or_default();

@@ -786,6 +786,9 @@ impl<'f> Nav<'f> {
                     Pick::NotApplicable => Lookup::NotApplicable,
                 })
             },
+            (Item::Slide(slide), Kind::Zoom) => {
+                Ok(nav.pick_item(super::zoom::items(nav.file, slide.position)?, select))
+            },
             (Item::Slide(slide), Kind::Equation) => {
                 let found = super::equations::items(nav.file, slide.position, None)?;
                 Ok(nav.pick_item(found, select))
