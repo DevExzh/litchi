@@ -7,6 +7,7 @@
 
 pub(crate) mod axis;
 mod chartex;
+pub(super) mod layout;
 mod order;
 mod paint;
 pub(super) mod plot;
