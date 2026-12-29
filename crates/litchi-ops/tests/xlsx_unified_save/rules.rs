@@ -937,3 +937,22 @@ fn empty_text_does_not_displace_formulas_or_formats_in_the_replay_prefix() {
         assert!(open_bytes_owner(bytes, false).get("/Sheet1/A10000").is_ok());
     }
 }
+
+#[test]
+fn repeating_a_stored_comparison_with_equals_keeps_its_spelling() {
+    use litchi_ops::Key;
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData/><conditionalFormatting sqref="A1">
+        <cfRule type="cellIs" operator="between" priority="1">
+        <formula>=1</formula><formula>=5</formula></cfRule></conditionalFormatting></worksheet>"#
+    );
+    let bytes = package_with(false, &xml);
+    let file = open_bytes_owner(bytes.clone(), false);
+    let repeated = file
+        .set(
+            "/Data/cf[1]",
+            props! {Key::wire("value") => "=1", Key::wire("value2") => "=5"},
+        )
+        .unwrap();
+    assert_eq!(repeated.to_bytes().unwrap(), bytes);
+}
