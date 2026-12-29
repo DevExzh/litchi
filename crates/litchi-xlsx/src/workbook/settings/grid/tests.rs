@@ -34,8 +34,15 @@ fn apply(body: &str, shift: Shift<'_>, change: Change<'_>) -> crate::Result<Stri
         r#"<worksheet xmlns="{ns}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">{body}</worksheet>"#
     );
     Ok(String::from_utf8(
-        xml::rewrite(source.as_bytes(), shift, Some(change), "Sheet1", 0, false)?
-            .unwrap_or_else(|| source.into_bytes()),
+        xml::rewrite(
+            source.as_bytes(),
+            shift,
+            Some((change, false)),
+            "Sheet1",
+            0,
+            false,
+        )?
+        .unwrap_or_else(|| source.into_bytes()),
     )
     .unwrap())
 }
@@ -205,10 +212,13 @@ fn earlier_deletions_can_destroy_a_relative_operand_before_its_anchor_moves() {
     let after = xml::rewrite(
         xml,
         shift,
-        Some(Change::DeleteLines {
-            rows: true,
-            positions: &cuts,
-        }),
+        Some((
+            Change::DeleteLines {
+                rows: true,
+                positions: &cuts,
+            },
+            false,
+        )),
         "Sheet1",
         0,
         false,
@@ -248,7 +258,8 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             xml.as_bytes().to_vec(),
         )));
         assert!(
-            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2, &Default::default()).is_err(),
+            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2, &Default::default(), None)
+                .is_err(),
             "{xml}"
         );
     }
@@ -291,7 +302,7 @@ fn shape_links_are_refused_only_if_their_cells_move() {
             .unwrap()
             .rels_mut()
             .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
-        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default()) {
+        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default(), None) {
             Ok(()) => assert!(!moved, "{target}"),
             Err(error) => {
                 let text = error.to_string();
@@ -531,8 +542,14 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 ct::SML_TABLE.to_owned(),
                 xml.into_bytes(),
             )));
-            let result =
-                super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default());
+            let result = super::markup::check_parts(
+                &pkg,
+                sheets,
+                0,
+                ROW_BEFORE_2,
+                &Default::default(),
+                None,
+            );
             if formula.starts_with('\'') {
                 let message = result.unwrap_err().to_string();
                 assert!(

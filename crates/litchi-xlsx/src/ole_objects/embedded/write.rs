@@ -258,7 +258,7 @@ pub fn valid_program(p: &str) -> bool {
     litchi_ooxml_common::embedded::is_prog_id(p) && p.len() < 39 && !p.contains(['-', '_'])
 }
 
-fn markers(
+pub(super) fn markers(
     fragment: &[u8],
     anchor: &markup::Anchor,
 ) -> Result<Vec<(std::ops::Range<usize>, String)>> {
@@ -307,7 +307,7 @@ fn position(
     }
     if let Some(drawing) = objects::drawing_of(opc.get_part(sheet)?.rels())? {
         let xml = opc.get_part(&drawing)?.blob();
-        if let Some(span) = markup::scan_drawing(xml, Some(&format!("_x0000_s{id}")))?.object {
+        if let Some(span) = markup::scan_drawing(xml)?.object(id) {
             let fragment = &xml[span.clone()];
             let edits = markers(fragment, &frame.anchor)?;
             let mut out = xml.to_vec();

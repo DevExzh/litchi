@@ -162,3 +162,33 @@ fn fixed_and_resizable_attachments_follow_excel_placement() {
     assert!(resizable.remove("/Sheet1/2:7").is_err());
     assert!(resizable.to_bytes().unwrap() == before);
 }
+
+#[test]
+fn a_shape_beside_an_attachment_still_follows_a_cell_shift() {
+    let sheet = blank()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("geometry"), "rect")
+                .prop(Key::wire("x"), 1)
+                .prop(Key::wire("y"), 8)
+                .prop(Key::wire("width"), 1),
+        )
+        .unwrap()
+        .file;
+    let shifted = run(&sheet, &format!("[{ADD},{UP}]"), BatchMode::Atomic);
+    assert_eq!(prop(&shifted, PATH, "anchor"), "B1:F6");
+    assert_eq!(prop(&shifted, "/Sheet1/shape[1]", "y"), "7");
+}
+
+#[test]
+fn a_taller_row_changes_the_far_marker_but_not_the_objects_height() {
+    let file = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    let edited = run(
+        &file,
+        r#"[{"command":"add","parent":"/Sheet1","type":"row","index":2,"props":{"height":"30pt"}}]"#,
+        BatchMode::Atomic,
+    );
+    assert_eq!(prop(&edited, PATH, "anchor"), "B2:F6");
+    assert!(xml(&edited, "/xl/drawings/vmlDrawing1.vml").contains("height:90pt"));
+}

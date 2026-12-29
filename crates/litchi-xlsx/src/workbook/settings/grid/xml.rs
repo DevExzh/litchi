@@ -38,7 +38,7 @@ impl Attributes<'_> {
 pub(super) fn rewrite(
     bytes: &[u8],
     shift: Shift<'_>,
-    change: Option<Change<'_>>,
+    change: Option<(Change<'_>, bool)>,
     sheet: &str,
     index: usize,
     workbook: bool,
@@ -66,7 +66,7 @@ fn number(value: &str) -> GridResult<u32> {
 fn scan(
     bytes: &[u8],
     shift: Shift<'_>,
-    change: Option<Change<'_>>,
+    change: Option<(Change<'_>, bool)>,
     sheet: &str,
     index: usize,
     workbook: bool,
@@ -113,6 +113,8 @@ fn scan(
     let mut rule: Option<Rule> = None;
     let mut extended = false;
     let selected = change.is_some();
+    let objects = change.is_some_and(|(_, objects)| objects);
+    let change = change.map(|(c, _)| c);
     let mut frozen_at_insert = false;
     let mut drop_at = None;
     let mut moving = None;
@@ -335,7 +337,9 @@ fn scan(
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
         }
-        if matches!(name, "controls" | "oleObjects") && !selected && shift.band.is_some() {
+        if name == "oleObjects" && depth == 1 && !workbook && (objects || !selected)
+            || name == "controls" && !selected && shift.band.is_some()
+        {
             if empty {
                 continue;
             }
@@ -346,10 +350,11 @@ fn scan(
             };
             reader.read_to_end(tag.name()).map_err(|_| reason)?;
             shift
-                .links(
+                .check_links(
                     &bytes[start..bytes.len() - reader.get_ref().len()],
                     sheet,
-                    Some(false),
+                    Some(selected),
+                    false,
                 )
                 .map_err(|_| reason)?;
             continue;
@@ -777,6 +782,7 @@ fn scan(
                 "filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
+                "legacyDrawing" if objects => {},
                 "tableParts" | "legacyDrawing" if band.is_none() => {
                     return Err("unsupported drawing or table");
                 },

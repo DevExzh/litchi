@@ -1,0 +1,237 @@
+//! Relocate each attachment once, then splice all representations by shape id.
+use super::{
+    collection, legacy_drawing,
+    markup::{self, Anchor, Frame, Grid},
+    scan, vml, vml_anchor, vml_limits,
+    write::markers,
+};
+use crate::{
+    Result,
+    ole_objects::OleObjectAnchor,
+    part_edit::{Staged, WorksheetLayout},
+    workbook::settings::splice,
+};
+use litchi_opc::PackURI;
+use std::{collections::HashMap, ops::Range};
+
+fn ambiguous() -> crate::Error {
+    super::write::unsupported(
+        "edit_grid",
+        "cannot match embedded file anchors. Repair or move the objects in Excel first",
+    )
+}
+
+fn spans(entries: Vec<markup::Entry>) -> Result<HashMap<u32, Range<usize>>> {
+    let mut map = HashMap::new();
+    for entry in entries {
+        if map
+            .insert(entry.shape_id.ok_or_else(ambiguous)?, entry.span)
+            .is_some()
+        {
+            return Err(ambiguous());
+        }
+    }
+    Ok(map)
+}
+
+// A fixed object keeps both physical coordinates. For move-only objects
+// only the near corner follows the grid. Keeping an index delta would
+// resize an object across unequal row heights or column widths.
+fn place(
+    old: &Grid,
+    new: &Grid,
+    anchor: &OleObjectAnchor,
+    shift: &dyn Fn(&mut OleObjectAnchor) -> Result<()>,
+) -> Result<Option<Frame>> {
+    let before = old.frame_at(anchor).ok_or_else(ambiguous)?;
+    let mut moved = anchor.clone();
+    let resize = anchor.size_with_cells == Some(true);
+    if anchor.move_with_cells == Some(true) || resize {
+        shift(&mut moved)?;
+    } else {
+        moved.from = new
+            .frame_from(Default::default(), (before.left_pt, before.top_pt))
+            .anchor
+            .to;
+    }
+    if moved == *anchor && new.frame_at(anchor) == Some(before) {
+        return Ok(None);
+    }
+    let after = if resize {
+        new.frame_at(&moved).ok_or_else(|| {
+            super::write::unsupported(
+                "edit_grid",
+                "the edit would erase an embedded file. Move or remove it first",
+            )
+        })?
+    } else {
+        new.frame_from(moved.from, (before.width_pt, before.height_pt))
+    };
+    if before == after {
+        return Ok(None);
+    }
+    if !resize
+        && new
+            .frame_at(&OleObjectAnchor {
+                from: after.anchor.from,
+                to: after.anchor.to,
+                ..moved
+            })
+            .is_none_or(|actual| {
+                (actual.width_pt - after.width_pt).abs() > 0.001
+                    || (actual.height_pt - after.height_pt).abs() > 0.001
+            })
+    {
+        return Err(super::write::unsupported(
+            "edit_grid",
+            "the embedded file would cross the worksheet edge. Move it first",
+        ));
+    }
+    Ok(Some(after))
+}
+
+fn patch(
+    xml: &[u8],
+    span: Range<usize>,
+    anchor: &Anchor,
+    edits: &mut Vec<(Range<usize>, String)>,
+) -> Result<()> {
+    for (range, value) in markers(&xml[span.clone()], anchor)? {
+        edits.push((span.start + range.start..span.start + range.end, value));
+    }
+    Ok(())
+}
+
+pub(crate) fn relocate(
+    staged: &mut Staged,
+    sheet: &PackURI,
+    source: &[u8],
+    drawing: Option<&PackURI>,
+    shift: &dyn Fn(&mut OleObjectAnchor) -> Result<()>,
+    sibling: &dyn Fn(&[u8]) -> Result<Option<String>>,
+) -> Result<bool> {
+    let xml = staged.blob(sheet)?;
+    let layout = WorksheetLayout::for_settings(xml)?;
+    let objects = scan::objects(xml, Some(&layout))?
+        .ok_or_else(ambiguous)?
+        .objects;
+    let mut entries = spans(collection(xml, &layout)?.ok_or_else(ambiguous)?.entries)?;
+    let (_, legacy) = legacy_drawing(staged.opc(), sheet, &layout)?.ok_or_else(ambiguous)?;
+    let vml = staged.blob(&legacy)?;
+    let mut pictures = HashMap::new();
+    for shape in vml::shapes(vml, &vml_limits(staged.opc()))? {
+        if shape.note.is_some() {
+            continue;
+        }
+        let fragment = &vml[shape.span.clone()];
+        let Some(id) = markup::vml_shape_id(fragment).filter(|id| entries.contains_key(id)) else {
+            if vml::contains(fragment, b":Anchor") {
+                return Err(super::write::unsupported(
+                    "edit_grid",
+                    "a separate VML shape also has a cell anchor. Move it first",
+                ));
+            }
+            continue;
+        };
+        if pictures.insert(id, shape.span).is_some() {
+            return Err(ambiguous());
+        }
+    }
+    let dml = drawing
+        .map(|part| staged.blob(part))
+        .transpose()?
+        .unwrap_or_default();
+    let mut drawing_edits = Vec::new();
+    let mut hidden = HashMap::new();
+    for entry in markup::scan_drawing(dml)?.entries {
+        if let Some(id) = entry.shape_id
+            && entries.contains_key(&id)
+        {
+            if hidden.insert(id, entry.span).is_some() {
+                return Err(ambiguous());
+            }
+        } else if let Some(replacement) = sibling(&dml[entry.span.clone()])? {
+            drawing_edits.push((entry.span, replacement));
+        }
+    }
+    let old = Grid::read_rows(source, 0..=litchi_sheet::ROWS - 1)?;
+    let new = Grid::read_rows(xml, 0..=litchi_sheet::ROWS - 1)?;
+    let (mut worksheet_edits, mut vml_edits) = (Vec::new(), Vec::new());
+    for object in objects {
+        let id = object.shape_id;
+        let entry = entries.remove(&id).ok_or_else(ambiguous)?;
+        let picture = pictures.remove(&id).ok_or_else(ambiguous)?;
+        let shape = &vml[picture.clone()];
+        let mut legacy_anchor = vml_anchor(shape).ok_or_else(ambiguous)?;
+        // In legacy ClientData the flags mean the corresponding action is disabled.
+        legacy_anchor.move_with_cells = Some(!vml::contains(shape, b"<x:MoveWithCells"));
+        legacy_anchor.size_with_cells = Some(!vml::contains(shape, b"<x:SizeWithCells"));
+        let anchor = object
+            .properties
+            .as_ref()
+            .map_or(&legacy_anchor, |p| &p.anchor);
+        let drawing_span = hidden.remove(&id);
+        let Some(frame) = place(&old, &new, anchor, shift)? else {
+            continue;
+        };
+        if object.properties.is_some() {
+            patch(xml, entry, &frame.anchor, &mut worksheet_edits)?;
+        }
+        if let Some(span) = drawing_span {
+            patch(dml, span, &frame.anchor, &mut drawing_edits)?;
+        }
+        let resized = markup::resize_vml_shape(shape, &frame, true);
+        vml_edits.push((
+            picture,
+            String::from_utf8(resized).map_err(|_| ambiguous())?,
+        ));
+    }
+    if !entries.is_empty() {
+        return Err(ambiguous());
+    }
+    let mut changed = false;
+    for (part, edits) in [
+        (Some(sheet), worksheet_edits),
+        (Some(&legacy), vml_edits),
+        (drawing, drawing_edits),
+    ] {
+        if let Some(part) = part
+            && !edits.is_empty()
+        {
+            changed |= staged.replace_blob(part, splice(staged.blob(part)?, edits)?)?;
+        }
+    }
+    Ok(changed)
+}
+
+impl Grid {
+    fn frame_at(&self, a: &OleObjectAnchor) -> Option<Frame> {
+        use super::markup::EMU_PER_POINT;
+        let pos = |m: super::OleObjectMarker| {
+            if m.row >= litchi_sheet::ROWS
+                || m.column >= litchi_sheet::COLUMNS
+                || !(0..=i64::from(i32::MAX)).contains(&m.row_offset)
+                || !(0..=i64::from(i32::MAX)).contains(&m.column_offset)
+            {
+                return None;
+            }
+            let (x, y) = self.offset_pt(m.column, m.row);
+            Some((
+                x + m.column_offset as f64 / EMU_PER_POINT,
+                y + m.row_offset as f64 / EMU_PER_POINT,
+            ))
+        };
+        let (left_pt, top_pt) = pos(a.from)?;
+        let (right, bottom) = pos(a.to)?;
+        (right > left_pt && bottom > top_pt).then_some(Frame {
+            anchor: Anchor {
+                from: a.from,
+                to: a.to,
+            },
+            left_pt,
+            top_pt,
+            width_pt: right - left_pt,
+            height_pt: bottom - top_pt,
+        })
+    }
+}

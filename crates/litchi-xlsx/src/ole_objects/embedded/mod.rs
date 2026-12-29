@@ -19,6 +19,8 @@ pub use write::{Change, bounds, valid_program};
 
 pub(crate) mod markup;
 mod read;
+mod relocate;
+pub(crate) use relocate::relocate;
 mod write;
 
 /// The largest shape id Office supports for an OLE object.
@@ -167,7 +169,7 @@ pub(crate) fn add_object(
     // has one, else in a new block past every block a VML drawing claims.
     let mut taken: HashSet<u32> = existing.iter().map(|object| object.shape_id).collect();
     if let Some(name) = &drawing {
-        taken.extend(markup::scan_drawing(opc.get_part(name)?.blob(), None)?.ids);
+        taken.extend(markup::scan_drawing(opc.get_part(name)?.blob())?.ids);
     }
     let allocation =
         crate::vml_ids::allocate(opc, vml.as_ref().map(|(_, name)| name), sheet, &taken)?;
@@ -336,7 +338,6 @@ pub(crate) fn set_object(
     // A VML drawing or drawing whose part is missing is left alone.
     let vml =
         legacy_drawing(opc, worksheet, &layout)?.filter(|(_, name)| opc.get_part(name).is_ok());
-    let spid = format!("_x0000_s{shape_id}");
 
     // The VML shape, its image relationship and the other shapes' ones.
     let mut vml_shape: Option<(PackURI, Range<usize>)> = None;
@@ -504,7 +505,7 @@ pub(crate) fn set_object(
         && opc.get_part(&name).is_ok()
     {
         let drawing_xml = opc.get_part(&name)?.blob();
-        if let Some(span) = markup::scan_drawing(drawing_xml, Some(&spid))?.object {
+        if let Some(span) = markup::scan_drawing(drawing_xml)?.object(shape_id) {
             let edits = markup::marker_edits(&drawing_xml[span.clone()], b"to", &frame.anchor.to)?;
             let anchor = markup::splice(&drawing_xml[span.clone()], edits);
             let mut out = drawing_xml.to_vec();
@@ -679,9 +680,9 @@ pub(crate) fn remove_object(
         && opc.get_part(&name).is_ok()
     {
         let drawing_xml = opc.get_part(&name)?.blob().to_vec();
-        let scan = markup::scan_drawing(&drawing_xml, Some(&format!("_x0000_s{shape_id}")))?;
-        if let Some(span) = scan.object {
-            if scan.children == 1 && opc.get_part(&name)?.rels().iter().next().is_none() {
+        let scan = markup::scan_drawing(&drawing_xml)?;
+        if let Some(span) = scan.object(shape_id) {
+            if scan.entries.len() == 1 && opc.get_part(&name)?.rels().iter().next().is_none() {
                 let layout = WorksheetLayout::scan(&xml)?;
                 if let Some(child) = layout.child("drawing")
                     && let Some(id) = child.relationship_id.clone()
