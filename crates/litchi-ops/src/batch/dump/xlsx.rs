@@ -47,6 +47,7 @@ pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text
 #[derive(Default)]
 pub(super) struct Drawings {
     items: Vec<(usize, ElementKind, Props<'static>)>,
+    attachments: Vec<(usize, Props<'static>)>,
     media: std::collections::HashSet<String>,
     bytes: usize,
 }
@@ -56,23 +57,56 @@ impl Drawings {
         &mut self,
         node: &crate::format::xlsx::Node<'_>,
         index: usize,
-        images: bool,
-    ) -> (bool, bool) {
+        links: litchi_xlsx::drawing::DrawingLinks,
+        warnings: &mut Vec<crate::Error>,
+    ) -> (bool, bool, Option<usize>) {
+        let mut ids = std::collections::HashSet::new();
+        let mut full = 0;
+        let skipped = node.dump_attachments(
+            &mut self.media,
+            &mut self.bytes,
+            &mut ids,
+            &mut |number, props, omitted| {
+                if self.attachments.len() < SemanticLimits::default().max_operations() {
+                    if !omitted.is_empty() {
+                        warnings.push(crate::Error::new(
+                            crate::Code::UnsupportedProperty,
+                            format!(
+                                "dump skipped {} on /sheet[{index}]/ole[{number}]",
+                                omitted.join(", ")
+                            ),
+                        ));
+                    }
+                    self.attachments.push((index, props));
+                } else {
+                    full += 1;
+                }
+            },
+        );
+        if !links.present {
+            return (false, false, skipped.map(|n| n + full));
+        }
+        let images = links.images;
         let (mut image, mut shape) = (false, false);
         let (mut pictures, mut drawings) = node
-            .dump_objects(&mut self.media, &mut self.bytes, &mut |kind, props| {
-                if self.items.len() < SemanticLimits::default().max_operations() {
-                    self.items.push((index, kind, props));
-                } else if kind == ElementKind::Picture {
-                    image = true;
-                } else {
-                    shape = true;
-                }
-            })
+            .dump_objects(
+                &mut self.media,
+                &mut self.bytes,
+                &ids,
+                &mut |kind, props| {
+                    if self.items.len() < SemanticLimits::default().max_operations() {
+                        self.items.push((index, kind, props));
+                    } else if kind == ElementKind::Picture {
+                        image = true;
+                    } else {
+                        shape = true;
+                    }
+                },
+            )
             .unwrap_or((images, !images));
         pictures |= image;
         drawings |= shape;
-        (pictures, drawings)
+        (pictures, drawings, skipped.map(|n| n + full))
     }
 }
 
@@ -591,10 +625,9 @@ impl Sheets {
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,
-                if kind == ElementKind::Picture {
-                    "pictures"
-                } else {
-                    "shapes"
+                match kind {
+                    ElementKind::Picture => "pictures",
+                    _ => "shapes",
                 },
                 kind,
                 props,
