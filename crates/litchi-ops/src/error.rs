@@ -347,6 +347,7 @@ pub enum Source {
     #[cfg(any(
         feature = "doc",
         feature = "docx",
+        feature = "pptx",
         feature = "xls",
         feature = "ppt",
         feature = "encryption"
@@ -485,6 +486,7 @@ impl Source {
             #[cfg(any(
                 feature = "doc",
                 feature = "docx",
+                feature = "pptx",
                 feature = "xls",
                 feature = "ppt",
                 feature = "encryption"
@@ -1717,6 +1719,7 @@ impl Classify for litchi_opc::OpcError {
 #[cfg(any(
     feature = "doc",
     feature = "docx",
+    feature = "pptx",
     feature = "xls",
     feature = "ppt",
     feature = "encryption"
@@ -3371,7 +3374,7 @@ from_leaf!(
     litchi_opc::OpcError => Opc, None
 );
 from_leaf!(
-    #[cfg(any(feature = "doc", feature = "docx", feature = "xls", feature = "ppt", feature = "encryption"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "pptx", feature = "xls", feature = "ppt", feature = "encryption"))]
     litchi_cfb::OleError => Cfb, None
 );
 from_leaf!(#[cfg(feature = "docx")] litchi_docx::Error => Docx, Some(FileFormat::Docx));

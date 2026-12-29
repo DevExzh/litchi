@@ -310,8 +310,7 @@ impl Transfer<'_> {
                     err
                 }
             })?;
-            let fragment = if duplicate && memchr::memmem::find(&fragment, b"creationId").is_some()
-            {
+            let fragment = if duplicate && copy_plan::identities::present(&fragment) {
                 copy_plan::identities::rewrite(
                     &fragment,
                     shape_id ^ destination.id.rotate_left(16),

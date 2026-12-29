@@ -1,5 +1,7 @@
 //! Copy automatic drawing and paragraph styles, preserving unedited properties.
 
+mod attributes;
+pub use attributes::AttributeScope;
 mod prefixes;
 pub use prefixes::StyleTags;
 

@@ -6,6 +6,8 @@ use litchi_ops::{BatchMode, File, Key, NewNode, props};
 
 #[path = "pptx_dump_drawings/partial.rs"]
 mod partial;
+#[path = "pptx_dump_drawings/zoom.rs"]
+mod zoom;
 
 const SLIDE: &str = "/slide[1]";
 const GROUP: &str = "/slide[1]/group[1]";

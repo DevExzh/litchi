@@ -1118,26 +1118,7 @@ fn add(
         return super::runs::add(file, sheet, (row, column), node, limits);
     }
     if let Some((feature, implied)) = super::feature_write::feature_kind(kind, node.props()) {
-        let parent = match parent {
-            Target::Sheet(sheet) => super::feature_write::Parent {
-                sheet,
-                reference: None,
-            },
-            Target::Cell { sheet, row, column } => super::feature_write::Parent {
-                sheet,
-                reference: Some((row, column, row, column)),
-            },
-            Target::Range { sheet, rect } => super::feature_write::Parent {
-                sheet,
-                reference: Some(rect),
-            },
-            _ => {
-                return Err(refusal(
-                    Code::UnsupportedType,
-                    "worksheet features are added under a worksheet, a cell or a range",
-                ));
-            },
-        };
+        let parent = parent.feature_parent()?;
         return super::feature_write::add(file, &parent, feature, implied, node, limits);
     }
     if kind.eq_ignore_ascii_case("sheet") || kind.eq_ignore_ascii_case("worksheet") {
