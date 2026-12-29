@@ -404,6 +404,16 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
     }
     let options = ViewOptions::default().depth(args.depth);
     let nodes = matches.collect::<Result<Vec<_>>>()?;
+    if nodes.is_empty()
+        && matches!(&file, File::Pptx(_))
+        && ["model3d", "3dmodel", "glb", "model"]
+            .iter()
+            .any(|name| args.selector.trim().eq_ignore_ascii_case(name))
+    {
+        eprintln!(
+            "hint: model3d lists top-level models only. Ungroup grouped models in PowerPoint to address them individually."
+        );
+    }
     let mut out = node_output(out, nodes.first());
     if json {
         if matches!(&file, File::Pages(_) | File::Keynote(_) | File::Numbers(_)) {

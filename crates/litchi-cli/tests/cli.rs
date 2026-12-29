@@ -24,6 +24,8 @@ mod odp;
 mod ppt_chart;
 #[path = "cli/ppt_navigation.rs"]
 mod ppt_navigation;
+#[path = "cli/pptx_model.rs"]
+mod pptx_model;
 #[path = "cli/templates.rs"]
 mod templates;
 #[path = "cli/xls_cell_runs.rs"]
