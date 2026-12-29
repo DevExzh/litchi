@@ -5,6 +5,13 @@ use super::{Code, Docx, Error, HashMap, Props, R, Result};
 use litchi_docx::SemanticLimits;
 use std::sync::Arc;
 
+/// The join pass works on spliced XML. Carry the original offsets of
+/// ordinary paragraph marks so an unsafe chain can be left intact.
+pub(super) struct Trial {
+    pub budget: usize,
+    pub chain: Vec<usize>,
+}
+
 pub(super) struct Review<'a> {
     doc: &'a Docx,
     key: &'a str,
@@ -38,10 +45,15 @@ impl<'a> Review<'a> {
             return Ok(before.clone());
         }
         let doc = self.doc;
-        let plan = |selection: &HashMap<usize, R>| {
-            doc.review_xml(before, limits, selection, accept, budget)
+        let mut trial = Trial {
+            budget,
+            chain: Vec::new(),
         };
-        let original = match plan(&selected) {
+        let plan = |selection: &HashMap<usize, R>, trial: &mut Trial| {
+            trial.chain.clear();
+            doc.review_xml(before, limits, selection, accept, trial)
+        };
+        let original = match plan(&selected, &mut trial) {
             Err(e) if e.code() == Code::UnsupportedCapability && self.warnings.is_some() => e,
             result => return result,
         };
@@ -83,36 +95,63 @@ impl<'a> Review<'a> {
                         "Too many conflicting revisions in {part} to isolate safely. Review smaller groups by author or type."
                     )).with_property_wire(self.key)
                 })?;
-                match plan(&subset) {
+                match plan(&subset, &mut trial) {
                     Ok(_) => {},
                     Err(e) if e.code() == Code::UnsupportedCapability => pending.push((half, e)),
                     Err(e) => return Err(e),
                 }
             }
         }
+        // Two individually safe joins can carry text across a boundary
+        // together. Replan without the entire offending chain, never
+        // joining results from independent probes.
+        selected.retain(|at, _| !failed.contains_key(at));
+        let mut unresolved = None;
+        let after = loop {
+            if selected.is_empty() {
+                break before.clone();
+            }
+            match plan(&selected, &mut trial) {
+                Ok(after) => break after,
+                Err(error) if error.code() == Code::UnsupportedCapability => {
+                    if trial.chain.is_empty() || remaining == 0 {
+                        unresolved = Some(error);
+                        selected.clear();
+                        break before.clone();
+                    }
+                    remaining -= 1;
+                    for at in &trial.chain {
+                        selected.remove(at);
+                        failed.insert(
+                            *at,
+                            Error::new(Code::UnsupportedCapability, error.message().to_owned()),
+                        );
+                    }
+                },
+                Err(error) => return Err(error),
+            }
+        };
         for (i, (at, kind)) in records.iter().enumerate() {
-            if let Some(error) = failed.remove(at) {
-                selected.remove(at);
-                self.skipped(&format!("{part} /revision[{}] ({kind})", i + 1), error)?;
+            if !selected.contains_key(at)
+                && let Some(error) = failed.get(at).or(unresolved.as_ref())
+            {
+                self.skipped(
+                    &format!("{part} /revision[{}] ({kind})", i + 1),
+                    error.message(),
+                )?;
             }
         }
-        // Recheck ranges and dependencies across group boundaries in one
-        // final plan. This is the only candidate that can be published.
-        if selected.is_empty() {
-            Ok(before.clone())
-        } else {
-            plan(&selected)
-        }
+        Ok(after)
     }
 
-    pub(super) fn skipped(&mut self, part: &str, error: Error) -> Result<()> {
+    pub(super) fn skipped(&mut self, part: &str, reason: &str) -> Result<()> {
         let Some((warnings, index)) = self.warnings.as_mut() else {
-            return Err(error);
+            return Err(Error::new(Code::UnsupportedCapability, reason.to_owned()));
         };
         warnings.push(
             Error::new(
                 Code::UnsupportedProperty,
-                format!("Left {part} for review in Word. {}", error.message()),
+                format!("Left {part} for review in Word. {reason}"),
             )
             .with_item(*index)
             .with_property_wire(self.key)

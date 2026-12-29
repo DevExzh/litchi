@@ -30,7 +30,7 @@ impl Docx {
         for part in parts {
             let name = part.name();
             let Some(before) = source_or(self, |p| p.part_xml(name), |p| p.part_xml(name))? else {
-                bulk.skipped(name, unsupported("the related story is missing"))?;
+                bulk.skipped(name, "the related story is missing")?;
                 continue;
             };
             // Check local names without assuming a namespace prefix. The
@@ -52,7 +52,7 @@ impl Docx {
             let records = match Reader::new(limits.revisions_value()).main_xml(&before) {
                 Ok(records) => records,
                 Err(litchi_docx::Error::InvalidFormat(_) | litchi_docx::Error::Xml(_)) => {
-                    bulk.skipped(name, unsupported("the story has invalid revision markup"))?;
+                    bulk.skipped(name, "the story has invalid revision markup")?;
                     continue;
                 },
                 Err(error) => return Err(error.into()),
@@ -71,10 +71,7 @@ impl Docx {
             }
             // The relationship alone cannot authorize editing a different kind of part.
             if !matches_root(&before, part.kind())? {
-                bulk.skipped(
-                    name,
-                    unsupported("the story root does not match its relationship"),
-                )?;
+                bulk.skipped(name, "the story root does not match its relationship")?;
                 continue;
             }
             let after = bulk.apply(&before, limits, selected, accept, *budget, name)?;

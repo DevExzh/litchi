@@ -3,9 +3,12 @@ use crate::{BatchMode, OpenOptions, SourceMode};
 use std::io::{Cursor, Read as _, Write as _};
 
 fn story_package(main: &str, contents: &str) -> Vec<u8> {
+    package_with_header(&format!("<w:p>{main}</w:p>"), contents, None)
+}
+
+fn package_with_header(main: &str, contents: &str, header: Option<&str>) -> Vec<u8> {
     const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    let document =
-        format!(r#"<w:document xmlns:w="{WORD}"><w:body><w:p>{main}</w:p></w:body></w:document>"#);
+    let document = format!(r#"<w:document xmlns:w="{WORD}"><w:body>{main}</w:body></w:document>"#);
     let mut rels = String::from(
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
     );
@@ -38,7 +41,8 @@ fn story_package(main: &str, contents: &str) -> Vec<u8> {
     for (i, (kind, root, element)) in parts.iter().enumerate() {
         let body = match *kind {
             "settings" => "<w:trackRevisions/>".to_owned(),
-            "header" | "footer" => format!("<w:p>{contents}</w:p>"),
+            "header" => header.map_or_else(|| format!("<w:p>{contents}</w:p>"), str::to_owned),
+            "footer" => format!("<w:p>{contents}</w:p>"),
             _ => format!(r#"<w:{element} w:id="1"><w:p>{contents}</w:p></w:{element}>"#),
         };
         types.push_str(&format!(r#"<Override PartName="/word/item{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>"#));
@@ -106,6 +110,55 @@ fn related_stories_are_reviewed_once_even_without_a_main_revision() {
                     );
                 }
             }
+        }
+    }
+}
+
+const CONTROL: &str = "<w:sdt><w:sdtPr/><w:sdtContent><w:p/><w:p/></w:sdtContent></w:sdt>";
+
+fn marked(kind: &str, runs: &str) -> String {
+    format!(r#"<w:p><w:pPr><w:rPr><w:{kind} w:id="7" w:author="Ada"/></w:rPr></w:pPr>{runs}</w:p>"#)
+}
+
+#[test]
+fn dependent_marks_stay_together_without_blocking_other_changes() {
+    for (kind, verb, word) in [("del", "accept", "new"), ("ins", "reject", "old")] {
+        let first = marked(kind, "<w:r><w:t>A</w:t></w:r>");
+        let chain = format!("{first}{}{CONTROL}", marked(kind, ""));
+        let safe = format!("<w:p>{REV}</w:p>");
+        let mixed = format!("{chain}{safe}");
+        for (main, header, name) in [
+            (&mixed, &safe, "document"),
+            (&safe, &mixed, "/word/item0.xml"),
+        ] {
+            let file = crate::open_bytes(package_with_header(main, REV, Some(header))).unwrap();
+            let result = file.apply(action(verb)).unwrap();
+            let reviewed = result.file();
+            let body = super::doc_xml(reviewed);
+            let hdr = part(reviewed, 0);
+            assert!((if name == "document" { &body } else { &hdr }).contains(&chain));
+            for xml in [body, hdr, part(reviewed, 1)] {
+                assert!(xml.contains(&format!(">{word}<")) && !xml.contains(REV));
+            }
+            let warnings = &result.value().warnings;
+            assert_eq!(warnings.len(), 2);
+            for (n, warning) in warnings.iter().enumerate() {
+                assert!(
+                    warning
+                        .message()
+                        .contains(&format!("{name} /revision[{}]", n + 1))
+                );
+            }
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(reviewed)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
         }
     }
 }

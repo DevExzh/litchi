@@ -144,7 +144,7 @@ impl Docx {
         limits: &litchi_docx::SemanticLimits,
         selected: &HashMap<usize, R>,
         accept: bool,
-        budget: usize,
+        trial: &mut bulk::Trial,
     ) -> Result<Arc<Vec<u8>>> {
         let mut formats = HashSet::new();
         let mut content = Vec::new();
@@ -221,9 +221,9 @@ impl Docx {
                 accept,
                 &HashMap::new(),
             )?);
-            return splice(before, edits, budget);
+            return splice(before, edits, trial.budget);
         }
-        structural::apply(self, before, selected, &formats, accept, edits, budget)
+        structural::apply(self, before, selected, &formats, accept, edits, trial)
     }
 }
 
