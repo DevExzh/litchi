@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells and prioritize column widths. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
+- XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps keep General cells in formatted columns and preserve widths when replay space runs low. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can accept or reject changes across stories by position, author or type, identify notes with deleted references, and remove whole headers, footers and notes with their tracked text.
 - XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
 - PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Changing a zoom’s target replaces the old slide preview with a neutral tile and preserves custom covers.
