@@ -11665,6 +11665,24 @@
           "set": true,
           "get": true
         },
+        "titleLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legendLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "plotArea.layoutTarget": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "constraint": {

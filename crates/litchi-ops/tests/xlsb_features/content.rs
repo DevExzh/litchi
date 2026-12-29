@@ -108,8 +108,8 @@ fn a_type_that_does_not_fit_is_refused() {
             "type",
         ),
         (
-            vec![("value", "2024-01-02"), ("type", "date")],
-            Code::UnsupportedProperty,
+            vec![("value", "2024-02-31"), ("type", "date")],
+            Code::InvalidValue,
             "type",
         ),
         (
@@ -155,7 +155,7 @@ fn a_type_that_does_not_fit_is_refused() {
         put(&formula, &[("type", "string")]).unwrap_err().code(),
         Code::InvalidArgument
     );
-    // The refused date leaves the other key when the caller asks for a warning.
+    // A valid date and a simultaneous font change both survive warning mode.
     let mut item = BatchItem::new("set");
     item.path = Some(A1.into());
     item.props = Some(Props::from_wire([
@@ -168,7 +168,32 @@ fn a_type_that_does_not_fit_is_refused() {
         let done = file
             .batch_with(std::slice::from_ref(&item), &options)
             .unwrap();
-        assert_eq!(text(done.file(), A1), "2024-01-02");
+        assert_eq!(text(done.file(), A1), "45293");
+        assert_eq!(
+            prop(done.file(), A1, "display").as_deref(),
+            Some("2024-01-02")
+        );
+        assert_eq!(prop(done.file(), A1, "font.bold").as_deref(), Some("true"));
+    }
+    item.props = Some(Props::from_wire([
+        ("TYPE", "date"),
+        ("value", "1899-12-30"),
+        ("bold", "true"),
+    ]));
+    assert_eq!(
+        file.apply(&item).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let done = file
+            .batch_with(std::slice::from_ref(&item), &options)
+            .unwrap();
+        let litchi_ops::ItemResult::Applied(result) = &done.value()[0] else {
+            panic!("warning mode should keep the text and font")
+        };
+        assert_eq!(result.warnings[0].property_wire(), Some("TYPE"));
+        assert_eq!(text(done.file(), A1), "1899-12-30");
         assert_eq!(prop(done.file(), A1, "font.bold").as_deref(), Some("true"));
     }
 }

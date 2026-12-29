@@ -449,6 +449,10 @@ pub enum Link {
     PreviousSlide,
     FirstSlide,
     LastSlide,
+    /// Return to the previous slide in viewing history.
+    LastSlideViewed,
+    /// The zero-based entry in the presentation's custom show list.
+    CustomShow(usize),
     EndShow,
 }
 
@@ -932,6 +936,14 @@ pub struct CustomShow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Subject {
+    /// A hyperlink or mouse-over action.
+    Hyperlinks,
+    /// Hyperlink hover text.
+    ScreenTips,
+    /// Alpha effects outside solid fills.
+    Transparency,
+    /// Outline properties not carried by the authoring model.
+    Outlines,
     /// Shapes and their geometry.
     Shapes,
     /// Text.
