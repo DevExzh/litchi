@@ -2020,7 +2020,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 /// structural add/remove elements. Complete-catalog sheet insertion, removal,
 /// and ordering dependency refusals remain explicit operation gaps below.
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 27] = [
+static XLSB_WRITE_GAPS: [GapSpec; 21] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
