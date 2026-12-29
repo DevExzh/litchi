@@ -90,78 +90,91 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -7219,7 +7232,6 @@
         },
         "name": {
           "type": "string",
-          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -9484,7 +9496,6 @@
             "min": 0,
             "max": 2147483647
           },
-          "clearable": true,
           "add": true,
           "set": true,
           "get": true

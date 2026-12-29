@@ -194,8 +194,7 @@ const fn is_key(name: &str) -> bool {
 }
 
 /// `props` with every metadata key settable: the root element's capability
-/// table, whose set route is the metadata writer. The keys stay in their
-/// read order; only `access.set` changes.
+/// table, whose set route accepts null to remove the stored metadata.
 pub(crate) const fn root_capability<const N: usize>(
     props: &[crate::node::spec::PropSpec],
 ) -> [crate::node::spec::PropSpec; N] {
@@ -209,6 +208,7 @@ pub(crate) const fn root_capability<const N: usize>(
         let mut prop = props[index];
         if is_key(prop.name) {
             prop.access.set = true;
+            prop = prop.clearable();
         }
         out[index] = prop;
         index += 1;

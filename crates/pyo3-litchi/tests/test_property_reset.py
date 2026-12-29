@@ -52,3 +52,15 @@ class PropertyReset(unittest.TestCase):
                         self.assertIn(f'w:hRule="{setting.split(".")[1]}"'.encode(), row)
                     row = self.check_write(source, path, dict(reversed(list(props.items()))))
                     self.assertNotIn(b"w:trHeight", row.split(b"</w:tr>", 1)[0])
+
+    def test_required_fields_and_metadata_flags(self) -> None:
+        source = L.open(fixture("microsoft-office/word/word-math-navigation.docx"))
+        for report in (source.capabilities(), L.schema(L.FileFormat.Docx)):
+            elements = {entry["element"]: entry["properties"] for entry in report["elements"]}
+            self.assertFalse(elements["style"]["name"].get("clearable", False))
+            self.assertFalse(elements["num"]["abstractNumId"].get("clearable", False))
+            self.assertTrue(elements["document"]["title"].get("clearable", False))
+        titled = source.set("/", {"title": "none"})
+        cleared = titled.set("/", {"title": None})
+        self.assertNotIn("title", cleared.get("/", 0)["format"])
+        self.assertEqual(cleared.to_bytes(), cleared.set("/", {"title": None}).to_bytes())

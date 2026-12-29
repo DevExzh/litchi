@@ -271,3 +271,46 @@ fn element_operations_agree_with_property_flags() {
         contradictions.join("\n")
     );
 }
+
+#[test]
+fn metadata_reset_flags_match_the_writers() {
+    for format in enabled_formats() {
+        let schema = litchi_ops::schema(format);
+        for element in schema.elements() {
+            let path = match element.name() {
+                "document" | "presentation" | "workbook" => "/",
+                "metadata" => "/metadata",
+                _ => continue,
+            };
+            let fields = element.properties().filter(|p| p.set());
+            let mut file = None;
+            for property in fields {
+                let source = file.get_or_insert_with(|| litchi_ops::create(format).unwrap());
+                let props =
+                    litchi_ops::Props::from_wire([(property.name(), litchi_ops::PropValue::Null)]);
+                assert_eq!(
+                    property.clearable(),
+                    source.set(path, props).is_ok(),
+                    "{format:?} {path} {}",
+                    property.name()
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "docx")]
+#[test]
+fn required_word_properties_cannot_be_cleared() {
+    for (element, name) in [("style", "name"), ("num", "abstractNumId")] {
+        let schema = litchi_ops::schema(FileFormat::Docx);
+        let field = schema
+            .elements()
+            .find(|e| e.name() == element)
+            .unwrap()
+            .property(litchi_ops::Key::wire(name))
+            .unwrap();
+        assert!(field.set());
+        assert!(!field.clearable());
+    }
+}

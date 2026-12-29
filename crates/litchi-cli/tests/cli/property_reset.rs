@@ -225,3 +225,43 @@ fn row_height_rule_changes_follow_assignment_order() {
         }
     }
 }
+
+#[test]
+fn required_word_keys_are_named_on_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = fixture("microsoft-office/word/word-math-navigation.docx");
+    let file = dir.path().join("required.docx");
+    let f = arg(&file);
+    for (path, name) in [
+        ("/styles/Normal", "NaMe"),
+        ("/numbering/num[1]", "ABSTRACTnumId"),
+    ] {
+        for mode in ["set", "--atomic", "--best-effort"] {
+            std::fs::copy(&source, &file).unwrap();
+            let batch =
+                format!(r#"[{{"command":"set","path":"{path}","props":{{"{name}":null}}}}]"#);
+            let args = if mode == "set" {
+                vec!["set", f, path, "--clear", name]
+            } else {
+                vec!["batch", f, mode, "--commands", &batch]
+            };
+            let warning = expect(
+                9,
+                args.into_iter().chain(["--unsupported", "warn", "--json"]),
+            )
+            .json();
+            assert_eq!(warning["results"][0]["warnings"][0]["property"], name);
+            assert!(std::fs::read(&file).unwrap() == std::fs::read(&source).unwrap());
+        }
+    }
+    // On add, a null reference can still accompany a new definition.
+    expect(
+        0,
+        [
+            "batch",
+            f,
+            "--commands",
+            r#"[{"command":"add","parent":"/numbering","type":"num","props":{"abstractNumId":null,"level0.format":"decimal","level0.text":"%1."}}]"#,
+        ],
+    );
+}
