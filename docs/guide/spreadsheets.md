@@ -792,9 +792,11 @@ litchi remove book.xlsx '/Sheet1/ole[1]'
 ```
 
 The element aliases are `object`, `oleobject` and `embed`. Supply a local
-file or base64 data URI as `src` (alias `path`). Office files keep their
-bytes. Other files, including ZIP archives and OpenDocument files, are
-stored inside an OLE Package with a file name. Set `progId` to override
+file or base64 data URI as `src` (alias `path`). Litchi stores unprotected
+Office files directly. Older formats such as `.xls` and `.doc` also keep
+their original bytes when password-protected.
+Password-protected Office Open XML files, ZIP archives and OpenDocument
+files go inside a named OLE Package. Set `progId` to override
 the program inferred from the file. Use `preview` on add to supply an
 image. Replacing the file keeps the existing image.
 
@@ -805,11 +807,8 @@ partial cells. A dump carries the file and preview as data URIs with
 `oleKind` and `embedExt`. It reports skipped content, including shared
 parts that would have to be repeated and parts beyond the replay budget.
 
-Excel can open a workbook containing password-protected Office attachments
-and still refuse to save it again. Avoid those attachments if the workbook
-must remain editable in Excel. Remove each `ole` node before deleting its
-worksheet to remove the stored files as well. Shifting cells on a sheet
-with attachments is unsupported.
+Remove each `ole` node before deleting its worksheet to remove the stored
+files as well. Shifting cells on a sheet with attachments is unsupported.
 
 ## XLS, XLSX and XLSB pictures
 

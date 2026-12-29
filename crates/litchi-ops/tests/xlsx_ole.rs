@@ -292,7 +292,7 @@ fn dump_skips_unresolved_or_misdirected_parts() {
 }
 
 #[test]
-fn archive_is_wrapped_and_protected_office_bytes_stay_native() {
+fn archive_is_wrapped_as_a_named_package() {
     use base64::Engine as _;
     use std::io::{Cursor, Write as _};
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -319,17 +319,6 @@ fn archive_is_wrapped_and_protected_office_bytes_stay_native() {
     let wrapped = content(&file);
     assert!(wrapped.windows(archive.len()).any(|b| b == archive));
     assert!(wrapped.windows(12).any(|b| b == b"embedded.zip"));
-    for name in ["excel/excel-encrypted.xlsx", "word/word-encrypted.docx"] {
-        let path = format!(
-            "{}/../../test-data/microsoft-office/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let native = file
-            .set(PATH, props! {Key::wire("src")=>path.as_str()})
-            .unwrap();
-        assert_eq!(prop(&native, PATH, "oleKind"), "object");
-        assert_eq!(content(&native), std::fs::read(&path).unwrap());
-    }
 }
 
 #[test]

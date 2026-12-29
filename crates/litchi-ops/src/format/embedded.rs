@@ -185,9 +185,16 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
                 .with_property_wire("src"),
         );
     }
-    if !package && !raw {
-        let name =
-            name.unwrap_or_else(|| format!("embedded.{}", extension.as_deref().unwrap_or("bin")));
+    // Excel opens a native encrypted OOXML storage but cannot save its
+    // host workbook. A named Package preserves that storage intact.
+    let protected =
+        format == FileFormat::Xlsx && compound && office.is_some_and(|o| o.0.len() == 4);
+    if protected || (!package && !raw) {
+        let suffix = extension
+            .as_deref()
+            .or_else(|| office.map(|o| o.0))
+            .unwrap_or("bin");
+        let name = name.unwrap_or_else(|| format!("embedded.{suffix}"));
         return Ok(Content {
             content: ObjectContent::compound_file(wrap(&name, &bytes)?, OBJECT_TYPE, "bin"),
             prog_id: PACKAGE,

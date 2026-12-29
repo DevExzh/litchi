@@ -76,3 +76,48 @@ fn attachments_on_a_hundred_thousand_cells() {
         );
     }
 }
+
+#[test]
+fn protected_ooxml_is_a_named_package_while_legacy_files_remain_native() {
+    for name in [
+        "excel/excel-encrypted.xlsx",
+        "word/word-encrypted.docx",
+        "excel/excel-encrypted.xlsb",
+        "excel/excel-encrypted.xls",
+        "word/word-encrypted.doc",
+    ] {
+        let path = format!(
+            "{}/../../test-data/microsoft-office/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let original = std::fs::read(&path).unwrap();
+        let added = blank()
+            .add(
+                "/Sheet1",
+                NewNode::wire("ole").prop(Key::wire("src"), path.as_str()),
+            )
+            .unwrap()
+            .file;
+        let replaced = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic)
+            .set(PATH, props! {Key::wire("src")=>path.as_str()})
+            .unwrap();
+        for book in [&added, &replaced] {
+            assert_eq!(prop(book, PATH, "oleKind"), "object");
+            let bytes = content(book);
+            if name.ends_with(".doc") || name.ends_with(".xls") {
+                assert_eq!(bytes, original);
+                continue;
+            }
+            assert_eq!(prop(book, PATH, "progId"), "Package", "{name}");
+            assert_eq!(prop(book, PATH, "embedExt"), "bin");
+            let mut ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+            let stream = ole.open_stream(&["\u{1}Ole10Native"]).unwrap();
+            let filename = name.split_once('/').unwrap().1.as_bytes();
+            assert!(stream.windows(filename.len()).any(|b| b == filename));
+            assert!(stream.windows(original.len()).any(|b| b == original));
+            let dump = book.dump().unwrap();
+            let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+            assert!(content(replay.file()) == bytes);
+        }
+    }
+}
