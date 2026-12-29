@@ -103,8 +103,12 @@ fn main() -> litchi::Result<()> {
 
 ## Encrypted and signed files
 
-Encryption is never dropped silently. Saving an unlocked, encrypted OOXML
-package with ordinary options fails with `document_protected`; supply a
-password with `SaveOptions::reencrypt` (the `encryption` feature) to publish
-it encrypted again. Editing a signed file requires removing its signature
-first; see [Security model](security.md).
+After `Locked::unlock` (the `encryption` feature), DOCX, XLSX, XLSB and
+PPTX saves keep the password, Agile or Standard encryption, cipher, key
+size, hash and iteration count. This also applies to `to_bytes` and
+`write_to`. An unedited file can reuse its original encrypted bytes.
+
+Use `SaveOptions::reencrypt(password)` with `save_with` to change the
+password or `SaveOptions::remove_password()` to publish a plaintext copy.
+These choices affect only that save. Editing a signed file requires
+removing its signature first. See [Security model](security.md).
