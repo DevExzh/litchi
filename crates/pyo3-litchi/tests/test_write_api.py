@@ -1249,8 +1249,8 @@ class BatchTests(WriteAssertions):
         self.assertError(error, L.UnsupportedError, E.UnsupportedCommand)
         error = raised(lambda: file.apply(cast(BatchItem, {"command": "set"})))
         self.assertError(error, L.PropertyError, E.MissingArgument)
-        error = raised(lambda: file.apply(cast(BatchItem, {"command": "get", "path": "/"})))
-        self.assertError(error, L.UnsupportedError, E.UnsupportedCapability)
+        read = file.apply({"command": "get", "path": "/"})
+        self.assertEqual(results(read)[0].output, file.get("/"))
 
     def test_operation_limit(self) -> None:
         error = raised(lambda: L.create(F.Xlsx).batch(set_items(10_001)))
