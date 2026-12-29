@@ -7,6 +7,8 @@
 //! positions of new elements are read back from the committed handle, so a
 //! returned path always addresses what was added.
 
+mod slot;
+
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
 use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep, NewTable};
@@ -42,8 +44,7 @@ impl Docx {
         let placement = node.placement();
         match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body | Kind::Cell | Kind::Sdt) => {
-                let container = container_path(parent)?;
-                let anchor = block_anchor(self, parent, &container, placement, None)?;
+                let (container, anchor, visible) = slot::paragraph(self, parent, placement)?;
                 let (paragraph, list) =
                     new_paragraph_with_list(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
@@ -62,7 +63,10 @@ impl Docx {
                     super::lists::number_added(eager, &container, raw, list)?;
                 }
                 let commit = edit.commit(self)?;
-                let ordinal = visible_child(self, commit.file(), parent, Kind::Paragraph, raw)?;
+                let ordinal = match visible {
+                    Some(ordinal) => ordinal,
+                    None => visible_child(self, commit.file(), parent, Kind::Paragraph, raw)?,
+                };
                 Ok((commit, path_with(parent, Some((Kind::Paragraph, ordinal)))))
             },
             (NewKind::Table, Kind::Body | Kind::Cell | Kind::Sdt) => {
@@ -494,12 +498,40 @@ impl Docx {
                 };
                 (container, anchor)
             },
+            Placement::Start
+                if node.kind == Kind::Paragraph
+                    && matches!(parent.steps().last(), Some(ElementStep::CustomXml(_))) =>
+            {
+                slot::moved(self, &parent_node(self, node)?, node, Position::new(0))?
+            },
+            Placement::End
+                if node.kind == Kind::Paragraph
+                    && matches!(parent.steps().last(), Some(ElementStep::CustomXml(_))) =>
+            {
+                (
+                    container_path(&parent_node(self, node)?)?,
+                    ElementAnchor::End,
+                )
+            },
             Placement::Start => (parent.clone(), ElementAnchor::Start),
             Placement::End => (parent.clone(), ElementAnchor::End),
+            Placement::Position(position) if node.kind == Kind::Paragraph => {
+                slot::moved(self, &parent_node(self, node)?, node, *position)?
+            },
             Placement::Position(position) => {
                 let parent_node = parent_node(self, node)?;
                 let anchor = moved_anchor(self, &parent_node, node, step, *position)?;
                 (parent.clone(), anchor)
+            },
+            Placement::Into(target, Some(at)) if node.kind == Kind::Paragraph => {
+                let target_node = resolve_path(self, target)?;
+                if path_with(&target_node, None) == path_with(&parent_node(self, node)?, None) {
+                    slot::moved(self, &target_node, node, *at)?
+                } else {
+                    let (owner, anchor, _) =
+                        slot::paragraph(self, &target_node, Some(&Placement::Position(*at)))?;
+                    (owner, anchor)
+                }
             },
             Placement::Into(target, index) => {
                 let target_node = resolve_path(self, target)?;
@@ -518,7 +550,17 @@ impl Docx {
         };
         self.owner().check_source()?;
         let mut edit = WorkEdit::from(editor)?;
-        edit.move_element_at(&path, &container, anchor)?;
+        let moved = edit.move_element_at(&path, &container, anchor)?;
+        if parent != container
+            && matches!(node.kind, Kind::Paragraph | Kind::Run)
+            && path
+                .steps()
+                .iter()
+                .chain(container.steps())
+                .any(|step| matches!(step, ElementStep::CustomXml(_) | ElementStep::Cell(_)))
+        {
+            edit.check_moved_scope(&path, &moved)?;
+        }
         edit.commit(self)
     }
 }

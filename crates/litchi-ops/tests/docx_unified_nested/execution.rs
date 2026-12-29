@@ -27,6 +27,18 @@ fn execution_options_keep_the_ordinary_docx_edit_route() {
         {"command":"swap","path":"/body/p[1]/r[3]","path2":"/body/sdt[1]/p[1]/r[1]"},
         {"command":"remove","path":"/body/p[1]/r[1]"}
     ]"#, &Default::default()).unwrap();
+    let blocks = super::package(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:customXml w:element="text"><w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p></w:customXml>
+        <w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:sdt><w:sdtContent><w:tr><w:tc><w:p/></w:tc></w:tr></w:sdtContent></w:sdt></w:tbl></w:body></w:document>"#,
+    );
+    let nested = litchi_ops::batch::from_bytes(br#"[
+        {"command":"add","parent":"/body","before":"/body/p[1]","type":"paragraph","props":{"text":"Extra"}},
+        {"command":"set","path":"/body/p[2]/r[1]","props":{"text":"Changed"}},
+        {"command":"move","path":"/body/p[1]","after":"/body/p[2]"},
+        {"command":"swap","path":"/body/p[1]","path2":"/body/tbl[1]/tr[1]/tc[1]/p[1]"},
+        {"command":"remove","path":"/body/p[2]"}
+    ]"#, &Default::default()).unwrap();
     let commands = litchi_ops::batch::from_bytes(
         br#"[
         {"command":"add","parent":"/body","type":"paragraph","index":0,"props":{"text":"added"}},
@@ -40,6 +52,7 @@ fn execution_options_keep_the_ordinary_docx_edit_route() {
     )
     .unwrap();
     for (bytes, commands) in [
+        (blocks, nested.as_slice()),
         (wrapped, edits.as_slice()),
         (super::fixture(), commands.as_slice()),
         (

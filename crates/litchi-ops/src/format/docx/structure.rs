@@ -217,7 +217,12 @@ impl Docx {
                     node.props(),
                     self.covers_fill(node.props(), &parent)?,
                 )?;
-                let anchor = body_anchor(self, placement.as_ref(), false)?;
+                let anchor = match body_anchor(self, placement.as_ref(), false) {
+                    Err(e) if e.code() == Code::UnsupportedCapability => {
+                        return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
+                    },
+                    result => result?,
+                };
                 (
                     PlannedNode::Paragraph(Box::new(paragraph), list),
                     PlannedAnchor::Body(anchor),
@@ -466,7 +471,12 @@ impl Docx {
         };
         let destination = match selection {
             Selection::Paragraph(position) => {
-                MoveDestination::Paragraph(move_anchor(self, &node, position, &placement)?)
+                match move_anchor(self, &node, position, &placement) {
+                    Err(e) if e.code() == Code::UnsupportedCapability => {
+                        return self.move_nested(editor, &node, &placement, snapshot_budget);
+                    },
+                    result => MoveDestination::Paragraph(result?),
+                }
             },
             Selection::Run { paragraph, run } => {
                 let (target_paragraph, anchor) =
