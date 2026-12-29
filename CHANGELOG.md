@@ -957,7 +957,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
-- ODS layout edits respect custom XML prefixes. LibreOffice Calc keeps existing validation rules when you add another rule to these files. Picture batches now handle repeated rows and cells together, so dumps can retain more pictures for replay.
+- ODS layout edits and page breaks preserve custom XML prefixes. LibreOffice Calc applies changed validation formulas from the first cell in the range, and damaged validation rules no longer block unrelated edits. Picture batches handle repeated rows and cells together, so dumps can retain more pictures for replay.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
