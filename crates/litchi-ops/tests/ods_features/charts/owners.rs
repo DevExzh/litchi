@@ -212,3 +212,94 @@ fn a_batch_names_the_first_chart_that_fails() {
     assert_eq!(error.item(), Some(0), "{error}");
     assert!(reason(&error).contains("signature"), "{error}");
 }
+
+#[test]
+fn calc_chart_ranges_follow_the_sheet_including_the_cache() {
+    let file = super::chart_book();
+    let original = file.to_bytes().must();
+    let commit = file
+        .edit(|tx| tx.set("/Sheet1", props! {Key::wire("NaMe")=>"O'Brien & Co"}))
+        .must();
+    let after = commit.file();
+    for path in ["content.xml", "Sales/content.xml"] {
+        let expected = part(&file, path)
+            .replace("Sheet1.", "&apos;O&apos;&apos;Brien &amp; Co&apos;.")
+            .replace(r#"table:name="Sheet1""#, r#"table:name="O&apos;Brien &amp; Co""#);
+        assert_eq!(part(after, path), expected);
+    }
+    for path in ["Sales/styles.xml", "Sales/meta.xml"] {
+        assert_eq!(part(after, path), part(&file, path));
+    }
+    assert_eq!(after.query("chart").must().count(), 1);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(after)
+            .must()
+            .to_bytes()
+            .must(),
+        original
+    );
+}
+
+#[test]
+fn charts_on_other_sheets_keep_their_data_source() {
+    let file = packaged()
+        .add("/Three", over("Two!A1:C4"))
+        .must()
+        .file
+        .add("/One", literal("Two.A1"))
+        .must()
+        .file;
+    let set = |name: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/sheet[2]".into());
+        item.props = Some(Props::from_wire([("name", name)]));
+        item
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let after = file
+            .batch([set("New"), set("Current")], mode)
+            .must()
+            .into_file();
+        for path in ["content.xml", "Object 1/content.xml"] {
+            assert_eq!(
+                part(&after, path),
+                part(&file, path)
+                    .replace("Two.", "Current.")
+                    .replace(r#"table:name="Two""#, r#"table:name="Current""#)
+            );
+        }
+        assert_eq!(
+            part(&after, "Object 2/content.xml"),
+            part(&file, "Object 2/content.xml")
+        );
+        let moved = after
+            .move_to("/Current", litchi_ops::Placement::Start)
+            .must();
+        assert_eq!(
+            part(&moved, "Object 1/content.xml"),
+            part(&after, "Object 1/content.xml")
+        );
+        assert_eq!(
+            prop(&moved, "/sheet[1]", "name").as_deref(),
+            Some("Current")
+        );
+        let back = file
+            .batch([set("New"), set("Two")], mode)
+            .must()
+            .into_file();
+        assert_eq!(
+            part(&back, "Object 1/content.xml"),
+            part(&file, "Object 1/content.xml")
+        );
+        let dump = after.dump().must();
+        let replay = litchi_ops::create(FileFormat::Ods)
+            .must()
+            .batch(dump.items(), mode)
+            .must()
+            .into_file();
+        assert_eq!(replay.text().must(), after.text().must());
+    }
+}

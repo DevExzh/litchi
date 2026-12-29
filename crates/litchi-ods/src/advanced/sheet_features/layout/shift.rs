@@ -11,6 +11,7 @@ use crate::advanced::{
 use crate::worksheet::codec::write_rows_bounded;
 use std::ops::Range;
 
+pub(in crate::advanced) mod charts;
 mod columns;
 mod database;
 mod insert;
@@ -123,6 +124,7 @@ impl Grid<'_> {
     pub(in crate::advanced) fn has_references(xml: &str, spans: &[Span]) -> bool {
         spans.iter().any(|s| {
             sf::drawing::grid_object(s)
+                || sf::is_element(s, sf::DRAW, "object")
                 || s.namespace.as_deref() == Some(TABLE)
                     && match s.local.as_str() {
                         "database-ranges" | "named-range" | "named-expression"

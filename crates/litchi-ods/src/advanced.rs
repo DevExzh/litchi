@@ -1130,7 +1130,17 @@ fn audit_structure_package(package: &Archive, scope: Structure) -> Result<()> {
         // Older Calc documents include an empty keyboard shortcut file.
         if matches!(scope, Structure::Sheet)
             && path == "Configurations2/accelerator/current.xml"
+            && package
+                .package()
+                .package()?
+                .member_materialized_size(&path)?
+                == Some(0)
             && package.package().get_file(&path)?.is_empty()
+        {
+            continue;
+        }
+        if matches!(scope, Structure::Sheet)
+            && sheet_features::layout::shift::charts::chart_member(package, &path)?
         {
             continue;
         }
