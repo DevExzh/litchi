@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In binary DOC files, you can insert, copy and remove formatted table rows or remove a whole table.
 - XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
 - PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Changing a zoom’s target replaces the old slide preview with a neutral tile and preserves custom covers.
+- DOCX accepts OfficeCLI formatting aliases on runs, paragraphs, tables, cells and list levels. Use `border` for a paragraph box. With `--unsupported warn`, a command keeps the original name and skips conflicting aliases. Unsafe `colspan` edits now return `unsupported_property` (exit 4, previously 5), so warning mode can apply the other settings. Dumps warn when replay adds drop-cap wrapping.
 - DOCX, PPTX, XLSX and XLSB charts support manual and automatic plot, title and legend placement. Changing the legend position resets its layout unless you also specify coordinates. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
