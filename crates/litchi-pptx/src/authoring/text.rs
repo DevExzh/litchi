@@ -164,10 +164,16 @@ pub(super) fn hyperlink(link: &Link, part: &mut PartDraft) -> Hyperlink {
             Some("ppaction://hlinksldjump".to_owned()),
             None,
         ),
+        Link::CustomShow(index) => Hyperlink::new(
+            Some(String::new()),
+            Some(format!("ppaction://customshow?id={index}")),
+            None,
+        ),
         Link::NextSlide => jump("nextslide"),
         Link::PreviousSlide => jump("previousslide"),
         Link::FirstSlide => jump("firstslide"),
         Link::LastSlide => jump("lastslide"),
+        Link::LastSlideViewed => jump("lastslideviewed"),
         Link::EndShow => jump("endshow"),
     }
 }

@@ -21,19 +21,28 @@ pub(super) fn read(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<authoring::SourceDeck> {
-    let (deck, mut media) = if target == FileFormat::Ppt {
-        authoring::read_slide_content_with_media(package)
+    let mut actions = authoring::DrawingActions::default();
+    let mut media = authoring::MediaAssets::default();
+    let deck = if target == FileFormat::Ppt {
+        authoring::read_for_conversion(package, &mut media, &mut actions)
     } else {
-        authoring::read(package).map(|deck| (deck, Default::default()))
+        authoring::read(package)
     }
     .map_err(|error| Error::read(FileFormat::Pptx, error))?;
     // Report the named frame before any generic animation finding.
     for (slide, description) in media.playback_losses.drain(..) {
         recorder.unmapped(Category::Media, Location::Slide { slide }, &description)?;
     }
+    for (site, description) in actions.losses.drain(..) {
+        recorder.unmapped(Category::Hyperlinks, location(site), &description)?;
+    }
+    for item in actions.omitted_members.drain(..) {
+        recorder.unmapped(Category::SlideShows, Location::Document, &item)?;
+    }
     record_deck(&deck, recorder)?;
     Ok(authoring::SourceDeck {
         media,
+        actions,
         ..deck.into()
     })
 }
@@ -77,6 +86,8 @@ pub(super) fn assemble(
     let authoring::SourceDeck {
         mut deck,
         media,
+        actions: _,
+        output_tips,
         document_summary,
         thumbnail,
     } = source;
@@ -122,7 +133,7 @@ pub(super) fn assemble(
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
     let metadata = deck.metadata.take();
-    let opc = authoring::assemble_with_media(deck, media)
+    let opc = authoring::assemble_with_tips(deck, media, output_tips)
         .map_err(|error| Error::write(FileFormat::Pptx, error))?;
     let audit = xml_minifier::audit::Limits::builder()
         .attributes(recorder.options().limits.max_xml_attributes)
@@ -162,6 +173,23 @@ fn connector_text(
     Ok(())
 }
 
+fn location(site: authoring::Location) -> Location {
+    match site {
+        authoring::Location::Slide { slide } => Location::Slide { slide },
+        authoring::Location::Master { index } => Location::Master { index },
+        authoring::Location::Layout { index } => Location::Layout { index },
+        authoring::Location::Shape { container, index } => Location::Shape {
+            container: match container {
+                Container::Slide(slide) => ShapeContainer::Slide(slide),
+                Container::Master(master) => ShapeContainer::Master(master),
+                Container::Layout(layout) => ShapeContainer::Layout(layout),
+            },
+            index,
+        },
+        _ => Location::Document,
+    }
+}
+
 fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
     let category = match issue.subject {
         Subject::Shapes => Category::Shapes,
@@ -183,20 +211,24 @@ fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
         Subject::Handouts => Category::Handouts,
         _ => Category::Other,
     };
-    let location = match issue.location {
-        authoring::Location::Slide { slide } => Location::Slide { slide },
-        authoring::Location::Master { index } => Location::Master { index },
-        authoring::Location::Layout { index } => Location::Layout { index },
-        authoring::Location::Shape { container, index } => Location::Shape {
-            container: match container {
-                Container::Slide(slide) => ShapeContainer::Slide(slide),
-                Container::Master(master) => ShapeContainer::Master(master),
-                Container::Layout(layout) => ShapeContainer::Layout(layout),
-            },
-            index,
+    let location = location(issue.location);
+    match issue.subject {
+        Subject::Transparency => {
+            return recorder.unmapped(Category::Shapes, location, "drawing transparency");
         },
-        _ => Location::Document,
-    };
+        Subject::Outlines => return recorder.unmapped(Category::Shapes, location, "outline style"),
+        Subject::Hyperlinks => {
+            return recorder.unmapped(
+                Category::Hyperlinks,
+                location,
+                "unresolved hyperlink or hover action",
+            );
+        },
+        Subject::ScreenTips => {
+            return recorder.unmapped(Category::Hyperlinks, location, "hyperlink screen tip");
+        },
+        _ => {},
+    }
     match issue.effect {
         Effect::Unreadable => recorder.dropped(category, location, Reason::UnreadableSource),
         Effect::NotRead => recorder.dropped(category, location, Reason::NotYetSupported),
@@ -233,20 +265,8 @@ fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
             if shape.placeholder.is_some() {
                 recorder.converted(Category::Placeholders, 1);
             }
-            if shape.click.is_some() {
-                recorder.converted(Category::Hyperlinks, 1);
-            }
-            if let Some(text) = &shape.text {
-                if !text.is_empty() {
-                    recorder.converted(Category::Text, 1);
-                }
-                let links = text
-                    .paragraphs
-                    .iter()
-                    .flat_map(|paragraph| &paragraph.runs)
-                    .filter(|run| run.props.link.is_some())
-                    .count();
-                recorder.converted(Category::Hyperlinks, links as u64);
+            if shape.text.as_ref().is_some_and(|body| !body.is_empty()) {
+                recorder.converted(Category::Text, 1);
             }
         }
     }

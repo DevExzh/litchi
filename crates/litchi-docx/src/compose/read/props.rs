@@ -56,7 +56,7 @@ fn number<T: std::str::FromStr>(value: Option<&str>) -> Option<T> {
     value?.trim().parse().ok()
 }
 
-fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
+pub(super) fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
     match value? {
         "auto" => Some(None),
         hex => parse_hex(hex).map(Some),
@@ -402,7 +402,7 @@ pub(super) fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
     }
 }
 
-fn table_borders(node: Option<Node<'_>>) -> TableBorders {
+pub(super) fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     let Some(node) = node else {
         return TableBorders::default();
     };
@@ -422,7 +422,7 @@ fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     }
 }
 
-fn margins(node: Option<Node<'_>>) -> CellMargins {
+pub(super) fn margins(node: Option<Node<'_>>) -> CellMargins {
     let Some(node) = node else {
         return CellMargins::default();
     };
@@ -431,6 +431,15 @@ fn margins(node: Option<Node<'_>>) -> CellMargins {
         left: twips_width(node.child("left").or_else(|| node.child("start"))),
         bottom: twips_width(node.child("bottom")),
         right: twips_width(node.child("right").or_else(|| node.child("end"))),
+    }
+}
+
+pub(super) fn table_alignment(value: &str) -> Option<TableAlignment> {
+    match value {
+        "center" => Some(TableAlignment::Center),
+        "left" | "start" => Some(TableAlignment::Left),
+        "right" | "end" => Some(TableAlignment::Right),
+        _ => None,
     }
 }
 
@@ -445,11 +454,7 @@ pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
             .child_val("tblStyle")
             .and_then(|id| ids.styles.get(id).copied()),
         width: width(node.child("tblW")),
-        alignment: node.child_val("jc").and_then(|value| match value {
-            "center" => Some(TableAlignment::Center),
-            "right" | "end" => Some(TableAlignment::Right),
-            _ => None,
-        }),
+        alignment: node.child_val("jc").and_then(table_alignment),
         indent: twips_width(node.child("tblInd")),
         borders: table_borders(node.child("tblBorders")),
         cell_margins: margins(node.child("tblCellMar")),
@@ -459,7 +464,8 @@ pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
             .and_then(|layout| layout.attr("type"))
             == Some("fixed"),
         bidi_visual: toggle(node, "bidiVisual").unwrap_or(false),
-        shading: shading(node.child("shd")),
+        // Word paints tcPr/shd. A shd on tblPr or tblPrEx is not a cell fill.
+        shading: None,
     }
 }
 
@@ -500,17 +506,21 @@ pub(super) fn cell(node: Option<Node<'_>>, ids: &Ids) -> CellProps {
         }),
         borders: table_borders(node.child("tcBorders")),
         shading: shading(node.child("shd")),
-        vertical_align: node.child_val("vAlign").and_then(|value| match value {
-            "center" => Some(CellVerticalAlign::Center),
-            "bottom" => Some(CellVerticalAlign::Bottom),
-            "top" => Some(CellVerticalAlign::Top),
-            _ => None,
-        }),
+        vertical_align: vertical_align(node),
         margins: margins(node.child("tcMar")),
         no_wrap: toggle(node, "noWrap").unwrap_or(false),
         fit_text: toggle(node, "tcFitText").unwrap_or(false),
         text_direction: node.child_val("textDirection").and_then(text_direction),
     }
+}
+
+pub(super) fn vertical_align(node: Node<'_>) -> Option<CellVerticalAlign> {
+    node.child_val("vAlign").and_then(|value| match value {
+        "center" => Some(CellVerticalAlign::Center),
+        "bottom" => Some(CellVerticalAlign::Bottom),
+        "top" => Some(CellVerticalAlign::Top),
+        _ => None,
+    })
 }
 
 fn text_direction(value: &str) -> Option<CellTextDirection> {
