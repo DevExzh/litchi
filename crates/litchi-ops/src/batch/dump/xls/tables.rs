@@ -1,4 +1,4 @@
-//! Restore ordinary tables after cells, before sheet protection.
+//! Restore tables after their headings, before any populated totals or protection.
 use super::super::{ElementKind, FileFormat, Out, Props, replay_cost, trial};
 use crate::{
     Key,
@@ -26,16 +26,6 @@ fn properties(grid: &Worksheet, t: &ListObject) -> Option<Props<'static>> {
             && grid
                 .get_cell(r.first_row().into(), c.into())
                 .is_none_or(|cell| cell.is_formula() || cell.value().as_str() != Some(col.name()))
-        {
-            return None;
-        }
-        if total
-            && grid
-                .get_cell(r.last_row().into(), c.into())
-                .is_some_and(|cell| {
-                    cell.is_formula()
-                        || !matches!(cell.value(), litchi_core::sheet::CellValue::Empty)
-                })
         {
             return None;
         }
@@ -84,6 +74,7 @@ pub(in crate::batch::dump) fn emit(
     };
     let start = out.items.len();
     let mut growth = 0;
+    let mut totals = std::collections::HashMap::new();
     let mut names = None;
     for (sheet, tab) in reader.sheets().iter().enumerate() {
         let Some(grid) = tab
@@ -126,10 +117,27 @@ pub(in crate::batch::dump) fn emit(
                         .iter()
                         .map(|c| 128 + c.name().len() * 4)
                         .sum::<usize>();
+                if t.has_totals_row() {
+                    for c in r.first_column()..=r.last_column() {
+                        let row = r.last_row().into();
+                        if let Some(cell) = grid.get_cell(row, c.into())
+                            && (cell.is_formula()
+                                || !matches!(cell.value(), litchi_core::sheet::CellValue::Empty))
+                        {
+                            let at = Label::cell(c.into(), row);
+                            totals
+                                .insert(format!("{path}/{}", at.as_str()), out.items.len() - start);
+                            growth += cell.formula_bytes().map_or(0, |b| b.len() + 16);
+                        }
+                    }
+                }
                 out.add(&path, ElementKind::Table, props);
                 omitted |= t.columns().iter().any(|c| {
-                    c.total_aggregation() != litchi_xls::ListTotalAggregation::None
-                        || c.total_string().is_some()
+                    !matches!(
+                        c.total_aggregation(),
+                        litchi_xls::ListTotalAggregation::None
+                            | litchi_xls::ListTotalAggregation::Custom
+                    )
                 }) || !t.comment().is_empty()
                     || t.autofilter12_criteria().is_some()
                     || !t.opaque_future_records().is_empty();
@@ -166,12 +174,41 @@ pub(in crate::batch::dump) fn emit(
                 || replay_cost::assigns(item, "workbook.lockStructure")
         })
         .unwrap_or(start);
-    out.items[before..].rotate_right(count);
-    let mut ranks = vec![0; out.items.len()];
-    for (i, rank) in ranks[before..before + count].iter_mut().enumerate() {
-        *rank = i as u32 + 1;
+    // A table must claim an empty totals row. Insert the optional add
+    // before the first write to that row. Dropping it during settlement
+    // restores the original cell commands in their exact order.
+    let mut positions = Vec::with_capacity(count);
+    let mut placed = vec![false; count];
+    if !totals.is_empty() {
+        for (slot, item) in out.items[..before].iter().enumerate() {
+            if let Some(&id) = item.path.as_deref().and_then(|p| totals.get(p))
+                && !std::mem::replace(&mut placed[id], true)
+            {
+                positions.push((slot, id));
+            }
+        }
     }
-    let near = 2 * (count + start - before) * (growth + size) > remaining;
+    for (id, done) in placed.into_iter().enumerate() {
+        if !done {
+            positions.push((before, id));
+        }
+    }
+    let first = positions[0].0;
+    let mut ranks = vec![0; out.items.len()];
+    let mut additions = out.items.split_off(start);
+    out.items.resize_with(start + count, Default::default);
+    let mut end = start;
+    for (i, &(at, id)) in positions.iter().enumerate().rev() {
+        for old in (at..end).rev() {
+            out.items.swap(old, old + i + 1);
+        }
+        out.items[at + i] = std::mem::take(&mut additions[id]);
+        ranks[at + i] = id as u32 + 1;
+        end = at;
+    }
+    let near = 2 * (count + start - before + 2 * totals.len()) * (growth + size)
+        + 2 * (before - first) * growth
+        > remaining;
     let mut omitted = false;
     trial::settle(
         FileFormat::Xls,

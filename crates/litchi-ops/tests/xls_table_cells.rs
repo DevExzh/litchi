@@ -335,3 +335,42 @@ fn totals_follow_add_import_and_subsequent_values() {
             .is_none()
     );
 }
+
+#[test]
+fn replay_preserves_populated_totals() {
+    for (key, v) in [
+        ("value", litchi_ops::PropValue::from("Total")),
+        ("value", 42.into()),
+        ("formula", "SUM(B2:B4)".into()),
+    ] {
+        let file = book()
+            .set(TABLE, Props::from_wire([("totalRow", "true")]))
+            .unwrap()
+            .set("/Sheet1/B5", Props::from_wire([(key, v)]))
+            .unwrap();
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(read(replay.file(), TABLE, "totalRow"), "true");
+            assert_eq!(read(replay.file(), TABLE, "ref"), "A1:B5");
+            let value = |f: &File| {
+                f.get("/Sheet1/B5")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .map(|s| s.into_owned())
+            };
+            assert_eq!(value(replay.file()), value(&file));
+            if key == "formula" {
+                assert_eq!(
+                    read(replay.file(), "/Sheet1/B5", "formula"),
+                    read(&file, "/Sheet1/B5", "formula")
+                );
+            }
+        }
+    }
+}
