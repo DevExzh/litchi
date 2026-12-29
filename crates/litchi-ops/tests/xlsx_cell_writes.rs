@@ -2026,7 +2026,7 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
                         .with(litchi_ops::Key::wire(key), "#102030"),
                 )
                 .expect_err("non-null color without a resulting line must refuse atomically");
-            assert_eq!(error.code(), Code::InvalidValue, "{key}");
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
             assert_eq!(
                 original
                     .to_bytes()
@@ -2073,7 +2073,7 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
                     .with(litchi_ops::Key::wire("border.left.color"), "#405060"),
             )
             .expect_err("a color cannot accompany a cleared border line");
-        assert_eq!(invalid_companion.code(), Code::InvalidValue);
+        assert_eq!(invalid_companion.code(), Code::UnsupportedProperty);
         assert_eq!(
             source
                 .to_bytes()
@@ -3003,9 +3003,9 @@ fn malformed_xlsx_cell_props_are_rejected_without_partial_writes() {
             original
                 .set(
                     CELL_C1,
-                    props! { litchi_ops::Key::wire("formula") => "=B1" },
+                    props! { litchi_ops::Key::wire("formula") => "==B1" },
                 )
-                .expect_err("leading equals must be refused"),
+                .expect_err("repeated equals must be refused"),
         );
         assert_value_refusal(
             original

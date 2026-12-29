@@ -296,6 +296,24 @@ impl SourceWorksheet {
         self.finish_result(result)
     }
 
+    /// List the worksheet's embedded objects without reading the attached files.
+    ///
+    /// # Errors
+    /// Returns an error if the worksheet or its object metadata cannot be read.
+    pub fn attachments(&self) -> Result<Vec<crate::ole_objects::embedded::Attachment>> {
+        use crate::ole_objects::embedded;
+        self.owner.package.check_execution()?;
+        let links = self.owner.package.part(&self.data.part_uri)?.rels();
+        if !embedded::present(links) {
+            return Ok(Vec::new());
+        }
+        embedded::attachments(
+            litchi_spreadsheet_drawing::chart::replay::Package::Source(&self.owner.package),
+            links,
+            self.blocks()?.xml(),
+        )
+    }
+
     /// Inspect the drawing's relationships and check small parts for an empty drawing root.
     ///
     /// # Errors
