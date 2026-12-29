@@ -236,3 +236,45 @@ fn excel_page_text_after_the_cell_table_is_updated_in_place() {
         Some("One")
     );
 }
+
+#[test]
+fn new_cells_inherit_sizes_without_resizing_existing_rows() {
+    let original = create(FileFormat::Xls)
+        .unwrap()
+        .set("/Sheet1/A1", Props::from_wire([("value", "stored")]))
+        .unwrap()
+        .set(
+            SHEET,
+            Props::from_wire([("defaultRowHeight", "22.5pt"), ("defaultColWidth", "20")]),
+        )
+        .unwrap();
+    let commit = original
+        .edit(|e| {
+            e.set("/Sheet1/A2", Props::from_wire([("value", "new")]))?;
+            e.set("/Sheet1/B3", Props::from_wire([("formula", "1+1")]))?;
+            e.set("/Sheet1/col[C]", Props::from_wire([("hidden", "true")]))
+        })
+        .unwrap();
+    let edited = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        read(&edited, "/Sheet1/row[1]", "height").as_deref(),
+        Some("12.75pt")
+    );
+    for row in ["/Sheet1/row[2]", "/Sheet1/row[3]"] {
+        assert_eq!(read(&edited, row, "height").as_deref(), Some("22.5pt"));
+    }
+    assert_eq!(
+        read(&edited, "/Sheet1/col[C]", "width").as_deref(),
+        Some("20")
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original.to_bytes().unwrap()
+    );
+}
