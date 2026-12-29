@@ -112,12 +112,15 @@ fn conflicting_or_invalid_grid_assignments_fail_atomically() {
         [("rows", "0"), ("data", "one")],
         [("columns", "1"), ("data", "one,two")],
         [("colWidths", "2pt"), ("columns", "2")],
+        [("RowHeight", "0pt"), ("CoLs", "2")],
     ] {
         for props in [pair, [pair[1], pair[0]]] {
             let node = NewNode::wire("table")
                 .with_props(Props::from_wire(props))
                 .unwrap();
-            let code = file.add("/slide[1]", node).unwrap_err().code();
+            let error = file.add("/slide[1]", node).unwrap_err();
+            assert!(props.iter().any(|(k, _)| Some(*k) == error.property_wire()));
+            let code = error.code();
             assert!(
                 matches!(code, Code::InvalidArgument | Code::InvalidValue),
                 "{props:?}: {code:?}"
