@@ -145,10 +145,23 @@ fn reopen(bytes: Vec<u8>, eager: bool) -> File {
     }
 }
 
+fn insertion_sample(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "revision.author" => "Ada",
+        "revision.date" => "2026-05-25T10:15:00Z",
+        "revision.id" => "9001",
+        "revision.type" => "ins",
+        _ => return None,
+    })
+}
+
 /// Keep this table keyed by the capability names.  A newly advertised add
 /// key without a representative value fails loudly instead of being silently
 /// skipped by the test.
 fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
+    if let Some(value) = insertion_sample(key) {
+        return Props::from_wire([("text", "tracked"), (key, value)]);
+    }
     if kind == "paragraph" {
         return match key {
             "text" => Props::new().with(litchi_ops::Key::wire(key), "added paragraph"),
@@ -284,7 +297,24 @@ fn assert_added(file: &File, path: &str, kind: &str, key: &str) {
     let node = file
         .get(path)
         .unwrap_or_else(|error| panic!("{path} after adding {key}: {error}"));
-    if key == "font" {
+    if let Some(expected) = insertion_sample(key) {
+        let parent = if kind == "paragraph" {
+            path
+        } else {
+            "/body/p[1]"
+        };
+        let marker = file.get(format!("{parent}/ins[1]").as_str()).unwrap();
+        let name = key.strip_prefix("revision.").unwrap();
+        let actual = marker
+            .view()
+            .format()
+            .unwrap()
+            .find(|prop| prop.key() == name)
+            .unwrap()
+            .to_string();
+        assert_eq!(actual, expected, "{key} at {path}");
+        assert_eq!(node.view().text().unwrap().as_deref(), Some("tracked"));
+    } else if key == "font" {
         let path = if kind == "paragraph" {
             format!("{path}/r[1]")
         } else {

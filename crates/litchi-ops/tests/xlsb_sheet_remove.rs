@@ -246,7 +246,7 @@ fn remove_batch(path: &'static str) -> BatchItem<'static> {
 }
 
 #[test]
-fn chart_tabs_with_children_are_refused_but_dependency_free_roots_remove() {
+fn chart_tabs_remove_with_or_without_their_owned_drawing() {
     for eager in [false, true] {
         let source_bytes = mixed_fixture();
         let source = open_owner(&source_bytes, eager);
@@ -256,11 +256,10 @@ fn chart_tabs_with_children_are_refused_but_dependency_free_roots_remove() {
         );
         let before = source.to_bytes().expect("publish source");
 
-        let error = source
-            .remove(FIRST)
-            .expect_err("chart tab with outgoing dependencies");
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(source.to_bytes().expect("publish refused source"), before);
+        let removed = source.remove(FIRST).unwrap();
+        assert_eq!(sheet_names(&removed), ["Data", "Archive", "Tail"]);
+        assert_eq!(chart_parts(&removed.to_bytes().unwrap()), 0);
+        assert_eq!(source.to_bytes().unwrap(), before);
         assert_eq!(sheet_parts(&source_bytes), 3);
         assert_eq!(chart_parts(&source_bytes), 1);
 
@@ -468,4 +467,95 @@ fn created_workbook_can_add_remove_save_and_reopen() {
             .expect("find surviving sheet")
             .is_some()
     );
+}
+
+#[test]
+fn excel_calculation_order_is_discarded_for_each_catalog_edit_and_formula_deletion() {
+    use litchi_ops::batch;
+    use litchi_xlsb::cell_values::Reference;
+
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsb/sample.xlsb");
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"add","parent":"/","type":"sheet","props":{"name":"Added"}},
+        {"command":"move","path":"/sheet[1]","after":"/sheet[3]"},
+        {"command":"swap","path":"/sheet[1]","path2":"/sheet[3]"},
+        {"command":"remove","path":"/sheet[3]"},
+        {"command":"remove","path":"Sheet1!B10"}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    let orders = [
+        &["Sheet1", "rich test", "Sheet3", "Added"][..],
+        &["rich test", "Sheet3", "Sheet1"],
+        &["Sheet3", "rich test", "Sheet1"],
+        &["Sheet1", "rich test"],
+        &["Sheet1", "rich test", "Sheet3"],
+    ];
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        let before = file.to_bytes().unwrap();
+        for (item, expected) in items.iter().zip(orders) {
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch([item], mode).unwrap();
+                let after = commit.file().to_bytes().unwrap();
+                assert_eq!(sheet_names(&open_owner(&after, eager)), expected);
+                let package = litchi_xlsb::Package::from_bytes(&after).unwrap();
+                assert!(!package.calculation_chain().unwrap().is_present());
+                let sheet = expected.iter().position(|name| *name == "Sheet1").unwrap();
+                let cells = package.workbook().unwrap().cell_values(sheet).unwrap();
+                assert_eq!(
+                    cells.cell(Reference::new(9, 1).unwrap()).unwrap().is_none(),
+                    item.path.as_deref() == Some("Sheet1!B10")
+                );
+                let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+                assert_eq!(undo.to_bytes().unwrap(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn sheet_removal_collects_its_comments_and_vml() {
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsb/comments.xlsb");
+    let file = open_owner(bytes, false);
+    let removed = file.remove(FIRST).unwrap().to_bytes().unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&removed).unwrap();
+    assert_eq!(
+        sheet_names(&open_owner(&removed, false)),
+        ["Sheet2", "Sheet3"]
+    );
+    for name in ["/xl/comments1.bin", "/xl/drawings/vmlDrawing1.vml"] {
+        assert!(
+            package
+                .opc_package()
+                .part_metadata(&litchi_opc::PackURI::new(name).unwrap())
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn separate_chart_title_groups_are_unsupported_for_catalog_edits() {
+    for bytes in [
+        &include_bytes!("../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb")[..],
+        &include_bytes!(
+            "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+        )[..],
+    ] {
+        let file = open_owner(bytes, false);
+        for error in [
+            file.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+            )
+            .unwrap_err(),
+            file.move_to(FIRST, litchi_ops::Placement::End).unwrap_err(),
+            file.swap(FIRST, SECOND).unwrap_err(),
+        ] {
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
 }

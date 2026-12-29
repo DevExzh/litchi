@@ -748,10 +748,12 @@ macro_rules! mark {
     }};
 }
 
+static INSERTION: Tokens = Tokens::new("revision type on add", &["ins"], &[]);
+
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 155, { aliases::CHARACTER.len() + aliases::PARAGRAPH.len() }> =
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 159, { aliases::CHARACTER.len() + aliases::PARAGRAPH.len() }> =
     aliases::registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
@@ -916,6 +918,10 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 155, { alia
     write_set_add("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     write_set_add("border", ValueType::Text, Setter::StyleBorder(None), Constraint::NotEmpty),
+    add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
+    add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
+    add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
     ], aliases::CHARACTER, aliases::PARAGRAPH);
 
 // Keep the empty mark alias outside the write registry. Paragraph add
@@ -932,7 +938,7 @@ pub(crate) const RUN_PROPS: &[PropSpec] = super::effective::keys::RUN.split_at(R
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
 #[rustfmt::skip]
-pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 58, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
+pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 62, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
     writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
     writable("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty, true),
     writable("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty, true),
@@ -991,6 +997,10 @@ pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 58, { aliases::CH
     crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
     crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
+    add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
+    add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
+    add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
     ], aliases::CHARACTER, aliases::RUN);
 pub(super) const RUN_LOCAL: &[PropSpec] = &RUN_REGISTRY.readable();
 
@@ -2137,7 +2147,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A wrapped run without a unique source position cannot be edited by number, so select a direct run.",
+                reason: "To edit a run in a paragraph wrapped in custom XML, unwrap the paragraph in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2177,7 +2187,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A run cannot be added inside a hyperlink, so add it directly to the paragraph or edit the link text.",
+                reason: "To add a run, choose a paragraph or a hyperlink within it as the parent.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2227,7 +2237,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Nested paragraphs and runs cannot be swapped, so swap direct body paragraphs or their direct runs.",
+                reason: "To swap a paragraph wrapped in custom XML, unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {

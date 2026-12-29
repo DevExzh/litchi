@@ -9,7 +9,7 @@ use crate::path::PathArg;
 use crate::path::navigate::ElementKind as _;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
-use crate::{Code, NewNode, PropValue, Props, Result};
+use crate::{Code, NewNode, Placement, PropValue, Props, Result};
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
@@ -75,11 +75,19 @@ pub(super) fn push(path: &mut Path<'static>, step: Step<'static>) -> Result<()> 
         .map_err(|_| error(Code::OutOfRange, "the path of the drawing is too deep"))
 }
 
+#[derive(Clone, Copy)]
+enum Order<'a> {
+    Property(&'a PropValue<'a>),
+    Position(usize),
+    // Relative placement is immediate, even beside unnumbered ink.
+    Sibling(usize),
+}
+
 fn arrange(
     original: &Pptx,
     first: Option<Commit>,
     tree: &TreeItem,
-    value: &PropValue<'_>,
+    order: Order<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, usize)> {
     let slide = tree.container.slide().ok_or_else(|| {
@@ -89,19 +97,35 @@ fn arrange(
     let from = tree.handle.position();
     // Named extremes pass ink as well, without changing the public
     // numbering of the addressable drawings.
-    let extreme = value.as_text().is_some_and(|s| {
+    let extreme = matches!(order, Order::Property(value) if value.as_text().is_some_and(|s| {
         ["top", "bottom", "front", "back"]
             .iter()
             .any(|v| v.eq_ignore_ascii_case(s.trim()))
-    });
+    }));
     let included = |h: &litchi_pptx::shape::owned::Handle| {
-        is_content(h) || (extreme && matches!(h.view(), litchi_pptx::shape::Shape::Content(_)))
+        matches!(order, Order::Sibling(_))
+            || is_content(h)
+            || (extreme && matches!(h.view(), litchi_pptx::shape::Shape::Content(_)))
     };
     let mut drawings = siblings(&tree.handle).filter(included);
     let current = drawings
         .position(|s| s.position() == from)
         .ok_or_else(|| error(Code::InvalidPath, "drawing is missing from its parent"))?;
-    let dest = destination(value, current, current + 1 + drawings.count())?;
+    let count = current + 1 + drawings.count();
+    let dest = match order {
+        Order::Property(value) => destination(value, current, count)?,
+        Order::Sibling(index) => index,
+        Order::Position(index) if index < count => index,
+        Order::Position(_) => {
+            return Err(error(
+                Code::OutOfRange,
+                "drawing index exceeds the number of drawings on the slide",
+            )
+            .with_suggestion(
+                "use an index from zero through the drawing count, or omit it to append",
+            ));
+        },
+    };
     if dest == current
         && let Some(commit) = first
     {
@@ -130,11 +154,18 @@ fn arrange(
         .saturating_sub(first.as_ref().map_or(0, Commit::snapshot_bytes));
     let refused = |e: litchi_pptx::Error| {
         if e.refusal().is_some() || matches!(e, litchi_pptx::Error::Invalid(_)) {
-            error(
-                Code::UnsupportedProperty,
-                "the slide cannot move this drawing independently",
-            )
-            .with_property_wire("zorder")
+            match order {
+                Order::Property(_) => error(
+                    Code::UnsupportedProperty,
+                    "the slide cannot move this drawing independently",
+                )
+                .with_property_wire("zorder"),
+                Order::Position(_) | Order::Sibling(_) => error(
+                    Code::UnsupportedCapability,
+                    "the slide cannot separate the drawings at this position",
+                )
+                .with_suggestion("choose another position or omit placement to append"),
+            }
         } else {
             crate::Error::from(e)
         }
@@ -212,7 +243,60 @@ impl Pptx {
         } else {
             Some(self.set_admitted(target.clone(), rest, limits, request)?)
         };
-        arrange(self, first, tree, order, limits).map(|(c, _)| Some(c))
+        arrange(self, first, tree, Order::Property(order), limits).map(|(c, _)| Some(c))
+    }
+
+    // Resolve against the original siblings. An absent anchor must never
+    // start matching because the requested drawing has just been appended.
+    fn drawing_position(
+        &self,
+        parent: &PathArg<'_>,
+        placement: &Placement<'_>,
+    ) -> Result<Option<Order<'static>>> {
+        let nav = Nav::new(self);
+        let owner = crate::path::resolve::get(&nav, parent)?;
+        let Item::Slide(slide) = owner.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "drawing placement requires a slide parent",
+            ));
+        };
+        let order = match placement {
+            Placement::Start => Order::Sibling(0),
+            Placement::End => return Ok(None),
+            Placement::Position(position) => Order::Position(position.get()),
+            Placement::Before(path) | Placement::After(path) => {
+                let anchor = crate::path::resolve::get(&nav, path)?;
+                let invalid = || {
+                    error(
+                        Code::UnsupportedType,
+                        "placement requires a top-level drawing on the same slide",
+                    )
+                };
+                let Item::Tree(tree) = anchor.item() else {
+                    return Err(invalid());
+                };
+                if tree.container.slide() != Some(slide.position) || tree.handle.parent().is_some()
+                {
+                    return Err(invalid());
+                }
+                let at = siblings(&tree.handle)
+                    .position(|h| h.position() == tree.handle.position())
+                    .ok_or_else(invalid)?;
+                Order::Sibling(at + usize::from(matches!(placement, Placement::After(_))))
+            },
+            Placement::Into(path, position) => {
+                if !matches!(crate::path::resolve::get(&nav, path)?.item(), Item::Slide(other) if other.position == slide.position)
+                {
+                    return Err(error(
+                        Code::UnsupportedType,
+                        "placement must name the parent slide",
+                    ));
+                }
+                return Ok(position.map(|p| Order::Position(p.get())));
+            },
+        };
+        Ok(Some(order))
     }
 
     pub(super) fn add_ordered(
@@ -226,32 +310,38 @@ impl Pptx {
             .as_slice()
             .iter()
             .filter(|(k, _)| key(k.as_str()));
-        let Some((name, order)) = orders.next() else {
-            return self.add_inner(parent, node, limits);
-        };
-        if !Kind::VOCABULARY
-            .canonical(node.kind_name())
-            .and_then(Kind::from_name)
-            .is_some_and(supported)
-        {
+        let order = orders.next();
+        // Batch adds supply End when no placement was specified.
+        let placement = node.placement().unwrap_or(&Placement::End);
+        let placed = !matches!(placement, Placement::End);
+        if order.is_none() && !placed {
             return self.add_inner(parent, node, limits);
         }
-        // Batch adds supply End when no placement was specified.
-        if let Some((duplicate, _)) = orders.next() {
+        let kind = Kind::VOCABULARY
+            .canonical(node.kind_name())
+            .and_then(Kind::from_name);
+        if !kind.is_some_and(supported) || (kind == Some(Kind::Group) && order.is_none()) {
+            return self.add_inner(parent, node, limits);
+        }
+        if let Some((duplicate, _)) = orders.next().or(order.filter(|_| placed)) {
             return Err(error(
                 Code::InvalidArgument,
                 "drawing placement was assigned twice",
             )
             .with_property_wire(duplicate.as_str()));
         }
-        if !matches!(node.placement(), None | Some(crate::Placement::End)) {
-            return Err(error(
-                Code::InvalidArgument,
-                "drawing placement was assigned twice",
+        let (order, added) = if let Some((_, value)) = order {
+            (
+                Order::Property(value),
+                NewNode::wire(node.kind_name()).with_props(remaining(node.props()))?,
             )
-            .with_property_wire(name.as_str()));
-        }
-        let added = NewNode::wire(node.kind_name()).with_props(remaining(node.props()))?;
+        } else {
+            let added = NewNode::wire(node.kind_name()).with_props(node.props())?;
+            let Some(order) = self.drawing_position(&parent, placement)? else {
+                return self.add_inner(parent, added, limits);
+            };
+            (order, added)
+        };
         let (first, path) = self.add_inner(parent, added, limits)?;
         let item = crate::path::resolve::get(&Nav::new(&first.after), &PathArg::from(&path))?;
         let Item::Tree(tree) = item.item() else {

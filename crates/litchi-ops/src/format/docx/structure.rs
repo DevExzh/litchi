@@ -1,11 +1,7 @@
-//! Structural DOCX verbs over the direct main story.
-//!
-//! This module deliberately keeps the supported surface small and proved:
-//! direct main-body paragraphs and their direct runs.  The leaf transaction
-//! owns the XML splice, dependency checks and inverse patch, so these verbs
-//! never rebuild a paragraph or run from the read model.  Visible nodes that
-//! came through a wrapper, a table cell, a content control, or an unmodelled
-//! inline context are refused before an edit is staged.
+//! Structural verbs over the main story. Direct body edits use the leaf
+//! transaction. Nested edits use physical paths or parser-proven fragments.
+
+mod fragments;
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -27,6 +23,8 @@ use crate::props::{Key, PropValue, Props};
 use crate::registry::{Access, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
+
+pub(super) mod tracked;
 
 /// A checked structural target.  The selection is computed from the source
 /// snapshot before the editor is staged, so later removals cannot shift an
@@ -215,12 +213,15 @@ impl Docx {
             return Ok((commit, Path::from_steps([Step::new("watermark")])));
         }
         let kind = new_kind(node.kind_name())?;
+        let insertion = match kind {
+            NewKind::Paragraph | NewKind::Run => tracked::Insertion::parse(node.props())?,
+            _ => None,
+        };
+        let props = insertion.as_ref().map_or(node.props(), |i| &i.props);
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {
-                let (paragraph, list) = new_paragraph_with_list(
-                    node.props(),
-                    self.covers_fill(node.props(), &parent)?,
-                )?;
+                let (paragraph, list) =
+                    new_paragraph_with_list(props, self.covers_fill(props, &parent)?)?;
                 let anchor = body_anchor(self, placement.as_ref(), false)?;
                 (
                     PlannedNode::Paragraph(Box::new(paragraph), list),
@@ -234,7 +235,7 @@ impl Docx {
                     // addressable runs include hyperlink runs, takes the
                     // element-path route.
                     Err(error) if error.code() == Code::UnsupportedCapability => {
-                        return self.add_nested(editor, &parent, kind, &node);
+                        return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
                     },
                     Err(error) => return Err(error),
                 };
@@ -259,10 +260,21 @@ impl Docx {
                 }) && super::element::run_locations(self, value)
                     .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
                 {
-                    return self.add_nested(editor, &parent, kind, &node);
+                    return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
                 }
-                let run = new_run(node.props(), self.covers_fill(node.props(), &parent)?)?;
-                let at = run_position(self, &parent, placement.as_ref())?;
+                let run = new_run(props, self.covers_fill(props, &parent)?)?;
+                let at = match run_position(self, &parent, placement.as_ref()) {
+                    Err(e)
+                        if e.code() == Code::UnsupportedCapability
+                            && matches!(
+                                placement,
+                                Some(Placement::Before(_) | Placement::After(_))
+                            ) =>
+                    {
+                        return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
+                    },
+                    result => result?,
+                };
                 let ordinal = value.run_insertion_ordinal(at)?;
                 (
                     PlannedNode::Run(Box::new(run)),
@@ -273,8 +285,11 @@ impl Docx {
                     },
                 )
             },
+            (NewKind::Run, Kind::Hyperlink) => {
+                return self.add_link_run(editor, &parent, &node, snapshot_budget);
+            },
             (NewKind::Run, _) => {
-                return Err(refusal("a DOCX run can only be added under a paragraph"));
+                return Err(refusal("add a DOCX run under a paragraph or hyperlink"));
             },
             (
                 NewKind::Paragraph
@@ -290,7 +305,7 @@ impl Docx {
                 | NewKind::Node,
                 _,
             ) => {
-                return self.add_nested(editor, &parent, kind, &node);
+                return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
             },
             (NewKind::Equation, _) => return self.add_equation(editor, &parent, &node),
             // Styles, numbering, headers, footers and notes.
@@ -298,6 +313,16 @@ impl Docx {
             // Tab stops and breaks.
             (NewKind::Mark(mark), _) => return self.add_mark(editor, &parent, mark, &node),
         };
+        if let Some(insertion) = insertion.and_then(|i| i.metadata) {
+            return insertion.add(
+                self,
+                editor,
+                &parent,
+                (planned, anchor),
+                snapshot_budget,
+                command_text,
+            );
+        }
         self.owner().check_source()?;
         // A new list definition is a new part, which only the
         // owning package publishes.
@@ -400,7 +425,7 @@ impl Docx {
                     Code::UnsupportedCapability | Code::UnsupportedElement
                 ) =>
             {
-                return self.remove_nested(editor, &nodes);
+                return self.remove_nested(editor, &nodes, snapshot_budget);
             },
             Err(error) => return Err(error),
         };
@@ -450,7 +475,7 @@ impl Docx {
         let selection = match Selection::from_node(&node) {
             Ok(selection) => selection,
             Err(error) if error.code() == Code::UnsupportedCapability => {
-                return self.move_nested(editor, &node, &placement);
+                return self.move_nested(editor, &node, &placement, snapshot_budget);
             },
             Err(error) => return Err(error),
         };
@@ -459,7 +484,24 @@ impl Docx {
                 MoveDestination::Paragraph(move_anchor(self, &node, position, &placement)?)
             },
             Selection::Run { paragraph, run } => {
-                let (target_paragraph, anchor) = run_destination(self, paragraph, run, &placement)?;
+                let (target_paragraph, anchor) =
+                    match run_destination(self, paragraph, run, &placement) {
+                        Err(e)
+                            if e.code() == Code::UnsupportedCapability
+                                && let Placement::Before(path) | Placement::After(path) =
+                                    &placement =>
+                        {
+                            let target = resolve_path(self, path)?;
+                            return self.exchange_fragments(
+                                editor,
+                                &node,
+                                &target,
+                                Some(&placement),
+                                snapshot_budget,
+                            );
+                        },
+                        result => result?,
+                    };
                 MoveDestination::Run {
                     source: (paragraph, run),
                     target: (target_paragraph, anchor),
@@ -517,8 +559,13 @@ impl Docx {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let left = resolve_path(self, &a)?;
         let right = resolve_path(self, &b)?;
-        let left = Selection::from_node(&left)?;
-        let right = Selection::from_node(&right)?;
+        let (left, right) = match (Selection::from_node(&left), Selection::from_node(&right)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) if e.code() == Code::UnsupportedCapability => {
+                return self.exchange_fragments(editor, &left, &right, None, snapshot_budget);
+            },
+            (Err(e), _) | (_, Err(e)) => return Err(e),
+        };
         if left.key() == right.key() {
             return WorkEdit::from(editor)?.commit(self);
         }
@@ -873,6 +920,13 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
+    // Direct body additions have already consumed the revision metadata.
+    if matches!(entry.access, Access::Add(Setter::Insertion(_))) {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "tracked additions require a paragraph in /body or a run in a direct body paragraph without hyperlinks",
+        ));
+    }
     let value = super::setters::text_effects::for_new_entry(entry.access, value).unwrap_or(value);
     entry
         .prepare(Operation::Add, value, |setter, value| {

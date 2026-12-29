@@ -704,3 +704,38 @@ fn added_cells_check_alias_pairs_before_coercing_values() {
         check_skip(&doc, &json, &expected, &[a, b]);
     }
 }
+
+#[test]
+fn warning_retries_keep_revision_metadata_separate_from_aliases() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let doc = open(false);
+    for (revision, keep, skipped) in [
+        (
+            "ins",
+            r#","revision.author":"Ada""#,
+            &["alignment", "halign"][..],
+        ),
+        (
+            "del",
+            "",
+            &["alignment", "halign", "revision.author", "revision.type"][..],
+        ),
+    ] {
+        let base = r#""command":"add","parent":"/body","type":"paragraph","props":{"text":"Added","align":"center""#;
+        let request = format!(
+            r#"[{{{base},"alignment":"right","revision.author":"Ada","halign":"left","revision.type":"{revision}"}}}}]"#
+        );
+        let plain = format!(r#"[{{{base}{keep}}}}}]"#);
+        let expected = doc.apply(&items(&plain)[0]).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let edit = doc.batch_with(items(&request), &opts).unwrap();
+            let warnings = &applied(&edit.value()[0]).warnings;
+            assert_eq!(warnings.len(), skipped.len());
+            for key in skipped {
+                assert!(warnings.iter().any(|e| e.property_wire() == Some(*key)));
+            }
+            assert!(edit.file().to_bytes().unwrap() == expected.file().to_bytes().unwrap());
+        }
+    }
+}

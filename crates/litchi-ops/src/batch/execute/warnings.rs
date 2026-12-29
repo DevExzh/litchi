@@ -442,7 +442,7 @@ fn apply_skipping(
         let rest = props
             .filter(|_| !vital)
             .and_then(|props| without_refused(format, props, &error));
-        let Some(mut rest) = rest else {
+        let Some(rest) = rest else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
@@ -455,6 +455,13 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
+        #[cfg(feature = "docx")]
+        let (error, rest) = if format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Add {
+            crate::format::docx::warnings::added(error, rest, index, &mut warnings)
+        } else {
+            (error, rest)
+        };
+        let mut rest = rest;
         #[cfg(feature = "xlsx")]
         let retry_array = format == Some(litchi_core::FileFormat::Xlsx)
             && error
@@ -607,6 +614,7 @@ fn formula_warning(
     };
     let valid = |text: &str| {
         use litchi_sheet::formula::Expr;
+        let text = crate::format::workbook::formula_input::expression(text);
         !text.starts_with('=')
             && text.encode_utf16().count() <= 8192
             && litchi_sheet::formula::text::parse(text)
