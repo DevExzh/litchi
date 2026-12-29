@@ -10,10 +10,22 @@ pub(crate) fn plan_set(
     nodes: &[Node<'_>],
     props: &Props<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
         let mut values = admit(node.file(), Some(node), node.element(), props, limits)?;
+        if let Some(slide) = &mut values.slide
+            && let Some(name) = &mut slide.layout
+        {
+            *name = super::super::slide::layout(node.file(), name, replay).map_err(|error| {
+                let wire = props
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case("layout"))
+                    .map_or("layout", |(key, _)| key.as_str());
+                error.with_format(FileFormat::Odp).with_property_wire(wire)
+            })?;
+        }
         if values.span.iter().any(Option::is_some) {
             plan.separate = true;
             super::super::table::merge(node, &values.span, nodes.len(), &mut plan)?;
@@ -162,6 +174,12 @@ fn plan_node(
     }
     match node.item() {
         Item::Slide(page) => {
+            if let Some(name) = values.slide.and_then(|slide| slide.layout) {
+                plan.changes.push(Change::SetPageLayout {
+                    page: *page,
+                    name: (!name.is_empty()).then_some(name),
+                });
+            }
             if values.page != Default::default() {
                 plan.changes.push(Change::SetPageSettings {
                     page: *page,
@@ -192,6 +210,20 @@ fn plan_node(
                 &mut values.graphic,
                 &mut plan.changes,
             )?;
+            if let Some(role) = values.role {
+                // Paint derives from the presentation style installed by the
+                // role change. Resolve it against that frame in a second splice.
+                let changes = if values.graphic.is_empty() {
+                    &mut plan.changes
+                } else {
+                    &mut plan.cell_text
+                };
+                changes.push(Change::SetAttribute {
+                    object: object.clone(),
+                    attribute: Attribute::Placeholder,
+                    value: Some(role),
+                });
+            }
             if let Some(link) = values.link {
                 plan.staged = plan.staged.saturating_add(link.len());
                 plan.changes

@@ -1,4 +1,4 @@
-//! Apply ODP append runs together, isolating any refused item before continuing.
+//! Apply ODP additions and consecutive slide role assignments in runs.
 use super::{
     Applied, BatchItem, BatchOp, Edit, FileFormat, ItemResult, Options, Result, TransactionError,
     Verb, admit, apply_item, fatal,
@@ -9,8 +9,23 @@ use super::xlsx::Input;
 #[cfg(not(feature = "xlsx"))]
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
+fn note_paragraph(path: Option<&str>) -> bool {
+    path.and_then(|p| p.strip_suffix(']')?.rsplit_once("/notes/paragraph["))
+        .is_some_and(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
-    matches!(item.kind.as_deref(), Some("shape" | "connector" | "group"))
+    if Verb::of(item) == Verb::Set {
+        return note_paragraph(item.path.as_deref())
+            || item.props.as_ref().is_some_and(|props| {
+                props.len() == 1
+                    && matches!(props.as_slice()[0].0.as_str(), "layout" | "placeholderType")
+            });
+    }
+    (matches!(
+        item.kind.as_deref(),
+        Some("shape" | "connector" | "group" | "comment" | "notes")
+    ) || item.kind.as_deref() == Some("run") && note_paragraph(item.parent.as_deref()))
         && Verb::of(item) == Verb::Add
 }
 
@@ -27,6 +42,8 @@ pub(super) fn adds<'i>(
     while let Some((index, next)) = source.peek() {
         if *index >= limits.max_operations()
             || next.parent != items[0].parent
+                && !(next.kind == items[0].kind
+                    && matches!(next.kind.as_deref(), Some("notes" | "run")))
             || (next.kind.as_deref() == Some("group"))
                 != (items[0].kind.as_deref() == Some("group"))
             || !candidate(next)
@@ -66,6 +83,21 @@ fn apply(
             // A publication failure rolls back this attempt before splitting.
             let grouped = edit.isolated(|tx| {
                 for item in items {
+                    if Verb::of(item) == Verb::Set {
+                        let Ok((path, props)) = super::set_fields(item) else {
+                            break;
+                        };
+                        let Some(changed) = tx.coalesce_set(path, props, results.len())? else {
+                            break;
+                        };
+                        results.push(ItemResult::Applied(Applied {
+                            changed,
+                            path: None,
+                            found: 0,
+                            warnings: Box::default(),
+                        }));
+                        continue;
+                    }
                     let Ok(BatchOp::Add { parent, node }) =
                         admit(Verb::Add, item, Some(FileFormat::Odp))
                     else {
@@ -99,7 +131,7 @@ fn apply(
         let outcome = apply_item(
             Some(FileFormat::Odp),
             edit,
-            Verb::Add,
+            Verb::of(item),
             item,
             options.unsupported,
             at,
