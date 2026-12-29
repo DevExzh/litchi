@@ -113,7 +113,7 @@ pub(crate) use text_format::{
 pub(crate) use transaction::inserted_location;
 pub use transaction::{
     BackgroundEdit, Commit, Diagnostics, Edit, InsertedKind, MediaFile, MediaPlayback,
-    MediaPlaybackChange, ModernCommentChange, PresentationSettings, SmartArtParts,
+    MediaPlaybackChange, ModernCommentChange, OleFrameChange, PresentationSettings, SmartArtParts,
 };
 
 pub(crate) use chunks::{

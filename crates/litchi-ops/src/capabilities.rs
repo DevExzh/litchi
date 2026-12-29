@@ -3803,7 +3803,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 15] = [
+static PPTX_WRITE_GAPS: [GapSpec; 14] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3918,16 +3918,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
         code: Code::UnsupportedType,
         follow_up: "PPTX master and layout text-frame editing",
         reason: "A shape without an editable text body cannot accept text formatting, so add a text box instead.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Ole,
-            context: "markup-compatibility",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX OLE frame editing across Choice and Fallback",
-        reason: "A frame with alternate representations cannot be changed safely, so edit the embedded object in PowerPoint.",
     },
     GapSpec {
         subject: Subject::Operation {

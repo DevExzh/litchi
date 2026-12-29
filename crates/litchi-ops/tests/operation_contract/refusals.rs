@@ -442,11 +442,6 @@ fn pptx(f: &File, (verb, element, context): Operation) -> Result<()> {
             "/slide[1]/shape[1]",
             &["bold=true"],
         ),
-        ("set", "markup-compatibility") => change(
-            &fixture("libreoffice-core/sd/qa/unit/data/pptx/ole.pptx"),
-            "/slide[1]/ole[1]",
-            &["name=New"],
-        ),
         ("set", "merged-cell-formatting") => {
             let grid = add(&deck, "/slide[1]", "table", &["rows=2", "cols=2"]);
             let merged = set(&grid, "/slide[1]/table[1]/tr[1]/tc[1]", &["colspan=2"]);

@@ -524,9 +524,9 @@ impl Checks {
         );
         self.check(
             "ole",
-            &fixture("poi/test-data/slideshow/45545_Comment.pptx"),
-            "/slide[8]/ole[1]",
-            &[],
+            &deck,
+            S,
+            &["src=data:text/plain;base64,aGVsbG8="],
             "name=Object",
         );
         let lines = add(
