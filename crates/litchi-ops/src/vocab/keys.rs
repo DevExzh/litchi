@@ -90,7 +90,7 @@ pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 /// `autoExpand` (bool): table in xlsx.
 pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
 
-/// `autoFilter` (string): sheet in ods, xls, xlsb, xlsx.
+/// `autoFilter` (bool | string): sheet, table in ods, xls, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
 /// `autoHyphenation` (bool): document in doc, docx, odm, odt, oth.
@@ -612,7 +612,7 @@ pub const DK2: PropKey<Color> = PropKey::new("dk2");
 /// `doNotDisplayPageBoundaries` (bool, read only): document in docx.
 pub const DO_NOT_DISPLAY_PAGE_BOUNDARIES: PropKey<bool> = PropKey::new("doNotDisplayPageBoundaries");
 
-/// `docLocation` (string, read only): hyperlink in docx.
+/// `docLocation` (string): hyperlink in docx, rtf.
 pub const DOC_LOCATION: PropKey<Text> = PropKey::new("docLocation");
 
 /// `done` (bool): comment in docx, odm, odt, oth.
@@ -2756,7 +2756,7 @@ pub mod bookmark {
     use super::*;
 
     /// `id` (string, read only), scoped to the `bookmark` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ID: PropKey<Text> = PropKey::new("id");
 
     /// `name` (string), scoped to the `bookmark` element.
@@ -2764,7 +2764,7 @@ pub mod bookmark {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `text` (string), scoped to the `bookmark` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 }
 
@@ -6482,23 +6482,23 @@ pub mod hyperlink {
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `bold` (bool), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `color` (color), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `display` (string), scoped to the `hyperlink` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 
-    /// `docLocation` (string, read only), scoped to the `hyperlink` element.
-    /// Declared by docx.
+    /// `docLocation` (string), scoped to the `hyperlink` element.
+    /// Declared by docx, rtf.
     pub const DOC_LOCATION: PropKey<Text> = PropKey::new("docLocation");
 
     /// `font` (string), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `highlight` (enum, read only), scoped to the `hyperlink` element.
@@ -6506,7 +6506,7 @@ pub mod hyperlink {
     pub const HIGHLIGHT: PropKey<tokens::hyperlink::Highlight> = PropKey::new("highlight");
 
     /// `italic` (bool), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `link` (string), scoped to the `hyperlink` element.
@@ -6526,7 +6526,7 @@ pub mod hyperlink {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `size` (font-size), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `strike` (bool, read only), scoped to the `hyperlink` element.
@@ -6546,7 +6546,7 @@ pub mod hyperlink {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `underline` (enum), scoped to the `hyperlink` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const UNDERLINE: PropKey<tokens::hyperlink::Underline> = PropKey::new("underline");
 
     /// `url` (string), scoped to the `hyperlink` element.
@@ -7849,6 +7849,10 @@ pub mod paragraph {
     /// `bold` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `border` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const BORDER: PropKey<Text> = PropKey::new("border");
 
     /// `breakAfter` (enum), scoped to the `paragraph` element.
     /// Declared by odm, odt, oth.
@@ -13385,6 +13389,10 @@ pub mod table {
     /// `autoExpand` (bool), scoped to the `table` element.
     /// Declared by xlsx.
     pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
+
+    /// `autoFilter` (bool), scoped to the `table` element.
+    /// Declared by xls.
+    pub const AUTO_FILTER: PropKey<bool> = PropKey::new("autoFilter");
 
     /// `bandedCols` (bool), scoped to the `table` element.
     /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
