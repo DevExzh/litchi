@@ -616,7 +616,7 @@ fn locate_path(snapshot: &Snapshot, path: &[ElementStep], container_path: bool) 
                 )?
             } else {
                 let scope = if wrapped {
-                    bindings_at(snapshot.xml_bytes(), container_start)?
+                    wrappers::inherited(snapshot, container_start)?
                 } else {
                     Vec::new()
                 };
@@ -781,6 +781,17 @@ fn element_children(
     root: &[u8],
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<Children> {
+    scan_children(xml, root, inherited, None)
+}
+
+// When the parser already located a row or cell, keep only the child
+// covering its end. The remainder of the table cannot affect its ancestry.
+fn scan_children(
+    xml: &[u8],
+    root: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    through: Option<usize>,
+) -> Result<Children> {
     let mut reader = NsReader::from_reader(xml);
     super::seed_namespaces(&mut reader, inherited)
         .map_err(|()| invalid("invalid inherited Word namespace"))?;
@@ -857,6 +868,15 @@ fn element_children(
             },
             Event::Eof => return Err(invalid("Word fragment is unterminated")),
             _ => {},
+        }
+        if depth == 1
+            && let Some(stop) = through
+            && !layout.children.is_empty()
+        {
+            if end >= stop {
+                return Ok(layout);
+            }
+            layout.children.clear();
         }
     }
 }

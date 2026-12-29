@@ -3,7 +3,7 @@
 
 use super::{
     ElementStep, Position, Refusal, Result, Snapshot, bindings_at, checked_end, checked_start,
-    element_children, not_found, refusal, select_direct_child,
+    not_found, refusal, scan_children, select_direct_child,
 };
 use crate::content_control::Kind;
 use crate::document::BlockContentControl;
@@ -36,6 +36,24 @@ pub(super) fn body_wrapper(snapshot: &Snapshot, position: Position) -> Result<(u
     ))
 }
 
+// Each consumer parses the opening tag itself. Reuse the common root-only
+// namespace shortcut rather than walking the entire document prefix again.
+pub(super) fn inherited(
+    snapshot: &Snapshot,
+    offset: usize,
+) -> Result<Vec<(Option<Vec<u8>>, Vec<u8>)>> {
+    let scope = litchi_ooxml_common::mce::InScopeNamespaces::at_offset(
+        snapshot.xml_bytes(),
+        offset,
+        &Default::default(),
+    )
+    .map_err(crate::Error::from)?;
+    Ok(scope
+        .iter()
+        .map(|(p, uri)| ((!p.is_empty()).then(|| p.to_vec()), uri.to_vec()))
+        .collect())
+}
+
 pub(super) fn grid_child(
     snapshot: &Snapshot,
     origin: usize,
@@ -43,11 +61,12 @@ pub(super) fn grid_child(
     root: &[u8],
     step: ElementStep,
 ) -> Result<(usize, usize)> {
+    let mut scope = inherited(snapshot, origin)?;
     let mut remaining = step.position().get();
     let mut selected = None;
     crate::namespace::scan_word_element_ranges_with_context_until(
         xml,
-        &bindings_at(snapshot.xml_bytes(), origin)?,
+        &scope,
         &[step.local()],
         |_| {
             let skip = remaining != 0;
@@ -65,8 +84,7 @@ pub(super) fn grid_child(
     let (mut start, mut end) = (0, xml.len());
     let mut local = root;
     loop {
-        let scope = bindings_at(snapshot.xml_bytes(), origin + start)?;
-        let children = element_children(&xml[start..end], local, &scope)?;
+        let children = scan_children(&xml[start..end], local, &scope, Some(range.1 - start))?;
         let (a, b, name) = children
             .children
             .into_iter()
@@ -77,6 +95,7 @@ pub(super) fn grid_child(
         if (start, end) == range && local != b"sdt" {
             return Ok(range);
         }
+        scope = inherited(snapshot, origin + start)?;
         local = match (local, name.as_deref()) {
             (b"sdt", Some(b"sdtContent")) => b"sdtContent",
             (b"sdt", _) => return Err(not_found()),
@@ -95,7 +114,7 @@ pub(super) fn check_control(snapshot: &Snapshot, start: usize, end: usize) -> Re
         snapshot.shared_xml()?,
         start as u32,
         (end - start) as u32,
-        bindings_at(snapshot.xml_bytes(), start)?.into(),
+        inherited(snapshot, start)?.into(),
         RawPositions::Preserved,
     );
     let details = control.details()?;
