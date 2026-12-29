@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX supports editing table totals and column number formats and reports matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
+- XLSX table edits preserve independent totals cells, column number formats apply to existing and new values, and reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
