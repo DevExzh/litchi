@@ -458,3 +458,37 @@ fn a_picture_after_plain_paragraphs_needs_no_trial() {
             .any(|i| i.kind.as_deref() == Some("picture"))
     );
 }
+
+#[test]
+fn a_picture_shares_the_replay_trial_for_paragraph_formatting() {
+    let mut writer = litchi_doc::Builder::new();
+    for _ in 0..270 {
+        writer
+            .add_paragraph_with_format(
+                "text",
+                Default::default(),
+                litchi_doc::ParagraphFormatting {
+                    left_indent_chars: Some(100),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let source = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let picture = crate::NewNode::wire("picture").prop(
+        crate::Key::wire("src"),
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC",
+    );
+    let edited = source.add("/body/p[1]", picture).unwrap();
+    trial::REPLAYS.set(0);
+    source.dump().unwrap();
+    let baseline = trial::REPLAYS.replace(0);
+    let dump = edited.file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+    assert!(baseline > 0);
+    assert_eq!(trial::REPLAYS.get(), baseline);
+}

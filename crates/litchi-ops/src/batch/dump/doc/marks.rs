@@ -792,9 +792,6 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         return false;
     }
     marks.paragraphs.emit(out, start, appended);
-    if marks.tables.pictures.any() {
-        super::pictures::settle(out);
-    }
     marks.tables.finish(out);
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {

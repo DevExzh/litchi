@@ -87,7 +87,7 @@ impl Pictures {
 /// piece, formatting runs and indices grow the saved file by at most two
 /// bytes per text byte plus 128 bytes per paragraph. Allow 64 KiB for the
 /// template and stream rounding. The picture follows the last append.
-fn plain_body(items: &[crate::batch::BatchItem<'static>]) -> bool {
+pub(super) fn plain_body(items: &[crate::batch::BatchItem<'static>]) -> bool {
     let Some((picture, body)) = items.split_last() else {
         return false;
     };

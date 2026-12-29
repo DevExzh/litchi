@@ -569,6 +569,11 @@ impl Tables {
     pub(super) fn finish(mut self, out: &mut Out) {
         let start = out.items.len();
         let count = self.pending.len();
+        // Only tables need an earlier decision on pictures. The table
+        // budget gives the preceding commands priority over the grid.
+        if count != 0 && self.pictures.any() {
+            super::pictures::settle(out);
+        }
         if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
             out.items.extend(self.pending.drain(..).rev());
             out.items.append(&mut self.formatting);

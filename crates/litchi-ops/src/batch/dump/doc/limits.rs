@@ -18,7 +18,7 @@ pub(in crate::batch::dump) fn settle(
     mut dump: Dump,
     again: &dyn Fn(usize) -> Result<Dump>,
 ) -> Result<Dump> {
-    if certainly_fits(&dump.items) {
+    if certainly_fits(&dump.items) || super::pictures::plain_body(&dump.items) {
         return Ok(dump);
     }
     let sections = breaks(&dump.items);
@@ -29,7 +29,10 @@ pub(in crate::batch::dump) fn settle(
     // The dump has to replay in each mode in which it does without the
     // sections and the extra settings.
     let mut plain = again(0)?;
-    let required = plain.items.iter().filter(|i| !paragraphs::is_extra(i));
+    let required = plain
+        .items
+        .iter()
+        .filter(|i| !paragraphs::is_extra(i) && i.kind.as_deref() != Some("picture"));
     let required: Vec<_> = required.cloned().collect();
     let least = required.len();
     let both = replays_in_both_modes(required);
@@ -81,8 +84,13 @@ fn breaks(items: &[BatchItem<'_>]) -> usize {
 /// replay has to succeed in both modes, whatever else it needs.
 fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
     let mut ranks = vec![0; dump.items.len()];
-    // The text and its marks, the sections with their stories, the extras.
-    let mut parts = [Vec::new(), Vec::new(), Vec::new()];
+    // A picture must give way before the settings that would fit without
+    // it. Rank both in the same trial. Tables already settled their pictures.
+    let mut parts = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let tables = dump
+        .items
+        .iter()
+        .any(|i| i.kind.as_deref() == Some("table"));
     let mut later = false;
     for (at, item) in dump.items.iter().enumerate().skip(1) {
         let parent = item.parent.as_deref().unwrap_or_default();
@@ -92,32 +100,54 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
             later = section && place != "/section[1]";
         }
         let story = place.starts_with("/header[") || place.starts_with("/footer[");
-        let part = if paragraphs::is_extra(item) {
+        let part = if !tables && item.kind.as_deref() == Some("picture") {
+            3
+        } else if paragraphs::is_extra(item) {
             2
         } else {
             usize::from(is_break(item) || section || later && story)
         };
         parts[part].push(at);
     }
-    let [text, sections, extras] = parts;
+    let [text, sections, extras, pictures] = parts;
     let text = if both { text } else { Vec::new() };
     let needed = text.len() + sections.len();
-    let order = text.into_iter().chain(sections).chain(extras);
+    if needed == 0 && extras.is_empty() && !pictures.is_empty() && tables_fit(&dump.items) {
+        return None;
+    }
+    let order = text
+        .into_iter()
+        .chain(sections)
+        .chain(extras)
+        .chain(pictures);
     for (rank, at) in (1..).zip(order) {
         ranks[at] = rank;
     }
-    let (mut lost, mut skipped) = (false, false);
+    let (mut lost, mut skipped, mut picture) = (false, false, false);
     trial::settle(
         FileFormat::Doc,
         &mut dump.items,
         &mut ranks,
         true,
         &|items, _| retained(items),
-        &mut |_, rank, _| {
+        &mut |_, rank, item| {
             lost |= rank as usize <= needed;
-            skipped = true;
+            if item.kind.as_deref() == Some("picture") {
+                picture = true;
+            } else {
+                skipped = true;
+            }
         },
     );
+    if picture {
+        dump.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped DOC pictures to stay within replay limits",
+            )
+            .with_format(FileFormat::Doc),
+        );
+    }
     if lost {
         return Some(dump.items.len());
     }
