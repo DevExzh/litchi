@@ -246,7 +246,7 @@ fn remove_batch(path: &'static str) -> BatchItem<'static> {
 }
 
 #[test]
-fn chart_tabs_with_children_are_refused_but_dependency_free_roots_remove() {
+fn chart_tabs_remove_with_or_without_their_owned_drawing() {
     for eager in [false, true] {
         let source_bytes = mixed_fixture();
         let source = open_owner(&source_bytes, eager);
@@ -256,11 +256,10 @@ fn chart_tabs_with_children_are_refused_but_dependency_free_roots_remove() {
         );
         let before = source.to_bytes().expect("publish source");
 
-        let error = source
-            .remove(FIRST)
-            .expect_err("chart tab with outgoing dependencies");
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(source.to_bytes().expect("publish refused source"), before);
+        let removed = source.remove(FIRST).unwrap();
+        assert_eq!(sheet_names(&removed), ["Data", "Archive", "Tail"]);
+        assert_eq!(chart_parts(&removed.to_bytes().unwrap()), 0);
+        assert_eq!(source.to_bytes().unwrap(), before);
         assert_eq!(sheet_parts(&source_bytes), 3);
         assert_eq!(chart_parts(&source_bytes), 1);
 
@@ -514,5 +513,25 @@ fn excel_calculation_order_is_discarded_for_each_catalog_edit_and_formula_deleti
                 assert_eq!(undo.to_bytes().unwrap(), before);
             }
         }
+    }
+}
+
+#[test]
+fn sheet_removal_collects_its_comments_and_vml() {
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsb/comments.xlsb");
+    let file = open_owner(bytes, false);
+    let removed = file.remove(FIRST).unwrap().to_bytes().unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&removed).unwrap();
+    assert_eq!(
+        sheet_names(&open_owner(&removed, false)),
+        ["Sheet2", "Sheet3"]
+    );
+    for name in ["/xl/comments1.bin", "/xl/drawings/vmlDrawing1.vml"] {
+        assert!(
+            package
+                .opc_package()
+                .part_metadata(&litchi_opc::PackURI::new(name).unwrap())
+                .is_none()
+        );
     }
 }

@@ -1,0 +1,65 @@
+//! Parts owned by a removed sheet and Excel layout records on surviving sheets.
+
+use super::{HashSet, PackURI, Records, Result, canonical_sheet_removal_target, kind};
+use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+use litchi_opc::{OpcPackage, Relationship};
+
+/// Follow only known edges. The caller checks all incoming relationships
+/// against the complete set before publishing any deletion.
+pub(super) fn collect(
+    package: &OpcPackage,
+    link: &Relationship,
+    removed: &mut HashSet<PackURI>,
+) -> Result<bool> {
+    let target = canonical_sheet_removal_target(package, link)?;
+    let part = package.get_part(&target)?;
+    let expected = match link.reltype() {
+        rt::COMMENTS | rt::STRICT_COMMENTS => "application/vnd.ms-excel.comments",
+        rt::VML_DRAWING => ct::OFC_VML_DRAWING,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings"
+        | "http://purl.oclc.org/ooxml/officeDocument/relationships/printerSettings" => {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"
+        },
+        rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
+        _ => return Ok(false),
+    };
+    // An empty, relationship-free drawing is also safe to discard when
+    // a producer assigned it a generic content type.
+    if part.content_type() != expected
+        && !(link.reltype() == rt::DRAWING
+            && part.rels().is_empty()
+            && litchi_spreadsheet_drawing::objects::is_empty(part.blob()))
+    {
+        return Ok(false);
+    }
+    for edge in part.rels().iter().filter(|edge| !edge.is_external()) {
+        if expected != ct::OFC_DRAWING || !matches!(edge.reltype(), rt::CHART | rt::STRICT_CHART) {
+            return Ok(false);
+        }
+        let chart = canonical_sheet_removal_target(package, edge)?;
+        let child = package.get_part(&chart)?;
+        if child.content_type() != ct::DML_CHART || !child.rels().is_empty() {
+            return Ok(false);
+        }
+        removed.insert(chart);
+    }
+    removed.insert(target);
+    Ok(true)
+}
+
+/// Excel wraps row descent and default row metrics in alternate content.
+/// Neither record can contain a sheet reference.
+pub(super) fn layout(records: &mut Records<'_>) -> Result<bool> {
+    const WS_FMT_INFO_EX14: u16 = 0x0415;
+    let Some(record) = records.next().transpose()? else {
+        return Ok(false);
+    };
+    Ok(
+        (record.kind() == kind::RW_DESCENT || record.kind().get() == WS_FMT_INFO_EX14)
+            && record.len() == 2
+            && records
+                .next()
+                .transpose()?
+                .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()),
+    )
+}

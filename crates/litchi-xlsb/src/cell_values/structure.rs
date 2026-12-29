@@ -46,6 +46,7 @@
 )]
 
 mod catalog;
+mod children;
 mod merges;
 
 pub use super::LimitKind;
@@ -4000,28 +4001,7 @@ fn validate_sheet_removal_positions(
     Ok((remaining, removed))
 }
 
-/// The drawing part that `relationship` names, when it shows nothing and
-/// refers to nothing: what stays after the last object of a sheet is removed.
-fn empty_drawing(
-    package: &litchi_opc::OpcPackage,
-    relationship: &litchi_opc::rel::Relationship,
-) -> Result<Option<PackURI>> {
-    if relationship.reltype() != litchi_opc::constants::relationship_type::DRAWING {
-        return Ok(None);
-    }
-    let drawing = package.get_part(&canonical_sheet_removal_target(package, relationship)?)?;
-    let empty = drawing.rels().iter().next().is_none()
-        && litchi_spreadsheet_drawing::objects::is_empty(drawing.blob());
-    Ok(empty.then(|| drawing.partname().clone()))
-}
-
-/// Resolve the physical parts a tab removal is allowed to delete.
-///
-/// A sheet root is a modeled owner.  The modeled internal children are its
-/// exclusive worksheet binary-index part and a drawing part without objects.
-/// Every other internal outgoing edge
-/// would lose content unless a format-specific cascade or detach operation is
-/// available, so it is refused before any candidate package is mutated.
+/// Resolve the sheet roots, their binary indices and exclusively owned parts.
 fn modeled_sheet_removal_parts(
     package: &litchi_opc::OpcPackage,
     workbook_uri: &PackURI,
@@ -4090,14 +4070,13 @@ fn modeled_sheet_removal_parts(
                 }
                 index_relationship = Some(relationship);
             } else if relationship.target_mode() == litchi_opc::TargetMode::Internal {
-                if let Some(drawing) = empty_drawing(package, relationship)? {
-                    modeled.insert(drawing);
+                if children::collect(package, relationship, &mut modeled)? {
                     continue;
                 }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
-                    "sheet removal requires a disposition for outgoing internal relationship",
+                    "the sheet owns additional linked content. Remove those objects before deleting the sheet",
                 ));
             }
         }
@@ -4151,10 +4130,8 @@ fn modeled_sheet_removal_parts(
         }
     }
 
-    // Validate every incoming edge before publication.  Workbook catalog
-    // edges to selected roots and the matching root-to-index edge are the
-    // only relationships that prove ownership; package-level or surviving
-    // part references would otherwise become dangling.
+    // Catalog entries may reach the roots. Every other incoming edge
+    // must itself belong to the validated removal set.
     for relationship in package.rels().iter() {
         if relationship.target_mode() != litchi_opc::TargetMode::Internal {
             continue;
@@ -4170,9 +4147,6 @@ fn modeled_sheet_removal_parts(
     }
     for source in package.iter_parts() {
         let source_is_workbook = source.partname().is_equivalent_to(workbook_uri);
-        let source_is_root = roots
-            .iter()
-            .any(|root| root.is_equivalent_to(source.partname()));
         for relationship in source.rels().iter() {
             if relationship.target_mode() != litchi_opc::TargetMode::Internal {
                 continue;
@@ -4185,28 +4159,16 @@ fn modeled_sheet_removal_parts(
             let target_is_root = roots
                 .iter()
                 .any(|root| root.is_equivalent_to(selected_target));
-            let target_is_index = index_owners
-                .iter()
-                .any(|index| index.is_equivalent_to(selected_target));
-            let allowed = if target_is_root && source_is_workbook {
-                selected_rel_ids
-                    .iter()
-                    .any(|selected_id| selected_id == relationship.r_id())
-            } else if source_is_root && !target_is_root {
-                let expected = if target_is_index {
-                    crate::binary_index::BINARY_INDEX_RELATIONSHIP
-                } else {
-                    litchi_opc::constants::relationship_type::DRAWING
-                };
-                relationship.reltype() == expected
+            let allowed = if target_is_root {
+                source_is_workbook && selected_rel_ids.iter().any(|id| id == relationship.r_id())
             } else {
-                false
+                modeled.contains(source.partname())
             };
             if !allowed {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
-                    "sheet removal requires a disposition for incoming relationship from to a selected part",
+                    "another part uses content on the selected sheet. Detach the shared content before deleting the sheet",
                 ));
             }
         }
@@ -4252,9 +4214,11 @@ fn reject_surviving_binary_sheet_dependencies(
             continue;
         }
         let source = package.get_part(part.partname())?.blob();
-        for item in Records::new(source, raw_limits) {
+        let mut stream = Records::new(source, raw_limits);
+        while let Some(item) = stream.next() {
             let record = item?;
             match record.kind() {
+                kind::AC_BEGIN if children::layout(&mut stream)? => {},
                 kind::FRT_BEGIN | kind::AC_BEGIN | kind::ARR_FMLA | kind::SHR_FMLA => {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
