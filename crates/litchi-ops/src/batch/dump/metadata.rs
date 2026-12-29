@@ -45,9 +45,10 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
                     | FileFormat::Doc
                     | FileFormat::Ppt
                     | FileFormat::Pptx
+                    | FileFormat::Xls
                     | FileFormat::Xlsb,
                 "application",
-                Some("litchi")
+                Some(litchi_core::producer::NAME)
             ) | (FileFormat::Docx, "template", Some("Normal.dotm"))
                 | (
                     FileFormat::Docx | FileFormat::Xlsb | FileFormat::Pptx,
@@ -57,23 +58,21 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
                 | (FileFormat::Pptx, "manager", Some(""))
         )
     });
-    // Keep the existing DOC and XLS root assignments. Their writers
-    // already reserved the space for them and checked their values.
-    if matches!(format, FileFormat::Doc | FileFormat::Xls) {
-        for item in out
-            .items
-            .iter()
-            .rev()
-            .filter(|item| item.path.as_deref() == Some("/"))
-        {
-            if let Some(keys) = &item.props {
-                props.retain(&mut |key, _| {
-                    !keys.iter().any(|(k, _)| {
-                        k.as_str().strip_prefix("extended.").unwrap_or(k.as_str()) == key
-                    })
-                });
-            }
-        }
+    // DOC and XLS already stage the writable root fields in code-page
+    // order. A field they omitted for a writer limit must stay omitted.
+    if matches!(format, FileFormat::Doc | FileFormat::Xls)
+        && let Some(root) = out.capabilities.elements().next()
+    {
+        props.retain(&mut |key, _| {
+            let name = match key {
+                "application" => "extended.application",
+                "company" => "extended.company",
+                "manager" => "extended.manager",
+                "template" => "extended.template",
+                _ => key,
+            };
+            !root.property(Key::wire(name)).is_some_and(|p| p.set())
+        });
     }
     for (name, value) in fields.custom_properties() {
         let value = match value {
