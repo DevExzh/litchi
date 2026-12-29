@@ -18,7 +18,6 @@ pub trait Sources {
 pub enum Event<'a> {
     Values,
     Sheets,
-    Cells(&'a dyn Fn(&str, &str) -> Option<(usize, Rect)>),
     DateSystem,
     Region(usize, &'a [Rect]),
     Sort(usize, Rect, &'a dyn Fn(u32) -> u32),
@@ -75,6 +74,14 @@ impl Event<'_> {
         source: &dyn Sources,
         hidden: &[(usize, u32)],
     ) {
+        // The common local arithmetic case has one input and no other
+        // dependency. Structural edits still need the absolute flags.
+        if matches!(self, Self::Values)
+            && let Some(at) = arithmetic(formula)
+        {
+            graph.reads(owner, owner.0, Rect::single(at));
+            return;
+        }
         let mut scan = Scan {
             event: *self,
             owner,
@@ -298,10 +305,7 @@ impl Scan<'_> {
         let delta = self.event.translation(sheet, area);
         if matches!(usage, Usage::Text) {
             return self.source.text_changed(sheet, area)
-                || !matches!(
-                    self.event,
-                    Event::Cells(_) | Event::Values | Event::DateSystem
-                );
+                || !matches!(self.event, Event::Values | Event::DateSystem);
         }
         if matches!(usage, Usage::Address) {
             return delta != Some(0);
@@ -424,35 +428,18 @@ fn area(target: Target) -> Option<Rect> {
     Rect::at(top, left, bottom, right).ok()
 }
 
-// A standalone expression without a workbook catalog.
-impl Event<'_> {
-    pub fn scan(
-        &self,
-        graph: &mut Dependencies,
-        owner: Key,
-        formula: &str,
-        resolve: &dyn Fn(&str) -> Option<usize>,
-        hidden: &[(usize, u32)],
-    ) {
-        struct Local<'a>(Event<'a>, &'a dyn Fn(&str) -> Option<usize>);
-        impl Sources for Local<'_> {
-            fn sheet(&self, n: &str) -> Option<usize> {
-                (self.1)(n)
-            }
-            fn definition(&self, _: NameScope, _: &str, _: bool) -> Option<(NameScope, &str)> {
-                None
-            }
-            fn text_changed(&self, _: usize, _: Rect) -> bool {
-                true
-            }
-            fn table(&self, _: Key, reference: &str) -> Option<(usize, Rect)> {
-                let Event::Cells(lookup) = self.0 else {
-                    return None;
-                };
-                let (table, column) = reference.strip_suffix(']')?.split_once('[')?;
-                lookup(table, column)
-            }
-        }
-        self.trace(graph, owner, formula, &Local(*self, resolve), hidden);
+fn arithmetic(formula: &str) -> Option<crate::Cell> {
+    let n = formula
+        .bytes()
+        .position(|b| !b.is_ascii_alphanumeric() && b != b'$')
+        .unwrap_or(formula.len());
+    let (address, rest) = formula.split_at(n);
+    if !rest.is_empty()
+        && !(rest.len() > 1
+            && matches!(rest.as_bytes()[0], b'+' | b'-' | b'*' | b'/' | b'^')
+            && rest.as_bytes()[1..].iter().all(u8::is_ascii_digit))
+    {
+        return None;
     }
+    crate::Cell::from_a1(address).ok()
 }

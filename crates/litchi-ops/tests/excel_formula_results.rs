@@ -377,3 +377,23 @@ fn xlsb_offset_reads_the_selected_cell_not_the_entire_sheet() {
     assert_eq!(cached(&far, "/Sheet1/B1").as_deref(), Some("5"));
     assert!(cached(&set(&f, "/Sheet1/A2"), "/Sheet1/B1").is_none());
 }
+
+#[test]
+fn arithmetic_references_are_followed_through_literals_and_other_operands() {
+    let f = book(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>4</v></c>
+        <c r="C1"><f>$B$1+3</f><v>7</v></c><c r="D1"><f>C1+B2</f><v>9</v></c></row>
+        <row r="2"><c r="B2"><v>2</v></c></row>"#,
+        "",
+        "",
+    );
+    for file in [&f, &binary(&f)] {
+        let unrelated = set(file, "/Sheet1/ZZ1");
+        let changed = set(file, "/Sheet1/A1");
+        for path in ["/Sheet1/B1", "/Sheet1/C1", "/Sheet1/D1"] {
+            assert!(cached(&unrelated, path).is_some());
+            assert!(cached(&changed, path).is_none());
+        }
+        assert_eq!(cached(&set(file, "/Sheet1/B2"), "/Sheet1/D1"), None);
+    }
+}

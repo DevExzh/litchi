@@ -153,6 +153,19 @@ impl crate::Workbook {
                     .formula_definition_bytes()
                     .or_else(|| cell.formula_bytes())
                     .unwrap_or_default();
+                if let Some((r, c)) = arithmetic(body) {
+                    let start = graph.areas.len();
+                    graph.areas.push((sheet, sheet, [r, r, c, c]));
+                    graph.nodes.push(Node {
+                        target: Target::Cell((sheet, row, col)),
+                        areas: start..start + 1,
+                        names: 0..0,
+                        all: false,
+                        text: false,
+                        dirty: false,
+                    });
+                    continue;
+                }
                 let extra = cell
                     .formula_definition_extra_bytes()
                     .or_else(|| cell.formula_extra_bytes())
@@ -363,4 +376,29 @@ fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u
         *target = [top, top + h - 1, left, left + w - 1];
     }
     true
+}
+
+// A parser-validated local PtgRef followed solely by arithmetic on
+// literals needs no token, span or control-flow allocations.
+fn arithmetic(bytes: &[u8]) -> Option<(u32, u32)> {
+    use crate::formula::ptg_types as ptg;
+    let [tag, a, b, c, d, lo, hi, rest @ ..] = bytes else {
+        return None;
+    };
+    let mut rest = rest;
+    if tag & 0x1f != ptg::PTG_REF & 0x1f || *tag < 0x20 || *tag >= 0x80 {
+        return None;
+    }
+    while let Some((&op, tail)) = rest.split_first() {
+        rest = match op {
+            ptg::PTG_INT => tail.get(2..)?,
+            ptg::PTG_NUM => tail.get(8..)?,
+            ptg::PTG_ADD..=ptg::PTG_NE | ptg::PTG_UPLUS..=ptg::PTG_PAREN => tail,
+            _ => return None,
+        };
+    }
+    Some((
+        u32::from_le_bytes([*a, *b, *c, *d]),
+        u32::from(u16::from_le_bytes([*lo, *hi]) & 0x3fff),
+    ))
 }
