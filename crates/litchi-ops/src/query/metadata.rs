@@ -59,12 +59,33 @@ pub(super) fn selector<'a, 'q>(
     (name.eq_ignore_ascii_case("metadata") && !metadata::native(format)).then_some(subject)
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct Selection<'q> {
+    key: Option<String>,
+    predicates: Vec<Predicate<'q>>,
+}
+
+pub(super) fn compile<'q>(format: FileFormat, subject: &Compound<'q>) -> Plan<'q> {
+    let mut plan = Plan::empty(format, &[], 0);
+    let key = subject
+        .element()
+        .name()
+        .filter(|key| !key.eq_ignore_ascii_case("metadata"))
+        .map(str::to_owned);
+    plan.scope = ScopePlan::Metadata(Box::new(Selection {
+        key,
+        predicates: subject.predicates().to_vec(),
+    }));
+    plan
+}
+
 pub(super) fn prepare<'q>(format: FileFormat, arg: &QueryArg<'q>) -> Result<Option<PlanRef<'q>>> {
     let plan = if let Some(query) = arg.query() {
-        if selector(query, format).is_none() {
+        let Some(subject) = selector(query, format) else {
             return Ok(None);
-        }
-        Plan::compile(query, format)?
+        };
+        super::bounds::validate(query)?;
+        compile(format, subject)
     } else if let Some(plan) = arg.plan()
         && matches!(plan.scope, ScopePlan::Metadata(_))
     {
@@ -86,14 +107,11 @@ pub(super) fn read<'f>(file: &'f File, plan: &Plan<'_>) -> Result<Option<Node<'f
     let ScopePlan::Metadata(subject) = &plan.scope else {
         return Ok(None);
     };
-    let key = subject
-        .element()
-        .name()
-        .filter(|key| !key.eq_ignore_ascii_case("metadata"));
+    let key = subject.key.as_deref();
     let Some(node) = MetadataNode::find(file, key)? else {
         return Ok(None);
     };
-    for predicate in subject.predicates() {
+    for predicate in &subject.predicates {
         let matches = match predicate {
             Predicate::Last => true,
             Predicate::Index(position) => *position == Position::new(0),

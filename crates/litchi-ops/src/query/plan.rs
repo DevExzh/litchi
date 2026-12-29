@@ -139,9 +139,7 @@ impl<'q> Plan<'q> {
         if let Some(subject) = super::metadata::selector(query, format)
             && crate::read::Adapter::of(format).is_some()
         {
-            let mut plan = Self::empty(format, &[], 0);
-            plan.scope = ScopePlan::Metadata(Box::new(subject.clone()));
-            return Ok(plan);
+            return Ok(super::metadata::compile(format, subject));
         }
         // Each format adapter adds an arm compiling for its `Inspect`
         // implementation.
@@ -234,7 +232,7 @@ impl<'q> Plan<'q> {
 /// Where a plan's walk starts.
 #[derive(Debug, Clone)]
 pub(crate) enum ScopePlan<'q> {
-    Metadata(Box<litchi_core::selector::Compound<'q>>),
+    Metadata(Box<super::metadata::Selection<'q>>),
     /// The document root.
     Root,
     /// A path resolved through the format adapter (`/body/tbl[1]/...`),
