@@ -24,6 +24,8 @@ enum Frame {
     Run(usize),
     Wrapper,
     Hyperlink(usize, usize),
+    /// First candidate in a link when resolving a paragraph-relative add.
+    LinkEdge(usize),
     /// A tracked deletion or the source of a move.
     Removed,
     /// An element whose runs are not addressed as the paragraph's runs.
@@ -43,6 +45,13 @@ pub enum RunLocation {
     /// A run inside smart tags, insertions or custom XML. The byte range is relative
     /// to this paragraph's source and may only be used with those same bytes.
     Wrapped(std::ops::Range<usize>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Format,
+    Structure,
+    ParagraphAfter,
 }
 
 /// A run found in document order, with whether it is addressable.
@@ -140,7 +149,7 @@ impl Paragraph {
     /// of a source-backed paragraph.
     pub fn addressable_runs(&self) -> Result<SmallVec<[Run; 8]>> {
         let source = self.xml_data.xml_ref()?;
-        let candidates = self.run_candidates::<false>()?;
+        let candidates = self.run_candidates::<false>(EditKind::Format)?;
         let mut runs = SmallVec::new();
         for candidate in candidates.iter().filter(|candidate| candidate.addressable) {
             Self::push_run_slice(&mut runs, &source, candidate.start, candidate.end)?;
@@ -161,7 +170,7 @@ impl Paragraph {
         &self,
         before: Option<litchi_core::Position>,
     ) -> Result<litchi_core::Position> {
-        let candidates = self.run_candidates::<true>()?;
+        let candidates = self.run_candidates::<true>(EditKind::Format)?;
         let count = candidates.iter()
             .take_while(|candidate| !matches!(candidate.location, Some(RunLocation::Direct(at)) if Some(at) == before))
             .filter(|candidate| candidate.addressable)
@@ -176,7 +185,7 @@ impl Paragraph {
     /// Returns the same XML and resource errors as [`Self::addressable_runs`].
     pub fn run_location(&self, position: litchi_core::Position) -> Result<Option<RunLocation>> {
         Ok(self
-            .run_candidates::<true>()?
+            .run_candidates::<true>(EditKind::Format)?
             .into_iter()
             .filter(|c| c.addressable)
             .nth(position.get())
@@ -188,7 +197,44 @@ impl Paragraph {
             }))
     }
 
-    fn run_candidates<const LOCATE: bool>(&self) -> Result<SmallVec<[Candidate; 8]>> {
+    /// A tracked insertion can be formatted in place, but its text must
+    /// never cross the revision boundary as part of a structural edit.
+    pub(crate) fn structural_run(
+        &self,
+        position: litchi_core::Position,
+        paragraph_after: bool,
+    ) -> Result<Option<(std::ops::Range<usize>, litchi_core::Position)>> {
+        let kind = if paragraph_after {
+            EditKind::ParagraphAfter
+        } else {
+            EditKind::Structure
+        };
+        let candidates = self.run_candidates::<true>(kind)?;
+        let mut visible = candidates.iter().filter(|c| c.addressable);
+        let Some(run) = visible.nth(position.get()).filter(|c| c.location.is_some()) else {
+            return Ok(None);
+        };
+        // A ruby run may itself contain other addressable runs.
+        let after = position.get() + 1 + visible.take_while(|c| c.start < run.end).count();
+        Ok(Some((
+            run.start..run.end,
+            litchi_core::Position::new(after),
+        )))
+    }
+
+    /// Source offsets on the same visible axis as `addressable_runs`.
+    pub(crate) fn addressable_run_starts(&self) -> Result<impl Iterator<Item = usize>> {
+        Ok(self
+            .run_candidates::<true>(EditKind::Structure)?
+            .into_iter()
+            .filter(|run| run.addressable)
+            .map(|run| run.start))
+    }
+
+    fn run_candidates<const LOCATE: bool>(
+        &self,
+        edit: EditKind,
+    ) -> Result<SmallVec<[Candidate; 8]>> {
         let xml = self.xml_bytes();
         let source = self.xml_data.xml_ref()?;
         let _parser_admission = source.parser_admission()?;
@@ -232,6 +278,16 @@ impl Paragraph {
                     match stack.pop() {
                         Some(Frame::Run(index)) => candidates[index].end = event_end,
                         Some(Frame::Excluding) => excluding -= 1,
+                        Some(Frame::LinkEdge(first)) => {
+                            // Only an add under the paragraph extends the last
+                            // visible run's insertion boundary past the link.
+                            if let Some(last) =
+                                candidates[first..].iter_mut().rfind(|c| c.addressable)
+                            {
+                                last.location = Some(RunLocation::Wrapped(last.start..event_end));
+                                last.end = event_end;
+                            }
+                        },
                         Some(
                             Frame::Wrapper | Frame::Hyperlink(..) | Frame::Removed | Frame::Other,
                         ) => {},
@@ -322,9 +378,10 @@ impl Paragraph {
                             litchi_core::Position::new(*link),
                             position,
                         ))
-                    } else if stack[1..]
-                        .iter()
-                        .all(|frame| matches!(frame, Frame::Wrapper))
+                    } else if matches!(stack.last(), Some(Frame::LinkEdge(_)))
+                        || stack[1..]
+                            .iter()
+                            .all(|frame| matches!(frame, Frame::Wrapper))
                     {
                         Some(RunLocation::Wrapped(0..0))
                     } else {
@@ -365,11 +422,20 @@ impl Paragraph {
                         &fragment_prefix,
                     ) {
                         Frame::Other
+                    } else if local.as_ref() == b"hyperlink"
+                        && edit == EditKind::ParagraphAfter
+                        && stack[1..]
+                            .iter()
+                            .all(|frame| matches!(frame, Frame::Wrapper))
+                    {
+                        Frame::LinkEdge(candidates.len())
                     } else if local.as_ref() == b"hyperlink" && stack.len() == 1 {
                         let link = links;
                         links += 1;
                         Frame::Hyperlink(link, 0)
-                    } else if matches!(local.as_ref(), b"ins" | b"customXml" | b"smartTag") {
+                    } else if matches!(local.as_ref(), b"customXml" | b"smartTag")
+                        || (edit == EditKind::Format && local.as_ref() == b"ins")
+                    {
                         Frame::Wrapper
                     } else {
                         Frame::Other
