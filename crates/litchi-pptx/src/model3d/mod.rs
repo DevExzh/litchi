@@ -7,7 +7,9 @@
 //! names through the ordinary facade.
 
 pub mod codec;
-pub(crate) mod glb;
+mod fit;
+pub use fit::Fit;
+mod glb;
 pub mod model;
 pub(crate) mod package;
 pub mod validation;
@@ -85,5 +87,5 @@ pub struct Change {
 /// Check the GLB container, JSON and embedded resources without decoding meshes.
 #[must_use]
 pub fn is_glb(bytes: &[u8]) -> bool {
-    glb::document(bytes).is_ok()
+    Fit::read(bytes).is_ok()
 }

@@ -1,7 +1,7 @@
 //! 3D graphic frames share the zoom writer's slide splice and fallback transforms.
 use super::{Edit, Working, invalid, links::escape_attribute, ole::picture_xml};
 use crate::model3d::{
-    Change, GRAPHIC_URI, MODEL_CONTENT_TYPE, MODEL_RELATIONSHIP, Source, is_model_content_type,
+    Change, Fit, GRAPHIC_URI, MODEL_CONTENT_TYPE, MODEL_RELATIONSHIP, Source, is_model_content_type,
 };
 use crate::shape::zoom::{Change as Geometry, frame::Site};
 use crate::{Error, Result};
@@ -44,6 +44,36 @@ impl Edit {
     }
 }
 
+// Replaying a CID must not parse the mesh JSON for every instance. A weak
+// reference also invalidates the entry when the part changes its payload.
+pub(super) type Fits = std::collections::HashMap<PackURI, (std::sync::Weak<Vec<u8>>, Fit)>;
+
+pub(super) fn fit(
+    cache: &mut Option<Box<Fits>>,
+    package: &Working,
+    owner: &PackURI,
+    id: &str,
+) -> Result<Fit> {
+    use std::sync::Arc;
+    let name = package
+        .get_part(owner)?
+        .rels()
+        .get(id)
+        .ok_or_else(|| invalid("missing GLB relationship"))?
+        .target_partname()?;
+    let bytes = package.get_part(&name)?.blob_arc();
+    let cache = cache.get_or_insert_with(Box::default);
+    let payload = Arc::downgrade(&bytes);
+    if let Some((old, fit)) = cache.get(&name)
+        && old.ptr_eq(&payload)
+    {
+        return Ok(*fit);
+    }
+    let fit = Fit::read(&bytes)?;
+    cache.insert(name, (payload, fit));
+    Ok(fit)
+}
+
 pub(super) fn attach(
     package: &mut Working,
     owner: &PackURI,
@@ -61,28 +91,21 @@ pub(super) fn attach(
     };
     let name = match source {
         Source::Part(name) => {
-            let bad_reference = || {
-                Error::ModelInput {
-                property: if model {"src"}else{"preview"},
-                reason:"the media reference must name an existing embedded resource of the correct type".into()
-            }
+            let bad_reference = || Error::ModelInput {
+                property: if model { "src" } else { "preview" },
+                reason: "the media reference must name an existing resource of the correct type"
+                    .into(),
             };
             if package.part_metadata(name).is_none() {
                 return Err(bad_reference());
             }
             let part = package.get_part(name)?;
-            if model {
-                crate::model3d::glb::document(part.blob())?;
-            }
             if !valid(part.content_type()) {
                 return Err(bad_reference());
             }
             name.clone()
         },
         Source::Embed(data) => {
-            if model {
-                crate::model3d::glb::document(&data.data)?;
-            }
             if let Some(old) = old
                 && let Some(rel) = package.get_part(owner)?.rels().get(old)
                 && !rel.is_external()
@@ -176,6 +199,7 @@ pub(super) fn replace(
 
 pub(super) fn render(
     c: &Change,
+    fit: Fit,
     id: u32,
     asset: &str,
     image: &str,
@@ -189,8 +213,14 @@ pub(super) fn render(
     let asset = escape_attribute(asset);
     let name = escape_attribute(name);
     let [ax, ay, az] = c.rotation.map(Option::unwrap_or_default);
+    let Fit {
+        numerator,
+        denominator,
+        offset: [dx, dy, dz],
+        distance,
+    } = fit;
     let viewport = w.min(h);
     format!(
-        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><mc:Choice xmlns:m="{GRAPHIC_URI}" Requires="m"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></p:xfrm><a:graphic><a:graphicData uri="{GRAPHIC_URI}"><m:model3d r:embed="{asset}"><m:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></m:spPr><m:camera><m:pos x="0" y="0" z="90000000"/><m:up dx="0" dy="36000000" dz="0"/><m:lookAt x="0" y="0" z="0"/><m:perspective fov="2700000"/></m:camera><m:trans><m:meterPerModelUnit n="1" d="1"/><m:preTrans dx="0" dy="0" dz="0"/><m:scale><m:sx n="1" d="1"/><m:sy n="1" d="1"/><m:sz n="1" d="1"/></m:scale><m:rot ax="{ax}" ay="{ay}" az="{az}"/><m:postTrans dx="0" dy="0" dz="0"/></m:trans><m:raster rName="Office3DRenderer" rVer="16.0.8326"><m:blip r:embed="{image}"/></m:raster><m:objViewport viewportSz="{viewport}"/><m:ambientLight><m:clr><a:scrgbClr r="100000" g="100000" b="100000"/></m:clr><m:illuminance n="1" d="1"/></m:ambientLight></m:model3d></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><mc:Choice xmlns:m="{GRAPHIC_URI}" Requires="m"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></p:xfrm><a:graphic><a:graphicData uri="{GRAPHIC_URI}"><m:model3d r:embed="{asset}"><m:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></m:spPr><m:camera><m:pos x="0" y="0" z="{distance}"/><m:up dx="0" dy="36000000" dz="0"/><m:lookAt x="0" y="0" z="0"/><m:perspective fov="2700000"/></m:camera><m:trans><m:meterPerModelUnit n="{numerator}" d="{denominator}"/><m:preTrans dx="{dx}" dy="{dy}" dz="{dz}"/><m:scale><m:sx n="1" d="1"/><m:sy n="1" d="1"/><m:sz n="1" d="1"/></m:scale><m:rot ax="{ax}" ay="{ay}" az="{az}"/><m:postTrans dx="0" dy="0" dz="0"/></m:trans><m:raster rName="Office3DRenderer" rVer="16.0.8326"><m:blip r:embed="{image}"/></m:raster><m:objViewport viewportSz="{viewport}"/><m:ambientLight><m:clr><a:scrgbClr r="100000" g="100000" b="100000"/></m:clr><m:illuminance n="1" d="1"/></m:ambientLight></m:model3d></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
     )
 }

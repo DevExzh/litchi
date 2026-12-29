@@ -119,7 +119,7 @@ fn patch(
     change: &Change,
     jump: Option<&Jump>,
     image: Option<&str>,
-    model: Option<(&crate::model3d::Change, Option<&str>)>,
+    model: Option<(&crate::model3d::Change, Option<(&str, crate::model3d::Fit)>)>,
     edits: &mut Vec<(Range<usize>, Vec<u8>)>,
 ) -> Result<()> {
     use Tag::*;
@@ -180,8 +180,16 @@ fn patch(
         Ok(())
     };
     if let Some((model, asset)) = model {
-        if let Some(asset) = asset {
+        if let Some((asset, fit)) = asset
+            && site.model.as_ref().and_then(|m| m.asset.as_deref()) != Some(asset)
+        {
             set(Model, &site.model_key, asset, "src")?;
+            set(Units, b"n", &fit.numerator.to_string(), "src")?;
+            set(Units, b"d", &fit.denominator.to_string(), "src")?;
+            for (key, value) in [b"dx", b"dy", b"dz"].into_iter().zip(fit.offset) {
+                set(Center, key, &value.to_string(), "src")?;
+            }
+            set(Position, b"z", &fit.distance.to_string(), "src")?;
         }
         for (axis, key) in [b"ax", b"ay", b"az"].iter().enumerate() {
             if has_rotation
@@ -387,7 +395,8 @@ impl Edit {
                     } else {
                         preview(&mut candidate, owner, image_rel)?
                     };
-                    fragments.push_str(&model3d::render(m, shape, &asset, &preview, ns));
+                    let fit = model3d::fit(&mut self.model_fits, &candidate, owner, &asset)?;
+                    fragments.push_str(&model3d::render(m, fit, shape, &asset, &preview, ns));
                 } else {
                     let jump = c
                         .target
@@ -434,13 +443,17 @@ impl Edit {
                     } else {
                         [None, None]
                     };
+                    let fit = asset
+                        .as_deref()
+                        .map(|id| model3d::fit(&mut self.model_fits, &candidate, owner, id))
+                        .transpose()?;
                     patch(
                         before,
                         &site,
                         c,
                         jump,
                         picture.as_deref().or(refresh.then_some(image.as_str())),
-                        model.map(|m| (m, asset.as_deref())),
+                        model.map(|m| (m, asset.as_deref().zip(fit))),
                         &mut edits,
                     )?;
                     for (_, replacement) in &edits[start..] {

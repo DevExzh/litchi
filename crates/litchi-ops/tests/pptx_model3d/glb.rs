@@ -92,3 +92,99 @@ fn unknown_media_references_are_bad_inputs() {
         assert!(err.message().contains("reference"));
     }
 }
+
+fn xml(file: &File, n: usize) -> String {
+    let data = file.to_bytes().unwrap();
+    let p = litchi_opc::OpcPackage::from_bytes(&data, Default::default()).unwrap();
+    let part = litchi_opc::PackURI::new(format!("/ppt/slides/slide{n}.xml")).unwrap();
+    String::from_utf8(p.get_part(&part).unwrap().blob().to_vec()).unwrap()
+}
+
+fn fit(slide: &str) -> [f64; 5] {
+    let attr = |tag: &str, key: &str| {
+        slide
+            .split_once(&format!(":{tag} "))
+            .unwrap()
+            .1
+            .split_once(&format!("{key}=\""))
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    [
+        attr("meterPerModelUnit", "n") / attr("meterPerModelUnit", "d"),
+        attr("preTrans", "dx"),
+        attr("preTrans", "dy"),
+        attr("preTrans", "dz"),
+        attr("pos", "z"),
+    ]
+}
+
+#[test]
+fn scale_center_and_camera_follow_the_selected_scene() {
+    let blank = new();
+    let real = litchi_ops::open(REAL).unwrap();
+    let (mut j, b) = triangle();
+    for size in [0.02, 1.0, 200.0] {
+        j["nodes"] = json!([{"mesh":0,"translation":[1.5*size,0.25*size,0],"scale":[size/1.6,size/1.4,size]}]);
+        let data = source(&serde_json::to_vec(&j).unwrap(), &b);
+        let added = add_glb(&blank, &data).unwrap();
+        let six = "/slide[6]/model3d[1]";
+        let changed = real
+            .set(six, Props::from_wire([("src", data.as_str())]))
+            .unwrap();
+        for slide in [xml(&added, 1), xml(&changed, 6)] {
+            let [meter, x, y, z, camera] = fit(&slide);
+            assert!((meter * size - 1.).abs() < 1e-6, "{size} {meter}");
+            assert!(
+                (x + 54_000_000.).abs() < 1.
+                    && (y + 36_000_000. * (0.25 + 0.1 / 1.4)).abs() < 1.
+                    && z == 0.
+            );
+            assert!(
+                (camera - 36_000_000. * 0.5 * 2f64.sqrt() / std::f64::consts::FRAC_PI_8.sin())
+                    .abs()
+                    < 1.
+            );
+        }
+        let twice = changed
+            .set(six, Props::from_wire([("src", data.as_str())]))
+            .unwrap();
+        assert!(twice.to_bytes().unwrap() == changed.to_bytes().unwrap());
+    }
+    j["scene"] = json!(1);
+    j["scenes"] = json!([{"nodes":[3]},{"nodes":[0]}]);
+    let q = 0.5f64.sqrt();
+    j["nodes"] = json!([{"children":[1,2],"translation":[1,2,0]},
+        {"mesh":0,"rotation":[0,0,q,q]},
+        {"mesh":1,"matrix":[0,1,0,0,-1,0,0,0,0,0,1,0,2,0,0,1]},
+        {"mesh":0,"translation":[500,0,0]}]);
+    j["meshes"] = json!([j["meshes"][0], j["meshes"][0]]);
+    let data = source(&serde_json::to_vec(&j).unwrap(), &b);
+    let [meter, x, y, ..] = fit(&xml(&add_glb(&blank, &data).unwrap(), 1));
+    assert!((meter * 3.4 - 1.).abs() < 1e-6);
+    assert!((x + 36_000_000. * 1.9 / 3.4).abs() < 1. && (y + 36_000_000. * 2. / 3.4).abs() < 1.);
+}
+
+#[test]
+fn missing_bounds_and_cyclic_nodes_are_not_inserted() {
+    let (j, b) = triangle();
+    for key in ["min", "max", "cycle", "empty", "invalid"] {
+        let mut m = j.clone();
+        match key {
+            "cycle" => m["nodes"][0]["children"] = json!([0]),
+            "empty" => m["scenes"][0]["nodes"] = json!([]),
+            "invalid" => m["nodes"][0]["mesh"] = json!(72),
+            k => m["accessors"][0][k] = Value::Null,
+        }
+        let err = add_glb(&new(), &source(&serde_json::to_vec(&m).unwrap(), &b))
+            .err()
+            .unwrap_or_else(|| panic!("accepted {key}"));
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("path"));
+    }
+}

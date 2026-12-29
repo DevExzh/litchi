@@ -73,6 +73,10 @@ pub(crate) enum Tag {
     Data,
     Model,
     Translation,
+    Units,
+    Center,
+    Camera,
+    Position,
     Rotation,
     Zoom,
     Object,
@@ -245,6 +249,10 @@ pub(crate) fn scan_frames(
             (Model, GRAPHIC_URI, b"raster") => PreviewFill,
             (PreviewFill, GRAPHIC_URI, b"blip") => PreviewImage,
             (Model, GRAPHIC_URI, b"trans") => Translation,
+            (Translation, GRAPHIC_URI, b"meterPerModelUnit") => Units,
+            (Translation, GRAPHIC_URI, b"preTrans") => Center,
+            (Model, GRAPHIC_URI, b"camera") => Camera,
+            (Camera, GRAPHIC_URI, b"pos") => Position,
             (Translation, GRAPHIC_URI, b"postTrans") => {
                 site.rotation_at = Some(start);
                 Other

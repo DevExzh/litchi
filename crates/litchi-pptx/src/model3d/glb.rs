@@ -129,7 +129,7 @@ fn resources(doc: &Value, bin: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn document(bytes: &[u8]) -> Result<Value> {
+pub(super) fn document(bytes: &[u8]) -> Result<Value> {
     if bytes.len() > super::MAX_MODEL_BYTES
         || bytes.len() < 20
         || !bytes.starts_with(b"glTF\x02\0\0\0")
