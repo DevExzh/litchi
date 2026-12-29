@@ -8,6 +8,7 @@ use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// The source offsets of a paragraph of the body.
 #[derive(Debug)]
@@ -28,7 +29,8 @@ pub struct InlinePlaces {
     /// The package that the offsets belong to.
     package: Package,
     paragraphs: Vec<Paragraph>,
-    other_bookmarks: Vec<String>,
+    // Defer decoding other stories until an insertion needs name uniqueness.
+    other_bookmarks: OnceLock<Result<Vec<String>, Error>>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
     ends: [Option<Vec<usize>>; 7],
@@ -62,14 +64,27 @@ fn before(ends: &[usize], at: usize) -> usize {
 
 impl InlinePlaces {
     /// All names unavailable for insertion, including those in other stories.
-    pub fn bookmark_names(&self) -> impl Iterator<Item = &str> {
-        self.package
+    ///
+    /// # Errors
+    /// Returns the source error if a name in another story cannot be decoded.
+    pub fn bookmark_names(&self) -> Result<impl Iterator<Item = &str>, Error> {
+        let other = self
+            .other_bookmarks
+            .get_or_init(|| {
+                let (_, view) = source_text(&self.package)?;
+                let arena = Bump::new();
+                Source::new(&self.package, &view, &arena)?.other_bookmarks(&self.package, &arena)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok(self
+            .package
             .model()
             .bookmarks()
             .bookmarks()
             .iter()
             .map(|m| m.name.as_ref())
-            .chain(self.other_bookmarks.iter().map(String::as_str))
+            .chain(other.iter().map(String::as_str)))
     }
 
     /// Locate the paragraphs and the objects of a package.
@@ -154,7 +169,13 @@ impl InlinePlaces {
         Ok(Self {
             peers,
             package: package.clone(),
-            other_bookmarks: source.other_bookmarks(package, &arena)?,
+            other_bookmarks: if source.groups_named(b"bkmkstart").count()
+                == package.model().bookmarks().markers.len()
+            {
+                OnceLock::from(Ok(Vec::new()))
+            } else {
+                OnceLock::new()
+            },
             paragraphs,
             ends: [
                 picture::ends(&source, package),

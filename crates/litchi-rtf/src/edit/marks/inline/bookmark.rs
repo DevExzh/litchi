@@ -70,7 +70,15 @@ pub(super) fn admit(
         let Expected::Bookmark(name, _) = &object.expected else {
             continue;
         };
-        let names = names.get_or_insert_with(|| places.bookmark_names().collect::<HashSet<_>>());
+        let names = match &mut names {
+            Some(held) => held,
+            None => names.insert(
+                places
+                    .bookmark_names()
+                    .map_err(|e| e.at_update(i))?
+                    .collect::<HashSet<_>>(),
+            ),
+        };
         if !names.insert(name.as_str()) {
             return Err(Error::DuplicateBookmark.at_update(i));
         }

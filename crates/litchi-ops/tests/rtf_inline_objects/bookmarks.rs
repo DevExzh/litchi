@@ -510,3 +510,46 @@ fn edge_labels_keep_their_positions_and_neighbouring_links() {
         assert_eq!(property(file, LINK, "bold"), "true");
     }
 }
+
+#[test]
+fn unreadable_names_outside_the_body_only_block_bookmark_insertions() {
+    for marker in [
+        format!(
+            r"{{\header\pard {{\*\bkmkstart {}}} h\par}}",
+            "z".repeat(70_000)
+        ),
+        r"{\*\vendor\ansicpg99999{\*\bkmkstart M}}".to_owned(),
+    ] {
+        let source = format!(r"{{\rtf1\ansi{marker}\pard Body\par}}");
+        let file = open_bytes(source.as_bytes().to_vec()).unwrap();
+        let inserts = [
+            item(
+                "hyperlink",
+                &[("url", "https://example.org"), ("text", "link")],
+            ),
+            item("field", &[("fieldType", "PAGE")]),
+            item("picture", &[("src", PNG)]),
+            item("footnote", &[("text", "note")]),
+        ];
+        for insert in &inserts {
+            let changed = file.apply(insert).unwrap();
+            assert!(changed.value().changed);
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch(&inserts, mode).unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|item| matches!(item, ItemResult::Applied(_)))
+            );
+        }
+        let mark = item("bookmark", &[("name", "New")]);
+        let refused = file.apply(&mark).unwrap_err();
+        let batch = [&inserts[0], &mark, &inserts[1]];
+        let error = file.batch(batch, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.item(), Some(1));
+        assert_eq!(error.code(), refused.code());
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+    }
+}

@@ -229,7 +229,7 @@ pub(super) struct Objects {
     file: Rtf,
     places: InlinePlaces,
     tables: RunTables,
-    names: HashSet<String>,
+    names: Option<HashSet<String>>,
     footnotes: Vec<usize>,
     ordinals: [Ordinals; 8],
     bytes: usize,
@@ -239,7 +239,6 @@ pub(super) struct Objects {
 impl Objects {
     pub(super) fn new(file: &Rtf) -> Result<Self> {
         let places = InlinePlaces::new(&file.0.package)?;
-        let names = places.bookmark_names().map(str::to_owned).collect();
         let mut count = 0;
         let footnotes = file
             .0
@@ -257,7 +256,7 @@ impl Objects {
             file: file.clone(),
             places,
             tables: RunTables::new(&file.0.package),
-            names,
+            names: None,
             bytes: 0,
             items: Vec::new(),
         })
@@ -336,7 +335,13 @@ impl Objects {
 
     fn bookmark(&mut self, props: &Props<'_>) -> Result<InlineObject> {
         let (key, name, object) = Self::bookmark_fields(props)?;
-        if !self.names.insert(name.to_owned()) {
+        let names = match &mut self.names {
+            Some(held) => held,
+            None => self
+                .names
+                .insert(self.places.bookmark_names()?.map(str::to_owned).collect()),
+        };
+        if !names.insert(name.to_owned()) {
             return Err(Self::duplicate(key));
         }
         Ok(object)
