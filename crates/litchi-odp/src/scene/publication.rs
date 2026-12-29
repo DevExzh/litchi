@@ -47,6 +47,10 @@ pub(crate) fn apply_reporting(
     if plan.is_empty() {
         return Ok(None);
     }
+    // The splices own their data. Retain just the new layout names while
+    // assembling and compressing the replacement.
+    let layouts = crate::model::page_layout::slide::additions(&scene, changes);
+    drop(scene);
     let updated = plan.assemble(content, &mut Default::default())?;
     let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
     if updated.len() > limit
@@ -98,14 +102,16 @@ pub(crate) fn apply_reporting(
         publication.replace(proof, fragment)?;
     }
     let bytes = if layout.is_empty() {
+        drop(plan);
         litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?
     } else {
         let mut joins = Default::default();
         let compact = plan.assemble(content, &mut joins)?;
+        drop(plan);
         let stage =
             litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
         layout.finish(stage, &updated, &joins)?
     };
     let bytes = change::frame::embed(bytes, changes)?;
-    crate::model::page_layout::slide::define(bytes, &scene, changes).map(Some)
+    crate::model::page_layout::slide::define(bytes, layouts).map(Some)
 }
