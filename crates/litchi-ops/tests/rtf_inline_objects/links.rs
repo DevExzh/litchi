@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "links/destinations.rs"]
+mod destinations;
+
 const RICH: &[u8] = br#"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red18\green52\blue86;}\pard A{\field{\*\fldinst {\lang1033 HYPERLINK "https://old" \\l "One" \\o "tip" \\t "frame" }}{\fldrslt {\cf1\b\uldb\fs30 Site}{\b0 Name}}}B{\*\extra untouched}\par}"#;
 
 fn set(props: &[(&'static str, &'static str)]) -> BatchItem<'static> {
@@ -290,3 +293,15 @@ fn a_selection_checks_each_link_and_conflicts_are_atomic() {
     );
     assert_eq!(property(edited.file(), LINK, "url"), "short");
 }
+
+#[path = "links/admission.rs"]
+mod admission;
+
+#[path = "links/cache.rs"]
+mod cache;
+
+#[path = "links/budget.rs"]
+mod budget;
+
+#[path = "links/loss.rs"]
+mod loss;

@@ -86,6 +86,11 @@ impl RunTables {
             {
                 return Err(refused());
             }
+            // Keep new controls local so a following destination cannot
+            // inherit the label edit (for example, a note without \plain).
+            let isolate = spans
+                .iter()
+                .any(|s| matches!(s.part, LinkPart::Destination));
             let mut first = true;
             for span in spans {
                 let LinkPart::Text(f) = span.part else {
@@ -97,20 +102,24 @@ impl RunTables {
                     let mut bytes = Vec::new();
                     if first {
                         bytes = encoded_run_format_controls(patch, source.limits())?;
-                        if range.is_empty() {
+                        if range.is_empty() || isolate && !patch.is_empty() {
                             bytes.insert(0, b'{');
                         }
                         destination_splice::encode_text(value, false, &mut bytes)?;
-                        if range.is_empty() {
+                        if range.is_empty() || isolate && !patch.is_empty() {
                             bytes.push(b'}');
                         }
                     }
                     edits.push((range, bytes));
                 } else if !patch.is_empty() {
-                    edits.push((
-                        range.start..range.start,
-                        encoded_run_format_controls(patch, source.limits())?,
-                    ));
+                    let mut controls = encoded_run_format_controls(patch, source.limits())?;
+                    if isolate {
+                        controls.insert(0, b'{');
+                    }
+                    edits.push((range.start..range.start, controls));
+                    if isolate {
+                        edits.push((range.end..range.end, vec![b'}']));
+                    }
                 }
                 first = false;
             }

@@ -56,6 +56,7 @@ pub(crate) struct TableSource {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
     pub(crate) links: Vec<LinkSpan>,
+    pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
@@ -106,11 +107,13 @@ pub(crate) enum LinkPart {
     // The last byte of a maximum-length instruction still fits in u16.
     Instruction(std::ops::RangeInclusive<u16>),
     Text(LinkFormat),
+    Destination,
     Cache { stale: bool },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LinkFormat {
+    pub(crate) hidden: bool,
     pub(crate) font: Option<u16>,
     pub(crate) color: Option<u16>,
     pub(crate) size: Option<std::num::NonZeroU16>,
@@ -123,6 +126,7 @@ impl LinkFormat {
     pub(crate) fn inherited(f: crate::Formatting) -> Self {
         let plain = crate::Formatting::default();
         Self {
+            hidden: f.hidden,
             font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
             color: (f.color_ref != plain.color_ref).then_some(f.color_ref),
             size: (f.font_size != plain.font_size).then_some(f.font_size),
@@ -290,6 +294,15 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
+    /// Names of unsupported character controls and destinations in body link labels.
+    pub fn hyperlink_omissions(&self) -> impl Iterator<Item = &str> {
+        self.model()
+            .text_provenance()
+            .link_omissions
+            .iter()
+            .map(AsRef::as_ref)
+    }
+
     /// Whether the comment at this index is anchored in a table cell.
     #[must_use]
     pub fn annotation_in_cell(&self, index: usize) -> bool {

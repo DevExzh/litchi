@@ -299,7 +299,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             });
             item.index = (!at_end && run.is_none()).then_some(0);
             if let Object::Field(field) = object
-                && kind == ElementKind::Hyperlink
+                && package
+                    .fields()
+                    .get(field)
+                    .is_some_and(|f| f.field_type == litchi_rtf::field::FieldType::Hyperlink)
             {
                 links.push((out.items.len(), field));
             }
@@ -330,10 +333,29 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     // Each link already reserved 256 bytes beyond its operands and text.
     // Keep 96 for the field and switches and use the rest for run controls.
     budget = budget.min(history / (2 * snapshots)) + links.len() * 160;
+    let mut omitted = Vec::new();
     for (item, field) in links {
-        if let Some(props) = out.items.get_mut(item).and_then(|item| item.props.as_mut()) {
-            exact &= link_style(package, field, props, &mut budget);
+        if let Some(cmd) = out.items.get_mut(item) {
+            let props = cmd
+                .props
+                .as_mut()
+                .filter(|_| cmd.kind.as_deref() == Some("hyperlink"));
+            link_style(package, field, props, &mut budget, &mut omitted);
         }
+    }
+    let mut losses = package.hyperlink_omissions().peekable();
+    if !omitted.is_empty() || losses.peek().is_some() {
+        let mut message = String::from("dump skipped RTF link formatting or embedded content");
+        for word in losses {
+            message.push_str(" \\");
+            message.push_str(word);
+        }
+        for key in omitted {
+            message.push(' ');
+            message.push_str(key);
+        }
+        out.warnings
+            .push(Error::new(Code::UnsupportedElement, message));
     }
     if !replaced.is_empty() || !exact {
         let mut skip = replaced.into_iter().peekable();
@@ -428,38 +450,67 @@ fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
     Some((kind, props))
 }
 
-fn link_style(package: &Package, i: usize, props: &mut Props<'static>, budget: &mut usize) -> bool {
+fn link_style(
+    package: &Package,
+    i: usize,
+    mut props: Option<&mut Props<'static>>,
+    budget: &mut usize,
+    omitted: &mut Vec<&'static str>,
+) {
     use crate::format::rtf::links;
     let mut formats = package.hyperlink_formats(i);
     let Some(first) = formats.next() else {
-        return true;
+        return;
     };
-    let mut exact = formats.all(|f| f == first);
+    let mut missing = |key| {
+        if !omitted.contains(&key) {
+            omitted.push(key);
+        }
+    };
+    for other in formats.filter(|f| *f != first) {
+        for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
+            if links::style(package, &other, j) != links::style(package, &first, j) {
+                missing(spec.name);
+            }
+        }
+    }
     for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
         if let Some(value) = links::style(package, &first, j) {
             use crate::node::Value;
             use crate::props::PropValue;
+            let Some(props) = props.as_deref_mut() else {
+                missing(spec.name);
+                continue;
+            };
             let (cost, value) = match value {
                 Value::Text(name) if litchi_rtf::edit::RunTables::can_append_font(&name) => {
-                    (name.len() * 8 + 48, PropValue::from(name.into_owned()))
+                    // ASCII never needs a Unicode escape. Even a brace or
+                    // backslash costs only two bytes in the font table.
+                    let expansion = if name.is_ascii() { 2 } else { 8 };
+                    (
+                        name.len() * expansion + 48,
+                        PropValue::from(name.into_owned()),
+                    )
                 },
                 Value::Bool(flag) => (4, PropValue::Bool(flag)),
                 Value::Length(size) => (10, PropValue::Length(size)),
                 Value::Color(color) => (48, PropValue::Color(color)),
                 Value::Token(token) => (16, PropValue::from(token)),
                 _ => {
-                    exact = false;
+                    missing(spec.name);
                     continue;
                 },
             };
             if cost > *budget {
-                return false;
+                missing(spec.name);
+                continue;
             }
             *budget -= cost;
             props.push(Key::wire(spec.name), value);
+        } else if spec.name == "underline" && first.underline().is_some() {
+            missing(spec.name);
         }
     }
-    exact
 }
 
 fn picture(pic: &Picture<'_>) -> Option<Item> {

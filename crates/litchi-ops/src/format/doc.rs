@@ -38,6 +38,8 @@ mod objects;
 mod parts;
 pub(crate) mod refresh;
 mod spec;
+mod tracked;
+pub(crate) use tracked::cell_text;
 pub(crate) mod views;
 pub(crate) mod write;
 
