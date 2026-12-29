@@ -24,12 +24,16 @@ cell, omit `ref`. You can also add a `cell` with these properties if the
 entire range is vacant. The anchor reports `arrayformula=true`, the
 expression in `formula` and the range in `arrayref`. Use the entire range
 to replace the formula, set `clear=true` or remove the cells. Litchi
-preserves existing dynamic arrays with Excel cell metadata.
+preserves existing dynamic arrays with Excel cell metadata. Automatic cell
+placement skips every position in an array, including cells with no stored
+result. CSV and TSV imports that would overwrite part of an array fail
+before any fields are applied.
 
 With `eval`, Litchi stores results for supported expressions when it can
-verify the inputs and the entire result fits. A later edit in the same
-batch may still change an input. In that case Litchi leaves the result
-for Excel to calculate on open. If a dump cannot reproduce an array, it
+verify the inputs and the entire result fits. When a later edit changes
+an input, Litchi discards the affected array results and requests
+recalculation in Excel, even if you set the same array formula again in
+the same batch. If a dump cannot reproduce an array, it
 keeps the available cached values and warns about the omitted formula.
 
 The Rust cell key takes formula text on write and returns a boolean on read.
