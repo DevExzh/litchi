@@ -230,11 +230,11 @@ equation leaves other text in the shape intact.
 
 ## Drawing order and connections in PPTX
 
-When adding a text box, shape, picture, table, chart or connector to a slide or group,
-use `--index`, `--before` or `--after` to choose its place. The index starts
+When adding a text box, shape, picture, table, chart or connector to a
+slide, group, slide master or slide layout, use `--index`, `--before` or `--after` to choose its place. The index starts
 at zero at the back and counts all drawings together. A group counts once.
-The anchor must have the same parent as the new drawing. Omit placement to
-append at the front. Use only one placement option and leave out `zorder`
+The anchor must have the same parent as the new drawing. Omit placement
+to append at the front. Use only one placement option and leave out `zorder`
 when you supply one.
 
 ```sh
@@ -306,6 +306,20 @@ warnings, including the slide and the affected connectors or animations.
 
 PowerPoint shows no text on a connector, so `text` is refused there. Put a
 text box beside the line for a label.
+
+## Master and layout drawings in PPTX
+
+Use `/slideMaster[1]` as the parent to add a drawing to the first master.
+Use `/slideMaster[1]/slideLayout[2]` for its second layout. Remove a drawing
+by the path returned from the add. If a placeholder supplies a slide's
+title or other content, the error lists the slides that use it. Change
+their layout or remove the corresponding slide placeholders first.
+Dump replay uses the destination presentation’s masters and layouts. A
+warning identifies omitted master and layout drawings.
+
+```sh
+litchi add deck.pptx '/slideMaster[1]' --type textbox --prop text=Draft --prop width=3cm --prop height=1cm --index 0
+```
 
 ## Groups in PPTX
 

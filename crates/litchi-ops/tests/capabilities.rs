@@ -1928,6 +1928,8 @@ fn pptx_reports_selection_and_structural_writes() {
     for (verb, element, context) in [
         ("add", "shape", "non-append-placement"),
         ("remove", "shape", "dependency-topology"),
+        ("remove", "shape", "master-or-layout"),
+        ("add", "shape", "non-slide-parent"),
         ("set", "table", "merged-table-dividers"),
     ] {
         assert!(!caps.gaps().any(|gap| {
@@ -1997,14 +1999,6 @@ fn pptx_reports_selection_and_structural_writes() {
         assert_eq!(gap.follow_up(), follow_up);
         assert_eq!(gap.reason(), reason);
     }
-    assert!(caps.gaps().any(|gap| {
-        gap.subject()
-            == litchi_ops::capabilities::Subject::OperationWire {
-                verb: "remove",
-                element: "shape",
-                context: "master-or-layout",
-            }
-    }));
 }
 
 #[cfg(feature = "ppt")]
