@@ -56,7 +56,7 @@ pub(crate) struct TableSource {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
     pub(crate) links: Vec<LinkSpan>,
-    pub(crate) link_deletions: Vec<(u16, Range<u32>)>,
+    pub(crate) link_ranges: Vec<LinkRange>,
     pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
@@ -92,6 +92,16 @@ pub(crate) struct TextProvenance {
     pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
+}
+
+/// A visibility or deletion run. Offsets are UTF-8 bytes in the complete
+/// field result. Unmarked, visible results require no additional storage.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkRange {
+    pub(crate) field: u16,
+    pub(crate) bytes: Range<u32>,
+    pub(crate) hidden: bool,
+    pub(crate) deleted: bool,
 }
 
 /// One contiguous piece of field text. Ranges refer to the parser transport.

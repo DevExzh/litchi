@@ -203,8 +203,8 @@ impl Parser<'_> {
                             match token {
                                 Token::CloseBrace if nested_depth == 0 => {
                                     if in_result
-                                        && result.is_empty()
                                         && let Some(link) = &mut link
+                                        && link.empty_label(result.len())
                                     {
                                         link.empty(self.token_offset(self.pos));
                                     }
@@ -437,7 +437,7 @@ impl Parser<'_> {
                                     instruction.len()
                                 };
                                 link.observe(self, start, in_result, before, after);
-                                if in_result && after > before && link.hidden() {
+                                if in_result && after > before && link.object_metadata() {
                                     result.truncate(before);
                                     if line_breaks.last() == Some(&before) {
                                         line_breaks.pop();

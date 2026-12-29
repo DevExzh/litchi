@@ -149,14 +149,7 @@ fn field(
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
         audit_run(format, raw, Location::Document, None, rec)?;
-        let mut props = styles.run(format, raw);
-        // A link can inherit \v at the field opening and reset it in
-        // fldrslt. Only override it for a confirmed visible label run.
-        if format.hidden && !f.result.is_empty() && source.hyperlink_formats(index).next().is_some()
-        {
-            props.hidden = Some(false);
-        }
-        props
+        styles.run(format, raw)
     } else {
         RunProps::default()
     };
@@ -171,7 +164,48 @@ fn field(
             Reason::CachedValueOnly,
         )?;
     }
-    if !f.instruction.chars().all(xml_character) {
+    let valid_code = f.instruction.chars().all(xml_character);
+    let mut runs = source.hyperlink_visibility(index).peekable();
+    let mut cursor = 0;
+    // Both field events and visibility ranges use offsets into the same
+    // cache. A run can straddle a nested field or a drawing.
+    let mut append = |out: &mut Vec<Inline>,
+                      end: usize,
+                      budget: &mut Budget,
+                      rec: &mut Recorder<'_>|
+     -> Result<()> {
+        while cursor < end {
+            while runs.peek().is_some_and(|(range, _)| range.end <= cursor) {
+                runs.next();
+            }
+            let (stop, hide) = match runs.peek() {
+                Some((range, hidden)) if range.start <= cursor => {
+                    (end.min(range.end), Some(*hidden))
+                },
+                Some((range, _)) => (end.min(range.start), None),
+                None => (end, None),
+            };
+            let Some(chunk) = f.result.get(cursor..stop) else {
+                return unsupported(rec, Category::Fields);
+            };
+            let mut part = std::borrow::Cow::Borrowed(chunk);
+            if !valid_code {
+                part.to_mut().retain(xml_character);
+            }
+            let mut changed;
+            let props = if hide.is_some_and(|hidden| hidden != p.hidden.unwrap_or(false)) {
+                changed = p.clone();
+                changed.hidden = hide;
+                &changed
+            } else {
+                p
+            };
+            text_items(out, &part, props, budget)?;
+            cursor = stop;
+        }
+        Ok(())
+    };
+    if !valid_code {
         // Removing characters from an address could select another
         // destination. Keep only this field's cached display.
         let category = if f.hyperlink().is_some() {
@@ -181,8 +215,7 @@ fn field(
         };
         rec.degraded(category, Location::Document, Reason::CachedValueOnly)?;
         let mut items = Vec::new();
-        let cache: String = f.result.chars().filter(|c| xml_character(*c)).collect();
-        text_items(&mut items, &cache, p, budget)?;
+        append(&mut items, f.result.len(), budget, rec)?;
         return Ok(items);
     }
     let mut items = Vec::new();
@@ -198,9 +231,8 @@ fn field(
     }
     if depth >= 32 {
         unsupported(rec, Category::Fields)?;
-        text_items(&mut items, &f.result, p, budget)?;
+        append(&mut items, f.result.len(), budget, rec)?;
     } else {
-        let mut cursor = 0;
         for event in &f.result_events {
             let (position, inlines) = match event {
                 r::StoryEvent::Field(nested) => (
@@ -227,16 +259,11 @@ fn field(
                     (position, label)
                 },
             };
-            if let Some(s) = f.result.get(cursor..position) {
-                text_items(&mut items, s, p, budget)?;
-                cursor = position;
-            } else {
-                unsupported(rec, Category::Fields)?;
-            }
+            append(&mut items, position, budget, rec)?;
             budget.reserve(&mut items, inlines.len())?;
             items.extend(inlines);
         }
-        text_items(&mut items, &f.result[cursor..], p, budget)?;
+        append(&mut items, f.result.len(), budget, rec)?;
     }
     budget.push_inline(&mut items, Inline::FieldEnd(p.clone()))?;
     Ok(items)

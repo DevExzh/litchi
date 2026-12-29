@@ -36,31 +36,71 @@ impl Package {
             .unwrap_or_default()
     }
 
-    /// Cached link text suitable for replay without tracked-change markup.
-    /// Deleted ranges refer to UTF-8 offsets in the original result.
+    fn link_ranges(&self, index: usize) -> &[crate::model::provenance::LinkRange] {
+        let all = &self.model().text_provenance().link_ranges;
+        let start = all.partition_point(|r| usize::from(r.field) < index);
+        let tail = all.get(start..).unwrap_or_default();
+        tail.get(..tail.partition_point(|r| usize::from(r.field) == index))
+            .unwrap_or_default()
+    }
+
+    /// UTF-8 ranges and hidden flags for hyperlink runs with explicit
+    /// visibility or a hidden field opening. Other runs inherit the opening.
+    pub fn hyperlink_visibility(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = (Range<usize>, bool)> + '_ {
+        self.link_ranges(index)
+            .iter()
+            .filter(|r| !r.bytes.is_empty())
+            .map(|r| (r.bytes.start as usize..r.bytes.end as usize, r.hidden))
+    }
+
+    /// Displayed label, excluding hidden runs but retaining revision text.
+    #[must_use]
+    pub fn hyperlink_label(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.label(index, false)
+    }
+
+    /// Displayed label suitable for replay without tracked-change markup.
     pub fn hyperlink_replay_text(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.label(index, true)
+    }
+
+    fn label(&self, index: usize, replay: bool) -> Option<Cow<'_, str>> {
         let field = self.fields().get(index)?;
-        let result = field.result.as_ref();
-        let ranges = &self.model().text_provenance().link_deletions;
-        let start = ranges.partition_point(|(i, _)| usize::from(*i) < index);
-        let mut text = String::new();
-        let mut at = 0;
-        for (i, range) in ranges.get(start..)? {
-            if usize::from(*i) != index {
-                break;
-            }
-            // Revision offsets refer to the native result, before any drawing
-            // text is inserted. Do not flatten a drawing across a deleted range.
-            if !field.result_events.is_empty() {
-                return None;
-            }
-            text.push_str(result.get(at..range.start as usize)?);
-            at = range.end as usize;
-        }
-        if at == 0 {
+        let mut omit = self
+            .link_ranges(index)
+            .iter()
+            .filter(|r| r.hidden || replay && r.deleted)
+            .peekable();
+        if omit.peek().is_none() {
             return Some(field.hyperlink_text());
         }
-        text.push_str(result.get(at..)?);
+        let mut text = String::new();
+        let mut at = 0;
+        for (pos, drawing) in field
+            .result_events
+            .iter()
+            .filter_map(|event| field.hyperlink_drawing(*event))
+            .chain(std::iter::once((field.result.len(), "")))
+        {
+            while let Some(r) = omit.next_if(|r| r.bytes.start as usize <= pos) {
+                if replay && r.deleted && !field.result_events.is_empty() {
+                    // A drawing at a deletion boundary cannot be flattened safely.
+                    return None;
+                }
+                if at < r.bytes.start as usize {
+                    text.push_str(field.result.get(at..r.bytes.start as usize)?);
+                }
+                at = r.bytes.end as usize;
+            }
+            if at < pos {
+                text.push_str(field.result.get(at..pos)?);
+                at = pos;
+            }
+            text.push_str(drawing);
+        }
         Some(Cow::Owned(text))
     }
 
@@ -125,7 +165,7 @@ impl RunTables {
                 let code = &field.instruction;
                 instruction(&view, code, spans, &targets(code, addr, local)?, &mut edits)?;
             }
-            let replace = text.filter(|t| *t != field.hyperlink_text());
+            let replace = text.filter(|t| Some(*t) != source.hyperlink_label(i).as_deref());
             if (!format.is_empty() || replace.is_some())
                 && (!spans.iter().any(|s| matches!(s.part, LinkPart::Text(_)))
                     || !field.result_events.is_empty()
@@ -205,7 +245,10 @@ impl RunTables {
                 || location.or(original.bookmark()) != link.bookmark()
                 || original.screen_tip() != link.screen_tip()
                 || original.target_frame() != link.target_frame()
-                || text.map_or_else(|| old.result != new.result, |t| t != new.hyperlink_text())
+                || text.map_or_else(
+                    || old.result != new.result,
+                    |t| Some(t) != next.hyperlink_label(i).as_deref(),
+                )
                 || (!format.is_empty()
                     && (new.result.is_empty()
                         || next.hyperlink_formats(i).next().is_none()

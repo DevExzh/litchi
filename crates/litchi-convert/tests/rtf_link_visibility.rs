@@ -1,0 +1,135 @@
+//! Visibility belongs to the cached field runs, independently of the link target.
+#![cfg(all(feature = "rtf", feature = "odt"))]
+
+use litchi_convert::{FileFormat, Options, convert};
+use roxmltree::{Document, Node};
+
+fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    node.attributes()
+        .find(|a| a.name() == name)
+        .map(|a| a.value())
+}
+
+// Use the actual exported runs. The split between runs can change on export.
+fn label(xml: &str, docx: bool, nested: bool) -> (String, String) {
+    let tree = Document::parse(xml).unwrap();
+    let mut all = String::new();
+    let mut visible = String::new();
+    for text in tree.descendants().filter(Node::is_text) {
+        let Some(parent) = text.parent_element() else {
+            continue;
+        };
+        if docx && !parent.has_tag_name("t") {
+            continue;
+        }
+        let link = if docx { "hyperlink" } else { "a" };
+        if !text.ancestors().any(|n| n.has_tag_name(link)) && !(nested && docx) {
+            continue;
+        }
+        let hidden = if docx {
+            let run = text.ancestors().find(|n| n.has_tag_name("r")).unwrap();
+            run.descendants()
+                .any(|n| n.has_tag_name("vanish") && !matches!(attr(n, "val"), Some("0" | "false")))
+        } else {
+            text.ancestors()
+                .filter(|n| n.has_tag_name("span"))
+                .any(|span| {
+                    tree.descendants()
+                        .filter(|n| {
+                            n.has_tag_name("style") && attr(*n, "name") == attr(span, "style-name")
+                        })
+                        .any(|style| {
+                            style
+                                .descendants()
+                                .any(|n| attr(n, "display") == Some("none"))
+                        })
+                })
+        };
+        let s = text.text().unwrap();
+        all.push_str(s);
+        if !hidden {
+            visible.push_str(s);
+        }
+    }
+    (all, visible)
+}
+
+const STYLES: &str =
+    r"{\stylesheet{\s0 Normal;}{\s1\v HideParagraph;}{\*\cs2\v Hide;}{\*\cs3\sbasedon2 Derived;}}";
+
+fn check(story: &str, outer: &str, result: &str, full: &str, shown: &str) {
+    let link = format!(
+        r#"{{{outer}{{\field{{\*\fldinst HYPERLINK "http://q/"}}{{\fldrslt {result}}}}}}}"#
+    );
+    let source = format!(r"{{\rtf1\ansi{STYLES}{}}}", story.replace('@', &link));
+    let nested = result.contains(r"\field");
+    for target in [FileFormat::Docx, FileFormat::Odt] {
+        let out = convert(source.as_bytes(), target, &Options::new()).unwrap();
+        let xml = if target == FileFormat::Docx {
+            let package = litchi_docx::Package::from_bytes(&out.output).unwrap();
+            let part = if story.contains(r"\header") {
+                "/word/header1.xml"
+            } else if story.contains(r"\footnote") {
+                "/word/footnotes.xml"
+            } else {
+                "/word/document.xml"
+            };
+            package.part_xml(part).unwrap().unwrap().to_vec()
+        } else {
+            let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+            package
+                .get_file(if story.contains(r"\header") {
+                    "styles.xml"
+                } else {
+                    "content.xml"
+                })
+                .unwrap()
+        };
+        let xml = std::str::from_utf8(&xml).unwrap();
+        let (all, visible) = label(xml, target == FileFormat::Docx, nested);
+        assert_eq!(
+            (all.as_str(), visible.as_str()),
+            (full, shown),
+            "{source} => {target:?}\n{xml}"
+        );
+    }
+}
+
+const CASES: &[(&str, &str, &str, &str)] = &[
+    (r"\v ", "Lab", "Lab", ""),
+    (r"\v ", r"\v0 A{\mmath{\*\moMath{\mr E}}}Z", "AEZ", "AEZ"),
+    ("", r"{\v Lab}", "Lab", ""),
+    ("", r"A{\v B}C", "ABC", "AC"),
+    ("", r"A{\v S{\v0 B}{\plain C}T}Z", "ASBCTZ", "ABCZ"),
+    (r"\v ", r"{\v0 A}B", "AB", "A"),
+    ("", r"A{\v \u945?}Z", "AαZ", "AZ"),
+    ("", r"{\v A}{\mmath{\*\moMath{\mr E}}}B", "AEB", "EB"),
+    ("", r"A{\mmath{\*\moMath{\mr\v E}}}B", "AEB", "AB"),
+    ("", r"A{\v B}{\pict\pngblip 89504e47}C", "ABC", "AC"),
+    (
+        "",
+        r"A{\v B}{\object{\*\objclass P}{\*\objdata 01}{\result C}}",
+        "ABC",
+        "AC",
+    ),
+    ("", r"A{\object{\result {\v B}}}C", "ABC", "AC"),
+    (
+        "",
+        r"{\v A}{\deleted Old}{\revised New}",
+        "AOldNew",
+        "OldNew",
+    ),
+];
+
+#[test]
+fn rtf_link_visibility_in_stories() {
+    for story in [
+        r"\pard a@b\par",
+        r"\pard a\par\trowd\cellx9000\pard\intbl c@d\cell\row\pard b\par",
+        r"{\header a@b\par}\pard X\par",
+    ] {
+        for &(outer, result, full, shown) in CASES {
+            check(story, outer, result, full, shown);
+        }
+    }
+}

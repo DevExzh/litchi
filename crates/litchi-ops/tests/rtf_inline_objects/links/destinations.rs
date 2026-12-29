@@ -488,3 +488,66 @@ fn dump_never_turns_deleted_shape_text_into_plain_text() {
         assert!(!String::from_utf8_lossy(&replay.file().to_bytes().unwrap()).contains("Gone"));
     }
 }
+
+#[test]
+fn cached_label_and_visible_edits_have_separate_ranges() {
+    let hidden = |doc: &litchi_rtf::Package| {
+        doc.hyperlink_visibility(0)
+            .filter(|(_, hidden)| *hidden)
+            .map(|(range, _)| doc.fields()[0].result[range].to_owned())
+            .collect::<String>()
+    };
+    for (result, cached, visible) in [
+        (r"A{\v B}C", "ABC", "AC"),
+        (r"{\v B}A{\v C}D", "BACD", "AD"),
+        (r"{\v H{\v0 A}I}Z", "HAIZ", "AZ"),
+        (
+            r"A{\v \u945?}{\deleted Old}{\revised New}",
+            "AαOldNew",
+            "AOldNew",
+        ),
+    ] {
+        let raw = source(result).replace(
+            r"\pard X",
+            r"{\stylesheet{\s0 Normal;}{\*\cs2\v Hide;}{\*\cs3\sbasedon2 AlsoHidden;}}\pard X",
+        );
+        let before = open_bytes(raw.as_bytes()).unwrap();
+        let native = litchi_rtf::Package::from_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(
+            native.fields()[0].hyperlink().unwrap().cached_result(),
+            Some(cached)
+        );
+        assert!(!hidden(&native).is_empty());
+        assert_eq!(
+            before
+                .apply(set(&[("text", visible)]))
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
+        assert_eq!(label(&before), visible, "{result}");
+        assert_eq!(
+            before
+                .query(&format!("hyperlink[text={visible}]"))
+                .unwrap()
+                .count(),
+            1
+        );
+        let edited = before.apply(set(&[("text", "New")])).unwrap();
+        let changed = litchi_rtf::Package::from_bytes(&edited.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(hidden(&changed), hidden(&native));
+        assert_eq!(label(edited.file()), "New");
+        assert_eq!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
+    }
+}

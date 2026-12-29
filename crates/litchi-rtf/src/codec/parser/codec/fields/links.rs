@@ -6,16 +6,17 @@ mod loss;
 use super::super::{ControlWord, Parser, State, Token, font_size};
 use super::SmallVec;
 use crate::UnderlineStyle;
-use crate::model::provenance::{LinkFormat, LinkPart, LinkSpan};
+use crate::model::provenance::{LinkFormat, LinkPart, LinkRange, LinkSpan};
 
 #[derive(Default)]
 pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
     format: LinkFormat,
     stack: SmallVec<[(LinkFormat, Story); 3]>,
-    deletions: Vec<std::ops::Range<u32>>,
+    ranges: Vec<LinkRange>,
     story: Story,
     rich: bool,
+    inherited_hidden: bool,
     loss: loss::Loss,
 }
 
@@ -140,7 +141,12 @@ impl Capture {
         if capture.link_deletion.is_some() || self.format.deleted {
             // A drawing occupies a zero-width position in the cached text.
             let at = capture.story_offset as u32;
-            self.deletions.push(at..at);
+            self.ranges.push(LinkRange {
+                field: 0,
+                bytes: at..at,
+                hidden: false,
+                deleted: true,
+            });
         }
         for token in [capture.link_deletion.take(), capture.link_insertion.take()]
             .into_iter()
@@ -150,12 +156,25 @@ impl Capture {
         }
     }
 
+    pub(super) fn object_metadata(&self) -> bool {
+        self.story == Story::Object
+    }
+
     pub(super) fn hidden(&self) -> bool {
-        self.format.hidden || self.story == Story::Object
+        self.format.hidden || self.object_metadata()
+    }
+
+    pub(super) fn empty_label(&self, len: usize) -> bool {
+        len == 0
+            || self
+                .ranges
+                .first()
+                .is_some_and(|r| r.hidden && r.bytes.start == 0 && r.bytes.end as usize == len)
     }
 
     pub(super) fn start(&mut self, format: crate::Formatting) {
         self.format = LinkFormat::inherited(format);
+        self.inherited_hidden = format.hidden;
         self.loss.start(format);
         self.stack.clear();
         self.story = Story::Label;
@@ -201,9 +220,29 @@ impl Capture {
         }
         if result {
             self.loss.text();
-            // Once the label is read-only, only revision offsets and
-            // omissions are needed. Do not allocate spans to discard later.
-            if self.rich && !self.format.deleted {
+            // Preserve the complete cache for conversion. Record ranges as
+            // the decoder appends text, before discarding editable spans.
+            if !self.object_metadata()
+                && (self.format.hidden || self.format.deleted || self.inherited_hidden)
+            {
+                let hidden = self.format.hidden;
+                let deleted = self.format.deleted;
+                if let Some(last) = self.ranges.last_mut()
+                    && last.hidden == hidden
+                    && last.deleted == deleted
+                    && last.bytes.end as usize == before
+                {
+                    last.bytes.end = after as u32;
+                } else {
+                    self.ranges.push(LinkRange {
+                        field: 0,
+                        bytes: before as u32..after as u32,
+                        hidden,
+                        deleted,
+                    });
+                }
+            }
+            if self.rich {
                 return;
             }
         }
@@ -217,15 +256,6 @@ impl Capture {
                 part: LinkPart::Destination,
             });
             return;
-        }
-        if result && self.format.deleted {
-            // The cached result retains both revisions for ordinary reads.
-            // Replay has no revision markup, so it must omit the deletion.
-            if let Some(last) = self.deletions.last_mut().filter(|r| r.end == before as u32) {
-                last.end = after as u32;
-            } else {
-                self.deletions.push(before as u32..after as u32);
-            }
         }
         if let Some(last) = self.spans.last_mut()
             && last.bytes.end == bytes.start
@@ -289,11 +319,10 @@ impl Capture {
     ) {
         if owner == crate::FieldOwner::Body {
             self.loss.finish(parser);
-            parser.text_provenance.link_deletions.extend(
-                self.deletions
-                    .into_iter()
-                    .map(|range| (index as u16, range)),
-            );
+        }
+        for mut range in self.ranges {
+            range.field = index as u16;
+            parser.text_provenance.link_ranges.push(range);
         }
         let spans = &mut parser.text_provenance.links;
         if self.rich {

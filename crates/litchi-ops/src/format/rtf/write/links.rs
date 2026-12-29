@@ -221,7 +221,8 @@ pub(super) fn set(
         };
         let blocked = package.hyperlink_formats(i).next().is_none();
         if (blocked || !field.result_events.is_empty() || v.multiline)
-            && v.text.is_some_and(|t| t != field.hyperlink_text())
+            && v.text
+                .is_some_and(|t| Some(t) != package.hyperlink_label(i).as_deref())
             && let Some(key) = v.label
         {
             return Err(unsupported(
@@ -236,7 +237,10 @@ pub(super) fn set(
                     "this label cannot be formatted as plain text. Edit the target or change the label in Word",
                 ));
             }
-            if v.text.unwrap_or(&field.result).is_empty() {
+            if v.text.map_or_else(
+                || package.hyperlink_label(i).is_none_or(|s| s.is_empty()),
+                str::is_empty,
+            ) {
                 return Err(unsupported(
                     key,
                     "set the text of the link together with its formatting",
