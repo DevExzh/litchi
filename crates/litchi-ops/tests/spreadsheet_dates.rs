@@ -609,3 +609,14 @@ fn ods_date_warning_names_the_affected_sheet() {
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].ends_with("/sheet[1]"), "{warnings:?}");
 }
+
+#[test]
+fn space_padded_date_has_no_clock() {
+    for (raw, expected) in [
+        ("2024- 3- 5", "yyyy-mm-dd"),
+        ("2024- 3- 5 4:05:06", "yyyy-mm-dd hh:mm:ss"),
+    ] {
+        let file = create(Xlsx).unwrap().set(A, typed(raw)).unwrap();
+        assert_eq!(read(&file, A, "numberformat"), expected);
+    }
+}
