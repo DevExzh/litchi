@@ -500,7 +500,11 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                     Some("chart") => {
                         // The chart, its style and colour parts and the frame.
                         n += 1536;
-                        more += 12 * 1024 + 32 * len;
+                        let series = delta
+                            .iter()
+                            .filter(|(k, _)| k.as_str().ends_with(".values"))
+                            .count();
+                        more += 12 * 1024 + 1024 * series + 32 * len;
                         additional += 4 * more;
                     },
                     Some("hyperlink") => n += 1536,

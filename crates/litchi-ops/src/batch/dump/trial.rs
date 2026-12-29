@@ -305,7 +305,10 @@ impl Trials<'_> {
             let slot = usize::from(mode == BatchMode::BestEffort);
             let stopped = false;
             // Where even these stop, a replay of all items would be in vain.
+            // DOC uses a worst-case bound for independent paragraph
+            // edits. Even a large multiple can fit as an append run.
             if self.required[slot].is_none()
+                && self.blank.format() != Some(FileFormat::Doc)
                 && far(
                     (self.weigh)(&mut required(), Replay { mode, stopped }),
                     limit,
