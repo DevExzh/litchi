@@ -97,7 +97,6 @@ fn tokens(body: Body<'_>, inner: &str, update: &ContentsUpdate) -> Result<String
                 tabbed = true;
                 if let Some(leader) = update.leader {
                     let mut tag = split(child).0.to_owned();
-                    super::super::layout::bind(&mut tag, p, &[Ns::Style]);
                     set_leader(body, &mut tag, leader);
                     out.push_str(&tag);
                     out.push_str(&child[split(child).0.len()..]);
