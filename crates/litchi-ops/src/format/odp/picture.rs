@@ -98,7 +98,6 @@ impl<'a> Style<'a> {
 
 impl super::Node<'_> {
     pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
         let Some(object) = self.object() else {
             return Ok(None);
         };
@@ -121,13 +120,8 @@ impl super::Node<'_> {
                 .scene()
                 .inline_picture(self.file().content_xml()?, object)
         {
-            let encoded: Vec<_> = raw
-                .iter()
-                .copied()
-                .take_while(|&b| b != b'<')
-                .filter(|b| !b.is_ascii_whitespace())
-                .collect();
-            Some(STANDARD.decode(encoded).map_err(crate::extract::damaged)?)
+            let encoded = raw.split(|&b| b == b'<').next().unwrap_or_default();
+            Some(crate::format::odf_picture::decode_inline(encoded)?)
         } else {
             None
         };

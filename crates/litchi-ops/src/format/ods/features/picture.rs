@@ -203,6 +203,18 @@ impl super::Node<'_> {
         let Data::Drawing(frame) = &feature.data else {
             return Ok(None);
         };
+        if let Some(range) = &frame.inline {
+            let encoded = self
+                .file()
+                .format_xml()?
+                .as_bytes()
+                .get(range.clone())
+                .ok_or_else(|| {
+                    crate::Error::new(crate::Code::CorruptFile, "invalid inline picture range")
+                })?;
+            let bytes = crate::format::odf_picture::decode_inline(encoded)?;
+            return Ok(Some(crate::extract::Content::new(bytes, None)));
+        }
         let Some(href) = frame.drawing.image.as_deref() else {
             return Ok(None);
         };

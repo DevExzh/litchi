@@ -237,3 +237,23 @@ fn packed_bitmap_gets_a_bmp_header() {
     assert_eq!(&bytes[..14], b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0");
     assert_eq!(&bytes[54..], &[255, 0, 0, 0]);
 }
+
+#[cfg(feature = "ods")]
+#[test]
+fn flat_sheet_inline_images_belong_to_their_frames() {
+    let xml = include_str!(
+        "../../../test-data/libreoffice-core/chart2/qa/extras/data/fods/stacked-column-chart.fods"
+    );
+    let (prefix, rest) = xml.split_once("<draw:image>").unwrap();
+    let (image, end) = rest.split_once("</draw:image>").unwrap();
+    let (open, _) = image.split_once("<office:binary-data>").unwrap();
+    let xml = format!(
+        "{prefix}<draw:image>{open}<office:binary-data> iVBORw0K\nGgo= </office:binary-data></draw:image>{end}"
+    );
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("image.png");
+    file.extract("/sheet[1]/picture[1]", &path, Overwrite::Refuse)
+        .unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"\x89PNG\r\n\x1a\n");
+}
