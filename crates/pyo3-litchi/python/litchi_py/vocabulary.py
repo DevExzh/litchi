@@ -422,6 +422,7 @@ PropertyKey: TypeAlias = Literal[
     "allowBlank",
     "alpha",
     "alt",
+    "altText",
     "alttext",
     "anchor",
     "anchor.x",
@@ -3823,6 +3824,9 @@ MetadataProps = TypedDict("MetadataProps", {}, total=False)
 Model3dProps = TypedDict(
     "Model3dProps",
     {
+        "alt": str,
+        "altText": str,
+        "description": str,
         "height": Union[int, float, str, Length],
         "left": Union[int, float, str, Length],
         "name": str,

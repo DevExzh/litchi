@@ -57,7 +57,7 @@ pub const ALLOW_BLANK: PropKey<bool> = PropKey::new("allowBlank");
 /// `alpha` (int, read only): series in docx, pptx, xlsb, xlsx.
 pub const ALPHA: PropKey<i64> = PropKey::new("alpha");
 
-/// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `alt` (string): audio, chart, connector, group, media, model3d, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ALT: PropKey<Text> = PropKey::new("alt");
 
 /// `anchorMode` (string): picture in ods, xls, xlsb, xlsx.
@@ -7381,6 +7381,10 @@ pub mod metadata {
 /// The `model3d.*` properties.
 pub mod model3d {
     use super::*;
+
+    /// `alt` (string), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `height` (length), scoped to the `model3d` element.
     /// Declared by pptx.
