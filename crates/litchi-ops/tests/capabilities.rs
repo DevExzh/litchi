@@ -1412,7 +1412,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         {
             true
         },
-        "ole" if frame => true,
+        "ole" if frame || matches!(property, "progId" | "src" | "preview") => true,
         "group" if frame || transform || matches!(property, "keepAspect" | "ungroup") => true,
         "connector"
             if frame
@@ -1639,6 +1639,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         return true;
     }
     match element {
+        "ole" => matches!(property, "src" | "preview" | "embedExt" | "oleKind"),
         "paragraph" => {
             matches!(
                 property,
@@ -1748,6 +1749,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 text_write
                     || shape_geometry_write
                     || animation
+                    || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())
                     || (element.name() == "slide"
@@ -1805,10 +1807,14 @@ fn pptx_reports_selection_and_structural_writes() {
                 slide_add
                     || group_add
                     || animation
+                    || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))
                     || shape_add
                     || picture_add
+                    || (element.name() == "ole"
+                        && (property.set()
+                            || matches!(property.name(), "contentType" | "embedExt" | "oleKind")))
                     || comment_add
                     || modern_add
                     || notes_add
@@ -2310,6 +2316,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
+                    | "zoom"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
@@ -2369,6 +2376,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
+                    | "zoom"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()

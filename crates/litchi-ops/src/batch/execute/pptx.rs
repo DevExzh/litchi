@@ -42,10 +42,7 @@ fn run(item: &BatchItem<'_>) -> bool {
 }
 
 fn shape(item: &BatchItem<'_>) -> bool {
-    candidate(item, Verb::Add)
-        && item.kind.as_deref().is_some_and(|kind| {
-            kind.eq_ignore_ascii_case("shape") || kind.eq_ignore_ascii_case("textbox")
-        })
+    candidate(item, Verb::Add) == Some(Group::Shapes)
 }
 
 fn refusal(edit: &Edit, item: &BatchItem<'_>, options: &Options) -> Option<crate::Error> {
@@ -214,34 +211,48 @@ impl<'i> Appends<'i> {
     }
 }
 
-pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
-    Verb::of(item) == verb
-        && match verb {
-            Verb::Add => {
-                item.kind.as_deref().is_some_and(|k| {
-                    k.eq_ignore_ascii_case("shape")
-                        || k.eq_ignore_ascii_case("textbox")
-                        || crate::format::pptx::animation::kind(k)
-                }) && !item.props.as_ref().is_some_and(|props| {
-                    // A linked box needs its own relationship edit. Leave it
-                    // in the stream so groups on both sides can still join.
-                    props.iter().any(|(k, value)| {
-                        crate::format::pptx::stacking::key(k.as_str())
-                            || (k.eq_ignore_ascii_case("link")
-                                && value.as_text().is_some_and(|link| {
-                                    let link = link.trim();
-                                    !link.is_empty() && !link.eq_ignore_ascii_case("none")
-                                }))
-                    })
-                })
-            },
-            Verb::Remove => item.path.is_some(),
-            Verb::Set => item
-                .path
-                .as_deref()
-                .is_some_and(|p| p.contains("/animation[")),
-            _ => false,
+/// Only commands handled by the same native writer can share a splice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    Shapes,
+    Animations,
+    Zooms,
+}
+
+pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> Option<Group> {
+    if Verb::of(item) != verb || item.from.is_some() {
+        return None;
+    }
+    if verb == Verb::Add {
+        let kind = item.kind.as_deref()?;
+        if item.props.as_ref().is_some_and(|props| {
+            props.iter().any(|(k, v)| {
+                crate::format::pptx::stacking::key(k.as_str())
+                    || (k.eq_ignore_ascii_case("link")
+                        && v.as_text().is_some_and(|s| {
+                            !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("none")
+                        }))
+            })
+        }) {
+            return None;
         }
+        if kind.eq_ignore_ascii_case("shape") || kind.eq_ignore_ascii_case("textbox") {
+            Some(Group::Shapes)
+        } else if crate::format::pptx::animation::kind(kind) {
+            Some(Group::Animations)
+        } else if crate::format::pptx::zoom::kind(kind) {
+            Some(Group::Zooms)
+        } else {
+            None
+        }
+    } else {
+        let path = item.path.as_deref()?;
+        match verb {
+            Verb::Set | Verb::Remove if path.contains("/animation[") => Some(Group::Animations),
+            Verb::Remove if path.rsplit('/').next()?.starts_with("shape[") => Some(Group::Shapes),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn publish(

@@ -71,6 +71,14 @@ pub(crate) enum Branch {
     Fallback,
 }
 
+/// A decoded relationship ID and the qualified attribute to splice.
+/// Other namespaces can carry the same local name on the same element.
+#[derive(Debug, Clone)]
+pub(crate) struct Reference {
+    pub(crate) key: Box<[u8]>,
+    pub(crate) id: String,
+}
+
 /// One `p:oleObj` element of a frame.
 #[cfg_attr(
     not(feature = "equation"),
@@ -85,14 +93,14 @@ pub(crate) struct ObjectSite {
     pub(crate) branch: Branch,
     pub(crate) prog_id: Option<String>,
     /// Its `r:id`.
-    pub(crate) relationship: Option<String>,
+    pub(crate) relationship: Option<Reference>,
     /// Its legacy VML shape (`spid`).
     pub(crate) spid: Option<String>,
     /// Whether it has a `p:embed` child (an embedded, not linked, object).
     pub(crate) embedded: bool,
     /// The start tag of each `a:blip` of its `p:pic` and the blip's
     /// `r:embed`.
-    pub(crate) blips: Vec<(Range<usize>, Option<String>)>,
+    pub(crate) blips: Vec<(Range<usize>, Option<Reference>)>,
 }
 
 /// One OLE object frame of a slide.
@@ -107,6 +115,7 @@ pub(crate) struct FrameSite {
     /// Whether the frame itself sits in a branch of an
     /// `mc:AlternateContent` (not PowerPoint's form; edits are refused).
     pub(crate) in_block: bool,
+    pub(crate) identity_tag: Option<Range<usize>>,
     pub(crate) shape_id: Option<u32>,
     pub(crate) name: Option<String>,
     /// The frame's `p:xfrm` offset and extent.
@@ -115,6 +124,7 @@ pub(crate) struct FrameSite {
     /// The `a:ext` start tags an edit resizes: the frame's and those of
     /// the preview pictures' `p:spPr`.
     pub(crate) extent_tags: Vec<Range<usize>>,
+    pub(crate) offset_tags: Vec<Range<usize>>,
     /// The `mc:AlternateContent` inside the frame's `a:graphicData`.
     pub(crate) block: Option<Range<usize>>,
     pub(crate) objects: Vec<ObjectSite>,
@@ -132,7 +142,7 @@ impl FrameSite {
     pub(crate) fn relationship(&self) -> Option<&str> {
         self.objects
             .iter()
-            .find_map(|object| object.relationship.as_deref())
+            .find_map(|object| object.relationship.as_ref().map(|r| r.id.as_str()))
     }
 
     /// The preview picture relationship: the first `a:blip` naming one.
@@ -140,7 +150,7 @@ impl FrameSite {
         self.objects
             .iter()
             .flat_map(|object| object.blips.iter())
-            .find_map(|(_, embed)| embed.as_deref())
+            .find_map(|(_, embed)| embed.as_ref().map(|r| r.id.as_str()))
     }
 
     /// The legacy VML shape IDs the frame names.
@@ -189,11 +199,13 @@ fn space(namespace: &ResolveResult<'_>) -> Space {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tag {
     Frame,
+    FrameNonVisual,
     FrameTransform,
     Block,
     Choice,
     Fallback,
     Object,
+    Picture,
     PictureProperties,
     PictureTransform,
     Other,
@@ -219,7 +231,7 @@ fn relationship_value(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     local: &[u8],
-) -> Option<String> {
+) -> Option<Reference> {
     for attribute in element.checked_attributes().flatten() {
         if attribute.key.local_name().as_ref() != local {
             continue;
@@ -230,7 +242,10 @@ fn relationship_value(
             return attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
                 .ok()
-                .map(std::borrow::Cow::into_owned);
+                .map(|id| Reference {
+                    key: attribute.key.as_ref().into(),
+                    id: id.into_owned(),
+                });
         }
     }
     None
@@ -248,6 +263,11 @@ fn integer(reader: &NsReader<&[u8]>, element: &BytesStart<'_>, name: &[u8]) -> O
 ///
 /// Returns an error for malformed XML or exceeded bounds.
 pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
+    frames(xml, true)
+}
+
+/// All embedded and linked frames, or just the equation objects.
+pub(crate) fn frames(xml: &[u8], equations_only: bool) -> Result<Vec<FrameSite>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().check_end_names = true;
     let position = |reader: &NsReader<&[u8]>| {
@@ -286,7 +306,9 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
                 let tag = if let Some(site) = frame.as_mut() {
                     let in_object = stack.iter().any(|(tag, _)| *tag == Tag::Object);
                     match (space, local, parent) {
-                        (Space::Pml, b"cNvPr", _) if site.shape_id.is_none() && !in_object => {
+                        (Space::Pml, b"nvGraphicFramePr", Tag::Frame) => Tag::FrameNonVisual,
+                        (Space::Pml, b"cNvPr", Tag::FrameNonVisual) if site.shape_id.is_none() => {
+                            site.identity_tag = Some(start..end);
                             site.shape_id = integer(&reader, element, b"id")
                                 .and_then(|id| u32::try_from(id).ok());
                             site.name = value(&reader, element, b"name");
@@ -294,6 +316,7 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
                         },
                         (Space::Pml, b"xfrm", Tag::Frame) => Tag::FrameTransform,
                         (Space::Dml, b"off", Tag::FrameTransform) => {
+                            site.offset_tags.push(start..end);
                             site.offset = integer(&reader, element, b"x")
                                 .zip(integer(&reader, element, b"y"));
                             Tag::Other
@@ -336,8 +359,13 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
                             }
                             Tag::Other
                         },
-                        (Space::Pml, b"spPr", _) if in_object => Tag::PictureProperties,
+                        (Space::Pml, b"pic", Tag::Object) => Tag::Picture,
+                        (Space::Pml, b"spPr", Tag::Picture) => Tag::PictureProperties,
                         (Space::Dml, b"xfrm", Tag::PictureProperties) => Tag::PictureTransform,
+                        (Space::Dml, b"off", Tag::PictureTransform) => {
+                            site.offset_tags.push(start..end);
+                            Tag::Other
+                        },
                         (Space::Dml, b"ext", Tag::PictureTransform) => {
                             site.extent_tags.push(start..end);
                             Tag::Other
@@ -364,11 +392,13 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
                         frame = Some(FrameSite {
                             range: start..end,
                             in_block,
+                            identity_tag: None,
                             shape_id: None,
                             name: None,
                             offset: None,
                             extent: None,
                             extent_tags: Vec::new(),
+                            offset_tags: Vec::new(),
                             block: None,
                             objects: Vec::new(),
                         });
@@ -430,7 +460,7 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
                             && site.range.start == opened
                         {
                             site.range.end = end;
-                            if site.is_equation() {
+                            if !site.objects.is_empty() && (!equations_only || site.is_equation()) {
                                 if out.len() >= MAX_EQUATIONS {
                                     return Err(Error::Limit {
                                         kind: crate::opened::LimitKind::Codec(

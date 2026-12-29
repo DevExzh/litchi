@@ -111,6 +111,14 @@ pub struct Slide<'a> {
 }
 
 impl<'a> Slide<'a> {
+    /// The embedded file named by a slide relationship. Linked objects and
+    /// controls return `None`. The original bytes are available through `blob()`.
+    #[must_use]
+    pub fn embedded_part(&self, id: &str) -> Option<&'a dyn litchi_opc::Part> {
+        let name = litchi_ooxml_common::embedded::target(self.part.part().rels(), id)?;
+        self.package.get_part(&name).ok()
+    }
+
     /// Construct a slide view from its package and validated part view.
     #[must_use]
     pub fn new(package: &'a OpcPackage, part: SlidePart<'a>) -> Self {
