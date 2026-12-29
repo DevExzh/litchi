@@ -44,6 +44,14 @@ impl Dependencies {
             let mut ends_by_shape = Vec::new();
             for shape in scene.views() {
                 let position = shape.common().index();
+                // A binding names an ID, not a position. It cannot be detached
+                // on behalf of one drawing while another still owns that ID.
+                if !removed.contains(&position) && shape.id().is_some_and(|id| ids.contains(&id)) {
+                    return Err(super::error(
+                        crate::Code::UnsupportedCapability,
+                        "the drawing shares its ID with a retained drawing. Resolve the duplicate ID before removal",
+                    ));
+                }
                 if !matches!(shape, Shape::Connector(_)) {
                     continue;
                 }
@@ -56,7 +64,9 @@ impl Dependencies {
                     };
                     if ids.contains(&id) {
                         ends[end] = true;
-                        if removed.contains(&position) { continue; }
+                        if removed.contains(&position) {
+                            continue;
+                        }
                         result.warnings.push(format!(
                             "Detached connector {:?} on {} from shape {id}.",
                             shape.name().unwrap_or(""),
@@ -80,9 +90,17 @@ impl Dependencies {
                     } = effect.timing.sequence_context
                         && ids.contains(&trigger_shape_id)
                     {
-                        result.warnings.push(format!("Removed click trigger on slide {}, shape {trigger_shape_id}, and animation {} of shape {id}.",slide+1,index+1));
+                        result.warnings.push(format!(
+                            "Removed click trigger on slide {}, shape {trigger_shape_id}, and animation {} of shape {id}.",
+                            slide + 1,
+                            index + 1
+                        ));
                     } else if ids.contains(&id) {
-                        result.warnings.push(format!("Removed animation {} on slide {}, shape {id}, because its target no longer survives.",index+1,slide+1));
+                        result.warnings.push(format!(
+                            "Removed animation {} on slide {}, shape {id}, because its target no longer survives.",
+                            index + 1,
+                            slide + 1
+                        ));
                     }
                 }
             }
