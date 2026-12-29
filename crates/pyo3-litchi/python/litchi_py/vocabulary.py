@@ -4277,6 +4277,7 @@ RowProps = TypedDict(
         "autofit": bool,
         "cantSplit": bool,
         "cols": int,
+        "data": str,
         "gridAfter": str,
         "gridBefore": str,
         "header": bool,
