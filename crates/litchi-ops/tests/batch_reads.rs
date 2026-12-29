@@ -295,3 +295,69 @@ fn rejected_read_arguments_include_the_standalone_advice() {
         assert_eq!(e.suggestion(), Some(suggestion));
     }
 }
+
+#[cfg(feature = "xlsb")]
+#[test]
+fn distinct_xlsb_values_share_a_commit_only_while_their_reads_are_independent() {
+    let file = create(FileFormat::Xlsb).unwrap();
+    let mut commands = Vec::new();
+    for i in 1..=32 {
+        let path = format!("/sheet[1]/A{i}");
+        commands.push(json!({"op":"set","path":path,"props":{"value":i.to_string()}}));
+        commands.push(json!({"op":"get","path":path,"depth":0}));
+    }
+    commands.extend([
+        json!({"op":"set","path":"/sheet[1]/a2","props":{"value":"99"}}),
+        json!({"op":"get","path":"/sheet[1]/a2","depth":0}),
+        json!({"op":"set","path":"/sheet[1]/B1","props":{"value":100}}),
+        json!({"op":"get","path":"/sheet[1]/A2","depth":0}),
+    ]);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = execute(&file, &json!(commands), mode).unwrap();
+        assert!(
+            result.diagnostics().commits() <= 4,
+            "{:?}",
+            result.diagnostics()
+        );
+        assert_eq!(result.diagnostics().operations(), 34);
+        for (i, pair) in result.value().chunks_exact(2).enumerate() {
+            let text = if i < 32 { i + 1 } else { 99 };
+            assert_eq!(output(&pair[1])["text"], text.to_string());
+        }
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[cfg(feature = "xlsb")]
+#[test]
+fn xlsb_read_failure_retries_in_wire_order() {
+    let file = create(FileFormat::Xlsb).unwrap();
+    let commands = json!([
+        {"op":"get","depth":0},
+        {"op":"set","path":"/Sheet1/A1","props":{"value":"first"}},
+        {"op":"get","path":"/Sheet1/A1"},
+        {"op":"set","path":"/Sheet1/B1","props":{"value":"second"}},
+        {"op":"get","path":"/Sheet1/B1","depth":9999},
+        {"op":"set","path":"/Sheet1/C1","props":{"value":"third"}},
+        {"op":"get","path":"/Sheet1/C1"}
+    ]);
+    let error = execute(&file, &commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (error.item(), error.code()),
+        (Some(4), Code::MaxDepthExceeded)
+    );
+    let commit = execute(&file, &commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(commit.diagnostics().operations(), 3);
+    assert_eq!(output(&commit.value()[2])["text"], "first");
+    assert!(matches!(&commit.value()[4],ItemResult::Failed(e) if e.item()==Some(4)));
+    assert_eq!(output(&commit.value()[6])["text"], "third");
+}

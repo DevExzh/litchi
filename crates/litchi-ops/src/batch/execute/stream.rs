@@ -62,7 +62,14 @@ impl File {
                 #[cfg(any(feature = "xlsb", feature = "pptx"))]
                 let next = match self {
                     #[cfg(feature = "xlsb")]
-                    File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
+                    File::Xlsb(_) => groups.next(
+                        &mut items,
+                        edit,
+                        options,
+                        results,
+                        &mut read_bytes,
+                        &mut history,
+                    )?,
                     #[cfg(feature = "pptx")]
                     File::Pptx(_) => appends.next(&mut items, edit, options, results)?,
                     _ => items.next(),
