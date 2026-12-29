@@ -615,6 +615,13 @@ fn lost_grid() -> Error {
 }
 
 impl Xlsx {
+    pub(super) fn theme_fields(&self) -> xlsx::Result<theme::Fields> {
+        match &self.0.owner {
+            XlsxOwner::Source(w) => w.theme_fields(),
+            XlsxOwner::Eager(p) => p.theme_fields(),
+        }
+    }
+
     pub(super) fn base_display_code(&self) -> Result<&str> {
         if let Some(code) = self.0.base_number_format.get() {
             return Ok(code);
@@ -633,6 +640,13 @@ impl Xlsx {
     /// lookup expects an XF record. Inspect that optional collection only
     /// when the native lookup fails, using the validated styles relationship.
     fn omits_cell_formats(&self) -> Result<bool> {
+        let mut missing = true;
+        self.inspect_styles(&mut |xml| missing = no_cell_formats(xml))?;
+        Ok(missing)
+    }
+
+    /// Borrow the related part while its package and read reservation are held.
+    pub(super) fn inspect_styles(&self, inspect: &mut dyn FnMut(&[u8])) -> Result<()> {
         fn styles_uri(rels: &litchi_opc::Relationships) -> Result<Option<litchi_opc::PackURI>> {
             use litchi_opc::constants::relationship_type::{STRICT_STYLES, STYLES};
             Ok(rels
@@ -645,18 +659,19 @@ impl Xlsx {
             XlsxOwner::Source(workbook) => {
                 let package = workbook.source_backed_package()?;
                 let Some(uri) = styles_uri(package.main_document_part()?.rels())? else {
-                    return Ok(true);
+                    return Ok(());
                 };
-                Ok(no_cell_formats(package.part(&uri)?.data()?.as_bytes()))
+                inspect(package.part(&uri)?.data()?.as_bytes())
             },
             XlsxOwner::Eager(workbook) => {
                 let package = workbook.clone().into_plain_opc();
                 let Some(uri) = styles_uri(package.main_document_part()?.rels())? else {
-                    return Ok(true);
+                    return Ok(());
                 };
-                Ok(no_cell_formats(package.get_part(&uri)?.blob()))
+                inspect(package.get_part(&uri)?.blob())
             },
         }
+        Ok(())
     }
 }
 
@@ -1289,12 +1304,7 @@ impl<'f> Node<'f> {
                     // A damaged optional theme must not hide independent
                     // workbook properties. The enclosing source fence still
                     // reports a changed source. Writers load the part strictly.
-                    match &file.0.owner {
-                        XlsxOwner::Source(w) => w.theme_fields(),
-                        XlsxOwner::Eager(p) => p.theme_fields(),
-                    }
-                    .ok()
-                    .map(Box::new)
+                    file.theme_fields().ok().map(Box::new)
                 } else {
                     None
                 };

@@ -560,7 +560,7 @@ impl PreparedCells {
             operation.inferred = numeric::prepare(file, &targets, &operation, number)?;
         }
         let fill_changes = prepare_fill_changes(file, &targets, &operation)?;
-        let border_change = prepare_border_change(file, &targets, &operation)?;
+        let border_change = prepare_border_change(file, &targets, &operation, props)?;
         Ok(Self {
             operation,
             targets,
@@ -1013,10 +1013,17 @@ pub(super) fn admit_number_format(
 ) -> Result<Box<str>> {
     let normalized = number_format_alias(value).unwrap_or(value);
     check_format_text_staging(normalized.len(), limits)?;
-    xlsx::style::stylesheet::NumberFormat::validate_code(normalized).map_err(|_| {
-        invalid_property(key, "number format is invalid for SpreadsheetML authoring")
+    if xlsx::style::stylesheet::NumberFormat::validate_code(normalized).is_ok() {
+        return Ok(normalized.into());
+    }
+    let closed = format_input::close_suffix(normalized).ok_or_else(|| {
+        invalid_property(
+            key,
+            "invalid number format. Add a missing closing quote or check brackets, escapes and section separators",
+        )
     })?;
-    Ok(normalized.to_owned().into_boxed_str())
+    check_format_text_staging(closed.len(), limits)?;
+    Ok(closed)
 }
 
 fn staged_bytes_limit(observed: usize, maximum: usize) -> Error {
@@ -1806,7 +1813,7 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
         ));
     }
 
-    validate_border_assignments(&operation)?;
+    validate_border_assignments(&operation, props)?;
     resolve_cell_type(&mut operation).map_err(|e| cell_type::spelled(props, e))?;
 
     Ok(operation)
@@ -2032,7 +2039,7 @@ fn authored_formula(value: Option<Scalar<'_>>, key: &str) -> Result<CellOperatio
         return Err(invalid_property(key, "formula must be text or null"));
     };
     validate_xml_text(value, key)?;
-    let formula = xlsx::Formula::new(value.to_owned().into_boxed_str())
+    let formula = xlsx::Formula::new(crate::format::workbook::formula_input::expression(value))
         .map_err(|error| native_property_error(error, key))?;
     Ok(CellOperation::Set(xlsx::cell::Content::from(formula)))
 }
@@ -2500,6 +2507,7 @@ fn prepare_border_change(
     file: &Xlsx,
     targets: &[CellTarget],
     operation: &CellAssignments,
+    props: &Props<'_>,
 ) -> Result<xlsx::style::BorderChange> {
     if !operation.has_border() {
         return Ok(xlsx::style::BorderChange::new());
@@ -2525,7 +2533,7 @@ fn prepare_border_change(
                 )
                 .with_format(FileFormat::Xlsx)
             })?;
-            validate_border_target(sheet, target.address, operation)?;
+            validate_border_target(sheet, target.address, operation, props)?;
         }
     }
 
@@ -2562,6 +2570,7 @@ fn validate_border_target(
     sheet: &SheetHandle,
     address: Address,
     operation: &CellAssignments,
+    props: &Props<'_>,
 ) -> Result<()> {
     let format = sheet.effective_format(address)?;
     let border = format.as_ref().and_then(|format| format.border());
@@ -2600,10 +2609,7 @@ fn validate_border_target(
         ),
     ] {
         if color.is_some_and(|value| value.is_some()) && line.is_none() && current.is_none() {
-            return Err(invalid_property(
-                color_key,
-                "a border color requires an existing typed line or a line in the same operation",
-            ));
+            return Err(format_input::missing_line(props, color_key));
         }
     }
     Ok(())
@@ -3153,7 +3159,7 @@ fn admit_border_bool(value: Option<Scalar<'_>>, key: &'static str) -> Result<Opt
     }
 }
 
-fn validate_border_assignments(operation: &CellAssignments) -> Result<()> {
+fn validate_border_assignments(operation: &CellAssignments, props: &Props<'_>) -> Result<()> {
     for (line, color, color_key) in [
         (
             operation.border_left.or(operation.border_all),
@@ -3182,10 +3188,7 @@ fn validate_border_assignments(operation: &CellAssignments) -> Result<()> {
         ),
     ] {
         if line == Some(None) && color.is_some_and(|value| value.is_some()) {
-            return Err(invalid_property(
-                color_key,
-                "a border color cannot accompany a side with no line",
-            ));
+            return Err(format_input::missing_line(props, color_key));
         }
     }
     Ok(())
@@ -3210,6 +3213,7 @@ pub(crate) mod dump;
 /// pair.
 /// CSV/TSV import through one native edit.
 mod find;
+mod format_input;
 pub(crate) mod import;
 pub(crate) mod merge;
 mod numeric;
@@ -3962,7 +3966,7 @@ mod tests {
     #[test]
     fn native_formula_validation_keeps_leaf_source() {
         let error =
-            authored_formula(Some(Scalar::Text("=A1")), "formula").expect_err("leading equals");
+            authored_formula(Some(Scalar::Text("==A1")), "formula").expect_err("repeated equals");
         assert_eq!(error.code(), Code::InvalidValue);
         assert!(std::error::Error::source(&error).is_some());
     }
@@ -4396,7 +4400,7 @@ mod tests {
                 .with(crate::Key::wire("border.left.color"), "#FF0000"),
         )
         .expect_err("color on a cleared side");
-        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
 
         let error = admit_properties(
             &Props::new()
