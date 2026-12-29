@@ -70,7 +70,9 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
         for (pos, (key, _)) in props.as_slice().iter().enumerate().rev() {
             if let Some((index, entry)) = self.lookup(key.as_str())
                 && entry.spec.name != "preset"
-                && !self.format_key(index).is_some_and(FormatKey::is_layout)
+                && !self
+                    .format_key(index)
+                    .is_some_and(|k| k.is_layout() || matches!(k, FormatKey::Detail(_)))
                 && !seen.insert(index)
             {
                 skipped.push(pos);
@@ -205,6 +207,7 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
                 }
                 true
             },
+            F::Detail(i) => super::points::supports(spec, i),
             F::Axis(axis::Key::AxisFont) => axes,
             F::Axis(axis::Key::AxisNumFmt) | F::AxisMin | F::AxisMax | F::MajorUnit => numeric,
             F::Gridlines => numeric || spec.appearance().hide_gridlines,
@@ -278,7 +281,10 @@ pub(super) fn validate(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
     };
     // The authoring API can reject entire classes of options before it
     // validates their ranges. Recover the particular assignment in those cases.
-    if spec.variant().kind.is_extended() && keys.iter().any(|k| matches!(k, F::Series(_)))
+    if spec.variant().kind.is_extended()
+        && keys
+            .iter()
+            .any(|k| matches!(k, F::Series(_) | F::Detail(_)))
         || spec.variant().kind != Kind::Combo
             && keys
                 .iter()

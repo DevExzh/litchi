@@ -4,6 +4,8 @@ use crate::capabilities::{Capabilities, Property};
 
 fn family(key: &str) -> &'static str {
     match key {
+        k if k.ends_with(".marker") => "line",
+        k if k.ends_with(".explosion") => "pie",
         "markerColor" | "showMarker" | "smooth" | "marker" | "markerSize" | "showMarkers"
         | "droplines" | "hilowlines" | "updownbars" | "lineWidth" => "line",
         "secondaryAxis" | "comboSplit" | "comboTypes" => "combo",
@@ -33,6 +35,7 @@ fn values(format: FileFormat, prop: &Property) -> (&'static str, &'static str) {
         "data" => "New:5,6",
         "anchor" => "B4:H11",
         "width" | "height" if format == FileFormat::Docx => "5cm",
+        k if k.ends_with(".marker") => "none",
         "marker" => "none",
         k if k.starts_with("series") && k.as_bytes()[6].is_ascii_digit() => {
             match k.split_once('.') {
@@ -113,7 +116,9 @@ fn repeated_chart_values_follow_the_property_contract() {
         for prop in chart.properties().filter(Property::set) {
             let key = prop.name();
             let kind = family(key);
-            let data = if key.starts_with("series") && key.as_bytes()[6].is_ascii_digit() {
+            let data = if key.starts_with("point") {
+                "A:1,2,3,4,5,6".to_owned()
+            } else if key.starts_with("series") && key.as_bytes()[6].is_ascii_digit() {
                 (1..=20)
                     .map(|n| format!("S{n}:1,2"))
                     .collect::<Vec<_>>()
@@ -159,7 +164,11 @@ fn repeated_chart_values_follow_the_property_contract() {
                         Options::new().unsupported(Unsupported::Warn),
                     ] {
                         let result = added.file.apply_with(&set, &options);
-                        if key == "preset" || super::super::layout::is_layout_key(key) {
+                        if key == "preset"
+                            || super::super::layout::is_layout_key(key)
+                            || key.starts_with("point")
+                            || key.ends_with(".marker")
+                        {
                             let error = result.unwrap_err();
                             assert_eq!(error.code(), crate::Code::InvalidArgument);
                             assert_eq!(error.property_wire(), Some(spelling));

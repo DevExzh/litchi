@@ -1,0 +1,191 @@
+//! Numbered overrides on ordinary charts. Each group of four rows addresses
+//! one point of the first series. The remaining rows select a whole series.
+use super::{
+    Argb, FormatKey, Kind, MarkerStyle, PropSpec, Result, Scalar, SeriesFormat as F, Spec, Summary,
+    TypeGroup, ValueType, admission, argb, invalid, marker, text_value,
+};
+use crate::node::Value;
+
+macro_rules! names {
+    ($($n:literal),*) => {
+        [$(concat!("point", $n, ".color"), concat!("point", $n, ".line"),
+           concat!("point", $n, ".explosion"), concat!("point", $n, ".marker"),)*
+           "series1.marker", "series2.marker", "series3.marker"]
+    }
+}
+static NAMES: [&str; 27] = names!(1, 2, 3, 4, 5, 6);
+pub(super) const COUNT: usize = NAMES.len();
+const SERIES: u8 = 24;
+
+pub(super) const fn row(i: usize) -> (FormatKey, PropSpec) {
+    let ty = if i < SERIES as usize && i % 4 == 2 {
+        ValueType::Int
+    } else {
+        ValueType::Text
+    };
+    (FormatKey::Detail(i as u8), PropSpec::new(NAMES[i], ty))
+}
+
+fn position(i: u8) -> usize {
+    usize::from(i.saturating_sub(SERIES))
+}
+
+pub(super) fn parse(i: u8, value: Option<Scalar<'_>>, id: u32) -> Result<F> {
+    let name = NAMES[usize::from(i)];
+    let text = match value {
+        Some(Scalar::Text(s) | Scalar::Token(s)) => s.trim(),
+        _ => "",
+    };
+    let point = u32::from(i / 4);
+    let symbol = || marker(text).map_err(|e| e.with_property_wire(name));
+    Ok(match i {
+        SERIES.. => F::SeriesMarker(id, symbol()?),
+        _ if i % 4 == 0 => F::PointColor(point, argb(text, name)?),
+        _ if i % 4 == 1 => F::PointLine(point, argb(text, name)?),
+        _ if i % 4 == 2 => match value {
+            Some(Scalar::Int(n @ 0..=400)) => F::PointExplosion(point, n as u32),
+            _ => {
+                return Err(invalid(
+                    "a slice offset is a percentage from 0 through 400",
+                    name,
+                ));
+            },
+        },
+        _ => F::PointMarker(point, symbol()?),
+    })
+}
+
+pub(super) fn add(i: u8, value: Option<Scalar<'_>>) -> Result<F> {
+    parse(i, value, u32::from(i.saturating_sub(SERIES)))
+}
+
+pub(super) fn supports(spec: &Spec, i: u8) -> bool {
+    let pos = position(i);
+    let Some(series) = spec.series().get(pos) else {
+        return false;
+    };
+    if i < SERIES && usize::from(i / 4) >= series.values.len() {
+        return false;
+    }
+    let variant = spec.variant();
+    let kind = if variant.kind == Kind::Combo {
+        spec.series_kind(pos)
+    } else {
+        variant.kind
+    };
+    let markers = !variant.three_d && matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar);
+    let slices = matches!(kind, Kind::Pie | Kind::Doughnut);
+    match i {
+        SERIES.. => markers,
+        _ if i % 4 == 3 => markers,
+        _ if i % 4 == 2 => slices,
+        _ => markers || slices || matches!(kind, Kind::Column | Kind::Bar | Kind::Bubble),
+    }
+}
+
+impl super::ChartEdit {
+    pub(super) fn detail(
+        &mut self,
+        summary: &Summary,
+        i: u8,
+        value: Option<Scalar<'_>>,
+    ) -> Result<()> {
+        let name = NAMES[usize::from(i)];
+        let source = summary.series.get(position(i));
+        let id = source.map_or(0, |s| s.index);
+        let change = parse(i, value, id)?;
+        if self.requested.contains(&FormatKey::Detail(i)) {
+            return Err(super::Assigned::duplicate(name, name));
+        }
+        if source.is_none() || summary.extended {
+            return Err(admission::unsupported(
+                name,
+                "this chart has no such ordinary series",
+            ));
+        }
+        self.requested.push(FormatKey::Detail(i));
+        self.formats
+            .push(((i < SERIES).then_some(id), name, change));
+        Ok(())
+    }
+}
+
+pub(super) fn value(summary: &Summary, i: u8) -> Option<Value<'static>> {
+    if i >= SERIES {
+        let symbol = summary.series_value(position(i), "marker")?;
+        return (symbol.as_str() != Some("picture")).then_some(symbol);
+    }
+    let chart = summary.chart.as_ref()?;
+    let first = summary.series.first()?.index;
+    let (group, series) = chart.plot_area.type_groups.iter().find_map(|g| {
+        g.common()
+            .series
+            .iter()
+            .find(|s| s.index == first)
+            .map(|s| (g, s))
+    })?;
+    let index = u32::from(i / 4);
+    let point = series.data_points.iter().find(|p| p.index == index)?;
+    let marker = matches!(
+        group,
+        TypeGroup::Line(_) | TypeGroup::Scatter(_) | TypeGroup::Radar(_)
+    );
+    match i % 4 {
+        2 if matches!(
+            group,
+            TypeGroup::Pie(_) | TypeGroup::Pie3D(_) | TypeGroup::Doughnut(_)
+        ) =>
+        {
+            Some(Value::Int(i64::from(
+                point.explosion.filter(|&v| v <= 400)?,
+            )))
+        },
+        3 if marker && point.marker_symbol != Some(MarkerStyle::Picture) => {
+            Some(text_value(point.marker_symbol?.xml_value()))
+        },
+        field @ (0 | 1) => {
+            let shape = if marker {
+                point.marker_shape_properties.as_ref()
+            } else {
+                point.shape_properties.as_ref()
+            }?;
+            Some(text_value(color(shape.as_xml(), field == 1)?.to_string()))
+        },
+        _ => None,
+    }
+}
+
+fn color(xml: &[u8], line: bool) -> Option<Argb> {
+    use crate::format::chart_attr::get;
+    let (fill, alpha) = if line {
+        ("ln solidFill srgbClr", "ln solidFill srgbClr alpha")
+    } else {
+        ("solidFill srgbClr", "solidFill srgbClr alpha")
+    };
+    let rgb = super::Rgb::parse(&get(xml, fill, b"val")?).ok()?;
+    Some(match get(xml, alpha, b"val") {
+        Some(v) => {
+            let n = v.parse::<u32>().ok().filter(|&n| n <= 100_000)?;
+            Argb::with_alpha(rgb, ((n * 255 + 50_000) / 100_000) as u8)
+        },
+        None => Argb::opaque(rgb),
+    })
+}
+
+impl Summary {
+    pub(crate) fn sparse_slices(&self) -> bool {
+        self.variant
+            .is_some_and(|v| matches!(v.kind, Kind::Pie | Kind::Doughnut))
+            && self
+                .chart
+                .as_ref()
+                .and_then(|c| c.plot_area.type_groups.first())
+                .and_then(|g| g.common().series.first())
+                .is_some_and(|s| {
+                    !s.data_points.is_empty()
+                        && s.data_points
+                            .iter()
+                            .all(|p| p.index < u32::from(SERIES / 4))
+                })
+    }
+}

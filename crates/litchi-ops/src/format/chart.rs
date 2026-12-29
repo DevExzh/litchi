@@ -37,6 +37,7 @@ mod extended;
 pub(super) mod formatting;
 pub(crate) mod layout;
 mod plot;
+mod points;
 mod preset;
 mod series;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
@@ -349,6 +350,7 @@ pub(crate) enum FormatKey {
     ParentLabelLayout,
     Preset,
     Series(u8),
+    Detail(u8),
     SecondaryAxis,
 }
 
@@ -774,10 +776,12 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
     (FormatKey::Preset, write_only("preset", ValueType::Text)),
 ];
 
+const DETAIL_START: usize = TEXT_START + formatting::ROWS.len();
+
 /// Keep the published formatting indices. New axis shortcuts follow the
 /// existing series and core options.
-pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); TEXT_START + formatting::ROWS.len()] = {
-    let mut props = [SERIES_AND_AXIS[0]; TEXT_START + formatting::ROWS.len()];
+pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); DETAIL_START + points::COUNT] = {
+    let mut props = [SERIES_AND_AXIS[0]; DETAIL_START + points::COUNT];
     let mut i = 0;
     while i < props.len() {
         props[i] = if i < SERIES_KEYS {
@@ -786,8 +790,10 @@ pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec); TEXT_START + formatting:
             CORE_FORMATS[i - SERIES_KEYS]
         } else if i < TEXT_START {
             SERIES_AND_AXIS[i - CORE_FORMATS.len()]
-        } else {
+        } else if i < DETAIL_START {
             formatting::ROWS[i - TEXT_START]
+        } else {
+            points::row(i - DETAIL_START)
         };
         i += 1;
     }
@@ -1235,6 +1241,7 @@ impl AddProps {
         let appearance = &mut self.appearance;
         match key {
             FormatKey::Preset => return self.preset(value),
+            FormatKey::Detail(i) => self.formats.push(points::add(i, value)?),
             FormatKey::Formatting(field) => {
                 return formatting::assign(
                     self.formatting.get_or_insert_default(),
@@ -1955,6 +1962,7 @@ impl Summary {
             });
         }
         match key {
+            FormatKey::Detail(i) => points::value(self, i),
             FormatKey::Axis(i) => self.chart_axis_value(i),
             FormatKey::Series(i) => match FORMAT_PROPS[usize::from(i)].1.name {
                 "showMarker" => self
@@ -2014,7 +2022,10 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
     let int = |value: u32| Value::Int(i64::from(value));
     let number = |value: f64| Value::number(value);
     Some(match key {
-        FormatKey::Axis(_) | FormatKey::Formatting(_) | FormatKey::Preset => return None,
+        FormatKey::Axis(_)
+        | FormatKey::Formatting(_)
+        | FormatKey::Detail(_)
+        | FormatKey::Preset => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
                 spec.series()
@@ -2346,6 +2357,9 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let variant = self.rebuild.as_ref().map(Spec::variant).or(summary.variant);
+        if let FormatKey::Detail(i) = key {
+            return self.detail(summary, i, value);
+        }
         if key == FormatKey::Preset {
             if self.requested.contains(&key) {
                 return Err(Assigned::duplicate("preset", property));
@@ -2655,7 +2669,7 @@ impl ChartEdit {
                 && self
                     .formats
                     .iter()
-                    .any(|(i, name, _)| i.is_none() && *name == key)
+                    .any(|(i, name, _)| *name == key && (i.is_none() || key.starts_with("point")))
             {
                 error.caused_by_argument(Code::UnsupportedProperty)
             } else {
@@ -2717,7 +2731,10 @@ impl ChartEdit {
             || !self.series_colors.is_empty()
             || !self.series_values.is_empty()
             || !self.sources.is_empty()
-            || self.formats.iter().any(|(i, _, _)| *i != Some(index))
+            || self
+                .formats
+                .iter()
+                .any(|(i, name, _)| *i != Some(index) || name.starts_with("point"))
         {
             return None;
         }
