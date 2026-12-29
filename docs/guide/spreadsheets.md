@@ -89,6 +89,9 @@ includes formulas that read other formulas or named ranges. Affected cells
 show an empty value until a spreadsheet application recalculates and saves
 the file. To supply a known result when setting a formula, set `value` and
 `formula` together.
+When the inputs cannot be determined, litchi clears the stored result as a
+precaution. This can happen with unresolved names, including parameters of
+`LAMBDA` and `LET`, relative named expressions and calculated addresses.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};

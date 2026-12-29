@@ -447,6 +447,12 @@ impl Results {
                         direct = true;
                         continue;
                     },
+                    // Both operands bound the cells in an intersection. A
+                    // structural change can also change the overlap itself.
+                    "!" if change.rows().is_none() && rest.trim_start().starts_with('[') => {
+                        direct = false;
+                        continue;
+                    },
                     ":" | "!" => {
                         pending.push(index);
                         continue;

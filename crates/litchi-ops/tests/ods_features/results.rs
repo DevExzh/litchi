@@ -849,3 +849,13 @@ fn conditional_sums_read_the_projected_rectangle_only() {
         }
     }
 }
+
+#[test]
+fn an_intersection_reads_only_its_operands() {
+    let f = cell("SUM([Data.A1:.B2]![Data.B1:.B3])", 30);
+    let file = sheet(&format!("<table:table-row>{f}</table:table-row>"), "");
+    for at in ["/Data/B4", "/Data/B1"] {
+        let edited = file.apply(set(at, "value", 98)).must();
+        assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), at == "/Data/B1");
+    }
+}
