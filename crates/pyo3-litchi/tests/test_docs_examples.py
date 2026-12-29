@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from typing import Dict, List
+from unittest.mock import patch
 
 from _support import README_PATH, fixture, module_dir
 
@@ -29,6 +30,7 @@ FILES: Dict[str, str] = {
     "report.docx": "ooxml/docx/Hyperlink.docx",
     "document.docx": "ooxml/docx/drawing.docx",
     "data.xlsx": "ooxml/xlsx/SimpleNormal.xlsx",
+    "budget.xlsx": "microsoft-office/excel/excel-encrypted.xlsx",
     "workbook.xlsx": "ooxml/xlsx/SimpleNormal.xlsx",
     "presentation.pptx": "ooxml/pptx/sample.pptx",
     "slides.pptx": "ooxml/pptx/sample.pptx",
@@ -55,6 +57,7 @@ class DocsExampleTests(unittest.TestCase):
     def test_the_page_has_examples(self) -> None:
         self.assertGreaterEqual(len(examples()), 5)
 
+    @patch.dict(os.environ, INPUT_KEY="OfficeFixture42!", OUTPUT_KEY="revised-fixture")
     def test_every_example_runs(self) -> None:
         cwd = os.getcwd()
         os.chdir(self.directory)
