@@ -43,7 +43,7 @@ impl Source<'_> {
             if !matches!(t, Token::Control(_)) {
                 continue;
             }
-            let name = control_name(&self.bytes()[span.clone()]);
+            let name = control_name(self.bytes().get(span.clone()).unwrap_or_default());
             if keys.contains(&name) {
                 found = true;
                 changes.push(Splice {

@@ -15,8 +15,8 @@ impl Package {
     /// compressed input and edits that fail readback.
     pub fn set_style_format(
         &self,
-        position: litchi_core::Position,
-        patch: edit::RunFormatPatch,
+        position: Position,
+        patch: RunFormatPatch,
     ) -> Result<Commit, Error> {
         self.update_style(position, None, &ParagraphAppearance::default(), patch)
     }
