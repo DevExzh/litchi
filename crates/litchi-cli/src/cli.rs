@@ -308,7 +308,9 @@ pub(crate) struct Set {
 pub(crate) struct Add {
     /// The document.
     pub(crate) file: PathBuf,
-    /// The parent path, for example `/body` or `/Sheet1`.
+    /// The parent path, for example `/body` or `/Sheet1`. In DOCX, adding
+    /// after the last hyperlink run under a paragraph puts text outside the
+    /// link. Use the hyperlink as parent to keep it clickable.
     pub(crate) parent: String,
     /// The element type, for example paragraph, run, sheet, slide, shape.
     #[arg(
