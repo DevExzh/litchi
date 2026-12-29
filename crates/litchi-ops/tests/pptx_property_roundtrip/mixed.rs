@@ -272,6 +272,8 @@ fn check_commands(bytes: &[u8], items: &[BatchItem<'_>]) -> File {
             );
             let restored = batch.patch().inverse().apply(batch.file()).unwrap();
             assert!(restored.to_bytes().unwrap() == bytes);
+            let redone = batch.patch().apply(&restored).unwrap();
+            assert!(redone.to_bytes().unwrap() == expected);
         }
     }
     result.unwrap()
@@ -312,6 +314,81 @@ fn a_mixed_slide_releases_only_the_removed_drawings_parts() {
         let edited = check_commands(&input, &[set(SECOND, "text", "Kept"), remove(path)]);
         assert!(slide_xml(&edited).contains(&block));
         assert!(slide_xml(&edited).contains("Kept"));
+    }
+}
+
+fn add_before_removal(slide: &'static str) -> [BatchItem<'static>; 3] {
+    [
+        ("chart", "data", "Series:1,2"),
+        ("smartart", "text", "One\nTwo"),
+        ("ole", "path", "data:text/plain;base64,aGVsbG8="),
+    ]
+    .map(|(kind, key, value)| {
+        let mut add = BatchItem::new("add");
+        add.parent = Some(slide.into());
+        add.kind = Some(kind.into());
+        add.props = Some(Props::from_wire([(key, value)]));
+        add
+    })
+}
+
+#[test]
+fn removing_a_shared_picture_after_an_add_keeps_the_other_slides_image() {
+    const PNG: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/equations/x-squared.png"
+    );
+    let file = litchi_ops::create(litchi_core::FileFormat::Pptx)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .unwrap()
+        .file
+        .add("/", NewNode::copy_from("/slide[1]"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("zoom").prop(Key::wire("target"), 2),
+        )
+        .unwrap()
+        .file;
+    let size = value(&file, PICTURE, "fileSize").unwrap();
+    let input = file.to_bytes().unwrap();
+    for add in add_before_removal("/slide[1]") {
+        let after = check_commands(&input, &[add, remove(PICTURE)]);
+        assert_eq!(
+            value(&after, "/slide[2]/picture[1]", "fileSize").unwrap(),
+            size
+        );
+        assert!(after.get("/slide[1]/zoom[1]").is_ok());
+        assert!(after.get("/slide[1]/picture[2]").is_err());
+    }
+}
+
+#[test]
+fn removing_a_linked_table_after_an_add_keeps_the_target_slide() {
+    let file = open_bytes(fixture(
+        "office-interop/libreoffice-resaved/shapes-litchi.pptx",
+    ))
+    .unwrap()
+    .add(
+        "/slide[5]",
+        NewNode::wire("zoom").prop(Key::wire("target"), 6),
+    )
+    .unwrap()
+    .file;
+    let input = file.to_bytes().unwrap();
+    for add in add_before_removal("/slide[5]") {
+        let after = check_commands(&input, &[add, remove("/slide[5]/table[1]")]);
+        assert!(after.get("/slide[5]/table[1]").is_err());
+        assert!(after.get("/slide[5]/zoom[1]").is_ok());
+        assert!(after.get("/slide[2]").is_ok());
     }
 }
 

@@ -538,11 +538,15 @@ pub(crate) fn release_mixed(
     if !targets.is_empty() {
         let graph = Graph::from_opc(package, relationship_scan_limit(limits)?)?;
         let owned = graph.released_by(slide, &targets)?;
-        let types = package.source_content_types(limits)?;
-        let reduced = types.without_parts(owned.parts(), limits.max_content_types_bytes())?;
-        package.try_replace_content_types(types.bytes(), &reduced, limits)?;
-        for part in owned.parts() {
-            package.remove_part(part);
+        // A shared image or a link to another slide can release a
+        // relationship without changing the package's content types.
+        if !owned.parts().is_empty() {
+            let types = package.source_content_types(limits)?;
+            let reduced = types.without_parts(owned.parts(), limits.max_content_types_bytes())?;
+            package.try_replace_content_types(types.bytes(), &reduced, limits)?;
+            for part in owned.parts() {
+                package.remove_part(part);
+            }
         }
     }
     package.try_replace_relationships(&rels, &reduced, limits)?;
