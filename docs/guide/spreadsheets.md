@@ -17,6 +17,10 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
 properties.
 
+For an XLSX cell with a theme-colored border, `get` reports the line
+style, such as `border.right=thin`, and omits `border.right.color`.
+An absent color key alone does not mean the cell has no border.
+
 In XLSX, set `arrayformula` to an expression without a leading `=` to
 enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
 `/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
