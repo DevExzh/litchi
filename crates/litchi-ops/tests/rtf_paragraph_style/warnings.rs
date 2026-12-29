@@ -483,3 +483,13 @@ fn pagination_before_a_refused_style_preserves_its_key_and_index() {
         assert_eq!(item.warnings[0].item(), Some(1));
     }
 }
+
+#[test]
+fn an_entry_can_keep_its_text_and_take_the_requested_emphasis() {
+    check(
+        br"{\rtf1\ansi\pard {\xe idx}Tail\par}",
+        "/body/p[1]/r[1]",
+        ("bold", "true"),
+        ("TeXt", "New"),
+    );
+}

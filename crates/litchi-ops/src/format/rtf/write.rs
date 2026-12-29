@@ -521,6 +521,10 @@ pub(crate) fn set_with_limits<'p, 'v>(
     set_properties(file, target, Props::from_props(props)?, limits)
 }
 
+fn refused_run_text(error: &Error) -> bool {
+    matches!(error.leaf(), crate::error::Source::RtfEdit(litchi_rtf::edit::Error::Refused(r)) if r.operation() == "text")
+}
+
 fn set_properties(
     file: &Rtf,
     target: TargetArg<'_>,
@@ -668,6 +672,9 @@ fn set_properties(
                 limits,
             )
             .map_err(|e| {
+                if refused_run_text(&e) {
+                    return scripts::named_refusal(formatting::text_key(&props), e);
+                }
                 scripts::named_refusal(scripts::key(&props, current.unwrap_or_default().active), e)
             });
         },

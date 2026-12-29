@@ -183,7 +183,11 @@ pub(super) fn locate_failure(
         )
     {
         let failed = items.iter().find(|item| item.plan.changed).unwrap_or(first);
-        let key = if matches!(failed.plan.family, Family::Paragraph) && failed.plan.text.is_some() {
+        let key = if matches!(failed.plan.family, Family::RunText)
+            && super::super::refused_run_text(&error)
+        {
+            std::str::from_utf8(&failed.run_text_key).ok()
+        } else if matches!(failed.plan.family, Family::Paragraph) && failed.plan.text.is_some() {
             (error.code() == Code::UnsupportedProperty)
                 .then(|| failed.property_key.as_deref().unwrap_or("text"))
         } else {

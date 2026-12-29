@@ -298,6 +298,8 @@ impl SourceRef<'_> {
 struct Item {
     plan: Plan,
     property_key: Option<Box<str>>,
+    // Text can be refused independently of a script property in the same item.
+    run_text_key: [u8; 4],
     index: usize,
 }
 
@@ -612,7 +614,15 @@ impl Run {
         } else {
             None
         };
+        let mut run_text_key = *b"text";
+        if matches!(plan.family, Family::RunText)
+            && let Some(key) = super::formatting::text_key(props)
+            && let Ok(bytes) = key.as_bytes().try_into()
+        {
+            run_text_key = bytes;
+        }
         self.items.push(Item {
+            run_text_key,
             plan,
             index,
             property_key,
