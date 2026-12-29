@@ -3417,7 +3417,10 @@ impl RevisionEditor {
         }
         output.sort_by_key(|r| (r.start_cp, r.end_cp, kind_order(r.kind)));
         merge_adjacent(&mut output);
-        infer_moves(&mut output);
+        infer_moves(
+            &mut output,
+            &|a, b| matches!((self.revision_text(a), self.revision_text(b)), (Ok(x), Ok(y)) if x == y),
+        );
         Ok(output)
     }
 

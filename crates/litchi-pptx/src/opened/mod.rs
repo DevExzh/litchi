@@ -17,6 +17,7 @@ mod geometry;
 mod group_bounds;
 mod insert;
 mod limit;
+mod mixed;
 mod model;
 mod new_slide;
 mod patch;

@@ -487,6 +487,8 @@ mod cell_look;
 mod connectors;
 #[path = "pptx_property_roundtrip/glyphs.rs"]
 mod glyphs;
+#[path = "pptx_property_roundtrip/mixed.rs"]
+mod mixed;
 #[path = "pptx_property_roundtrip/ordering.rs"]
 mod ordering;
 #[path = "pptx_property_roundtrip/paragraph.rs"]

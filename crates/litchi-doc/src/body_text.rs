@@ -2614,7 +2614,12 @@ impl Edit {
             if !self.editor.is_unicode_range(span.start_cp, span.end_cp) {
                 return Err(Error::Refused(Refusal::CompressedPiece));
             }
-            if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+            if self
+                .editor
+                .deletes_tracked_text(span.start_cp, span.end_cp)
+                .map_err(Error::Invalid)?
+                || text_revision_intersects(&self.editor, span.start_cp, span.end_cp)?
+            {
                 return Err(Error::Refused(Refusal::TrackedText));
             }
             if !self

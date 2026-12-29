@@ -46,6 +46,8 @@ use std::sync::Arc;
 
 /// One direct shape or placeholder assignment admitted for a coalesced run.
 pub(crate) struct Plan {
+    // A branch refusal can occur only during the deferred physical splice.
+    pub(crate) mixed_key: Option<Box<str>>,
     target: Target,
     text: Option<String>,
     /// Rich formatting of the shape's body, a paragraph or a run;
@@ -570,13 +572,19 @@ impl Run {
         let freshness = base.check_source_for_write();
         match freshness.and(result) {
             Ok(value) => Ok(value),
-            Err(error) => Err(failure::locate_failure(
-                &base,
-                &items,
-                error,
-                remaining,
-                custom_snapshot_limit,
-            )),
+            Err(error) => {
+                let failure =
+                    failure::locate_failure(&base, &items, error, remaining, custom_snapshot_limit);
+                if let Some(index) = failure.item()
+                    && let Ok(at) = items.binary_search_by_key(&index, |item| item.index)
+                    && let Some(key) = items[at].plan.mixed_key.as_deref()
+                {
+                    return Err(
+                        super::request::alternate(std::iter::once(key), failure).with_item(index)
+                    );
+                }
+                Err(failure)
+            },
         }
     }
 }
@@ -676,6 +684,7 @@ fn unchanged_plan(
         limits.max_staged_bytes(),
     )?;
     Ok(Some(Plan {
+        mixed_key: None,
         target: Target {
             slot: true,
             slide: slide as usize,
@@ -726,6 +735,27 @@ fn shape_plan(
     let request = super::Request::admit(kind, props, limits)?;
     let mut parsed = None;
     let mut ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+    if let Ok(Some(plan)) = &mut ordinary
+        && !plan.notes
+        && scene_cache
+            .as_ref()
+            .and_then(|(_, s)| s.scene.as_ref())
+            .is_some_and(Scene::is_rewritten)
+    {
+        // Multi-key sets can have both writable and branch-owned fields.
+        // Keep those on the individual setter for its warning policy.
+        if props.len() != 1 {
+            return Ok(None);
+        }
+        if let Some((key, _)) = props.iter().next() {
+            let charge = plan.staged_bytes.saturating_add(key.as_str().len());
+            if charge > limits.max_staged_bytes() {
+                return Ok(None);
+            }
+            plan.staged_bytes = charge;
+            plan.mixed_key = Some(key.as_str().into());
+        }
+    }
     if let Ok(Some(plan)) = &mut ordinary
         && let Some(format) = &mut plan.format
     {
@@ -1038,6 +1068,11 @@ fn ordinary_plan(
         return Ok(None);
     };
     let common = handle.view().common();
+    // Plain text replacement on a mixed slide uses the opened
+    // writer. Formatting and geometry use the native source index.
+    if values.text.is_some() && cached.scene.as_ref().is_some_and(Scene::is_rewritten) {
+        return Ok(None);
+    }
     if let Some(new) = values.text.as_deref()
         && common
             .text()
@@ -1117,6 +1152,7 @@ fn ordinary_plan(
         .then(|| current_text.map(|text| text.into_owned()))
         .flatten();
     Ok(Some(Plan {
+        mixed_key: None,
         target: Target {
             slot: true,
             slide,
@@ -1264,6 +1300,7 @@ fn format_plan(
         }
         let shape = handle.position();
         return Ok(Some(Plan {
+            mixed_key: None,
             target: Target {
                 slot: true,
                 slide,
@@ -1335,6 +1372,7 @@ fn format_plan(
     // The reader exposes inherited formatting and empty paragraph marks.
     // Only the native splice knows which assignments actually changed bytes.
     Ok(Some(Plan {
+        mixed_key: None,
         target: Target {
             slot: true,
             slide,
@@ -1659,6 +1697,7 @@ fn story_plan(
         },
     };
     Ok(Some(Plan {
+        mixed_key: None,
         target: Target {
             slot: true,
             slide: story.slide,
@@ -1751,11 +1790,6 @@ fn coalescible_scene(file: &Pptx, slide: usize) -> Result<Option<CachedScene>> {
     let Some(scene) = file.slide_scene(slide)? else {
         return Ok(None);
     };
-    // The ordinary setter resolves rewritten positions against the original
-    // markup and checks whether each target belongs to an alternate branch.
-    if scene.is_rewritten() {
-        return Ok(None);
-    }
     let mut shapes = Vec::new();
     let mut placeholders = Vec::new();
     shapes.try_reserve(scene.len()).map_err(allocation)?;
