@@ -1,6 +1,7 @@
 //! Optional column number formats share the width command. Layout and
 //! cell formatting have priority, even when a width spans several formats.
 use super::{Band, Out, SemanticLimits, history};
+use super::{BatchItem, Key, Props, sheet_number};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -48,6 +49,17 @@ impl Formats {
             self.omitted.emit(out);
             return;
         }
+        // A packed import already has its own staging budget. Never
+        // change its defaults without room for all cell overrides.
+        if out
+            .items
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("cells"))
+        {
+            self.omitted.emit(out);
+            return;
+        }
+        let mut selected = HashMap::<usize, Vec<bool>>::new();
         let mut old = Vec::new();
         let mut result = Vec::with_capacity(out.items.len() + extra);
         for item in std::mem::take(&mut out.items) {
@@ -56,14 +68,30 @@ impl Formats {
                 .as_deref()
                 .and_then(|path| self.replacements.remove(path))
             {
+                for part in &parts {
+                    if part.format.is_some() {
+                        let mask = selected.entry(part.sheet).or_default();
+                        let end = part.last.get() as usize + 1;
+                        mask.resize(mask.len().max(end), false);
+                        mask[part.first.get() as usize..end].fill(true);
+                    }
+                }
                 old.push((result.len(), parts.len(), item));
                 result.extend(parts.into_iter().map(Band::command));
             } else {
                 result.push(item);
             }
         }
+        let explicit = protect_cells(&mut result, &selected);
         if !history::with_reports(&result, growth).fits() {
             self.omitted.emit(out);
+            for at in explicit {
+                result[at]
+                    .props
+                    .as_mut()
+                    .unwrap()
+                    .retain(&mut |k, _| k != "numberformat");
+            }
             // Restore whole bands without splicing the grid once per column.
             let mut index = 0;
             let mut until = 0;
@@ -119,4 +147,39 @@ pub(super) fn push(
         return;
     }
     groups.push(Band::new(sheet, column, column.index(), code));
+}
+
+/// A missing numberformat on a stored cell denotes General. Replaying
+/// the same omission on a newly created cell would inherit the column.
+/// Keep the payload last for the history estimate and block writer.
+fn protect_cells(
+    items: &mut [BatchItem<'static>],
+    selected: &HashMap<usize, Vec<bool>>,
+) -> Vec<usize> {
+    let mut explicit = Vec::new();
+    for (i, item) in items.iter_mut().enumerate() {
+        if item.kind.is_some() {
+            continue;
+        }
+        let Some((sheet, at)) = item.path.as_deref().and_then(|path| path.rsplit_once('/')) else {
+            continue;
+        };
+        let (Some(sheet), Ok(at)) = (sheet_number(sheet), litchi_sheet::Cell::from_a1(at)) else {
+            continue;
+        };
+        if selected
+            .get(&sheet)
+            .and_then(|mask| mask.get(at.column().get() as usize))
+            == Some(&true)
+            && let Some(props) = &mut item.props
+            && props.get(Key::wire("numberformat")).is_none()
+        {
+            let fields = std::mem::take(props);
+            *props =
+                Props::with_capacity(fields.len() + 1).with(Key::wire("numberformat"), "General");
+            props.extend(fields);
+            explicit.push(i);
+        }
+    }
+    explicit
 }

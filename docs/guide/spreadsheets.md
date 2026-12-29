@@ -539,6 +539,10 @@ value in the column, an explicit cell format takes precedence, followed
 by a custom row style and then the column number format. A blank cell
 with its own style keeps its number format, including General.
 
+When a dump restores a column number format, it writes General explicitly
+on cells that need it. Near replay limits, the dump gives widths, heights
+and cell formatting priority and warns about omitted column formats.
+
 On a worksheet picture, `anchoredTo` gives the cell or range path
 from the drawing markers. Absolute positions have no cell address. Set `src` to replace the image file.
 
