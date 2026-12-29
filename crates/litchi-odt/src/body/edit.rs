@@ -867,9 +867,12 @@ impl BodyEdits {
         check_detachable(a)?;
         check_detachable(b)?;
         let (ra, rb) = (a.block_range(), b.block_range());
-        if body.index_at(ra.start) != body.index_at(rb.start) {
-            body.check_index_boundary(ra.start)?;
-            body.check_index_boundary(rb.start)?;
+        let (left_index, right_index) = (body.index_at(ra.start), body.index_at(rb.start));
+        if left_index != right_index
+            && let Some(start) = left_index.or(right_index)
+        {
+            let name = xml::tag_name(&body.content()[start..]);
+            return Err(invalid(format!("cannot swap across the boundary of {name}")));
         }
         if overlaps(&ra, &rb) {
             return Err(invalid(

@@ -682,7 +682,9 @@ fn swaps_cannot_put_body_text_in_a_generated_index() {
         );
         let (a, b) = ("/body/p[1]", "/body/p[2]");
         for (from, to) in [(a, b), (b, a)] {
-            assert!(file.swap(from, to).unwrap_err().message().contains(name));
+            let error = file.swap(from, to).unwrap_err();
+            assert!(error.message().contains(name));
+            assert!(error.message().contains("swap"), "{error}");
         }
     }
 }
