@@ -357,6 +357,7 @@ pub(super) struct WritableSlide {
 /// A native OfficeArt group retained until the slide drawing is encoded.
 #[derive(Debug, Clone)]
 pub(super) struct WritableGroup {
+    pub(super) frame: Option<Box<crate::writer::shape_options::GroupFrame>>,
     pub(super) anchor: crate::writer::escher::ChildAnchor,
     pub(super) coordinate_space: crate::writer::escher::EscherSpgrData,
     pub(super) children: Vec<WritableGroupChild>,
