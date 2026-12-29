@@ -286,3 +286,31 @@ fn replay_groups_styled_body_paragraphs() {
         assert_eq!(value(replay.file(), "/body/p[700]", "style"), "Display");
     }
 }
+
+#[test]
+fn a_missing_override_does_not_make_a_matching_list_safe_to_delete() {
+    let bytes=br"{\rtf1{\*\listtable{\list{\listlevel\levelnfc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}}\listid1}}\pard\ls1 Alpha\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let err = file.remove("/numbering/abstractNum[1]").unwrap_err();
+    assert!(err.message().contains("detach"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn editing_a_label_keeps_words_template_id() {
+    let src = include_bytes!("../../../test-data/rtf/cjklist12.rtf");
+    let f = open_bytes(src.as_slice()).unwrap();
+    let path = "/numbering/abstractNum[1]/level[1]";
+    let g = f
+        .set(path, Props::from_wire([("lvlText", "(%1)")]))
+        .unwrap();
+    let bytes = g.to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r"\leveltemplateid1096838384\'03(\'00);"));
+    assert_eq!(
+        g.set(path, Props::from_wire([("lvlText", "(%1)")]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}

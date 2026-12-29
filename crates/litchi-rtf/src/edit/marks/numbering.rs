@@ -106,25 +106,41 @@ impl Source<'_> {
             let numbers = text.split_off(text.find(r"{\levelnumbers").ok_or_else(invalid)?);
             for (name, replacement) in [(b"leveltext".as_slice(), text), (b"levelnumbers", numbers)]
             {
-                let end = level.range.end - 1;
-                let range = if let Some(old) = self.child_named(level, name) {
-                    if self
-                        .groups
-                        .iter()
-                        .any(|g| g.depth > old.depth && old.range.contains(&g.range.start))
-                    {
-                        return Err(Error::unsupported_source(
-                            "edit the nested RTF list label in Word",
-                        ));
-                    }
-                    old.range.clone()
-                } else {
-                    end..end
+                let Some(old) = self.child_named(level, name) else {
+                    let end = level.range.end - 1;
+                    changes.push(Splice {
+                        range: end..end,
+                        bytes: replacement,
+                    });
+                    continue;
                 };
-                changes.push(Splice {
-                    range,
-                    bytes: replacement,
-                });
+                // Word puts \leveltemplateid inside \leveltext. Replace
+                // only the text tokens, keeping controls and opaque groups.
+                let mut payload = Some(
+                    replacement
+                        .get(name.len() + 2..replacement.len() - 1)
+                        .ok_or_else(invalid)?,
+                );
+                for (token, span) in self.direct_tokens(old.open + 1..old.close) {
+                    let text = match token {
+                        Token::Text(_) | Token::Control(C::Unicode(_)) => true,
+                        Token::Control(c) => crate::codec::parser::control_symbol_text(c).is_some(),
+                        _ => false,
+                    };
+                    if text {
+                        changes.push(Splice {
+                            range: span.clone(),
+                            bytes: payload.take().unwrap_or_default().to_owned(),
+                        });
+                    }
+                }
+                if let Some(data) = payload {
+                    let end = old.range.end - 1;
+                    changes.push(Splice {
+                        range: end..end,
+                        bytes: data.to_owned(),
+                    });
+                }
             }
         }
         Ok(())
@@ -213,18 +229,29 @@ impl Package {
                 }
             }
         } else {
+            // Without the override table an \ls matching the definition
+            // is ambiguous. Keep the definition until the binding is removed.
+            let unresolved = self.model().list_override_table().get(id).is_none();
             for (i, (token, span)) in src.tokens.iter().zip(&src.spans).enumerate() {
-                if !entry.range.contains(&span.start)
-                    && match token {
-                        Token::Control(C::ListId(n)) => !instance && *n == id,
-                        Token::Control(C::ListOverrideIndex(n)) => {
-                            instance && *n == id
-                           // A detached paragraph retains its previous prefix before the reset.
-                           && !matches!(src.tokens.iter().skip(i+1).find(|t| !matches!(t, Token::Control(C::ListLevelIndex(_)))), Some(Token::Control(C::Pard)))
-                        },
-                        _ => false,
-                    }
-                {
+                if entry.range.contains(&span.start) {
+                    continue;
+                }
+                let used = match token {
+                    Token::Control(C::ListId(n)) => !instance && *n == id,
+                    Token::Control(C::ListOverrideIndex(n))
+                        if *n == id && (instance || unresolved) =>
+                    {
+                        // Detaching a paragraph leaves its prefix before the reset.
+                        let next = src
+                            .tokens
+                            .iter()
+                            .skip(i + 1)
+                            .find(|t| !matches!(t, Token::Control(C::ListLevelIndex(_))));
+                        !matches!(next, Some(Token::Control(C::Pard)))
+                    },
+                    _ => false,
+                };
+                if used {
                     return Err(Error::unsupported_source(
                         "detach the paragraphs or list instances using this RTF list first",
                     ));
