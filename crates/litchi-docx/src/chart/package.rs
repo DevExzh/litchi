@@ -11,7 +11,7 @@ use super::codec::{
     validate_leaf_path,
 };
 use super::model::{
-    CHART_CT, COLOR_STYLE_CT, COLOR_STYLE_REL, Companion, DOCUMENT_CT, EmbeddedWorkbook,
+    CHART_CT, COLOR_STYLE_CT, COLOR_STYLE_REL, Companion, EmbeddedWorkbook,
     EmbeddedWorkbookContentType, Graph, MAX_CHARTS, MAX_COMPANION_XML, MAX_COMPANIONS,
     MAX_RELATIONSHIPS, MAX_WORKBOOK_BYTES, Resource, STYLE_CT, STYLE_REL,
 };
@@ -26,11 +26,7 @@ pub(crate) fn load_with_limits(
     limits: &super::Limits,
 ) -> Result<Graph> {
     let document = package.get_part(document_name)?;
-    if document.content_type() != DOCUMENT_CT {
-        return Err(invalid(
-            "classic chart graph requires a macro-free DOCX main part",
-        ));
-    }
+    crate::package::validate_document_main_content_type(document.content_type())?;
     let (conformance, references) = document_references_with_limits(document.blob(), limits)?;
     if references.len() > MAX_CHARTS {
         return Err(Error::ChartLimit {
