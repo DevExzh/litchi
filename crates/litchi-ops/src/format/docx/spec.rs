@@ -2168,7 +2168,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A wrapped run without a unique source position cannot be edited by number, so select a direct run.",
+                reason: "To edit a run in a paragraph wrapped in custom XML, unwrap the paragraph in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2208,7 +2208,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "A run cannot be added inside a hyperlink, so add it directly to the paragraph or edit the link text.",
+                reason: "To add a run, choose a paragraph or a hyperlink within it as the parent.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
@@ -2258,7 +2258,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "Nested paragraphs and runs cannot be swapped, so swap direct body paragraphs or their direct runs.",
+                reason: "To swap a paragraph wrapped in custom XML, unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {
