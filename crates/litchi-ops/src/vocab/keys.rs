@@ -96,7 +96,7 @@ pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 /// `autoHyphenation` (bool): document in doc, docx, odm, odt, oth.
 pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
-/// `autoPlay` (bool): audio, media, video in pptx.
+/// `autoPlay` (bool): audio, media, video in ppt, pptx.
 pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
 /// `autoRedefine` (bool): style in doc, docx.
@@ -951,6 +951,9 @@ pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 /// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
+/// `hide` (bool): audio, media, video in ppt.
+pub const HIDE: PropKey<bool> = PropKey::new("hide");
+
 /// `hideMark` (bool): cell in docx, rtf.
 pub const HIDE_MARK: PropKey<bool> = PropKey::new("hideMark");
 
@@ -1161,7 +1164,7 @@ pub const LINE_WEIGHT: PropKey<f64> = PropKey::new("lineWeight");
 /// `link` (string): cell, group, hyperlink, picture, placeholder, run, shape in docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const LINK: PropKey<Text> = PropKey::new("link");
 
-/// `linked` (bool | string): ole, style in doc, docx, ppt.
+/// `linked` (bool | string): audio, media, ole, style, video in doc, docx, ppt.
 pub const LINKED: PropKey<bool> = PropKey::new("linked");
 
 /// `list` (string): paragraph, placeholder, shape in ppt, pptx.
@@ -1185,7 +1188,7 @@ pub const LOCKED: PropKey<bool> = PropKey::new("locked");
 /// `logBase` (number): axis, chart in docx, ods, pptx, xls, xlsb, xlsx.
 pub const LOG_BASE: PropKey<f64> = PropKey::new("logBase");
 
-/// `loop` (bool): audio, media, video in odp, pptx.
+/// `loop` (bool): audio, media, video in odp, ppt, pptx.
 pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
 /// `lowMarkerColor` (color): sparkline in xlsb, xlsx.
@@ -1293,7 +1296,7 @@ pub const MAX_COLOR: PropKey<Color> = PropKey::new("maxColor");
 /// `maxLength` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MAX_LENGTH: PropKey<i64> = PropKey::new("maxLength");
 
-/// `mediaType` (string, read only): audio, frame, media, picture, video in odi, odp, pptx.
+/// `mediaType` (string, read only): audio, frame, media, picture, video in odi, odp, ppt, pptx.
 pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
 /// `mergeAnchor` (bool, read only): cell in numbers, ods, xls, xlsb, xlsx.
@@ -1551,6 +1554,9 @@ pub const PLACEHOLDER_TEXT: PropKey<Text> = PropKey::new("placeholderText");
 /// `placeholderType` (string): placeholder, shape in odp, ppt.
 pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
+/// `playAcrossSlides` (bool): audio, media, video in ppt.
+pub const PLAY_ACROSS_SLIDES: PropKey<bool> = PropKey::new("playAcrossSlides");
+
 /// `plotFill` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const PLOT_FILL: PropKey<Text> = PropKey::new("plotFill");
 
@@ -1572,7 +1578,7 @@ pub const POS: PropKey<i64> = PropKey::new("pos");
 /// `position` (int | length | string): legend, paragraph, pivottable, run, sheet, slicer in doc, docx, odc, xlsb, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
-/// `poster` (string): audio, media, video in pptx.
+/// `poster` (string): audio, media, video in ppt, pptx.
 pub const POSTER: PropKey<Text> = PropKey::new("poster");
 
 /// `preserved` (bool, read only): slideMaster in pptx.
@@ -1709,6 +1715,9 @@ pub const REVERSE: PropKey<bool> = PropKey::new("reverse");
 
 /// `revisionNumber` (string): document, metadata, presentation, workbook in doc, docx, keynote, numbers, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
+
+/// `rewind` (bool): audio, media, video in ppt.
+pub const REWIND: PropKey<bool> = PropKey::new("rewind");
 
 /// `richtext` (bool, read only): cell in xlsb, xlsx.
 pub const RICHTEXT: PropKey<bool> = PropKey::new("richtext");
@@ -2067,6 +2076,9 @@ pub const START_SHAPE: PropKey<i64> = PropKey::new("startShape");
 /// `stdDev` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
 
+/// `stopAfterSlides` (int): audio, media, video in ppt.
+pub const STOP_AFTER_SLIDES: PropKey<i64> = PropKey::new("stopAfterSlides");
+
 /// `stopIfTrue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
 
@@ -2121,7 +2133,7 @@ pub const TAG: PropKey<Text> = PropKey::new("tag");
 /// `tailEndWidth` (length): connector, placeholder, shape in odp.
 pub const TAIL_END_WIDTH: PropKey<Length> = PropKey::new("tailEndWidth");
 
-/// `target` (int): zoom in pptx.
+/// `target` (int | string): audio, media, video, zoom in ppt, pptx.
 pub const TARGET: PropKey<i64> = PropKey::new("target");
 
 /// `tblLook` (string): table in docx.
@@ -2298,7 +2310,7 @@ pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 /// `volatile` (bool, read only): namedrange in xls, xlsb, xlsx.
 pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
 
-/// `volume` (number): audio, media, video in pptx.
+/// `volume` (number): audio, media, video in ppt, pptx.
 pub const VOLUME: PropKey<f64> = PropKey::new("volume");
 
 /// `w14glow` (string): cell, paragraph, run, style in docx.
@@ -2536,7 +2548,7 @@ pub mod audio {
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `autoPlay` (bool), scoped to the `audio` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
     /// `contentType` (string, read only), scoped to the `audio` element.
@@ -2559,12 +2571,20 @@ pub mod audio {
     /// Declared by keynote, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
+    /// `hide` (bool), scoped to the `audio` element.
+    /// Declared by ppt.
+    pub const HIDE: PropKey<bool> = PropKey::new("hide");
+
+    /// `linked` (bool, read only), scoped to the `audio` element.
+    /// Declared by ppt.
+    pub const LINKED: PropKey<bool> = PropKey::new("linked");
+
     /// `loop` (bool), scoped to the `audio` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `audio` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `mimeType` (string, read only), scoped to the `audio` element.
@@ -2579,9 +2599,17 @@ pub mod audio {
     /// Declared by keynote, odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `playAcrossSlides` (bool), scoped to the `audio` element.
+    /// Declared by ppt.
+    pub const PLAY_ACROSS_SLIDES: PropKey<bool> = PropKey::new("playAcrossSlides");
+
     /// `poster` (string), scoped to the `audio` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const POSTER: PropKey<Text> = PropKey::new("poster");
+
+    /// `rewind` (bool), scoped to the `audio` element.
+    /// Declared by ppt.
+    pub const REWIND: PropKey<bool> = PropKey::new("rewind");
 
     /// `rotation` (number, read only), scoped to the `audio` element.
     /// Declared by keynote, pptx.
@@ -2592,8 +2620,16 @@ pub mod audio {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `audio` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `stopAfterSlides` (int), scoped to the `audio` element.
+    /// Declared by ppt.
+    pub const STOP_AFTER_SLIDES: PropKey<i64> = PropKey::new("stopAfterSlides");
+
+    /// `target` (string, read only), scoped to the `audio` element.
+    /// Declared by ppt.
+    pub const TARGET: PropKey<Text> = PropKey::new("target");
 
     /// `trimEnd` (string), scoped to the `audio` element.
     /// Declared by pptx.
@@ -2604,7 +2640,7 @@ pub mod audio {
     pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
 
     /// `volume` (number), scoped to the `audio` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const VOLUME: PropKey<f64> = PropKey::new("volume");
 
     /// `width` (length), scoped to the `audio` element.
@@ -7360,7 +7396,7 @@ pub mod media {
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `autoPlay` (bool), scoped to the `media` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
     /// `contentType` (string, read only), scoped to the `media` element.
@@ -7383,21 +7419,37 @@ pub mod media {
     /// Declared by odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
+    /// `hide` (bool), scoped to the `media` element.
+    /// Declared by ppt.
+    pub const HIDE: PropKey<bool> = PropKey::new("hide");
+
+    /// `linked` (bool, read only), scoped to the `media` element.
+    /// Declared by ppt.
+    pub const LINKED: PropKey<bool> = PropKey::new("linked");
+
     /// `loop` (bool), scoped to the `media` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `media` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `name` (string), scoped to the `media` element.
     /// Declared by odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `playAcrossSlides` (bool), scoped to the `media` element.
+    /// Declared by ppt.
+    pub const PLAY_ACROSS_SLIDES: PropKey<bool> = PropKey::new("playAcrossSlides");
+
     /// `poster` (string), scoped to the `media` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const POSTER: PropKey<Text> = PropKey::new("poster");
+
+    /// `rewind` (bool), scoped to the `media` element.
+    /// Declared by ppt.
+    pub const REWIND: PropKey<bool> = PropKey::new("rewind");
 
     /// `rotation` (number, read only), scoped to the `media` element.
     /// Declared by pptx.
@@ -7408,8 +7460,16 @@ pub mod media {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `media` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `stopAfterSlides` (int), scoped to the `media` element.
+    /// Declared by ppt.
+    pub const STOP_AFTER_SLIDES: PropKey<i64> = PropKey::new("stopAfterSlides");
+
+    /// `target` (string, read only), scoped to the `media` element.
+    /// Declared by ppt.
+    pub const TARGET: PropKey<Text> = PropKey::new("target");
 
     /// `trimEnd` (string), scoped to the `media` element.
     /// Declared by pptx.
@@ -7420,7 +7480,7 @@ pub mod media {
     pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
 
     /// `volume` (number), scoped to the `media` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const VOLUME: PropKey<f64> = PropKey::new("volume");
 
     /// `width` (length), scoped to the `media` element.
@@ -14685,7 +14745,7 @@ pub mod video {
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `autoPlay` (bool), scoped to the `video` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
     /// `contentType` (string, read only), scoped to the `video` element.
@@ -14708,12 +14768,20 @@ pub mod video {
     /// Declared by keynote, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
+    /// `hide` (bool), scoped to the `video` element.
+    /// Declared by ppt.
+    pub const HIDE: PropKey<bool> = PropKey::new("hide");
+
+    /// `linked` (bool, read only), scoped to the `video` element.
+    /// Declared by ppt.
+    pub const LINKED: PropKey<bool> = PropKey::new("linked");
+
     /// `loop` (bool), scoped to the `video` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `video` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `mimeType` (string, read only), scoped to the `video` element.
@@ -14728,9 +14796,17 @@ pub mod video {
     /// Declared by keynote, odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `playAcrossSlides` (bool), scoped to the `video` element.
+    /// Declared by ppt.
+    pub const PLAY_ACROSS_SLIDES: PropKey<bool> = PropKey::new("playAcrossSlides");
+
     /// `poster` (string), scoped to the `video` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const POSTER: PropKey<Text> = PropKey::new("poster");
+
+    /// `rewind` (bool), scoped to the `video` element.
+    /// Declared by ppt.
+    pub const REWIND: PropKey<bool> = PropKey::new("rewind");
 
     /// `rotation` (number, read only), scoped to the `video` element.
     /// Declared by keynote, pptx.
@@ -14741,8 +14817,16 @@ pub mod video {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `video` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `stopAfterSlides` (int), scoped to the `video` element.
+    /// Declared by ppt.
+    pub const STOP_AFTER_SLIDES: PropKey<i64> = PropKey::new("stopAfterSlides");
+
+    /// `target` (string, read only), scoped to the `video` element.
+    /// Declared by ppt.
+    pub const TARGET: PropKey<Text> = PropKey::new("target");
 
     /// `trimEnd` (string), scoped to the `video` element.
     /// Declared by pptx.
@@ -14753,7 +14837,7 @@ pub mod video {
     pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
 
     /// `volume` (number), scoped to the `video` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const VOLUME: PropKey<f64> = PropKey::new("volume");
 
     /// `width` (length), scoped to the `video` element.
