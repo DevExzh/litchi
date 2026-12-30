@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX users can add, edit, remove, move and swap paragraphs and runs inside block-level custom XML and in table rows or cells wrapped in custom XML or rich text controls.
+- DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Nested tables keep a final paragraph in the cell and retain their namespace bindings when moved.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
 - XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
