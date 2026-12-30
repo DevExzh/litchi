@@ -4334,7 +4334,7 @@ impl Edit {
         self.stage_tab_change(&catalog, kind, Some(&template))
     }
 
-    /// Removes a worksheet tab and its complete substream.
+    /// Removes a worksheet or chart tab and its complete substream.
     ///
     /// Internal sheet references become #REF! and hyperlinks keep their
     /// destinations. When the active tab is removed the
@@ -4364,8 +4364,9 @@ impl Edit {
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         let position = resolve_tab(&catalog, selector)?;
         let tab = &catalog[position];
-        tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
+        let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
+            drawings,
             position,
             name: tab.name.clone(),
             fingerprint: tabs::fingerprint(&self.source.inner.workbook_stream, tab),
@@ -6201,6 +6202,7 @@ impl SemanticPatch {
                 position,
                 name,
                 fingerprint,
+                ..
             } => {
                 let target = tabs::semantic_tab_target(*position);
                 let mut forward_preconditions = preconditions(names(&change.source_names));

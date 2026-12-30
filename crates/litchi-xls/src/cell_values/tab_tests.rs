@@ -424,6 +424,30 @@ fn crossing_a_neighbouring_endpoint_is_not_a_swap() {
 }
 
 #[test]
+fn removing_chart_hosts_and_sources_keeps_the_other_drawings() {
+    for (file, tab) in [
+        ("WithChart.xls", "Sheet1"),
+        ("WithThreeCharts.xls", "Sheet2"),
+        ("SimpleScatterChart.xls", "Chart1"),
+        ("SimpleWithImages.xls", "Sheet1"),
+    ] {
+        let source = Snapshot::from_bytes(fixture(file), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        edit.remove_sheet(Selector::Name(tab)).unwrap();
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        assert!(!names(&target).iter().any(|name| name == tab));
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+        if file == "SimpleWithImages.xls" {
+            assert!(!source.workbook_stream().is_empty());
+            assert!(target.workbook_stream().len() < source.workbook_stream().len() / 2);
+        }
+    }
+}
+
+#[test]
 fn a_tab_change_is_exclusive_within_its_edit() {
     let source = Snapshot::from_bytes(three_sheets(), Limits::default()).unwrap();
     let mut edit = source.edit();

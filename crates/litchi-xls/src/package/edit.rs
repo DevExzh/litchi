@@ -978,7 +978,8 @@ impl Edit {
             .map_err(Error::from)
     }
 
-    /// Remove one ordinary worksheet tab.
+    /// Remove one worksheet or chart tab. Formulas and names keep a
+    /// deleted reference and hyperlinks retain their original destinations.
     ///
     /// # Errors
     ///

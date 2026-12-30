@@ -82,6 +82,7 @@ pub(super) enum TabChangeKind {
         /// Content fingerprint of the removed tab's `BoundSheet8` body and
         /// substream; the exact artifact patch is its only restoring inverse.
         fingerprint: String,
+        drawings: bool,
     },
 }
 
@@ -576,6 +577,15 @@ pub(super) fn rewrite(
             select_window2(&mut output[start..])?;
         }
     }
+    if let TabChangeKind::Remove {
+        position,
+        drawings: true,
+        ..
+    } = kind
+    {
+        let tab = &tabs[*position];
+        crate::sheet_features::detach_drawings(&mut output, &workbook[tab.start..tab.end])?;
+    }
     Ok(output)
 }
 
@@ -822,14 +832,7 @@ fn select_window2(stream: &mut [u8]) -> Result<()> {
 }
 
 /// Refuse removing a tab whose dependencies this rewrite cannot close.
-pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Result<()> {
-    if tab.kind != 0 {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "only ordinary worksheet tabs can be removed",
-        ));
-    }
+pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Result<bool> {
     let stream = &workbook[tab.start..tab.end];
     let records = raw_records_until_eof(stream)?;
     let substream = records
@@ -839,21 +842,21 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
         .transpose()?
         .map(|payload| binary::read_u16_le_at(payload, 2))
         .transpose()?;
-    if substream != Some(WORKSHEET_SUBSTREAM) {
+    if !matches!(
+        (tab.kind, substream),
+        (0, Some(WORKSHEET_SUBSTREAM)) | (2, Some(0x0020))
+    ) {
         return Err(Error::refused(
             RefusalKind::UnsupportedOperation,
             "edit cells",
-            "only ordinary worksheet tabs can be removed",
+            "remove this type of sheet in Excel",
         ));
     }
-    if records
-        .iter()
-        .any(|record| matches!(record.kind, MSO_DRAWING | OBJ | SX_VIEW))
-    {
+    if records.iter().any(|record| record.kind == SX_VIEW) {
         return Err(Error::refused(
             RefusalKind::UnsupportedTarget,
             "edit cells",
-            "worksheet removal cannot close drawing or pivot record",
+            "the sheet owns a pivot table. Remove the pivot table in Excel first",
         ));
     }
     // Pivot data connections name their source sheet by text anywhere in the
@@ -873,11 +876,11 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
             return Err(Error::refused(
                 RefusalKind::UnsupportedTarget,
                 "edit cells",
-                "worksheet removal cannot close pivot data connection record",
+                "the workbook contains a pivot data connection. Remove the sheet in Excel",
             ));
         }
     }
-    Ok(())
+    Ok(records.iter().any(|r| matches!(r.kind, MSO_DRAWING | OBJ)))
 }
 
 /// Prepare an empty worksheet substream from a freshly authored workbook.
