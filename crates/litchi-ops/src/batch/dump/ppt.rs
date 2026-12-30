@@ -4,6 +4,7 @@
 mod drawings;
 mod history;
 mod losses;
+mod ole;
 mod placeholder;
 mod tables;
 
@@ -66,6 +67,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let mut placed = Vec::new();
     let mut commands = Vec::new();
     let mut drawings = None;
+    let mut objects = ole::Objects::default();
     let mut tables = tables::Tables::default();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
@@ -118,7 +120,9 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         }
         let mut has_drawings = false;
         for shape in page.shapes()? {
-            if let ShapeEnum::Table(table) = shape {
+            if ole::is_object(shape) {
+                objects.collect(replayed, shape, &mut losses);
+            } else if let ShapeEnum::Table(table) = shape {
                 tables.collect(replayed, table, &mut losses);
             } else {
                 has_drawings |= drawings::supported(shape);
@@ -209,6 +213,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         drawings.write(out, &mut history, &mut losses);
     }
     tables.write(out, &mut history, &mut losses);
+    objects.write(reader, out, &mut history, &mut losses);
     losses.warn(out);
     file.check_source()
 }
@@ -252,7 +257,10 @@ fn bodies(
     let drawing = page.officeart_drawing().ok().flatten();
     for (source, shape) in page.shapes()?.iter().enumerate() {
         let ShapeEnum::Placeholder(p) = shape else {
-            if !matches!(shape, ShapeEnum::Table(_)) && !drawings::supported(shape) {
+            if !matches!(shape, ShapeEnum::Table(_))
+                && !drawings::supported(shape)
+                && !ole::is_object(shape)
+            {
                 losses.add(Loss::Shapes);
             }
             continue;

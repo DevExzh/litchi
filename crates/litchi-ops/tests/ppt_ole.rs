@@ -1,0 +1,222 @@
+//! PowerPoint file objects remain distinct from their picture previews.
+#![cfg(feature = "ppt")]
+
+#[cfg(feature = "xlsx")]
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, ItemResult, NewNode, Props,
+    batch::{Options, Unsupported},
+};
+
+const REAL: &[u8] =
+    include_bytes!("../../../test-data/poi/test-data/slideshow/testPPT_oleWorkbook.ppt");
+const FRAME: &str = "/slide[1]/ole[1]";
+const SOURCE: &str = "data:text/plain;base64,TGl0Y2hp";
+const PREVIEW: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+const MODES: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
+
+fn blank() -> File {
+    litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+}
+
+fn read(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+fn storage(file: &File) -> (u32, Vec<u8>) {
+    let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let reader = package.presentation().unwrap();
+    let objects = reader.ole_objects().unwrap().unwrap();
+    let id = objects.objects.last().unwrap().persist_id();
+    (
+        id,
+        reader
+            .ole_storage(id)
+            .unwrap()
+            .unwrap()
+            .decompressed_bytes(1 << 24)
+            .unwrap(),
+    )
+}
+
+#[test]
+fn embedded_file_round_trips_on_new_and_office_slides() {
+    for source in [blank(), litchi_ops::open_bytes(REAL.to_vec()).unwrap()] {
+        let original = source.to_bytes().unwrap();
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/slide[1]".into());
+        add.kind = Some("ole".into());
+        add.props = Some(Props::from_wire([
+            ("src", SOURCE),
+            ("preview", PREVIEW),
+            ("name", "Attachment"),
+            ("alt", "Read me"),
+            ("x", "1in"),
+        ]));
+        let first = source.apply(&add).unwrap();
+        let file = first.file();
+        let (id, bytes) = storage(file);
+        assert!(bytes.windows(6).any(|w| w == b"Litchi"));
+        assert_eq!(read(file, FRAME, "progId"), "Package");
+        let mut set = BatchItem::new("set");
+        set.path = Some(FRAME.into());
+        set.props = add.props.clone();
+        let dump = file.dump().unwrap();
+        for mode in MODES {
+            let batch = source.batch([&add, &set], mode).unwrap();
+            assert!(
+                matches!(batch.value(),[ItemResult::Applied(a),ItemResult::Applied(b)] if a.changed && !b.changed)
+            );
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                original
+            );
+            let replay = litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert!(
+                replay
+                    .value()
+                    .iter()
+                    .all(|i| matches!(i, ItemResult::Applied(_)))
+            );
+            let copy = replay.file();
+            for key in ["name", "alt", "x", "width", "progId"] {
+                assert_eq!(read(copy, FRAME, key), read(file, FRAME, key));
+            }
+            let mut remove = BatchItem::new("remove");
+            remove.path = Some(FRAME.into());
+            let deleted = file.batch([&remove], mode).unwrap();
+            assert!(deleted.file().get(FRAME).is_err());
+            let package =
+                litchi_ppt::Package::from_bytes(&deleted.file().to_bytes().unwrap()).unwrap();
+            assert!(
+                package
+                    .presentation()
+                    .unwrap()
+                    .ole_storage(id)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                deleted
+                    .patch()
+                    .inverse()
+                    .apply(deleted.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "xlsx")]
+fn detected_workbook_wins_in_either_order_and_replacement_keeps_the_frame() {
+    let book = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let uri = format!("data:application/msword;base64,{}", STANDARD.encode(&book));
+    let pairs = [("src", uri.as_str()), ("progId", "Word.Document.8")];
+    let path = "/slide[2]/ole[1]";
+    let source = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let mut change = BatchItem::new("set");
+    change.path = Some(path.into());
+    change.props = Some(Props::from_wire([("src", SOURCE), ("name", "New")]));
+    for order in [pairs, [pairs[1], pairs[0]]] {
+        let mut back = BatchItem::new("set");
+        back.path = Some(path.into());
+        back.props = Some(Props::from_wire(order));
+        for mode in MODES {
+            let result = source.batch([&change, &back, &back], mode).unwrap();
+            assert!(
+                matches!(result.value(),[ItemResult::Applied(a),ItemResult::Applied(b),ItemResult::Applied(c)] if a.changed&&b.changed&&!c.changed),
+                "{:?}",
+                result.value()
+            );
+            let file = result.file();
+            assert_eq!(read(file, path, "name"), "New");
+            assert_eq!(read(file, path, "progId"), "Excel.Sheet.12");
+            assert_eq!(read(file, path, "x"), read(&source, path, "x"));
+            let (_, bytes) = storage(file);
+            let mut ole = litchi_cfb::OleFile::open_slice(&bytes, Default::default()).unwrap();
+            assert_eq!(ole.open_stream(&["Package"]).unwrap(), book);
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(file)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                REAL
+            );
+        }
+    }
+}
+
+#[test]
+fn rejected_inputs_are_named_and_warning_mode_keeps_valid_properties() {
+    let file = blank()
+        .add(
+            "/slide[1]",
+            NewNode::wire("ole").prop(litchi_ops::Key::wire("src"), SOURCE),
+        )
+        .unwrap()
+        .file;
+    for (key, value) in [
+        ("PrEVieW", "data:image/svg+xml;base64,PHN2Zy8+"),
+        ("PrOgID", "Excel.Sheet.8"),
+        ("SrC", "https://example.org/sales.xls"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(FRAME.into());
+        item.props = Some(Props::from_wire([(key, value), ("name", "Kept")]));
+        let err = file.apply(&item).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+        for mode in MODES {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let batch = file.batch_with([&item], &options).unwrap();
+            assert!(
+                matches!(batch.value(),[ItemResult::Applied(c)] if c.warnings[0].property_wire()==Some(key))
+            );
+            assert_eq!(read(batch.file(), FRAME, "name"), "Kept");
+        }
+    }
+    for bad in [
+        [("src", SOURCE), ("SrC", SOURCE)],
+        [("preview", PREVIEW), ("PreView", PREVIEW)],
+        [
+            ("preview", "data:image/png;base64,iVBORw0KGgo="),
+            ("name", "Bad"),
+        ],
+    ] {
+        for order in [bad, [bad[1], bad[0]]] {
+            assert!(file.set(FRAME, Props::from_wire(order)).is_err());
+        }
+    }
+}

@@ -239,7 +239,12 @@ pub(super) fn look(
 }
 
 #[inline(never)]
-fn label(props: &mut Props<'static>, key: &'static str, label: Option<&str>, losses: &mut Losses) {
+pub(super) fn label(
+    props: &mut Props<'static>,
+    key: &'static str,
+    label: Option<&str>,
+    losses: &mut Losses,
+) {
     let label = label.unwrap_or_default();
     if label.len() > 4096 || label.chars().any(char::is_control) {
         losses.add(Loss::Name);

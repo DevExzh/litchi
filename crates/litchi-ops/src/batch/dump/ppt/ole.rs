@@ -1,0 +1,181 @@
+//! Independent OLE additions come last so their size never displaces text.
+use super::{
+    ElementKind, FileFormat, History, Loss, Losses, Out, Presentation, Props, SemanticLimits,
+    ShapeEnum, placeholder, push, shown,
+};
+use crate::batch::dump::trial;
+use crate::format::ppt::node::length;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use litchi_ooxml_common::embedded::{OFFICE, PLACEHOLDER};
+use litchi_ppt::embedded::object::{ContainerKind, ExternalObject};
+use litchi_ppt::shapes::PictureFrameKind;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(super) struct Objects(Vec<(usize, u32, Option<u32>, Props<'static>)>);
+
+fn frame(
+    shape: &ShapeEnum<'static>,
+    losses: &mut Losses,
+) -> Option<(u32, Option<u32>, Props<'static>)> {
+    let picture = shape.as_picture()?;
+    let p = picture.properties();
+    if p.width <= 0 || p.height <= 0 || p.hidden {
+        return None;
+    }
+    let mut props = Props::new();
+    for (key, x, n) in [("x", p.x, p.width), ("y", p.y, p.height)] {
+        i16::try_from(x).ok()?;
+        i16::try_from(x.checked_add(n)?).ok()?;
+        push(&mut props, key, shown(length(x)).into());
+    }
+    push(&mut props, "width", shown(length(p.width)).into());
+    push(&mut props, "height", shown(length(p.height)).into());
+    placeholder::label(&mut props, "name", shape.name(), losses);
+    placeholder::label(&mut props, "alt", shape.description(), losses);
+    Some((
+        picture.external_object_id()?,
+        picture.blip_id().map(u32::from),
+        props,
+    ))
+}
+
+impl Objects {
+    pub(super) fn collect(
+        &mut self,
+        slide: usize,
+        shape: &ShapeEnum<'static>,
+        losses: &mut Losses,
+    ) {
+        if let Some((id, slot, props)) = frame(shape, losses) {
+            self.0.push((slide, id, slot, props));
+        } else {
+            losses.add(Loss::Objects);
+        }
+    }
+
+    pub(super) fn write(
+        self,
+        reader: &Presentation,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+    ) {
+        if self.0.is_empty() {
+            return;
+        }
+        let Ok(Some(list)) = reader.ole_objects() else {
+            losses.add(Loss::Objects);
+            return;
+        };
+        let mut files = HashMap::new();
+        for obj in &list.objects {
+            if let ExternalObject::Object(def) = obj
+                && matches!(def.kind, ContainerKind::Embedded(_))
+                && let Some(name) = def.program_id.as_deref()
+                && (name == "Package" || OFFICE.iter().any(|office| office.1 == name))
+            {
+                files.insert(obj.id(), (obj.persist_id(), name));
+            }
+        }
+        let mut pictures = litchi_ppt::presentation::FillPictures::new(reader);
+        let mut previews = HashSet::new();
+        let mut stored = HashSet::new();
+        let required = out.items.len();
+        let maximum = SemanticLimits::default().max_staged_bytes();
+        for (slide, id, slot, mut props) in self.0 {
+            let Some(&(persist, name)) = files.get(&id) else {
+                losses.add(Loss::Objects);
+                continue;
+            };
+            if !stored.insert(persist)
+                || history.retained() >= SemanticLimits::default().max_snapshot_bytes()
+            {
+                losses.add(Loss::Objects);
+                continue;
+            }
+            let Some(data) = reader
+                .ole_storage(persist)
+                .ok()
+                .flatten()
+                .and_then(|s| s.decompressed_bytes(maximum).ok())
+                .filter(|b| {
+                    crate::format::embedded::stored_program(b).ok().flatten() == Some(name)
+                })
+            else {
+                losses.add(Loss::Objects);
+                continue;
+            };
+            let text = placeholder::text_bytes(&props);
+            let mut size = data.len();
+            if let Some(id) = slot
+                && let Some((_, bytes)) = pictures.get(id)
+                && bytes.len() <= maximum
+                && (bytes.as_ref() == PLACEHOLDER
+                    || previews.insert(id)
+                        && litchi_ppt::writer::blip::replacement_kind(&bytes).is_ok())
+            {
+                if bytes.as_ref() != PLACEHOLDER {
+                    size += bytes.len();
+                    push(&mut props, "preview", data_uri(&bytes).into());
+                }
+            } else {
+                losses.add(Loss::Previews);
+            }
+            if size.div_ceil(3) * 4 + 2 * text + 65536 > maximum
+                || !history.object(slide, size, text)
+            {
+                losses.add(Loss::Objects);
+                continue;
+            }
+            push(&mut props, "progId", name.to_owned().into());
+            push(&mut props, "src", data_uri(&data).into());
+            out.add(&format!("/slide[{slide}]"), ElementKind::Ole, props);
+        }
+        if out.items.len() > required {
+            let mut ranks = vec![0; required];
+            ranks.extend(1..=(out.items.len() - required) as u32);
+            trial::settle(
+                FileFormat::Ppt,
+                &mut out.items,
+                &mut ranks,
+                false,
+                &|_, _| history.retained(),
+                &mut |_, _, _| losses.add(Loss::Objects),
+            );
+        }
+    }
+}
+
+fn data_uri(data: &[u8]) -> String {
+    let mut uri = String::from("data:application/octet-stream;base64,");
+    STANDARD.encode_string(data, &mut uri);
+    uri
+}
+
+#[test]
+fn a_file_among_many_paragraphs_needs_no_trial_replay() {
+    use crate::{Key, NewNode};
+    let slide = NewNode::wire("slide").prop(Key::wire("text"), "Body\n".repeat(700) + "End");
+    let deck = crate::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", slide)
+        .unwrap()
+        .file;
+    let ole = NewNode::wire("ole").prop(Key::wire("src"), "data:text/plain;base64,TGl0Y2hp");
+    let file = deck.add("/slide[1]", ole).unwrap().file;
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("ole"))
+    );
+}
+
+pub(super) fn is_object(shape: &ShapeEnum<'static>) -> bool {
+    shape
+        .as_picture()
+        .is_some_and(|p| p.frame_kind() == PictureFrameKind::OleObject)
+}

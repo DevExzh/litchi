@@ -98,6 +98,19 @@ impl History {
         self.rewrite(&slides, text)
     }
 
+    /// The object definition and storage, picture store and slide flags can
+    /// write the document three times. Labels can rewrite the frame once.
+    pub(super) fn object(&mut self, slide: usize, bytes: usize, text: usize) -> bool {
+        if self.slides > 0 {
+            self.close();
+        }
+        self.sizes[slide - 1] += 512 + 2 * text;
+        self.list += 512;
+        self.file += bytes + bytes.div_ceil(64) + 8192 + 2 * self.sizes[slide - 1] + 4 * self.list;
+        self.past = self.past.saturating_add(2 * self.file);
+        self.retained() <= SemanticLimits::default().max_snapshot_bytes()
+    }
+
     /// Like [`Self::revision`], with the bytes added to each slide.
     pub(super) fn rewrite(&mut self, slides: &[(usize, usize)], text: Option<usize>) -> bool {
         if self.slides > 0 {
