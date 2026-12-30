@@ -29,7 +29,7 @@ impl Docx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let parsed = Insertion::parse_for(props, true)?;
+        let parsed = Insertion::parse_for(props, super::Action::Remove)?;
         let rest = parsed.as_ref().map_or(props, |p| &p.props);
         if let Some((key, _)) = rest.iter().next() {
             return Err(unsupported(
@@ -82,38 +82,53 @@ impl Docx {
                 return Err(refusal("there is no text or paragraph break to delete"));
             }
             let after = main_part::splice(xml, edits, budget)?;
-            let records = reader.main_xml(&after)?;
-            if !changes.deleted.is_empty() {
-                let positions: Vec<_> = records
-                    .iter()
-                    .filter(|r| {
-                        r.revision_type() == RevisionType::Delete
-                            && changes.deleted.contains(r.id())
-                    })
-                    .filter_map(|r| origin.offset(r.source_offset()? as u64))
-                    .collect();
-                if positions.len() != changes.deleted.len() {
-                    return Err(refusal("the deletion has no unambiguous source position"));
-                }
-                // Reuse the review codec's rules for Word run content and namespaces.
-                content_splices(
-                    &after,
-                    &positions,
-                    false,
-                    Disposition::Reject,
-                    limits.tracked_revisions_value(),
-                )
-                .map_err(|e| match e {
-                    litchi_docx::Error::InvalidFormat(_) => {
-                        refusal("the selected content cannot be restored by rejecting a deletion")
-                    },
-                    other => other.into(),
-                })?;
-            }
+            check_content(&after, limits, &changes.deleted)?;
             Ok(after)
         });
         self.owner().finish(result.map_err(|e| meta.refusal(e)))
     }
+}
+
+/// Check the new wrappers with the same namespace and content rules as
+/// rejection. Existing revisions outside the edit need no disposition.
+pub(super) fn check_content(
+    xml: &[u8],
+    limits: &litchi_docx::SemanticLimits,
+    ids: &HashSet<String>,
+) -> Result<()> {
+    let records = Reader::new(limits.revisions_value()).main_xml(xml)?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let origin = ReaderOrigin::of(xml);
+    let positions: Vec<_> = records
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.revision_type(),
+                RevisionType::Delete | RevisionType::Insert
+            ) && ids.contains(r.id())
+        })
+        .filter_map(|r| origin.offset(r.source_offset()? as u64))
+        .collect();
+    if positions.len() != ids.len() {
+        return Err(refusal("the revision has no unambiguous source position"));
+    }
+    content_splices(
+        xml,
+        &positions,
+        false,
+        Disposition::Reject,
+        limits.tracked_revisions_value(),
+    )
+    .map_err(|e| match e {
+        litchi_docx::Error::InvalidFormat(reason) => crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("rejecting this edit cannot restore the selected content ({reason})"),
+        ),
+        other => other.into(),
+    })?;
+    Ok(())
 }
 
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
