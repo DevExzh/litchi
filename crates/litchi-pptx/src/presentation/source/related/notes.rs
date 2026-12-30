@@ -214,13 +214,13 @@ fn validate_selected<L: PartLoader>(
     let mut aggregate = AggregateBytes::new(limits.max_total_bytes);
     aggregate.observe(notes_bytes)?;
 
-    let conformance = validate_xml(
-        part,
+    let conformance = root_conformance_with_limits(
+        part.blob(),
         MAX_NOTES_XML.min(limits.max_input_bytes),
         "notes",
-        "notes slide",
         limits,
     )?;
+    let jumps = crate::notes::jump_ids(part, conformance, limits)?;
 
     // The backlink target is checked against the selected slide, and the
     // selected slide itself is loaded so a stale relationship cannot validate
@@ -241,8 +241,9 @@ fn validate_selected<L: PartLoader>(
         return Err(invalid("notes slide and owning slide conformance differ"));
     }
 
-    let (backlink_target, master_target) = required_notes_relationships(loader, part, conformance)?;
-    if backlink_target != *slide {
+    let (backlink_target, master_target) =
+        required_notes_relationships(loader, part, conformance, &jumps)?;
+    if !backlink_target.is_equivalent_to(slide) {
         return Err(invalid("notes slide backlink targets the selected slide"));
     }
 
@@ -404,7 +405,7 @@ fn validate_presentation_notes_master<L: PartLoader>(
                 ));
             }
             let target = internal_target(relationship, "presentation notes-master relationship")?;
-            if &target != selected {
+            if !target.is_equivalent_to(selected) {
                 return Err(invalid(
                     "presentation notesMasterId targets a different notes master",
                 ));
@@ -418,6 +419,7 @@ fn required_notes_relationships<L: PartLoader>(
     loader: &L,
     part: &dyn Part,
     conformance: Conformance,
+    jumps: &std::collections::HashSet<String>,
 ) -> Result<(PackURI, PackURI)> {
     let mut backlink = None;
     let mut notes_master = None;
@@ -432,6 +434,10 @@ fn required_notes_relationships<L: PartLoader>(
                 return Err(invalid("notes slide backlink has mixed conformance"));
             }
             let target = internal_target(relationship, "notes slide backlink")?;
+            if jumps.contains(relationship.r_id()) {
+                loader.exists(&target)?;
+                continue;
+            }
             if backlink.replace(target).is_some() {
                 return Err(invalid("notes slide has multiple slide backlinks"));
             }

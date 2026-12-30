@@ -100,6 +100,7 @@ pub(super) struct Results {
     templates: HashMap<Source, Vec<Template>>,
     group_names: HashMap<Source, Vec<Source>>,
     participants: Vec<(Source, Source)>,
+    positional_groups: HashSet<Source>,
 }
 
 impl Results {
@@ -308,6 +309,10 @@ impl Results {
                 self.pending.push(Source::Caller(n, true));
             } else if moved {
                 self.pending.push(owner);
+            } else if self.whole_lines && !self.array && matches!(owner, Source::Group(..)) {
+                // A line inserted inside a shared group can move only a
+                // suffix of the cells evaluating ROW() or COLUMN().
+                self.positional_groups.insert(owner);
             }
         }
         // A name can pass on a range without using its shape, or read the
@@ -570,6 +575,9 @@ impl Results {
         for (anchor, member) in std::mem::take(&mut self.participants) {
             if matches!(anchor, Source::Group(..)) {
                 self.links.push((anchor, member));
+                if self.positional_groups.contains(&anchor) && self.moved(member, band) {
+                    self.pending.push(member);
+                }
                 self.substitutions.member(anchor, member);
             }
             if self.track_text
@@ -628,12 +636,14 @@ impl Results {
         }
         // A name may have no readers of the affected kind. Avoid
         // indexing the whole workbook when there is no such reader.
-        if self.pending.iter().all(|key| {
-            matches!(
-                key,
-                Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
-            )
-        }) {
+        if self.positional_groups.is_empty()
+            && self.pending.iter().all(|key| {
+                matches!(
+                    key,
+                    Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
+                )
+            })
+        {
             let seeds: HashSet<_> = self.pending.iter().map(|s| s.key()).collect();
             if !self
                 .templates

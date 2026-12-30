@@ -10,6 +10,7 @@ mod features;
 mod lists;
 mod results;
 mod rule;
+mod shared;
 
 fn refused(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedOperation, "shift cells", reason)
@@ -52,6 +53,14 @@ impl Band {
         } else {
             Area::new(x, a, y, b)
         }
+    }
+
+    fn deletes(self, area: Area) -> bool {
+        !self.insert
+            && self.area.first_row <= area.first_row
+            && self.area.first_column <= area.first_column
+            && self.area.last_row >= area.last_row
+            && self.area.last_column >= area.last_column
     }
 
     fn touches(self, area: Area) -> bool {
@@ -266,12 +275,21 @@ pub(crate) fn shift_cells(
     if target.is_empty() || target.end > workbook.len() {
         return Err(refused("missing XLS worksheet"));
     }
-    let (changed, results) = band.dependencies(workbook, &records, tab, target.clone(), limits)?;
-    if !changed && band.features(&workbook[target.clone()])? == workbook[target.clone()] {
+    let mut splits = shared::Splits::default();
+    let (changed, results) =
+        band.dependencies(workbook, &records, tab, target.clone(), limits, &mut splits)?;
+    if !changed && band.features(&workbook[target.clone()], &splits)? == workbook[target.clone()] {
         return Ok(());
     }
     let strings = results.invalidate(band, workbook, &records);
-    rebuild_sheets(workbook, &bounds, &strings, tab, Some(target), band)?;
+    rebuild_sheets(
+        workbook,
+        &bounds,
+        &strings,
+        tab,
+        Some((target, &splits)),
+        band,
+    )?;
     if !band.insert
         && let Some(sst) = records.iter().find(|r| r.kind == super::super::SST)
     {
@@ -293,7 +311,7 @@ fn rebuild_sheets(
     bounds: &[BoundSheet],
     strings: &[usize],
     tab: usize,
-    target: Option<std::ops::Range<usize>>,
+    target: Option<(std::ops::Range<usize>, &shared::Splits)>,
     band: Band,
 ) -> Result<()> {
     let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
@@ -304,8 +322,8 @@ fn rebuild_sheets(
     let mut replacements = Vec::new();
     for pair in positions.windows(2).rev() {
         let range = pair[0]..pair[1];
-        let current = target.as_ref() == Some(&range);
-        if !current
+        let current = target.as_ref().filter(|(sheet, _)| *sheet == range);
+        if current.is_none()
             && !strings
                 .get(strings.partition_point(|&n| n < range.start))
                 .is_some_and(|pos| range.contains(pos))
@@ -316,8 +334,8 @@ fn rebuild_sheets(
             .get(range.clone())
             .ok_or_else(|| refused("invalid XLS sheet bounds"))?;
         let sheet;
-        let bytes = if current {
-            sheet = band.features(bytes)?;
+        let bytes = if let Some((_, splits)) = current {
+            sheet = band.features(bytes, splits)?;
             sheet.as_slice()
         } else {
             bytes
@@ -326,7 +344,7 @@ fn rebuild_sheets(
             bytes,
             range.start,
             tab,
-            RowEdit::Shift(current.then_some(band)),
+            RowEdit::Shift(current.map(|_| band)),
             &[],
             &[],
             &[],

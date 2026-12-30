@@ -311,6 +311,7 @@ impl Slide {
 #[derive(Default)]
 pub(crate) struct XmlScan {
     pub(crate) relationship_attributes: Vec<String>,
+    pub(crate) jump_attributes: usize,
     pub(crate) notes_master_ids: Vec<String>,
     pub(crate) slide_ids: Vec<String>,
 }
@@ -681,6 +682,9 @@ fn inspect_element(
             "invalid {expected_root} root or namespace"
         )));
     }
+    let action = expected_root == "notes"
+        && namespace == conformance.a()
+        && matches!(local, "hlinkClick" | "hlinkHover" | "hlinkMouseOver");
     if element.attributes_raw().is_empty() {
         return Ok(());
     }
@@ -735,6 +739,9 @@ fn inspect_element(
             ));
         }
         if namespace == conformance.r() {
+            if action && attr_local == "id" {
+                scan.jump_attributes += 1;
+            }
             scan.relationship_attributes.push(value.as_ref().to_owned());
             if attr_local == "id" {
                 if local == "notesMasterId" {
