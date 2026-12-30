@@ -837,9 +837,11 @@ litchi swap report.doc '/body/tbl[2]/tr[1]' '/body/tbl[2]/tr[2]'
 Move a whole table before or after a body paragraph or another table.
 A table move by index counts both paragraphs and tables in body order,
 starting at zero after detaching the table. An empty paragraph separates
-neighboring tables. Use `swap` to exchange two tables in place. Moving a
-table before the first paragraph of a section places it after the break.
+neighboring tables. Use `swap` to exchange two tables in place.
 Copy a paragraph or whole table with `add` under `/body` and `--from`.
+At a section boundary, `--after` the preceding paragraph keeps the pasted
+block in that section. Use `--before` the next paragraph to place it at
+the start of the new section.
 
 ```sh
 litchi move report.doc '/body/tbl[1]' --before '/body/p[2]'
@@ -851,9 +853,12 @@ litchi add report.doc /body --from '/body/p[1]'
 Moving a DOC body paragraph, row or table carries its complete fields,
 bookmarks, comments, notes and picture anchors. Copies get their own
 comments, notes and pictures. The original keeps the bookmark names.
-Removing the block also removes its references. Edits that would split a
-field, comment thread, bookmark or vertical merge fail before saving.
-Resolve tracked text or dependent drawings in Word first.
+Swapping two paragraphs inside a bookmark keeps both in its range.
+Copied floating bitmaps can be replaced independently. Removing the
+last reference to an embedded object removes its storage. If ownership
+is unclear, the command warns that the DOC may still contain the data.
+Check the file in Word before sharing it. Resolve tracked text,
+dependent drawings and ranges that would be split before editing.
 
 Removing the last row removes its table. To remove a whole table directly,
 use `remove` on its path. A template row or row copy source must have no
