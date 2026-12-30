@@ -546,3 +546,111 @@ fn removing_a_table_preserves_physical_line_endings_outside_the_row() {
         assert_eq!(removed.to_bytes().unwrap(), expected.as_bytes());
     }
 }
+
+// The table and empty mark do not expose character runs. Read a probe at
+// the same position as a regular text run to check the inherited properties.
+fn inherited_at(
+    file: &File,
+    marker: &str,
+) -> (String, u16, bool, Option<litchi_rtf::color::Value>, u16) {
+    let bytes = file.to_bytes().unwrap();
+    let input = std::str::from_utf8(&bytes).unwrap();
+    let (before, _) = input.split_once(marker).unwrap();
+    let probe = format!(r"{before}\pard {{Probe\par}}}}");
+    let doc = litchi_rtf::Package::from_bytes(probe.as_bytes()).unwrap();
+    let run = doc
+        .body()
+        .paragraphs()
+        .last()
+        .unwrap()
+        .runs()
+        .last()
+        .unwrap();
+    assert_eq!(run.text(), "Probe");
+    let format = run.format();
+    (
+        format.font().map_or("", |font| font.name()).to_owned(),
+        format.size().get(),
+        format.bold(),
+        format.foreground(),
+        format.kerning_half_points(),
+    )
+}
+
+const FONT_BODY: &str = concat!(
+    r"{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f1 Georgia;}}",
+    r"{\colortbl;\red0\green0\blue255;\red144\green0\blue0;}",
+    r"{\header\pard\plain\f0\fs36 Header\par}",
+    r"\pard\plain\f0\fs56\b\cf1 Head\par ",
+    r"\pard\plain\f1\fs22\cf2\kerning4 Body\par ",
+    r"\trowd\cellx2000\pard\intbl Cell\cell\row ",
+    r"\pard\qc{\par}\pard\plain End\par}",
+);
+
+#[test]
+fn tables_keep_their_character_state_on_both_sides_of_a_splice() {
+    let f = open_bytes(FONT_BODY.as_bytes()).unwrap();
+    let at = r"\trowd\cellx2000";
+    let want = inherited_at(&f, at);
+    assert_eq!(
+        (&*want.0, want.1, want.2, want.4),
+        ("Georgia", 22, false, 4)
+    );
+    for next in [
+        f.move_to("/body/tbl[1]", Placement::Start).unwrap(),
+        f.move_to("/body/tbl[1]", Placement::before("/body/p[2]").unwrap())
+            .unwrap(),
+        f.swap("/body/p[1]", "/body/tbl[1]").unwrap(),
+        f.move_to("/body/p[1]", Placement::before("/body/tbl[1]").unwrap())
+            .unwrap(),
+        f.add(
+            "/body",
+            NewNode::copy_from("/body/p[1]").at(Placement::after("/body/p[2]").unwrap()),
+        )
+        .unwrap()
+        .file,
+        f.remove("/body/p[2]").unwrap(),
+    ] {
+        assert_eq!(inherited_at(&next, at), want);
+    }
+}
+
+#[test]
+fn empty_marks_keep_their_font_when_their_neighbour_leaves_or_arrives() {
+    let f = open_bytes(FONT_BODY.as_bytes()).unwrap();
+    let at = r"\pard\qc{\par}";
+    let want = inherited_at(&f, at);
+    for next in [
+        f.move_to("/body/p[3]", Placement::Start).unwrap(),
+        f.move_to("/body/p[1]", Placement::before("/body/p[3]").unwrap())
+            .unwrap(),
+        f.move_to("/body/tbl[1]", Placement::Start).unwrap(),
+        f.add(
+            "/body",
+            NewNode::copy_from("/body/p[1]").at(Placement::after("/body/tbl[1]").unwrap()),
+        )
+        .unwrap()
+        .file,
+    ] {
+        assert_eq!(inherited_at(&next, at), want);
+    }
+}
+
+#[test]
+fn first_body_controls_can_inherit_a_font_before_the_first_paragraph_reset() {
+    let input = FONT_BODY
+        .replace(
+            r"\pard\plain\f0\fs56\b\cf1 Head",
+            r"\f0\fs56\b\cf1\pard Head",
+        )
+        .replace(
+            r"\pard\plain\f1\fs22\cf2\kerning4 Body",
+            r"\pard\plain Body",
+        );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let moved = file.move_to("/body/tbl[1]", Placement::Start).unwrap();
+    assert_eq!(
+        inherited_at(&moved, r"\trowd\cellx2000"),
+        inherited_at(&file, r"\trowd\cellx2000")
+    );
+}

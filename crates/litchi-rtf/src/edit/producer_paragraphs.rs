@@ -42,6 +42,7 @@ mod anchors;
 pub(super) mod appearance;
 mod control_names;
 mod controls;
+mod inheritance;
 mod insert;
 pub(super) mod labels;
 pub(super) mod order;
@@ -68,6 +69,7 @@ enum Reset {
     None,
     Paragraph,
     Character,
+    CharacterProperty,
 }
 
 /// Where the body cut stands at the root while the tokens are read.
@@ -186,7 +188,10 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             let anchors = if !source.tables().is_empty()
                 && (mode == Cut::Body
                     || !provenance.deleted_table_marks.is_empty()
-                    || provenance.table_starts.iter().any(|t| t.separator.is_some()))
+                    || provenance
+                        .table_starts
+                        .iter()
+                        .any(|t| t.separator.is_some()))
             {
                 Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
             } else {
@@ -2446,14 +2451,18 @@ fn segment_tokens(
             }
         }
         if depth == 1
-            && matches!(token, Token::Control(_))
+            && let Token::Control(control) = token
             && !destinations.last().copied().unwrap_or(false)
         {
             let raw = bytes.get(span.clone()).unwrap_or_default();
             if sets_state(raw) {
-                let reset = match control_name(raw) {
-                    b"pard" => Reset::Paragraph,
-                    b"plain" => Reset::Character,
+                let reset = match control {
+                    ControlWord::Pard => Reset::Paragraph,
+                    ControlWord::Plain => Reset::Character,
+                    ControlWord::InsertRsid(_)
+                    | ControlWord::CharStyleRsid(_)
+                    | ControlWord::UnicodeSkip(_) => Reset::None,
+                    _ if control.is_character_formatting() => Reset::CharacterProperty,
                     _ => Reset::None,
                 };
                 controls.push((span.clone(), reset));
@@ -2652,8 +2661,10 @@ fn segment_tokens(
     let root_end = root_end.ok_or(Error::unsupported_source(
         "the RTF root group is not closed",
     ))?;
-    // Document-level controls before the body are in effect everywhere.
-    controls.retain(|(range, _)| range.start >= first_start);
+    // A root font before the first \pard still applies until \plain.
+    controls.retain(|(range, kind)| {
+        range.start >= first_start || matches!(kind, Reset::Character | Reset::CharacterProperty)
+    });
     match state {
         RootState::Row | RootState::AwaitingGroupClose { ends_row: true } => {
             return Err(Error::unsupported_source(
@@ -3148,13 +3159,24 @@ fn splice(
                     .get(*block)
                     .ok_or(Error::unsupported_source("paragraph segment is missing"))?;
                 let range = &current.range;
-                if (replay_state || !current.paragraph) && previous != block.checked_sub(1) {
-                    if matches!(operation, Operation::RemoveParagraph { .. })
+                if previous != block.checked_sub(1) {
+                    let join = if matches!(operation, Operation::RemoveParagraph { .. })
+                        && !current.paragraph
                         && let Some(prev) = previous
-                        && cut.joins_tables(package, source, prev, *block)?
                     {
-                        output.extend_from_slice(br"{\pard\v\par }");
+                        cut.joins_tables(package, source, prev, *block)?
                     } else {
+                        false
+                    };
+                    if join {
+                        output.extend_from_slice(br"{\pard\v\par }");
+                    }
+                    let full = !join && (replay_state || !current.paragraph);
+                    let from = previous
+                        .and_then(|i| blocks.get(i))
+                        .map_or(first.range.start, |b| b.range.end);
+                    cut.inherit(source, from, range, full, &mut output)?;
+                    if full {
                         replay(source, cut, range.start, &mut output)?;
                     }
                 }

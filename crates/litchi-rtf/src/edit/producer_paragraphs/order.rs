@@ -276,6 +276,12 @@ impl Edit {
                     output.extend_from_slice(&inserted);
                     previous = None;
                 } else {
+                    if let Some(from) = previous
+                        && from != p.range.start
+                        && (!restore || p.kind == Kind::Fixed)
+                    {
+                        cut.inherit(&bytes, from, &p.range, false, &mut output)?;
+                    }
                     if restore && Some(p.range.start) != previous && p.kind != Kind::Fixed {
                         output.extend_from_slice(br"\pard\plain ");
                         replay(&bytes, cut, p.range.start, &mut output)?;
@@ -325,9 +331,13 @@ impl Edit {
                     // Row definitions are not inherited paragraph formatting. Replaying
                     // them after the splice could start a second row or merge two grids.
                     let mut blocks = cut.blocks.iter().peekable();
-                    cut.controls.retain(|(span, _)| {
+                    cut.controls.retain(|(span, reset)| {
                         while blocks.next_if(|b| b.range.end <= span.start).is_some() {}
                         blocks.peek().is_some_and(|b| b.paragraph)
+                            || matches!(
+                                reset,
+                                super::Reset::Character | super::Reset::CharacterProperty
+                            )
                     });
                     boundary()
                 } else {
