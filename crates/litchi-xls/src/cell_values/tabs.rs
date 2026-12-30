@@ -14,18 +14,15 @@
 //! * every worksheet `Index` absolute offset (2.4.144) and the `ExtSST`
 //!   bucket offsets (2.4.107) that move with the rewritten globals.
 //!
-//! Changes that would leave a dependency dangling are refused before any byte
-//! is published: removing a tab that an XTI range, a sheet-scoped name, a
-//! pivot data connection or a drawing still uses; inserting inside a 3-D XTI
-//! range; or reordering so that a 3-D range would become noncontiguous.
+//! Sheet references retain their XTI slots, including deleted references.
 
 mod ranges;
+pub(super) use ranges::Movement;
 
 use super::{Error, Result};
 use litchi_biff::Records;
 use litchi_core::binary;
 use litchi_core::edit::RefusalKind;
-use ranges::remap_extern_sheet;
 
 const BOF: u16 = 0x0809;
 const EOF: u16 = 0x000a;
@@ -70,10 +67,13 @@ pub(super) struct TabChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TabChangeKind {
     /// New catalog position `i` holds source tab `order[i]`.
-    Reorder { order: Vec<usize> },
+    Reorder {
+        order: Vec<usize>,
+        movement: Movement,
+    },
     /// An empty worksheet inserted at `position`.
     Insert { position: usize, name: String },
-    /// The ordinary worksheet at source `position` removed.
+    /// The tab at source `position` removed.
     Remove {
         position: usize,
         name: String,
@@ -301,7 +301,7 @@ pub(super) struct Template {
 /// Build the candidate Workbook stream for one tab-structure change.
 pub(super) fn rewrite(
     workbook: &[u8],
-    kind: &TabChangeKind,
+    kind: &mut TabChangeKind,
     template: Option<&Template>,
 ) -> Result<Vec<u8>> {
     let repaired = crate::sheet_features::repair_legacy_index(workbook);
@@ -327,9 +327,9 @@ pub(super) fn rewrite(
             state: tab.state,
         })
     };
-    let mut insert_index = None;
-    match kind {
-        TabChangeKind::Reorder { order } => {
+    let mut movement = Movement::default();
+    match &*kind {
+        TabChangeKind::Reorder { order, .. } => {
             if order.len() != old_count {
                 return Err(Error::InvalidData(
                     "tab reorder must name every catalog tab exactly once".into(),
@@ -392,7 +392,6 @@ pub(super) fn rewrite(
                     state: 0,
                 });
             }
-            insert_index = Some(*position);
         },
     }
     if plan.is_empty() || plan.len() > usize::from(u16::MAX) {
@@ -433,6 +432,10 @@ pub(super) fn rewrite(
     let mut sst_shift: Option<(usize, usize)> = None;
     let mut ext_sst_output = None;
     let internal_books = internal_sup_books(globals, &records)?;
+    let movement = match kind {
+        TabChangeKind::Reorder { movement, .. } => movement,
+        _ => &mut movement,
+    };
     for (ordinal, record) in records.iter().enumerate() {
         let original = &globals[record.start..record.end];
         let payload = record.payload(globals)?;
@@ -485,7 +488,7 @@ pub(super) fn rewrite(
                     ));
                 }
                 let rewritten =
-                    remap_extern_sheet(payload, &internal_books, &old_to_new, insert_index)?;
+                    ranges::remap_extern_sheet(payload, &internal_books, &old_to_new, movement)?;
                 output.extend_from_slice(&record_bytes(EXTERN_SHEET, &rewritten)?);
             },
             LBL => {
@@ -511,6 +514,7 @@ pub(super) fn rewrite(
             _ => output.extend_from_slice(original),
         }
     }
+    movement.finish()?;
     if !bounds_written {
         return Err(Error::InvalidRecord {
             record_type: BOUND_SHEET,

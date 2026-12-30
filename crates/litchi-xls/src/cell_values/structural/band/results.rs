@@ -73,6 +73,7 @@ pub(super) struct Results {
     pub(super) track_text: bool,
     pub(super) renamed: Vec<usize>,
     pub(super) tab_order: Vec<usize>,
+    pub(super) changed_spans: Vec<bool>,
     pub(super) count_changed: bool,
     sheet: usize,
     whole_lines: bool,
@@ -172,6 +173,13 @@ impl Results {
             LBL => {
                 self.name += 1;
                 self.owner = Some(Source::Name(self.name));
+                if !self.tab_order.is_empty()
+                    && let Some(tab) = binary::read_u16_le_at(p, 8)?.checked_sub(1)
+                    && self.tab_order.get(usize::from(tab)) == Some(&usize::MAX)
+                {
+                    self.pending.push(Source::Name(self.name));
+                    self.name_changed = true;
+                }
                 if (!self.tab_order.is_empty() || !self.renamed.is_empty())
                     && let Some(name) = crate::sheet_features::edit::defined_name(p)
                     && (name.eq_ignore_ascii_case("_xlfn.SHEET")
@@ -391,6 +399,10 @@ impl Results {
             {
                 // A reference spanning unedited sheets can still read
                 // a result invalidated by the shift on another sheet.
+                if self.changed_spans.get(usize::from(i)) == Some(&true) {
+                    self.pending.push(owner);
+                    self.changed_text(owner);
+                }
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
                 if self.renamed.contains(&(first as usize))

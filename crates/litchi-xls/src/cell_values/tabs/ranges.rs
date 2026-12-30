@@ -1,12 +1,140 @@
-//! Sheet endpoints of BIFF8 external sheet references.
+//! An XTI keeps its two named endpoints, except when deleting a tab or
+//! moving one endpoint past the other. In that case the neighbour left
+//! inside the old span supplies the new endpoint.
 
-use super::{EXTERN_SHEET, Error, RefusalKind, Result, binary};
+use super::{EOF, EXTERN_SHEET, Error, Result, TabChangeKind, binary};
+use litchi_core::patch::PatchOperation;
+
+impl TabChangeKind {
+    /// An unchanged set of tabs (including a reversal) retains its
+    /// cached totals. Check the span once per XTI, before scanning cells.
+    pub(in crate::cell_values) fn changes_span(&self, slot: usize, positions: &[usize]) -> bool {
+        let first = positions[0];
+        let last = positions[positions.len() - 1];
+        if let Self::Reorder { movement, .. } = self
+            && (movement.restore.binary_search(&slot).is_ok()
+                || (movement.source.is_some() && first > last))
+        {
+            return true;
+        }
+        let range = first.min(last)..=first.max(last);
+        first == usize::MAX
+            || last == usize::MAX
+            || first.abs_diff(last) != positions.len() - 1
+            || positions.iter().any(|pos| !range.contains(pos))
+    }
+
+    /// Ordinary formulas can depend on the order or membership of a
+    /// multi-sheet range even without a formula-observing function.
+    pub(in crate::cell_values) fn affects_inputs(&self, stream: &[u8]) -> Result<bool> {
+        if matches!(self, Self::Remove { .. })
+            || matches!(self, Self::Reorder { movement, .. } if !movement.restore.is_empty())
+        {
+            return Ok(true);
+        }
+        for record in litchi_biff::Records::new(stream, litchi_biff::Limits::default())? {
+            let record = record?;
+            match record.kind().get() {
+                EOF => break,
+                EXTERN_SHEET
+                    if record.payload().get(2..).is_some_and(|p| {
+                        p.chunks_exact(6).any(|entry| entry[2..4] != entry[4..])
+                    }) =>
+                {
+                    return Ok(true);
+                },
+                _ => {},
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::cell_values) struct Movement {
+    source: Option<usize>,
+    restore: Vec<usize>,
+    crossed: Vec<usize>,
+    slot: usize,
+    restored: usize,
+}
+
+fn invalid() -> Error {
+    Error::InvalidData("invalid sheet move in tab patch".into())
+}
+
+impl Movement {
+    pub(in crate::cell_values) fn new(source: usize) -> Self {
+        Self {
+            source: Some(source),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::cell_values) fn read(op: &PatchOperation, order: &[usize]) -> Result<Self> {
+        let Some(value) = op.preconditions.get("moved") else {
+            if op.preconditions.contains_key("restore_spans") {
+                return Err(invalid());
+            }
+            return Ok(Self::default());
+        };
+        let index = |v: &serde_json::Value| {
+            v.as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or_else(invalid)
+        };
+        let source = index(value)?;
+        if source >= order.len() || !order.iter().copied().filter(|i| *i != source).is_sorted() {
+            return Err(invalid());
+        }
+        let mut movement = Self::new(source);
+        if let Some(slots) = op.preconditions.get("restore_spans") {
+            for v in slots.as_array().ok_or_else(invalid)? {
+                movement.restore.push(index(v)?);
+            }
+            if !movement.restore.windows(2).all(|w| w[0] < w[1]) {
+                return Err(invalid());
+            }
+        }
+        Ok(movement)
+    }
+
+    pub(super) fn finish(&self) -> Result<()> {
+        if self.restored != self.restore.len() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    pub(in crate::cell_values) fn write(
+        &self,
+        op: &mut PatchOperation,
+        inverse: &mut PatchOperation,
+        positions: &[usize],
+    ) {
+        if let Some(source) = self.source {
+            op.preconditions.insert("moved".into(), source.into());
+            inverse
+                .preconditions
+                .insert("moved".into(), positions[source].into());
+            if !self.crossed.is_empty() {
+                inverse
+                    .preconditions
+                    .insert("restore_spans".into(), serde_json::json!(self.crossed));
+            }
+            if !self.restore.is_empty() {
+                op.preconditions
+                    .insert("restore_spans".into(), serde_json::json!(self.restore));
+            }
+        }
+    }
+}
 
 pub(super) fn remap_extern_sheet(
     payload: &[u8],
     internal: &[u16],
     old_to_new: &[Option<usize>],
-    insert_index: Option<usize>,
+    movement: &mut Movement,
 ) -> Result<Vec<u8>> {
     if payload.len() < 2 {
         return Err(Error::InvalidRecord {
@@ -23,6 +151,8 @@ pub(super) fn remap_extern_sheet(
     }
     let mut output = payload.to_vec();
     for index in 0..count {
+        let slot = movement.slot;
+        movement.slot += 1;
         let offset = 2 + index * 6;
         if !internal.contains(&binary::read_u16_le_at(payload, offset)?) {
             continue;
@@ -41,33 +171,36 @@ pub(super) fn remap_extern_sheet(
                 message: "internal ExternSheet range is invalid".into(),
             });
         }
-        if insert_index.is_some_and(|insert| first < insert && insert <= last) {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "a worksheet cannot be inserted inside an existing 3-D reference range",
-            ));
-        }
-        let mut minimum = usize::MAX;
-        let mut maximum = 0;
-        for mapped in &old_to_new[first..=last] {
-            let new = mapped.ok_or_else(|| {
-                Error::refused(
-                    RefusalKind::UnsupportedOperation,
-                    "edit cells",
-                    "a formula or name still references the removed tab",
-                )
-            })?;
-            minimum = minimum.min(new);
-            maximum = maximum.max(new);
-        }
-        if maximum - minimum != last - first {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "the tab order would make a 3-D reference range noncontiguous",
-            ));
-        }
+        let mut surviving = old_to_new[first..=last].iter().copied().flatten();
+        let Some(start) = surviving.next() else {
+            output[offset + 2..offset + 6].fill(0xff);
+            continue;
+        };
+        let end = surviving.next_back().unwrap_or(start);
+        let (minimum, maximum) = if let Some(source) = movement.source {
+            if movement.restore.get(movement.restored) == Some(&slot) {
+                movement.restored += 1;
+                let target = old_to_new[source].ok_or_else(invalid)?;
+                if target + 1 == start && source > target {
+                    (target, end)
+                } else if end + 1 == target && source < target {
+                    (start, target)
+                } else {
+                    return Err(invalid());
+                }
+            } else if start > end {
+                movement.crossed.push(slot);
+                if source == first {
+                    (old_to_new[first + 1].ok_or_else(invalid)?, end)
+                } else {
+                    (start, old_to_new[last - 1].ok_or_else(invalid)?)
+                }
+            } else {
+                (start, end)
+            }
+        } else {
+            (start.min(end), start.max(end))
+        };
         let to_u16 = |value: usize| {
             u16::try_from(value)
                 .map_err(|_error| Error::InvalidData("ExternSheet tab exceeds u16".into()))

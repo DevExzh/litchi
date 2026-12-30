@@ -311,7 +311,7 @@ fn remove_refuses_the_last_tab_and_referenced_tabs() {
 
 /// `FormulaSheetRange.xls` holds 3-D references over a tab range.
 #[test]
-fn three_dimensional_ranges_follow_or_refuse_tab_moves() {
+fn three_dimensional_ranges_follow_surviving_endpoints() {
     let bytes = fixture("FormulaSheetRange.xls");
     let source = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
     let catalog = names(&source);
@@ -337,32 +337,86 @@ fn three_dimensional_ranges_follow_or_refuse_tab_moves() {
     let target = edit.commit().unwrap().into_parts().0;
     assert_eq!(formulas(target.bytes()).len(), before.len());
     assert_eq!(sorted(contents(&bytes)), sorted(contents(target.bytes())));
-    // Splitting a 3-D range by moving an interior tab out is refused, as is
-    // removing a tab a range covers or inserting inside a range.
-    let mut split: Vec<_> = (0..catalog.len()).map(Selector::from).collect();
-    split.swap(2, catalog.len() - 1);
-    split.swap(1, 2);
+    for (removed, expected) in [
+        (1, "Sheet3:Sheet5"),
+        (2, "Sheet2:Sheet5"),
+        (4, "Sheet2:Sheet4"),
+    ] {
+        let mut edit = source.edit();
+        edit.remove_sheet(Selector::from(removed)).unwrap();
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        let cells = formulas(target.bytes());
+        assert_eq!(cells.len(), 2);
+        assert!(
+            !cells.iter().any(|cell| cell.contains("Float(")),
+            "stale results: {cells:?}"
+        );
+        assert!(
+            cells.iter().all(|cell| cell.contains(expected)),
+            "{cells:?}"
+        );
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+        assert_eq!(
+            patch
+                .semantic()
+                .apply(&source)
+                .unwrap()
+                .into_parts()
+                .0
+                .bytes(),
+            target.bytes()
+        );
+    }
     let mut edit = source.edit();
-    let refusals = [
-        edit.reorder_sheets(&[
-            Selector::Position(Position::new(2)),
-            Selector::Position(Position::new(0)),
-            Selector::Position(Position::new(1)),
-            Selector::Position(Position::new(3)),
-            Selector::Position(Position::new(4)),
-        ]),
-        source
-            .edit()
-            .remove_sheet(Selector::Position(Position::new(2))),
-        source.edit().insert_sheet(Position::new(2), "Inside"),
-    ];
+    edit.insert_sheet(Position::new(2), "Inside").unwrap();
+    let added = edit.commit().unwrap().into_parts().0;
     assert!(
-        refusals.iter().all(|result| matches!(
-            result,
-            Err(Error::Refused(_) | Error::PatchConflict { .. } | Error::Internal(_))
-        )),
-        "{refusals:?}"
+        formulas(added.bytes())
+            .iter()
+            .all(|cell| cell.contains("Sheet2:Sheet5"))
     );
+}
+
+#[test]
+fn crossing_a_neighbouring_endpoint_is_not_a_swap() {
+    let source = Snapshot::from_bytes(fixture("FormulaSheetRange.xls"), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(2.into()).unwrap();
+    let source = edit.commit().unwrap().into_parts().0;
+    let mut edit = source.edit();
+    edit.remove_sheet(2.into()).unwrap();
+    let source = edit.commit().unwrap().into_parts().0;
+    for (from, to, span) in [
+        (1, 2, "'Sheet5'!"),
+        (2, 1, "'Sheet2'!"),
+        (0, 0, "'Sheet5:Sheet2'!"),
+    ] {
+        let mut edit = source.edit();
+        if from == to {
+            edit.reorder_sheets(&[0.into(), 2.into(), 1.into()])
+                .unwrap();
+        } else {
+            edit.move_sheet(from, to).unwrap();
+        }
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        let cells = &contents(target.bytes())[0].1;
+        assert!(cells.iter().any(|cell| cell.contains(span)), "{cells:?}");
+        let json = patch.semantic().to_deterministic_json().unwrap();
+        let semantic = SemanticPatch::from_deterministic_json(&json).unwrap();
+        assert_eq!(
+            semantic.apply(&source).unwrap().into_parts().0.bytes(),
+            target.bytes()
+        );
+        let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+        assert_eq!(contents(restored.bytes()), contents(source.bytes()));
+        assert_eq!(
+            patch.inverse().apply(&target).unwrap().bytes(),
+            source.bytes()
+        );
+    }
 }
 
 #[test]
