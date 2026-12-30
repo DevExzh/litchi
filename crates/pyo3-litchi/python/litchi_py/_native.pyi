@@ -2008,6 +2008,8 @@ class File:
         *,
         overwrite: bool = True,
         xlsx_xml_attribute_limit: Optional[int] = None,
+        new_password: Optional[str] = None,
+        remove_password: bool = False,
     ) -> int:
         """Save the File atomically, in its own format, to the path it was
         opened from or to ``path``; return the bytes written.
@@ -2029,6 +2031,8 @@ class File:
         *,
         overwrite: bool = True,
         xlsx_xml_attribute_limit: Optional[int] = None,
+        new_password: Optional[str] = None,
+        remove_password: bool = False,
     ) -> int:
         """Save the File atomically to ``path``; the File keeps the path it
         was opened from."""
@@ -2153,6 +2157,9 @@ class File:
         ...
     def validate(self) -> Validation:
         """Check the package structure, read-only."""
+        ...
+    def unlock(self, password: str) -> File:
+        """Return an unlocked File. OOXML edits and saves retain the password."""
         ...
     def unsign(self) -> File:
         """A File that may edit this signed document: its first write removes

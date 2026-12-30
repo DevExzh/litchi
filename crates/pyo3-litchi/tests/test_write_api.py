@@ -87,8 +87,7 @@ READ_ONLY: Tuple[Tuple[str, str], ...] = ()
 ODP_INPUT = "odf/odp/tdf169979.odp"
 #: Python suggestion of a document_protected error on a locked file.
 PROTECTED_SUGGESTION = (
-    "remove the password in the application that created the file; "
-    "litchi_py cannot unlock encrypted documents yet"
+    "open the file with litchi_py.open and call File.unlock(password)"
 )
 SIGNED_SUGGESTION = (
     "remove the signature explicitly with File.unsign() before editing; "

@@ -217,6 +217,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     )
                 })))
             },
+            (_, Item::Table(table), Kind::Column) => {
+                let Some(index) = pick(select, table.column_count()?) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.map(|i| {
+                    parent.child(
+                        Kind::Column,
+                        Item::Column(Arc::clone(table), i),
+                        Position::new(i),
+                    )
+                })))
+            },
             (_, Item::Table(table), Kind::Row) => {
                 let rows = table.rows()?;
                 let Some(index) = pick(select, rows.len()) else {
@@ -587,7 +599,10 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     .get(*at)
                     .map_or(0, |structure| structure.levels.len()),
             ),
-            (Item::Table(table), _) => out.kind("tr", table.row_count()?),
+            (Item::Table(table), _) => {
+                out.kind("tr", table.row_count()?);
+                out.kind("col", table.column_count()?);
+            },
             (Item::Row(row), _) => out.kind("tc", row.cell_count()?),
             (Item::Cell(cell, _), _) => out.kind("p", cell.paragraphs()?.len()),
             (Item::Story { story, .. }, _) => out.kind("p", story.paragraphs().len()),

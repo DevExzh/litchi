@@ -222,8 +222,12 @@ impl Paragraph {
         )))
     }
 
-    /// Source offsets on the same visible axis as `addressable_runs`.
-    pub(crate) fn addressable_run_starts(&self) -> Result<impl Iterator<Item = usize>> {
+    /// Byte offsets of [`Self::addressable_runs`] in this paragraph's XML.
+    /// Use only with the original paragraph bytes and namespace bindings.
+    ///
+    /// # Errors
+    /// Returns the same XML and resource errors as [`Self::addressable_runs`].
+    pub fn addressable_run_starts(&self) -> Result<impl Iterator<Item = usize>> {
         Ok(self
             .run_candidates::<true>(EditKind::Structure)?
             .into_iter()

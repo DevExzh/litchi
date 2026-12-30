@@ -165,14 +165,16 @@ impl File {
                 }
                 #[cfg(feature = "doc")]
                 if matches!(self, File::Doc(_))
-                    && doc::candidate(&item)
-                    && items.peek().is_some_and(|(_, next)| doc::candidate(next))
+                    && doc::candidate(&item, edit.doc_replay)
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| doc::candidate(next, edit.doc_replay))
                 {
                     edit.flush_pending()?;
                     let mut group = vec![item];
-                    while let Some((_, next)) = items
-                        .next_if(|(n, next)| *n < limits.max_operations() && doc::candidate(next))
-                    {
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations() && doc::candidate(next, edit.doc_replay)
+                    }) {
                         group.push(next);
                     }
                     doc::apply(edit, &group, options, results)?;
@@ -466,7 +468,7 @@ impl File {
                             && (item.props.is_none()
                                 || !matches!(
                                     self.format(),
-                                    Some(FileFormat::Xls | FileFormat::Xlsx)
+                                    Some(FileFormat::Xls | FileFormat::Xlsx | FileFormat::Docx)
                                 )) =>
                     {
                         let path = match remove_fields(&item) {

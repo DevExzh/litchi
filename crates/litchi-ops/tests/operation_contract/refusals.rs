@@ -56,65 +56,6 @@ fn structural(file: &File, verb: &str, a: &str, b: &str) -> Result<()> {
     .map(drop)
 }
 
-#[cfg(feature = "encryption")]
-fn encrypted(fmt: FileFormat) -> File {
-    let path = match fmt {
-        Xlsx => "microsoft-office/excel/excel-encrypted.xlsx",
-        Xlsb => "microsoft-office/excel/excel-encrypted.xlsb",
-        Docx => "microsoft-office/word/word-encrypted.docx",
-        _ => unreachable!(),
-    };
-    let File::Locked(locked) = fixture(path) else {
-        panic!("{fmt:?} expected encrypted input")
-    };
-    locked
-        .unlock(litchi_ops::Password::new(
-            if fmt == Docx {
-                "Office42!"
-            } else {
-                "OfficeFixture42!"
-            }
-            .into(),
-        ))
-        .unwrap()
-}
-
-#[cfg(feature = "encryption")]
-fn protected(file: &File, verb: &str) -> Result<()> {
-    let word = file.format() == Some(Docx);
-    let (parent, kind, target) = if word {
-        ("/body", "paragraph", "/body/p[1]")
-    } else {
-        ("/", "sheet", "/sheet[1]")
-    };
-    match verb {
-        "set" => change(
-            file,
-            target,
-            if word { &["text=New"] } else { &["name=New"] },
-        ),
-        "add" => insert(file, parent, kind, &[]),
-        "edit" => file.edit(|_| Ok(())).map(drop),
-        "batch" => rejected_batch(
-            file,
-            r#"[{"command":"set","path":"/","props":{"title":"New"}}]"#,
-        ),
-        "save" => file
-            .save_as(
-                tempfile::tempdir()
-                    .unwrap()
-                    .path()
-                    .join(match file.format() {
-                        Some(Docx) => "edited.docx",
-                        Some(Xlsb) => "edited.xlsb",
-                        _ => "edited.xlsx",
-                    }),
-            )
-            .map(drop),
-        _ => structural(file, verb, target, "/body/p[2]"),
-    }
-}
-
 fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
     let p = "/body/p[1]";
     let a = add(f, "/body", "paragraph", &["text=First"]);
@@ -702,8 +643,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
 fn refused_contexts_report_the_declared_code() {
     for fmt in FORMATS {
         let file = create(fmt).unwrap();
-        #[cfg(feature = "encryption")]
-        let mut unlocked = None;
         for gap in Capabilities::of(fmt).gaps() {
             let op = match gap.subject() {
                 Subject::OperationWire {
@@ -726,10 +665,6 @@ fn refused_contexts_report_the_declared_code() {
             let outcome = match op {
                 ("create", _, _) => creation(fmt, context),
                 ("get", "metadata", "path-read") => file.get("/metadata").map(drop),
-                #[cfg(feature = "encryption")]
-                (_, _, "encrypted-without-reencrypt" | "unlocked-encrypted-owner") => {
-                    protected(unlocked.get_or_insert_with(|| encrypted(fmt)), verb)
-                },
                 _ => match fmt {
                     Docx => word(&file, op),
                     Rtf => rtf(op),

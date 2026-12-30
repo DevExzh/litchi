@@ -12,12 +12,14 @@ use litchi_core::{
 use litchi_doc::body_text::{Error as BodyError, Refusal};
 use litchi_doc::package::edit::Error as NativeError;
 
-fn failure(error: NativeError) -> Error {
+pub(super) fn failure(error: NativeError) -> Error {
     let NativeError::Body(BodyError::Refused(reason)) = &error else {
         return error.into();
     };
     let message = match reason {
-        Refusal::NestedTable => "the DOC row contains a nested table",
+        Refusal::NestedTable => {
+            "the DOC edit touches a nested table in this row or at the next row boundary"
+        },
         Refusal::VerticallyMergedRow => "the DOC row participates in a vertical merge",
         Refusal::TrackedText => "the DOC row contains tracked changes",
         Refusal::AnchoredContent => "the DOC row contains a picture, note or anchored range",
@@ -28,6 +30,12 @@ fn failure(error: NativeError) -> Error {
             )
             .with_format(FileFormat::Doc)
             .with_suggestion("resolve it in Word before editing this row");
+        },
+        Refusal::ParagraphLayoutDependency => {
+            "the DOC row has shared or oversized paragraph formatting"
+        },
+        Refusal::ExternalTableProperties => {
+            "the DOC row has inconsistent external formatting records"
         },
         Refusal::ComplexField => "the DOC row boundary crosses a field",
         Refusal::ComplexTableCell => "the DOC row has incomplete cell or row marks",
@@ -47,6 +55,25 @@ pub(in crate::format::doc) fn remove(
     match node.item() {
         Item::Table(t) => edit.remove_table(t),
         Item::Row(r) => edit.remove_table_row(r),
+        Item::Cell(..) => {
+            let missing = || unsupported("DOC cell has no owning row");
+            let (table, row, at) = node.cell_owner()?.ok_or_else(missing)?;
+            edit.remove_table_cells(
+                &table,
+                Some(Position::new(row)),
+                Position::new(usize::from(at)),
+            )
+        },
+        Item::Column(table, at) => {
+            let rows = table.iter_rows().as_slice();
+            super::cells::columns(rows)?;
+            limit(
+                LimitKind::ExpandedTargets,
+                rows.len(),
+                limits.max_expanded_targets(),
+            )?;
+            edit.remove_table_cells(table, None, Position::new(*at))
+        },
         _ => return Err(unsupported("select a DOC table or row")),
     }
     .map_err(failure)?;

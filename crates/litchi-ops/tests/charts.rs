@@ -384,7 +384,7 @@ fn signed_and_encrypted_packages_refuse_chart_writes() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn encrypted_packages_refuse_plaintext_chart_publication() {
+fn chart_publication_preserves_the_password() {
     use litchi_ops::Password;
     let clear = deck().to_bytes().unwrap();
     let encrypted = litchi_pptx::encryption::encrypt(
@@ -398,10 +398,11 @@ fn encrypted_packages_refuse_plaintext_chart_publication() {
         panic!("encrypted")
     };
     let source = locked.unlock(Password::new("pw".to_owned())).unwrap();
-    assert_eq!(
-        source.add("/slide[1]", chart()).unwrap_err().code(),
-        Code::DocumentProtected
-    );
+    let edited = source.add("/slide[1]", chart()).unwrap().file;
+    assert!(matches!(
+        litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap(),
+        File::Locked(_)
+    ));
 }
 
 fn workbook() -> File {
