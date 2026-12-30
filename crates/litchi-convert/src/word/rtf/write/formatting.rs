@@ -14,6 +14,16 @@ use litchi_core::RGBColor;
 pub(super) const MAX_TWIPS: i32 = 31_680;
 
 impl Writer<'_, '_, '_> {
+    /// A change to the break ends before the next paragraph's controls.
+    pub(super) fn paragraph_break(&mut self, mark: &RunProps) -> Result<()> {
+        if mark.revision.is_none() {
+            return self.raw("\\par ");
+        }
+        self.raw("{")?;
+        self.run_props(mark)?;
+        self.raw("\\par}")
+    }
+
     pub(super) fn run_props(&mut self, p: &RunProps) -> Result<()> {
         if is_complex(p) {
             let mut p = p.clone();

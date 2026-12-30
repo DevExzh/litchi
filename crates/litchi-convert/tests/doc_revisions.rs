@@ -69,6 +69,17 @@ fn moving_a_paragraph_tracks_its_boundary_at_both_ends() {
     }
 }
 
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_tracks_the_break_with_the_moved_paragraph() {
+    let output = convert(MOVES, FileFormat::Rtf, &Options::new()).unwrap();
+    let rtf = String::from_utf8(output.output).unwrap();
+    let mut marks = rtf.split(r"\par}").filter_map(|s| s.rsplit_once('{'));
+    for control in [r"\deleted", r"\revised"] {
+        assert!(marks.next().unwrap().1.contains(control));
+    }
+}
+
 #[test]
 fn deleted_word_and_cell_do_not_become_ordinary_text() {
     let input = include_bytes!("../../../test-data/officecli/examples/word/revisions.docx");

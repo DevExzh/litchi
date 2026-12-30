@@ -837,7 +837,7 @@ impl Writer<'_, '_, '_> {
                         self.inline(item)?;
                     }
                     if i + 1 < blocks.len() {
-                        self.raw("\\par ")?;
+                        self.paragraph_break(&p.mark)?;
                     }
                 },
                 Block::Table(t) => {
