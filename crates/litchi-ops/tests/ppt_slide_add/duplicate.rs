@@ -391,3 +391,41 @@ fn a_smaller_layout_keeps_text_and_allows_overrides_in_either_order() {
         }
     }
 }
+
+#[test]
+fn copy_text_respects_the_table_and_reports_removed_animation_targets() {
+    let deck = eager(&fixture(
+        "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+    ));
+    let mut item = BatchItem::new("add");
+    item.kind = Some("slide".into());
+    item.parent = Some("/".into());
+    let fields = |index| {
+        Props::from_wire([
+            ("duplicateFrom", index),
+            ("layout", "titleOnly"),
+            ("text", "Supplement"),
+        ])
+    };
+    item.props = Some(fields("2"));
+    let animated = deck.apply(&item).unwrap();
+    assert!(
+        animated
+            .value()
+            .warnings
+            .iter()
+            .any(|w| w.message().contains("slide 4"))
+    );
+    item.props = Some(fields("3"));
+    let table = deck.apply(item).unwrap();
+    let pkg = litchi_ppt::Package::from_bytes(&table.file().to_bytes().unwrap()).unwrap();
+    let view = pkg.presentation().unwrap();
+    let copy = view.slide_at(3).unwrap().unwrap();
+    let art = copy.officeart_drawing().unwrap().unwrap();
+    let bounds = |i| {
+        litchi_ppt::odraw::anchor(&art.shapes()[i])
+            .unwrap()
+            .unwrap()
+    };
+    assert!(bounds(2).top() >= bounds(1).bottom());
+}

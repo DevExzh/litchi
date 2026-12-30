@@ -99,6 +99,7 @@ impl Transaction {
             edited = super::persisted_record(&draft.working, pid)?;
             (&draft, edited.as_slice())
         };
+        let lost_effects = owner.animation_warnings.len() - self.animation_warnings.len();
         super::order::outline(&owner.working, index)?;
         let mut resources = Resources::default();
         let allocation = blank::allocate(&self.working, &self.inserted_records)?;
@@ -132,7 +133,14 @@ impl Transaction {
             resources.reserve_slide(slide.persist_id());
             self.copy_notes(index, notes, note_id, slide.slide_id(), &mut resources)?;
         }
-        resources.publish(self)
+        resources.publish(self)?;
+        if lost_effects != 0 {
+            self.animation_warnings.push(format!(
+                "Removed {lost_effects} text animation targets on slide {} because the copy replaces their text.",
+                destination.get()+1
+            ));
+        }
+        Ok(())
     }
 
     fn copy_notes(
