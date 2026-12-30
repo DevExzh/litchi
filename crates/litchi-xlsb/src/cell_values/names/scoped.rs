@@ -48,8 +48,9 @@ impl Scoped {
         kind: crate::raw::Kind,
         payload: &[u8],
         limits: crate::raw::Limits,
+        dropped_tables: &HashSet<u32>,
     ) -> Result<()> {
-        if self.live.is_empty() {
+        if self.live.is_empty() && dropped_tables.is_empty() {
             return Ok(());
         }
         for [body, extra] in crate::sheet::settings::formulas(kind, payload, limits)? {
@@ -61,6 +62,21 @@ impl Scoped {
                 limits,
             )
             .parse()?;
+            if !dropped_tables.is_empty()
+                && tokens.iter().any(|token| match token {
+                    Token::TableReference(r) => {
+                        r.list_index.is_some_and(|id| dropped_tables.contains(&id))
+                    },
+                    Token::Unknown(_) => true,
+                    _ => false,
+                })
+            {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "remove_sheet",
+                    "a worksheet rule may refer to the table. Change the rule in Excel before deleting the sheet",
+                ));
+            }
             self.retain_references(&tokens);
         }
         Ok(())

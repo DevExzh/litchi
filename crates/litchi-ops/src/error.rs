@@ -3435,6 +3435,11 @@ impl From<litchi_xlsb::package::PackageError> for Error {
     fn from(error: litchi_xlsb::package::PackageError) -> Self {
         let class = error.classify();
         let message = match &error {
+            litchi_xlsb::package::PackageError::Refused(reason)
+                if reason.operation() == "remove_sheet" =>
+            {
+                Cow::Borrowed(reason.reason())
+            },
             litchi_xlsb::package::PackageError::Sparkline(
                 litchi_xlsb::sparkline::Error::Limit { .. }
                 | litchi_xlsb::sparkline::Error::UnsupportedPlacement,

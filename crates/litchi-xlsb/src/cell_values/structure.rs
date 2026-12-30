@@ -3801,11 +3801,12 @@ fn removal_candidate(
         .collect::<Vec<_>>();
     let (roots, modeled_parts) =
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
-    reject_unmodeled_binary_sheet_name_dependencies(&workbook.package)?;
+    let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed)?;
     let mut names = super::names::Scoped::new(workbook, &removed);
     reject_surviving_binary_sheet_dependencies(
         &workbook.package,
         &modeled_parts,
+        &dropped_tables,
         workbook.raw_limits_value(),
         &mut names,
     )?;
@@ -4150,28 +4151,10 @@ fn modeled_sheet_removal_parts(
     Ok((roots, modeled))
 }
 
-fn reject_unmodeled_binary_sheet_name_dependencies(package: &litchi_opc::OpcPackage) -> Result<()> {
-    const XLSB_PIVOT_CACHE_DEFINITION_CONTENT_TYPE: &str =
-        "application/vnd.ms-excel.pivotCacheDefinition";
-    if package.iter_parts().any(|part| {
-        part.content_type()
-            .eq_ignore_ascii_case(XLSB_PIVOT_CACHE_DEFINITION_CONTENT_TYPE)
-            || part
-                .content_type()
-                .eq_ignore_ascii_case("application/vnd.ms-excel.table")
-    }) {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit",
-            "sheet removal requires a disposition for XLSB pivot-cache or table formula dependencies",
-        ));
-    }
-    Ok(())
-}
-
 fn reject_surviving_binary_sheet_dependencies(
     package: &litchi_opc::OpcPackage,
     removed_parts: &HashSet<PackURI>,
+    dropped_tables: &HashSet<u32>,
     raw_limits: crate::raw::Limits,
     names: &mut super::names::Scoped,
 ) -> Result<()> {
@@ -4202,7 +4185,12 @@ fn reject_surviving_binary_sheet_dependencies(
                 | kind::D_VAL14
                 | kind::BEGIN_CF_RULE14
                 | kind::CFVO14 => {
-                    names.retain_rule(record.kind(), record.payload(), raw_limits)?;
+                    names.retain_rule(
+                        record.kind(),
+                        record.payload(),
+                        raw_limits,
+                        dropped_tables,
+                    )?;
                 },
                 kind::H_LINK => {
                     let hyperlink =
@@ -4694,8 +4682,8 @@ fn check_formula_targets(
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal requires a disposition for a formula referencing a removed tab",
+                "remove_sheet",
+                "a formula refers to a table or name on this sheet. Redirect it in Excel before deleting the sheet",
             ));
         }
     }
@@ -5323,14 +5311,11 @@ fn check_catalog_dependencies(
             || content_type == "application/vnd.ms-excel.timelinecache+xml"
             || content_type == "application/vnd.ms-excel.timeline+xml"
             || content_type.eq_ignore_ascii_case(crate::data_model::DATA_MODEL_CONTENT_TYPE)
-            || content_type.eq_ignore_ascii_case(
-                crate::package::connections::package::CONNECTIONS_CONTENT_TYPE,
-            )
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "remove the sheet in Excel to update its slicer, timeline, data model or connection dependencies",
+                "remove the sheet in Excel to update its slicer, timeline or data model dependencies",
             ));
         }
     }

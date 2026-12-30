@@ -461,7 +461,11 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         (_, "sheet", "order-opaque-dependencies" | "vba-dependency") => {
             let file = fixture(match (verb, context) {
                 ("add", "vba-dependency") => "microsoft-office/excel/excel-recorded-macro.xlsb",
-                ("remove", _) => "microsoft-office/excel/excel-connections.xlsb",
+                ("remove", _) => {
+                    return fixture("microsoft-office/excel/excel-connections.xlsb")
+                        .remove("/sheet[2]")
+                        .map(drop);
+                },
                 _ => "microsoft-office/excel/excel-revisions.xlsb",
             });
             if verb == "add" {

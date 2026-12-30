@@ -41,3 +41,26 @@ fn shared_printer_settings_survive_until_the_last_owner_is_removed() {
         source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn connections_without_sheet_parameters_stay_byte_identical() {
+    let source = super::package_with_connections();
+    let uri = PackURI::new("/xl/connections.bin").unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_sheet("B").unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        commit
+            .package()
+            .opc_package()
+            .get_part(&uri)
+            .unwrap()
+            .blob(),
+        source.opc_package().get_part(&uri).unwrap().blob()
+    );
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(
+        undo.package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
+}

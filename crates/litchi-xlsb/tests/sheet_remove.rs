@@ -1465,7 +1465,6 @@ fn opaque_ordinal_owners_are_typed_removal_guards() {
     let cases = [
         ("VBA project", package_with_vba_project()),
         ("shared workbook", package_with_shared_workbook()),
-        ("connections", package_with_connections()),
         ("data model", package_with_data_model()),
         (
             "orphan volatile owner",
