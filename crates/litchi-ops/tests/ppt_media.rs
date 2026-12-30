@@ -224,7 +224,7 @@ fn conflicts_and_warning_keys() {
 #[test]
 fn change_back_in_one_batch_and_keep_finite_playback() {
     let source = blank();
-    let deck = source.apply(&add("media", "song.mp3")).unwrap();
+    let deck = source.apply(add("media", "song.mp3")).unwrap();
     let file = deck.file();
     for (key, b, a) in [
         ("autoStart", "false", "true"),
