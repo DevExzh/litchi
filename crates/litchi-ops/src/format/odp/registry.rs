@@ -770,7 +770,7 @@ const fn operation_gap(
 }
 
 /// The ODP write contexts the adapter refuses.
-pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 7] = [
     operation_gap(
         "set",
         "run",
@@ -812,13 +812,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
         "referenced-object",
         "ODP reference rewriting",
         "Removing a drawing from notes or one referenced by ID is refused, but removing or renaming a drawing can leave links to its old name.",
-    ),
-    operation_gap(
-        "get",
-        "metadata",
-        "path-read",
-        "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        "`set(\"/metadata\", ..)` writes meta.xml; the path is set-only, and reads go through File::metadata() and the root node's properties",
     ),
     operation_gap(
         "set",

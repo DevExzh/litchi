@@ -140,6 +140,21 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
     (main, spent)
 }
 
+/// A final property edit also retains a pair of main parts.
+pub(in crate::batch::dump) fn metadata_near(items: &[BatchItem<'static>], reserve: usize) -> bool {
+    let (main, spent) = charge((BLANK, 0), items);
+    let overhead = reserve
+        .saturating_add(main.saturating_mul(2))
+        .saturating_add(REFERENCES);
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    if spent.saturating_add(overhead) <= limit {
+        return false;
+    }
+    let steps = steps(items);
+    let (_, separate) = separate(&steps);
+    separate.max(atomic(&steps)).saturating_add(overhead) > limit
+}
+
 /// Charge the ordinary commands once. Commit each optional table only if
 /// the final story import still fits after it in both replay modes.
 /// Only a table that would fit without the import can justify a retry.

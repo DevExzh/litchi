@@ -86,10 +86,6 @@ fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         && matches!(node.placement(), None | Some(super::Placement::End))
         && node.props().get(Key::wire("align")).is_some()
         && node.props().get(Key::wire("text")).is_none()
-        && !node.props().iter().any(|(key, _)| {
-            matches!(key.as_str().len(), 5 | 7 | 9)
-                && super::super::paragraph::canonical(key.as_str()).eq_ignore_ascii_case("style")
-        })
 }
 
 // Direct list additions carry text on the paragraph itself. Character

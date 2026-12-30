@@ -735,6 +735,18 @@ pub(crate) fn set<'p, 'v>(
             "a set needs at least one property",
         ));
     }
+    if file.format() != litchi_core::FileFormat::Pages
+        && let Some(path) = target.path()
+        && matches!(crate::node::metadata::target(path.path()), Some(None))
+        && (file.format() != litchi_core::FileFormat::Numbers || super::find(file, path)?.is_none())
+        && let Some((key, _)) = props.iter().next()
+    {
+        return Err(refusal(
+            Code::UnsupportedProperty,
+            "document properties are read-only in Numbers and Keynote",
+        )
+        .with_property_wire(key.as_str()));
+    }
     match file.owner() {
         #[cfg(feature = "pages")]
         Owner::Pages(package) => super::pages::set(file, package, &target, &props, limits),

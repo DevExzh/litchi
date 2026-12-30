@@ -251,7 +251,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             "revision" => (true, false, false),
             "section" | "shape" | "textbox" => (true, true, false),
             // The root sets the core document properties.
-            "document" => (true, false, false),
+            "document" | "metadata" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
             "style" | "abstractNum" | "num" | "level" | "header" | "footer" | "footnote"
             | "endnote" => (true, true, true),
@@ -277,6 +277,8 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "{}",
                     property.name()
                 );
+            } else if element.name() == "metadata" {
+                assert!(property.get() && property.set() && !property.add());
             } else if writable_element {
                 let paragraph_initial_run = element.name() == "paragraph"
                     && matches!(
@@ -332,7 +334,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name(),
                     "revision.author" | "revision.date" | "revision.id" | "revision.type"
                 ) {
-                    assert!(property.add() && !property.set() && !property.get());
+                    assert!(property.add() && property.set() && !property.get());
                 } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
@@ -810,20 +812,10 @@ fn docx_write_context_gaps_are_explicit() {
             )
         })
         .collect();
-    assert_eq!(operation_gaps.len(), 18);
+    assert_eq!(operation_gaps.len(), 14);
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
-        Subject::OperationWire {
-            verb: "set",
-            element: "paragraph",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "set",
-            element: "run",
-            context: "wrapped-or-unproven-selection",
-        },
         Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
@@ -857,17 +849,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "move",
-            element: "paragraph/run",
             context: "complex-leaf-content",
-        },
-        Subject::OperationWire {
-            verb: "swap",
-            element: "paragraph/run",
-            context: "nested-or-unproven-selection",
         },
         Subject::OperationWire {
             verb: "swap",
@@ -882,7 +864,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "create",
             element: "document",
-            context: "noncore-initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
     ] {
         assert!(subjects.contains(&expected), "missing {expected:?}");
@@ -897,7 +879,7 @@ fn docx_write_context_gaps_are_explicit() {
     }));
     for (verb, context) in [
         ("create", "strict-conformance"),
-        ("create", "noncore-initial-metadata"),
+        ("create", "unrepresentable-initial-metadata"),
     ] {
         assert!(
             json_gaps.iter().any(|gap| {
@@ -1133,7 +1115,9 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 );
             assert_eq!(
                 property.set(),
-                sort || cell_write
+                element.name() == "metadata"
+                    || sort
+                    || cell_write
                     || sheet_write
                     || dimension_write
                     || (element.name() == "column" && property.name() == "numberformat")
@@ -1721,7 +1705,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 && matches!(property.name(), "x" | "y" | "width" | "height");
             assert_eq!(
                 property.set(),
-                text_write
+                element.name() == "metadata" || text_write
                     || shape_geometry_write
                     || animation
                     || (element.name() == "zoom" && property.name() != "type")
@@ -2018,12 +2002,12 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(operations.set, "PPT {name} setter");
         assert_eq!(
             operations.add,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} insertion"
         );
         assert_eq!(
             operations.remove,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} removal"
         );
     }
