@@ -435,11 +435,22 @@ impl super::Transaction {
             )
         });
         let mut target = None;
+        let mut text_boxes = Vec::new();
         let slots = drawing(
             &persisted_record(&self.working, persist)?,
             PlaceholderContext::PresentationSlide,
             self.working.limits,
             &mut |shape| {
+                if matches!(geometry, Geometry::Blank | Geometry::TitleOnly)
+                    && shape.depth == 2
+                    && blank::find_nested(shape.bytes, &[0xf00d])?.is_some()
+                    && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
+                {
+                    text_boxes.push(Anchor::parse(
+                        anchor,
+                        &crate::client_anchor::Limits::default(),
+                    )?);
+                }
                 let Some(ph) = shape.placeholder else {
                     return Ok(());
                 };
@@ -540,6 +551,7 @@ impl super::Transaction {
             return self.set_shape_text(target, breaks(value, '\r').into_owned());
         }
         ph.position = -1;
+        let bounds = placement::below_text(bounds, &text_boxes)?;
         self.append_to_drawing(position, 1, true, &|next| {
             slot.shape(
                 next,

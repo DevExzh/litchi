@@ -109,8 +109,9 @@ manual line break (a vertical tab).
 
 Use `duplicateFrom=1` to copy the first slide. You can also supply a
 compatible `layout`, `title` and `text` to change the copy’s layout, title
-and first body or subtitle. Set the name, timing, visibility or background
-separately on the copy.
+and first body or subtitle. On a Blank or Title Only copy without a body
+slot, `text` adds a separate placeholder below existing text when space
+allows. Set the name, timing, visibility or background separately on the copy.
 
 Litchi cannot yet duplicate PPT slides saved by PowerPoint 2007 or later,
 or slides with notes, pictures or embedded objects. Duplicate those slides

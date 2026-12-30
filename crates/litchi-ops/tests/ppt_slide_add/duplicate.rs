@@ -167,3 +167,32 @@ fn a_modern_slide_copy_names_the_powerpoint_version_limit() {
         );
     }
 }
+
+#[test]
+fn an_extra_body_on_a_copy_stays_below_the_title_and_existing_text() {
+    use litchi_ppt::{Package, odraw};
+    let file = eager(&fixture("ole/ppt/photo-album.ppt"));
+    for layout in ["blank", "titleOnly"] {
+        let node = NewNode::wire("slide")
+            .prop(Key::wire("duplicateFrom"), 1)
+            .prop(Key::wire("layout"), layout)
+            .prop(Key::wire("title"), "New title")
+            .prop(Key::wire("text"), "New body");
+        let added = file.add("/", node).unwrap().file;
+        let package = Package::from_bytes(&added.to_bytes().unwrap()).unwrap();
+        let reader = package.presentation().unwrap();
+        let page = reader.slide_at(1).unwrap().unwrap();
+        let drawing = page.officeart_drawing().unwrap().unwrap();
+        let shapes = drawing.shapes();
+        assert_eq!(shapes.len(), 3);
+        let body = odraw::anchor(&shapes[2]).unwrap().unwrap();
+        for prior in &shapes[..2] {
+            assert!(
+                body.top() >= odraw::anchor(prior).unwrap().unwrap().bottom(),
+                "{layout}"
+            );
+        }
+        assert!(body.height() > 0);
+        assert_eq!(page.shapes().unwrap()[2].paragraph_text(), Some("New body"));
+    }
+}
