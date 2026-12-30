@@ -206,3 +206,41 @@ fn added_table_cells_explicitly_disable_fill_without_changing_builder_defaults()
         }
     }
 }
+
+#[test]
+fn crossing_a_merge_preserves_formatted_paragraphs() {
+    use litchi_ppt::writer::{Paragraph, TextRun};
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 0, 0, 120, 40, "Title").unwrap();
+    let mut table = Table::new(3, 3).unwrap();
+    table.merge_cells(0, 0, 2, 2).unwrap();
+    table
+        .set_cell_paragraphs(
+            0,
+            0,
+            vec![
+                Paragraph::with_runs(vec![TextRun::new("Bold").bold(), TextRun::new(" rest")]),
+                Paragraph::new("Next"),
+            ],
+        )
+        .unwrap();
+    writer.add_table(slide, 72, 120, table).unwrap();
+    let source = writer.build().unwrap();
+    let body = |file: &Package| {
+        let view = file.presentation().unwrap();
+        let slide = view.slide_at(0).unwrap().unwrap();
+        let table = slide.shapes().unwrap()[1].as_table().unwrap();
+        slide
+            .shape_text_runs(table.cell_shape_id(0, 0).unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    let before = body(&source);
+    assert!(before.runs().len() >= 2);
+    assert_eq!(before.text(), "Bold rest\rNext");
+    for change in [InsertRow, InsertColumn, RemoveRow, RemoveColumn] {
+        let published = apply(&source, change(Position::new(1)));
+        assert_eq!(body(&published), before);
+    }
+}

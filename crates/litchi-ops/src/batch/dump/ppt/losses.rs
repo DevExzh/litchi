@@ -44,7 +44,7 @@ static MESSAGES: [&str; 18] = [
     "PPT dump leaves out transitions, animations, timings and hidden slides",
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
-    "PPT dump restores table grids and text. Formatting, object names and stacking order can differ",
+    "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
     "PPT dump leaves out table merges that cannot be replayed",
 ];
 

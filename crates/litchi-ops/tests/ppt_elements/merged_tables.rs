@@ -182,3 +182,19 @@ fn covered_seeds_name_the_caller_and_leave_other_properties_editable() {
         }
     }
 }
+
+#[test]
+fn an_embedded_powerpoint_grid_cannot_be_left_out_of_sync() {
+    let source = fixture("microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    let file = super::eager(&source);
+    let table = "/slide[3]/table[1]";
+    for kind in ["tr", "col"] {
+        let err = file.add(table, NewNode::wire(kind)).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        let err = file
+            .remove(format!("{table}/{kind}[2]").as_str())
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
