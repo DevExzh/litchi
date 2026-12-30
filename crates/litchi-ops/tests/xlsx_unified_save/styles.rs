@@ -312,3 +312,49 @@ fn clearing_a_font_color_keeps_its_extension_bytes() {
         assert_eq!(xml.matches(extra).count(), 2);
     }
 }
+
+#[test]
+fn clearing_a_hidden_color_prevents_it_from_returning_with_the_line() {
+    for strict in [false, true] {
+        let initial = with_logical_edges(strict)
+            .set(CELL, Props::from_wire([("border.diagonal.color", "red")]))
+            .unwrap();
+        let bytes = settings::modify(&initial.to_bytes().unwrap(), |parts| {
+            let xml = parts.get_mut(STYLES).unwrap();
+            *xml = xml.replace(
+                r#" style="thin""#,
+                if strict { r#" style="none""# } else { "" },
+            );
+        });
+        let book = open_bytes_owner(bytes, false);
+        for (name, key) in [
+            ("border.start.color", "border.left"),
+            ("border.right.color", "border.right"),
+            ("border.top.color", "border.top"),
+            ("border.bottom.color", "border.bottom"),
+            ("border.diagonal.color", "border.diagonal"),
+        ] {
+            let cleared = edit_and_undo(&book, Props::from_wire([(name, "none")]));
+            let visible = cleared
+                .set(CELL, Props::from_wire([(key, "thick")]))
+                .unwrap();
+            assert_eq!(property(&visible, key).as_deref(), Some("thick"));
+            assert_eq!(property(&visible, &format!("{key}.color")), None);
+        }
+    }
+}
+
+#[test]
+fn empty_logical_edges_mask_the_physical_lines() {
+    let bytes = settings::modify(&mixed_edges().to_bytes().unwrap(), |parts| {
+        let xml = parts.get_mut(STYLES).unwrap();
+        *xml = xml.replace(r#" style="thin""#, "");
+    });
+    let book = open_bytes_owner(bytes, false);
+    assert_eq!(property(&book, "border.left"), None);
+    assert_eq!(property(&book, "border.right"), None);
+    let cleared = edit_and_undo(&book, Props::from_wire([("border.start.color", "none")]));
+    let visible = edit_and_undo(&cleared, Props::from_wire([("border.left", "double")]));
+    assert_eq!(property(&visible, "border.left").as_deref(), Some("double"));
+    assert_eq!(property(&visible, "border.left.color"), None);
+}

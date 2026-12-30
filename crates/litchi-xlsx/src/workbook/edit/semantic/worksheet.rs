@@ -1625,7 +1625,7 @@ impl Sheet<'_> {
                 &merged,
                 self.effective_typed_format(address)?
                     .as_ref()
-                    .and_then(Format::border),
+                    .and_then(Format::border_record),
             )
         {
             self.edit.discard_border(self.position, address)?;
@@ -2165,21 +2165,27 @@ fn border_side_matches(
 
 pub(super) fn border_change_matches_source(
     change: &BorderChange,
-    source: Option<&cell_format::Border>,
+    record: Option<&cell_format::BorderRecord>,
 ) -> bool {
-    let present = source.map_or([false; 4], |border| {
-        [
-            border.start.is_some(),
-            border.end.is_some(),
-            border.left.is_some(),
-            border.right.is_some(),
-        ]
-    });
+    let source = record.map(|r| &r.border);
+    let present = [
+        BorderEdge::Start,
+        BorderEdge::End,
+        BorderEdge::Left,
+        BorderEdge::Right,
+    ]
+    .map(|edge| record.is_some_and(|r| r.present(edge)));
     let Ok(sides) = raw::styles_edit::borders::resolve(change, present, false) else {
         return false;
     };
     sides.into_iter().all(|(edge, side)| {
-        side.is_none_or(|side| border_side_matches(side, source_border_side(source, edge)))
+        let Some(side) = side else { return true };
+        if (side.color_change() == Some(None) || side.whole_change() == Some(None))
+            && record.is_some_and(|r| r.has_hidden_color(edge))
+        {
+            return false;
+        }
+        border_side_matches(side, source_border_side(source, edge))
     }) && requested_matches(
         change.diagonal_up_change(),
         source
