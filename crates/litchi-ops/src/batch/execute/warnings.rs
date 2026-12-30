@@ -69,6 +69,19 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "pptx")]
+    if verb == Verb::Remove && result.changed && !edit.drawing_warnings().is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(edit.drawing_warnings().iter().map(|text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Pptx)
+                .with_item(index)
+        }));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "ppt")]
     if result.changed && !edit.animation_warnings(None).is_empty() {
         let mut warnings = result.warnings.into_vec();
@@ -149,6 +162,24 @@ pub(super) fn box_text_refusal(format: Option<litchi_core::FileFormat>, error: &
             .is_some_and(|k| k.eq_ignore_ascii_case("text"))
 }
 
+// A retry must remove all the conflicting spellings at once. Otherwise
+// removing the first could make the second an unreported assignment.
+fn record_skip(warnings: &mut Vec<Error>, error: Error, index: usize, _rest: &mut Props<'_>) {
+    #[cfg(feature = "docx")]
+    let first = warnings.len();
+    warnings.push(error.with_item(index));
+    #[cfg(feature = "docx")]
+    {
+        let extra = warnings[first].take_extra_spellings();
+        if !extra.is_empty() {
+            _rest.retain(&mut |key, _| !extra.iter().any(|s| key.eq_ignore_ascii_case(s)));
+            for name in extra {
+                warnings.push(warnings[first].clone().with_property_wire(name));
+            }
+        }
+    }
+}
+
 /// A join rejects an unsupported key before staging any part of this
 /// command. Offer the reduced set to the same run. If it cannot join,
 /// ordinary dispatch retries the original item with its full warning policy.
@@ -166,11 +197,11 @@ pub(super) fn retry_join(
         if error.item().is_some() {
             return Err(error);
         }
-        let Some(rest) = without_refused(format, remaining.as_ref().unwrap_or(props), &error)
+        let Some(mut rest) = without_refused(format, remaining.as_ref().unwrap_or(props), &error)
         else {
             return Ok(None);
         };
-        warnings.push(error.with_item(index));
+        record_skip(&mut warnings, error, index, &mut rest);
         let changed = if rest.is_empty() {
             false
         } else {
@@ -179,7 +210,7 @@ pub(super) fn retry_join(
                 Ok(None) => return Ok(None),
                 Err(next) => {
                     remaining = Some(rest);
-                    error = next;
+                    error = next.in_warning_mode();
                     continue;
                 },
             }
@@ -348,7 +379,7 @@ fn apply_skipping(
                 }
                 .with_matched(edit.take_matched()));
             },
-            Err(error) => wire_error(attempt, error),
+            Err(error) => wire_error(attempt, error).in_warning_mode(),
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
@@ -460,15 +491,19 @@ fn apply_skipping(
         } else {
             (error, rest)
         };
+        let mut rest = rest;
+        #[cfg(feature = "xlsx")]
+        let retry_array = format == Some(litchi_core::FileFormat::Xlsx)
+            && error
+                .property_wire()
+                .is_some_and(|key| key.eq_ignore_ascii_case("arrayformula"));
+        record_skip(&mut warnings, error, index, &mut rest);
         let mut next = attempt.clone();
         next.props = Some(rest);
         // A range on a cell add is meaningful only with the array expression.
         // Retry its independent assignments on the original rectangle.
         #[cfg(feature = "xlsx")]
-        if format == Some(litchi_core::FileFormat::Xlsx)
-            && error
-                .property_wire()
-                .is_some_and(|key| key.eq_ignore_ascii_case("arrayformula"))
+        if retry_array
             && (verb == Verb::Set
                 || item
                     .kind
@@ -488,7 +523,6 @@ fn apply_skipping(
             set.props = next.props;
             next = set;
         }
-        warnings.push(error.with_item(index));
         current = Some(next);
     }
 }

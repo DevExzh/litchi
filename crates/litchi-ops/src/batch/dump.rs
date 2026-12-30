@@ -49,7 +49,8 @@ mod sorts;
     feature = "ppt",
     feature = "pptx",
     feature = "odp",
-    feature = "xlsx"
+    feature = "xlsx",
+    feature = "xls"
 ))]
 mod trial;
 #[cfg(feature = "xlsb")]
@@ -206,10 +207,16 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
-        let dump = self.dump_with(true, Some(usize::MAX))?;
+        let mut dump = self.dump_with(true, Some(usize::MAX))?;
         #[cfg(feature = "doc")]
         if self.format() == Some(FileFormat::Doc) {
-            return doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)));
+            dump = doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)))?;
+        }
+        if crate::create::template::has_vba(self)? {
+            dump.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skips the template's VBA project. Edit a copy of the template to preserve it",
+            ));
         }
         Ok(dump)
     }
@@ -2085,11 +2092,20 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         }
     }
     let mut cells: Vec<Vec<Node<'_>>> = Vec::with_capacity(rows.len());
+    #[cfg(feature = "odt")]
+    let mut merged_odt = false;
     for row in &rows {
         let mut row_cells = Vec::new();
         for cell in children(row) {
             let cell = cell?;
             if cell.kind() == ElementKind::Cell {
+                #[cfg(feature = "odt")]
+                if !merged_odt && out.format == FileFormat::Odt {
+                    merged_odt = cell
+                        .as_odt()
+                        .and_then(|node| node.leaf())
+                        .is_some_and(|n| n.kind() == litchi_odt::body::Kind::CoveredCell);
+                }
                 row_cells.push(cell);
             } else {
                 out.skip(&cell);
@@ -2113,6 +2129,12 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         // The empty document has no table styles. Paragraph style names
         // are not interchangeable with table style names.
         add = out.known_styles(table, add, &[]);
+        if merged_odt {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump flattened merged cells and kept one copy of each repeated row or cell at {path}"),
+            ));
+        }
         if odt.leaf().is_some_and(|node| node.has_table_layout()) {
             out.warnings.push(Error::new(
                 Code::UnsupportedProperty,
@@ -2136,7 +2158,18 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
+        #[cfg(feature = "odt")]
+        let mut skipped = 0usize;
         for (c, cell) in row_cells.iter().enumerate() {
+            #[cfg(feature = "odt")]
+            let c = if merged_odt && row_cells.len() < columns {
+                let position = c + skipped;
+                skipped = (skipped.saturating_add(odt::extra_columns(cell)))
+                    .min(columns - row_cells.len());
+                position
+            } else {
+                c
+            };
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
             #[cfg(feature = "docx")]
             if let Some(docx) = cell.as_docx() {
@@ -2167,6 +2200,12 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     doc,
                 )?;
             }
+        }
+        // A repeated covered cell can make the stored row shorter than
+        // the grid. ODT cannot remove the spare cells individually.
+        #[cfg(feature = "odt")]
+        if merged_odt {
+            continue;
         }
         // A short row: the created table has a cell the source lacks.
         for c in (row_cells.len()..columns).rev() {
@@ -2289,11 +2328,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             layout.after_cells(out, node, sheets);
             let path = format!("/sheet[{sheets}]");
             let mut props = Props::new();
-            for (key, value) in out.props(
+            let (projection, damaged) = node.dump_sheet_props()?;
+            if damaged {
+                out.skip_sheet_format(sheets, "unreadable XLS header or footer");
+            }
+            for (key, value) in out.props_from(
                 &child,
                 ElementKind::Sheet,
                 Command::Set,
                 &["name", "hidden"],
+                Some(projection),
             )? {
                 if key.as_str() == "autoFilter" {
                     filters.push((sheets, value));
@@ -2379,8 +2423,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         };
         omissions::xls(out, book, sheets, &sheet_settings);
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
-        xls::filters::emit(out, book, filters, source);
+        let filters = xls::filters::emit(out, book, filters, source);
         xls::names::emit(out, book, source);
+        xls::tables::emit(out, book, source, &filters);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

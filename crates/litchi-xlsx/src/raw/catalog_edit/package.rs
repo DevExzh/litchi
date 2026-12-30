@@ -264,7 +264,7 @@ pub(crate) fn append(content: &[u8], create: Create<'_>) -> Result<Vec<u8>> {
     if layout.protected {
         return Err(block(context, TabEditBlock::ProtectedWorkbook));
     }
-    if layout.sheets.payload || layout.alternate_dependencies || layout.alternate_content {
+    if layout.sheets.payload || layout.alternate_dependencies {
         return Err(block(context, TabEditBlock::MarkupCompatibility));
     }
     if layout.sheet_slots.len() >= MAX_SHEETS {
@@ -378,7 +378,7 @@ pub(crate) fn remove(content: &[u8], plan: Remove<'_>) -> Result<Vec<u8>> {
             .defined_names
             .as_ref()
             .is_some_and(|names| names.payload)
-        || layout.alternate_content
+        || (layout.alternate_content && layout.workbook_views.is_empty())
         || layout.alternate_dependencies
         || layout
             .defined_name_slots

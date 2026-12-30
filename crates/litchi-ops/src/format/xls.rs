@@ -62,6 +62,7 @@ mod metadata;
 mod nav;
 mod node;
 pub(crate) mod owner;
+mod page_text;
 mod runs;
 mod series;
 pub(crate) use feature_write::workbook::default_setting;
@@ -107,6 +108,7 @@ pub(crate) struct XlsState {
     /// The sheet step of the last cell `get` ([`nav::SheetStep`]).
     sheet_step: nav::SheetStep,
     links: links::Links,
+    table_rows: OnceLock<write::table_cells::Rows>,
     // Skip even the grid lookup on cell views of a plain workbook.
     has_runs: bool,
 }
@@ -120,6 +122,7 @@ impl XlsState {
             source_styles: OnceLock::new(),
             sheet_step: nav::SheetStep::default(),
             links: links::Links::default(),
+            table_rows: OnceLock::new(),
         }
     }
 }
@@ -387,32 +390,7 @@ impl Xls {
     }
 
     pub(crate) fn create(options: &crate::CreateOptions) -> Result<Self> {
-        use crate::create::{Conformance, Flavor};
-        use crate::error::{Code, Error};
-        let refusal = if options.flavor_value() != Flavor::Document {
-            Some((
-                "the XLS creator does not author templates",
-                "use Flavor::Document",
-            ))
-        } else if options.conformance_value() == Conformance::Strict {
-            Some((
-                "legacy XLS does not support OOXML Strict conformance",
-                "use Conformance::Transitional",
-            ))
-        } else {
-            None
-        };
-        if let Some((message, suggestion)) = refusal {
-            return Err(Error::new(Code::UnsupportedCapability, message)
-                .with_format(FileFormat::Xls)
-                .with_suggestion(suggestion));
-        }
-        match options.metadata_value() {
-            Some(metadata) => Ok(Self(Opened::new(XlsState::new(metadata::create(
-                metadata,
-            )?)))),
-            None => Ok(Self(Opened::new(XlsState::new(Package::new()?)))),
-        }
+        Ok(Self(Opened::new(XlsState::new(metadata::create(options)?))))
     }
 
     pub(crate) fn with_origin(&self, origin: Option<Arc<std::path::Path>>) -> Self {

@@ -128,7 +128,7 @@ impl Scan {
         }
     }
 
-    fn axis(shift: AxisShift) -> Band {
+    pub(in crate::cell_values::structural) fn axis(shift: AxisShift) -> Band {
         let (start, count, insert, _) = rules::axis(shift);
         let end = start.saturating_add(count - 1);
         let vertical = matches!(shift, AxisShift::Rows { .. });

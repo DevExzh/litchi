@@ -430,8 +430,9 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     }
     // Keep the shared padding and exact-height keys source compatible.
     // RTF uses integer table padding and a length for exact row height.
-    // Slicer row heights use integer EMUs. Keep the shared table length key.
-    if matches!(name, "padding" | "rowHeight") && property.types.contains("length") {
+    // Slicer row heights and worksheet tab positions use integers.
+    // Keep the shared length keys.
+    if matches!(name, "padding" | "rowHeight" | "position") && property.types.contains("length") {
         return KeyType::Plain("Length");
     }
     // The shared effective strike key was published for presentation text.
@@ -449,8 +450,7 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     // DOC and RTF published free-text page formats before DOCX added
     // a closed vocabulary. Keep the shared key source-compatible.
     // DOCX row heights were published as text. ODF also has a length key.
-    if matches!(name, "pageNumFmt" | "opacity" | "height.exact")
-        && property.types.contains("string")
+    if matches!(name, "pageNumFmt" | "opacity" | "autoFilter") && property.types.contains("string")
     {
         return KeyType::Plain("Text");
     }

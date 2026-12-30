@@ -116,6 +116,7 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
     operation: Operation,
     props: &'p Props<'v>,
 ) -> Result<Vec<Assignment<'p, 'v>>> {
+    const { assert!(N <= super::super::aliases::Assigned::CAPACITY) }
     admit_parts(&|key| table.resolve(key), operation, props)
 }
 
@@ -142,25 +143,58 @@ fn admit_parts<'p, 'v, 'r>(
     props: &'p Props<'v>,
 ) -> Result<Vec<Assignment<'p, 'v>>> {
     let mut admitted = Vec::with_capacity(props.len());
+    let mut assigned = super::super::aliases::Assigned::default();
     for (key, value) in props.iter() {
-        let (_, entry) = resolve(key.as_str()).map_err(|error| {
+        let (index, entry) = resolve(key.as_str()).map_err(|error| {
             error
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
-        // Coerce and check the value now; the staged write repeats it.
-        entry
-            .prepare(operation, value, |_, _| Ok(()))
-            .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
-            })?;
+        // Direction already accepts several equivalent switches. The level
+        // writer checks for contradictory values after coercion.
+        if !matches!(
+            entry.access,
+            crate::registry::Access::Add(PartSetter::Level(LevelKey::Direction))
+        ) && assigned.repeated(index, entry.spec.name, key.as_str())
+        {
+            let aliases = if matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(PartSetter::Level(_))
+            ) {
+                super::super::LEVEL_ALIASES
+            } else {
+                super::super::SEED_ALIASES
+            };
+            return Err(super::super::aliases::duplicate(
+                props,
+                aliases,
+                entry.spec.name,
+            ));
+        }
         admitted.push(Assignment {
             key: key.as_str(),
             entry: *entry,
             value,
         });
+    }
+    // Check the names first. Otherwise an invalid value could be
+    // skipped in warning mode before its duplicate is seen.
+    for assignment in &admitted {
+        let Assignment { key, entry, value } = *assignment;
+        let direction = entry.spec.name == "direction";
+        if !direction {
+            super::super::aliases::check_text(entry.spec.name, key, value)?;
+        }
+        entry
+            .prepare(operation, value, |_, _| Ok(()))
+            .map_err(|error| {
+                let error = if direction {
+                    error
+                } else {
+                    super::super::aliases::value_error(error, key)
+                };
+                error.with_property_wire(key).with_format(FileFormat::Docx)
+            })?;
     }
     Ok(admitted)
 }

@@ -1,5 +1,7 @@
 //! Rewrite the list tables of a document together. Records that an edit does
 //! not touch keep their bytes, unknown properties and flags included.
+mod removal;
+
 use super::{
     FileInformationBlock, Result, RevisionEditor, append_table_block, corrupted, fib_pair, slice,
 };
@@ -78,8 +80,15 @@ impl RevisionEditor {
         Ok(())
     }
 
-    pub(crate) fn publish_lists(&mut self, records: &ListRecords) -> Result<()> {
+    pub(crate) fn publish_lists(
+        &mut self,
+        records: &ListRecords,
+        instances: &[usize],
+        definitions: &[usize],
+    ) -> Result<()> {
         let mut candidate = self.clone();
+        candidate.remove_templates(definitions)?;
+        candidate.renumber_instances(instances)?;
         candidate.put_list_records(records)?;
         candidate.commit()?;
         *self = candidate;

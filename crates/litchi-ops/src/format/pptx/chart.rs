@@ -48,9 +48,6 @@ fn text(value: Option<Scalar<'_>>) -> Option<String> {
 
 /// The chart a tree item's frame names, read from its chart part.
 pub(super) fn summary(file: &Pptx, tree: &TreeItem) -> Result<Option<Arc<Summary>>> {
-    let Some(slide) = tree.container.slide() else {
-        return Ok(None);
-    };
     let Some(payload) = litchi_pptx::shape::raw::payload(tree.handle.view())
         .map_err(|error| error_text(Code::CorruptFile, error.to_string()))?
     else {
@@ -59,10 +56,55 @@ pub(super) fn summary(file: &Pptx, tree: &TreeItem) -> Result<Option<Arc<Summary
     let relationship_id = payload
         .relationship_id()
         .map_err(|error| error_text(Code::CorruptFile, error.to_string()))?;
-    let Some(xml) = file.slide_chart_xml(slide as usize, &relationship_id)? else {
+    if let Some(slide) = tree.container.slide() {
+        let Some(xml) = file.slide_chart_xml(slide as usize, &relationship_id)? else {
+            return Ok(None);
+        };
+        return Summary::read(&xml).map(|summary| Some(Arc::new(summary)));
+    }
+    use litchi_drawingml::chart::chartex;
+    use litchi_pptx::Error as Native;
+    let Some(rel) = file
+        .picture_relationships(tree.container)
+        .and_then(|r| r.get(&relationship_id))
+    else {
         return Ok(None);
     };
-    Summary::read(&xml).map(|summary| Some(Arc::new(summary)))
+    let content_type = match rel.reltype() {
+        chartex::RELATIONSHIP_TYPE => chartex::CONTENT_TYPE,
+        litchi_opc::constants::relationship_type::CHART
+        | "http://purl.oclc.org/ooxml/officeDocument/relationships/chart" => {
+            litchi_opc::constants::content_type::DML_CHART
+        },
+        _ => return Ok(None),
+    };
+    let part = rel.target_partname().map_err(Native::from)?;
+    let invalid = || {
+        error(
+            Code::CorruptFile,
+            "the chart relationship points to another kind of part",
+        )
+    };
+    let chart = match &file.0.owner {
+        super::PptxOwner::Source(p) => {
+            let part = p
+                .source_backed_package()
+                .part(&part)
+                .map_err(Native::from)?;
+            if part.content_type() != content_type {
+                return Err(invalid());
+            }
+            Summary::read(part.data().map_err(Native::from)?.as_bytes())?
+        },
+        super::PptxOwner::Eager(p) => {
+            let part = p.opc()?.get_part(&part).map_err(Native::from)?;
+            if part.content_type() != content_type {
+                return Err(invalid());
+            }
+            Summary::read(part.blob())?
+        },
+    };
+    Ok(Some(Arc::new(chart)))
 }
 
 fn error_text(code: Code, message: String) -> crate::Error {
@@ -84,12 +126,7 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = parent.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "charts require a slide parent",
-            ));
-        };
+        let owner = super::node::TreeContainer::drawing_parent(parent.item())?;
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -174,10 +211,7 @@ impl Pptx {
             geometry[2].unwrap_or(DEFAULT_BOUNDS.2),
             geometry[3].unwrap_or(DEFAULT_BOUNDS.3),
         );
-        let slide = slide.position as usize;
-        let scene = self
-            .slide_scene(slide)?
-            .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
+        let scene = owner.scene(self)?;
         let ordinal = scene
             .roots()
             .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Chart))
@@ -186,6 +220,7 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let slide = owner.select(&mut edit)?;
         let id = edit.add_formatted_chart(
             slide.into(),
             &spec,
@@ -197,10 +232,7 @@ impl Pptx {
         let (_, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Chart)?;
         let commit = self.commit_native(source, edit)?;
-        let path = Path::from_steps([
-            Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("chart").with(Predicate::Index(ordinal)),
-        ]);
+        let path = owner.drawing("chart", ordinal)?;
         commit
             .after
             .verify_inserted_drawing(&path, Kind::Chart, id, spec.series().len())?;

@@ -157,16 +157,15 @@ pub struct Capabilities {
     /// For a file report, whether the PPTX owner can add slides.  Source
     /// owners have this capability through the source-native transaction.
     pptx_slide_add: Option<bool>,
-    /// For a file report, whether the PPTX owner can add top-level text-box
-    /// shapes through the native source or eager transaction.
+    /// Whether the PPTX owner admits drawing insertion. Each command also
+    /// resolves the target slide, group, master or layout.
     pptx_shape_add: Option<bool>,
     /// For a file report, whether the PPTX owner can remove dependency-free
     /// slides. Removal and slide or top-level text-box insertion have
     /// source-native paths.
     pptx_slide_remove: Option<bool>,
-    /// For a file report, whether the PPTX owner can remove top-level slide
-    /// shapes. The native path still refuses grouped, master/layout, and
-    /// dependency-bearing shapes during operation admission.
+    /// Whether the PPTX owner admits drawing removal. Placeholder use and
+    /// drawing dependencies are checked against the selected owner.
     pptx_shape_remove: Option<bool>,
     coverage: Coverage,
     ordinary_output_protected: bool,
@@ -1736,21 +1735,11 @@ static PDF_GAP: GapSpec = view_gap_spec(
     "visual rendering is outside the unified layer",
 );
 
-/// DOC creator options that the canonical ordinary-document builder cannot
+/// DOC creator options that the canonical document builder cannot
 /// honor. They remain visible in the report so callers can discover the
 /// accepted flavor, conformance and metadata policy before calling create.
 #[cfg(feature = "doc")]
-static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Create,
-            element: ElementKind::Document,
-            context: "template",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "CreateOptions::flavor(Flavor::Document)",
-        reason: "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    },
+static DOC_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Create,
@@ -1813,12 +1802,7 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 /// separate follow-up, because creation and publication are already exposed
 /// by the canonical package owner.
 #[cfg(feature = "ppt")]
-static PPT_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    ppt_creation_gap(
-        "template",
-        "use Flavor::Document; PPT template creation",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
+static PPT_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     ppt_creation_gap(
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
@@ -1902,13 +1886,7 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
 
 /// XLSX creation options not represented by its native minimal creator.
 #[cfg(feature = "xlsx")]
-static XLSX_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    xlsx_creation_gap(
-        Code::UnsupportedCapability,
-        "template",
-        "use Flavor::Document; XLSX template creation",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
+static XLSX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     xlsx_creation_gap(
         Code::UnsupportedCapability,
         "strict-conformance",
@@ -1925,12 +1903,7 @@ static XLSX_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 
 /// XLS creation options not represented by its native minimal creator.
 #[cfg(feature = "xls")]
-static XLS_CREATION_OPTION_GAPS: [GapSpec; 3] = [
-    xls_creation_gap(
-        "template",
-        "use Flavor::Document; XLS template creation",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
+static XLS_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     xls_creation_gap(
         "strict-conformance",
         "CreateOptions::conformance(Conformance::Transitional)",
@@ -2288,7 +2261,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 14] = [
+static XLSX_WRITE_GAPS: [GapSpec; 13] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2400,16 +2373,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 14] = [
         code: Code::UnsupportedType,
         follow_up: "XLSX non-worksheet tab removal",
         reason: "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "officecli-sheet-input-conventions",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSX sheet creation property and replay conventions",
-        reason: "Sheet creation cannot apply ifExists, so check existing names before adding a sheet.",
     },
 ];
 
@@ -3517,7 +3480,11 @@ impl Element {
             self.adapter.family(),
             self.data().canonical,
         )
-        .filter(move |(_, key)| element.property(crate::Key::wire(*key)).is_some())
+        .filter(move |(_, key)| {
+            element
+                .property(crate::Key::wire(*key))
+                .is_some_and(|p| element.adapter.format() != FileFormat::Docx || p.get())
+        })
     }
 
     /// Whether a selector's keys that are not properties name table header
@@ -3723,7 +3690,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 13] = [
+static PPTX_WRITE_GAPS: [GapSpec; 9] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3736,11 +3703,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 13] = [
     },
     pptx_create_gap(
         Code::UnsupportedCapability,
-        "template",
-        "Templates cannot be created here, so create an ordinary file and save it as a template in Office.",
-    ),
-    pptx_create_gap(
-        Code::UnsupportedCapability,
         "strict",
         "Strict conformance is unavailable for this format, so use the default conformance.",
     ),
@@ -3749,16 +3711,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 13] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Shape,
-            context: "non-slide-parent",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX group/master/layout shape creation",
-        reason: "A shape cannot be inserted into a group, master or layout, so add it directly to a slide.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Move,
@@ -3798,26 +3750,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 13] = [
         code: Code::UnsupportedCapability,
         follow_up: "PPTX equivalent relationship-target spellings",
         reason: "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Shape,
-            context: "dependency-topology",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPTX dependency-aware shape removal",
-        reason: "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Shape,
-            context: "master-or-layout",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX master and layout shape removal",
-        reason: "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint.",
     },
     GapSpec {
         subject: Subject::Operation {

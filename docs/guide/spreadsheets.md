@@ -18,6 +18,10 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
+For an XLSX cell with a theme-colored border, `get` reports the line
+style, such as `border.right=thin`, and omits `border.right.color`.
+An absent color key alone does not mean the cell has no border.
+
 In XLSX, set `arrayformula` to an expression without a leading `=` to
 enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
 `/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
@@ -169,6 +173,43 @@ outer groups before their children and add `!` after a collapsed group.
 For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
+
+## XLS worksheet tables
+
+In an editable BIFF8 workbook, add a `table` under a worksheet with
+`ref=A1:B5`, `name=Sales` and `columns=Item,Price`. Without `columns`, the
+first row supplies the headings. Blank headings receive names such as
+`Column1`. Use `headerRow=false` to treat the first row as data. The filter
+arrows require a header row and can be hidden with `autoFilter=false`.
+A worksheet filter must stay outside the table. A dump of an older file
+with overlapping filters keeps the worksheet filter and warns about the
+omitted table.
+
+Editing a heading cell renames the column, including during import and
+find and replace. Numbers in a new header row become their displayed
+text. Headings must be unique and cannot be empty or contain formulas.
+
+Address the table by name at `/table[@name=Sales]` or by position at
+`/Sheet1/table[1]`. Set `name` or `displayName` to rename it. Set `columns`
+to update the headings together. A new `ref` can move the table or change
+its height while keeping the same number of columns. The cells stay in
+place. Removing the table also keeps its cells.
+
+On creation, `totalRow=true` adds an empty totals row below the range.
+When setting `ref` on an existing table, include the totals row in the
+range. The new totals row must be empty. You can then set a label, a
+number or a formula such as `SUM(B2:B5)` in it. Litchi writes a numeric
+total as a constant formula.
+
+Whole rows inserted inside an ordinary table extend its range. Removing
+empty data rows shrinks it. Shifting the whole table moves its range
+with the cells. A shift that would split a column, change a pivot source
+or invalidate a totals formula is refused.
+
+Use `style` for an Excel table style, such as `TableStyleMedium2`,
+and `bandedRows`, `bandedCols`, `firstCol` and `lastCol` for its options.
+Use `style=none` to clear the style.
+Edit linked or mapped tables in Excel.
 
 ## XLSX tables
 
@@ -375,6 +416,28 @@ In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
+
+## XLS worksheet defaults and printed text
+
+Set `defaultRowHeight` and `defaultColWidth` on a worksheet such as
+`/Sheet1`. Height is in points (0.05 to 408.95). Width uses the same
+character units as `width` on a column (1/256 to 255). Excel subtracts
+cell padding when it displays widths. Stored rows and columns keep their
+own sizes. To restore a row's automatic height, set its `height` to
+`auto` or JSON `null`.
+
+A sheet reports its stored default height and any explicit standard column
+width. A dump keeps automatic row sizing automatic. For example, query
+`sheet[defaultRowHeight=21pt]` to select sheets with that height.
+
+Use `header` and `footer` for the ordinary pages. Setting `firstHeader`
+or `firstFooter` enables a separate first page. Setting `evenHeader` or
+`evenFooter` enables separate even pages. Each pair starts blank.
+Use Excel's formatting codes in the whole string, or append `.left`,
+`.center` or `.right` to edit just that section. For example, set
+`footer.right` to `Page &P` or query `sheet[evenHeader.left=Sales]`.
+Use `&&` for a literal ampersand. Write either the whole string or its
+sections in one command.
 
 ## XLS outlines and column widths
 
@@ -669,6 +732,18 @@ names before formulas and validations that use them.
 
 ## XLSX worksheet layout
 
+To add a worksheet, run `litchi add book.xlsx / --type sheet --prop
+name=Sales --prop position=0 --prop tabColor=#357DBB --prop freeze=A2`.
+The zero-based `position` works like `--index`. Use one placement option
+per command or omit it to append. You can include the view, filter,
+protection and print settings below in the same command. Use
+`hidden=true` to hide the tab or `visibility=veryHidden` to keep it
+out of Excel’s Unhide dialog.
+
+By default, a duplicate name fails (`ifExists=error`). With
+`ifExists=skip`, a matching name returns the existing tab’s path and
+leaves the entire workbook unchanged. Use `set` to change that tab.
+
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
 --prop paperSize=9 --prop fitToPage=1x0 --prop margin.left=0.5in` prints
@@ -772,6 +847,8 @@ Conditional formats accept an optional leading `=` in the formula, comparison
 values and formula thresholds. For data bars, `min=10` sets a number,
 `min=10%` a percentage, `min=percentile:10` a percentile and
 `min=formula:=$A$1` a formula. The same applies to `max`.
+Repeating the text of a stored formula threshold keeps its formula kind,
+so use `num:10`, `percentile:10` or `percent:50` to change the kind.
 
 For a list validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can

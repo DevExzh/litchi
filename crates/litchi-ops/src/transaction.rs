@@ -3715,7 +3715,7 @@ impl Edit {
             return self.execute_steps(|file| match file {
                 File::Xls(handle) => {
                     let (commits, matched) = crate::format::xls::write::find::find_replace(
-                        handle, target, &spec, &limits,
+                        handle, target, &spec, props, &limits,
                     )?;
                     Ok((xls_steps(commits)?, matched))
                 },
@@ -4345,6 +4345,7 @@ fn wrap_pptx<T>(
             before: File::Pptx(before.clone()),
             after: File::Pptx(commit.after),
             leaf: Leaf::Pptx(Box::new(PptxLeaf {
+                warnings: commit.warnings,
                 source: commit.source,
                 target: commit.target,
             })),
