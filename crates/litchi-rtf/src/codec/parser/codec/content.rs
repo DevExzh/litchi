@@ -52,11 +52,12 @@ impl<'a> Parser<'a> {
                 ));
             },
             ControlWord::Par | ControlWord::Line => {
-                // A \par can close the table. A \line belongs to the
-                // following paragraph even when it is its first character.
-                let structural_table_boundary = self
-                    .finalize_table_before_non_table_body_content(true)?
-                    && matches!(control, ControlWord::Par);
+                // Only a hidden separator between adjacent grids is structural.
+                // A visible paragraph mark after a row is an empty paragraph.
+                let closed = self.finalize_table_before_non_table_body_content(true)?;
+                let structural_table_boundary = closed
+                    && matches!(control, ControlWord::Par)
+                    && self.current_state()?.formatting.hidden;
                 if structural_table_boundary
                     && let Some(table) = self.text_provenance.table_starts.last_mut()
                 {
@@ -67,7 +68,17 @@ impl<'a> Parser<'a> {
                 if !text_buffer.is_empty() {
                     self.flush_text_buffer(text_buffer)?;
                 }
-                if !structural_table_boundary {
+                // With no intervening paragraph mark Word puts the break
+                // at the start of the following row's first cell.
+                if closed
+                    && matches!(control, ControlWord::Line)
+                    && matches!(
+                        self.tokens.get(self.pos),
+                        Some(Token::Control(ControlWord::TableRowDefaults))
+                    )
+                {
+                    self.append_table_text(b"\n", 1)?;
+                } else if !structural_table_boundary {
                     let table_level = self.current_state().ok().and_then(|state| {
                         (state.in_table || state.table_nesting_level >= 2)
                             .then_some(state.table_nesting_level)

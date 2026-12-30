@@ -200,7 +200,7 @@ impl TableChange<'_> {
                 out.extend_from_slice(br"{\par }");
             } else if last.is_some_and(|w| matches!(w.control, C::TableRow)) {
                 // The preceding producer may have left the root in table mode.
-                out.extend_from_slice(br"{\pard\par }");
+                out.extend_from_slice(br"{\pard\v\par }");
             }
             self.write_table(edit, &mut out, alignment, indent)?;
             let pos = tokens
@@ -338,9 +338,7 @@ impl TableChange<'_> {
                     },
                     _ => {
                         edits.push((start..end, Vec::new()));
-                        // The first non-table paragraph mark immediately after
-                        // the table closes it. Left behind it would create a
-                        // new blank paragraph. Keep all surrounding controls.
+                        // Remove only the hidden mark separating adjacent grids.
                         if r + 1 == table.row_count()
                             && (whole || (0..table.row_count()).all(|r| self.removes(t, Some(r))))
                         {

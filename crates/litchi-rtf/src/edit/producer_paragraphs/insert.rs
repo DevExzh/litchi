@@ -5,17 +5,9 @@ use super::{
 use crate::edit::{self, paragraph_format::paragraph_start};
 use std::borrow::Cow;
 
-// The first empty paragraph mark after a row closes the table. A new
-// empty paragraph at that boundary needs a separate mark of its own.
-pub(super) fn needs_table_break(source: &Package, index: usize, text: &str) -> bool {
-    text.is_empty()
-        && source
-            .model()
-            .text_provenance()
-            .table_starts
-            .iter()
-            .take(source.tables().len())
-            .any(|table| table.body == Some(index) && table.separator.is_none())
+// The restored paragraph's own mark now closes the preceding table.
+pub(super) fn needs_table_break(_: &Package, _: usize, _: &str) -> bool {
+    false
 }
 
 impl edit::Edit {
@@ -145,9 +137,6 @@ impl edit::Edit {
         let mut group = edit::BoundedVec::new(source.limits().max_input_bytes());
         if terminate {
             group.append(br"\par")?;
-        }
-        if needs_table_break(&source, index, text) {
-            group.append(br"{\pard\par }")?;
         }
         let mut expected = None;
         let default = edit::paragraph_format::default_paragraph(&source);

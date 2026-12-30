@@ -31,14 +31,14 @@ fn table_positions_survive_a_dump() {
     let row = r"\trowd\cellx1440\pard\intbl a,b\cell\row ";
     for (content, expected) in [
         (format!(r"{row}\pard end\par"), vec![0]),
-        (format!(r"{row}\pard\par {row}\pard end\par"), vec![0, 0]),
+        (format!(r"{row}\pard\par {row}\pard end\par"), vec![0, 1]),
         (
             format!(r"\pard x\par {row}\pard m\par {row}\pard after\par"),
             vec![2, 4],
         ),
         (
             format!(r"\pard x\par {row}\pard\par\par {row}\pard z\par"),
-            vec![2, 3],
+            vec![2, 4],
         ),
     ] {
         let input = format!(r"{{\rtf1\ansi {content}}}");
@@ -206,6 +206,7 @@ fn text_before_the_first_cell_stays_in_front() {
         let input = format!(
             r"{{\rtf1\ansi\pard p1\par\trowd\cellx1440 {middle}\pard\intbl a\cell\row\pard end\par}}"
         );
+        assert_eq!(offsets(input.as_bytes()), [expected]);
         let bytes = replay(input.as_bytes()).to_bytes().unwrap();
         let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
         let text = package.text();
