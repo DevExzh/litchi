@@ -121,6 +121,8 @@ fn unexpected_known_controls_keep_the_entire_equation_opaque() {
         r"{\mmath{\mr x{\field{\fldinst TEST}}}}",
         r"{\mmath{\mf{\mden{\mr y}}}}",
         r"{\mmath{\mr\bin2 ab}}",
+        r"{\mmath{\mr\object payload}}",
+        r"{\mmath{\mr\unknown123 payload}}",
     ] {
         let source = format!(r"{{\rtf1 A{group}B{{\mmath{{\mr y}}}}C}}");
         let file = Package::parse(&source).unwrap();

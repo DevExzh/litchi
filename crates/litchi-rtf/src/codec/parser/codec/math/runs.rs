@@ -277,7 +277,13 @@ impl<'a> Parser<'a> {
                         "RTF math run text",
                         Some(font),
                     )? {
-                        // Passive character formatting is not retained.
+                        if !matches!(self.tokens.get(self.pos), Some(Token::Control(control))
+                            if Self::math_character_control(control))
+                        {
+                            return Err(crate::Error::UnsupportedContent(
+                                "unsupported math run control",
+                            ));
+                        }
                         self.pos += 1;
                     }
                     ceiling::MATH_RUN_TEXT.check(text.len())?;
