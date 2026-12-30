@@ -454,12 +454,6 @@ pub(super) fn paragraph_fields<'a>(
                     .with_format(FileFormat::Rtf));
                 }
             }
-            if duplicate && index == 0 {
-                return Err(super::appearance::unsupported(
-                    key.as_str(),
-                    "assign RTF paragraph text only once",
-                ));
-            }
             if matches!(index, 7..=9 | 14) {
                 if duplicate {
                     return Err(super::appearance::unsupported(

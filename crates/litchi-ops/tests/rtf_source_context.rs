@@ -874,10 +874,6 @@ fn a_run_cannot_silently_change_inherited_formatting() {
 
 #[test]
 fn paragraph_replacements_resolve_each_command_against_its_input() {
-    use litchi_ops::{
-        Code,
-        batch::{Options, Unsupported},
-    };
     let bytes = br"{\rtf1\ansi\pard Left{\field{\*\fldinst PAGE}{\fldrslt 1}}Right\par}";
     let file = open_bytes(bytes).unwrap();
     let path = "/body/p[1]";
@@ -891,22 +887,23 @@ fn paragraph_replacements_resolve_each_command_against_its_input() {
         let edit = file.batch(&items, mode).unwrap();
         assert_eq!(text(edit.file(), path), "LeftRight");
     }
-    for (first, last) in [("text", "TeXt"), ("TeXt", "text")] {
+    let plain = open_bytes(br"{\rtf1\ansi\pard Start\par}").unwrap();
+    let unchanged = plain
+        .set(path, wire_props! {"text"=>"Other","text"=>"Start"})
+        .unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), plain.to_bytes().unwrap());
+    for (first, last) in [("text", "text"), ("text", "TeXt"), ("TeXt", "text")] {
         let mut cmd = litchi_ops::BatchItem::new("set");
         cmd.path = Some(path.into());
         cmd.props = Some(
             litchi_ops::Props::from_props(wire_props! {first=>"A", "align"=>"right",last=>"B"})
                 .unwrap(),
         );
-        let err = file.apply(&cmd).unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedProperty);
-        assert_eq!(err.property_wire(), Some(last));
-        let warn = Options::new().unsupported(Unsupported::Warn);
-        let once = file.apply_with(&cmd, &warn).unwrap();
-        assert_eq!(once.value().warnings[0].property_wire(), Some(last));
+        let once = file.apply(&cmd).unwrap();
+        assert!(once.value().warnings.is_empty());
         assert_eq!(text(once.file(), path), "B");
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-            let result = file.batch_with([&cmd], &warn.mode(mode)).unwrap();
+            let result = file.batch([&cmd], mode).unwrap();
             assert_eq!(
                 result.file().to_bytes().unwrap(),
                 once.file().to_bytes().unwrap()
