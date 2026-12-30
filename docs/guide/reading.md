@@ -462,7 +462,9 @@ result shows that result, not its instruction. A field without one shows
 nothing, except a `MACROBUTTON` or `GOTOBUTTON` field, which shows its
 button text, and a `SYMBOL` field, which shows its character; an `EQ` field
 without a result, which Word draws from its instruction, returns
-`unsupported_element`. A DOCX tracked
+`unsupported_element`. An RTF `QUOTE` field also needs a cached result.
+Markdown shows the saved text and returns `unsupported_element` if it is
+missing. A DOCX tracked
 insertion shows and a tracked deletion does not; a page or column break
 starts a new paragraph. What Markdown cannot place, such as a DOCX text box,
 an RTF note in a table cell or an RTF hyperlink whose text spans paragraphs,

@@ -294,9 +294,14 @@ fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
         },
         #[cfg(feature = "rtf")]
         Inner::Rtf(rtf) => {
-            // Hyperlinks and notes are placed by the inline projection.
-            let document = rtf.document();
-            if !document.quote_fields().is_empty() {
+            // The inline projection places cached QUOTE results like other
+            // field results. Never interpret the instruction as display text.
+            if rtf
+                .document()
+                .fields()
+                .iter()
+                .any(|field| field.result.is_empty() && field.quote_field().is_some())
+            {
                 return Err(unsupported("RTF quote fields"));
             }
         },
