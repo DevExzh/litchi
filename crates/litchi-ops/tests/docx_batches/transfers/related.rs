@@ -220,3 +220,34 @@ fn subdocument_links_have_an_independent_edge_to_the_same_child() {
         );
     }
 }
+
+#[test]
+fn bookmark_and_destination_copy_refusals_suggest_a_safe_alternative() {
+    let xml = super::super::XML.replace(
+        "<w:body><w:p>",
+        r#"<w:body><w:p><w:bookmarkStart w:name="_Toc1" w:id="41"/><w:bookmarkEnd w:id="41"/>"#,
+    );
+    let f = litchi_ops::open_bytes(super::super::bytes_with_xml(&xml)).unwrap();
+    let cmd = items(r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#);
+    let msg = f.apply(&cmd[0]).unwrap_err().to_string();
+    assert!(msg.contains("bookmark") && msg.contains("Word"), "{msg}");
+    let setup = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"sdt","props":{"text":"placeholder"}},
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
+        {"command":"add","parent":"/","type":"header","props":{"text":"header"}}
+    ]"#,
+    );
+    let f = super::open(false)
+        .batch(setup, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    for dest in ["/body/sdt[1]", "/body/tbl[1]/tr[1]/tc[1]", "/header[1]"] {
+        let json = format!(r#"[{{"command":"add","parent":"{dest}","from":"/body/p[1]"}}]"#);
+        let err = f.apply(&items(&json)[0]).unwrap_err();
+        assert!(
+            err.to_string().contains("body") && err.to_string().contains("Word"),
+            "{dest}: {err}"
+        );
+    }
+}

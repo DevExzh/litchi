@@ -61,6 +61,11 @@ impl Docx {
         } else {
             structural_path(&original)?
         };
+        if matches!(kind, Kind::Paragraph | Kind::Table | Kind::Sdt) && parent.kind != Kind::Body {
+            return Err(refusal(
+                "copy this block to the document body or use Word for another destination",
+            ));
+        }
         let container = if parent.kind == Kind::Body {
             ElementPath::body()
         } else {
