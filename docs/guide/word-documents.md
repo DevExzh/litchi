@@ -1420,8 +1420,10 @@ cells, headers, footers, notes, comments and text boxes. Saving an RTF file
 preserves its change history. A dump replays the current text.
 
 Word conversions can keep deletions as revisions that a reader can reject.
-Text boxes are converted with their current text. Binary DOC also omits
-revision history in headers, footers, notes and comments.
+Text boxes are converted with their current text. If a whole note reference
+was deleted, keep the original RTF to recover the note. Binary DOC also
+omits revision history in headers, footers, notes and comments. Restoring
+deleted text in another format can lose some character formatting.
 
 ## Headers and footers in RTF documents
 

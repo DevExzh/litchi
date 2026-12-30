@@ -618,3 +618,22 @@ fn two_comments_in_one_paragraph_reach_rtf_through_doc() {
     anchors.sort_unstable();
     assert_eq!(anchors, [(0, 3, "A"), (3, 6, "B")]);
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn a_deleted_note_reference_does_not_publish_a_live_note() {
+    let input =
+        br"{\rtf1\ansi\ftnbj\fet0 A{\deleted{\super\chftn}{\footnote\chftn GoneNote}}B\par}";
+    let source = litchi_rtf::Package::from_bytes(input).unwrap();
+    assert_eq!(source.to_bytes().unwrap(), input);
+    let binary = doc(input);
+    assert_eq!(binary.document().text().unwrap().trim(), "AB");
+    let output = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let zip = litchi_opc::OpcPackage::from_bytes(&output.output, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
+    assert!(
+        !xml.contains("GoneNote") && !xml.contains("<w:footnoteReference"),
+        "{xml}"
+    );
+}
