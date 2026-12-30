@@ -741,6 +741,8 @@ impl super::Node<'_> {
                 {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
+                } else if populated && !row.has_custom_height() && (2..=8180).contains(&height) {
+                    props.push(Key::wire("height"), "auto");
                 }
                 if !props.is_empty() {
                     set(
