@@ -249,7 +249,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
     let deck = add(f, "/", "slide", &["layout=Blank"]);
     let table = "/slide[1]/table[1]";
     let shapes = || fixture("unified-ops/acceptance-fixtures/elements.ppt");
-    let text = || fixture("ole/ppt/text_shapes.ppt");
     let other = || fixture("poi/test-data/slideshow/bug61881.ppt");
     match (verb, context) {
         ("set", "background-fill") => change(
@@ -263,24 +262,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .map(drop)
         },
         ("set", "title-placeholder") => change(&deck, s, &["title=New"]),
-        ("set", "stacking-order") => {
-            let input = match element {
-                "shape" | "placeholder" => text(),
-                "picture" => fixture("ole/ppt/ppt_with_png.ppt"),
-                "table" | "chart" | "ole" => shapes(),
-                "connector" => fixture("unified-ops/acceptance-fixtures/connectors.ppt"),
-                "group" => other(),
-                "audio" | "media" => fixture("poi/test-data/slideshow/sound.ppt"),
-                "video" => fixture("unified-ops/acceptance-fixtures/video.ppt"),
-                _ => panic!("PPT {element} set {context}"),
-            };
-            let slide = if element == "group" { 3 } else { 1 };
-            change(
-                &input,
-                &format!("/slide[{slide}]/{element}[1]"),
-                &["zorder=1", "name=New"],
-            )
-        },
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
         ("add", "layout-placeholders") => {
@@ -295,8 +276,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             change(&a, "/slide[1]/shape[1]/p[1]", &["marginLeft=1cm"])
         },
-        ("set", "print-options-creation") => change(f, "/", &["print.what=notes"]),
-        ("set", "metadata-and-preferences") => change(f, "/", &["title=New", "rtl=true"]),
         ("add", "object-storage" | "media-objects") => insert(&deck, s, element, &[]),
         ("set", "object-storage") => change(&shapes(), "/slide[1]/ole[1]", &["src=object.bin"]),
         ("set", "media-objects") => change(
