@@ -560,7 +560,10 @@ impl<'a> Slide<'a> {
                 for (index, reference) in presentation.slide_references()?.iter().enumerate() {
                     if let Some(relationship) = rels.get(reference.relationship_id())
                         && !relationship.is_external()
-                        && relationship.target_partname()?.as_str() == part
+                        && relationship
+                            .target_partname()?
+                            .as_str()
+                            .eq_ignore_ascii_case(part)
                     {
                         return Ok(Some(litchi_core::Position::new(index)));
                     }

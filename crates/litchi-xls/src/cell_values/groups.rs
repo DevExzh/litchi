@@ -12,7 +12,7 @@ pub(super) const ARRAY: u16 = 0x0221;
 pub(super) const TABLE: u16 = 0x0236;
 
 // Record header, fixed Formula fields, and a single PtgExp or PtgTbl.
-const MEMBER: usize = 4 + 22 + 5;
+pub(super) const MEMBER: usize = 4 + 22 + 5;
 
 pub(super) fn pointer(bytes: &[u8]) -> Option<(u16, Reference)> {
     let [op, lo, hi, column, 0] = *bytes.get(26..MEMBER)? else {
@@ -46,7 +46,7 @@ fn invalid() -> Error {
     )
 }
 
-fn owner(bytes: &[u8], kind: u16) -> Result<&[u8]> {
+pub(super) fn owner(bytes: &[u8], kind: u16) -> Result<&[u8]> {
     let raw = bytes.get(MEMBER..).ok_or_else(invalid)?;
     if raw.len() < 14 || read_u16_le_at(raw, 0)? != kind {
         return Err(invalid());
@@ -56,7 +56,7 @@ fn owner(bytes: &[u8], kind: u16) -> Result<&[u8]> {
         .ok_or_else(invalid)
 }
 
-fn range(owner: &[u8]) -> Result<CellRange> {
+pub(super) fn range(owner: &[u8]) -> Result<CellRange> {
     let first = Reference {
         row: read_u16_le_at(owner, 4)?,
         column: owner[8],
@@ -136,9 +136,6 @@ impl Edit {
                         pointer(&self.source.inner.workbook_stream[entry.kind_offset..])
                     && let Some(group) = groups.get_mut(&anchor)
                 {
-                    if group.len() >= usize::from(u8::MAX) {
-                        return Err(invalid());
-                    }
                     group.push(index.reference);
                 }
             }
@@ -147,13 +144,14 @@ impl Edit {
                 let template = owner(original, SHARED)?;
                 let area = range(template)?;
                 if members.first() != Some(&old)
-                    || usize::from(template[11]) != members.len()
+                    // LibreOffice stores the low byte of cUse even for a
+                    // shared column with hundreds of actual PtgExp records.
+                    || template[11] != members.len() as u8
                     || members.iter().any(|r| !area.contains(*r))
                 {
                     return Err(invalid());
                 }
-                // A durable patch already carries the corrected owner and
-                // the exact records of any participants that changed anchor.
+                // A durable patch already carries the corrected owner.
                 let mut replay = false;
                 members.retain(|&at| {
                     let Some(i) = self.structural_index.cell(sheet, at) else {
@@ -197,41 +195,33 @@ impl Edit {
         template[6..8].copy_from_slice(&members.last().ok_or_else(invalid)?.row.to_le_bytes());
         template[8] = members.iter().map(|r| r.column).min().ok_or_else(invalid)?;
         template[9] = members.iter().map(|r| r.column).max().ok_or_else(invalid)?;
-        template[11] = u8::try_from(members.len()).map_err(|_| invalid())?;
-        for &at in members {
-            if new == old && at != new {
-                continue;
-            }
-            let raw = record_group::source(&self.source, sheet, at)?;
-            let mut bytes = raw[..MEMBER].to_vec();
-            bytes[27..29].copy_from_slice(&new.row.to_le_bytes());
-            bytes[29] = new.column;
-            if at == new {
-                bytes.extend_from_slice(&template);
-            }
-            let data = &self.source.inner.sheets[sheet];
-            let cell = &data.entries[data.unique_entry_index(at)?.ok_or_else(invalid)?].cell;
-            let value = if caches.cleared(sheet, at) {
-                bytes[10..18].copy_from_slice(&super::encode_formula_cache(&FormulaCache::Empty));
-                bytes[18] |= 1;
-                Value::FormulaCache(FormulaCache::Empty)
+        template[11] = members.len() as u8;
+        let raw = record_group::source(&self.source, sheet, new)?;
+        let mut bytes = raw[..MEMBER].to_vec();
+        bytes[27..29].copy_from_slice(&new.row.to_le_bytes());
+        bytes[29] = new.column;
+        bytes.extend_from_slice(&template);
+        let data = &self.source.inner.sheets[sheet];
+        let cell = &data.entries[data.unique_entry_index(new)?.ok_or_else(invalid)?].cell;
+        let value = if caches.cleared(sheet, new) {
+            bytes[10..18].copy_from_slice(&super::encode_formula_cache(&FormulaCache::Empty));
+            bytes[18] |= 1;
+            Value::FormulaCache(FormulaCache::Empty)
+        } else {
+            let string = if new == old {
+                MEMBER + template.len()
             } else {
-                let string = if at == old {
-                    MEMBER + template.len()
-                } else {
-                    MEMBER
-                };
-                bytes.extend_from_slice(&raw[string..]);
-                cell.value.clone()
+                MEMBER
             };
-            self.stage_structural(StructuralChange::Cell {
-                sheet,
-                reference: at,
-                before: Some((Storage::Formula, cell.value.clone(), cell.style)),
-                after: Some((Storage::Formula, value, cell.style)),
-                records: Some(bytes),
-            })?;
-        }
-        Ok(())
+            bytes.extend_from_slice(&raw[string..]);
+            cell.value.clone()
+        };
+        self.stage_structural(StructuralChange::Cell {
+            sheet,
+            reference: new,
+            before: Some((Storage::Formula, cell.value.clone(), cell.style)),
+            after: Some((Storage::Formula, value, cell.style)),
+            records: Some(bytes),
+        })
     }
 }

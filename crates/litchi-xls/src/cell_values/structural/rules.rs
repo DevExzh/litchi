@@ -180,7 +180,7 @@ fn relative_flags(tokens: &[u8], span: FormulaReferenceSpan) -> Result<u16> {
 
 /// The `(row, column)` field offsets of each endpoint of `span`: one for a
 /// cell, two for an area.
-fn endpoints(span: FormulaReferenceSpan) -> impl Iterator<Item = (usize, usize)> {
+pub(super) fn endpoints(span: FormulaReferenceSpan) -> impl Iterator<Item = (usize, usize)> {
     let (first, second) = match span {
         FormulaReferenceSpan::Cell { row, column } => ((row, column), None),
         FormulaReferenceSpan::Area {
@@ -474,14 +474,15 @@ pub(super) fn patch_rule_records(
 }
 
 /// Shifts the 3-D references of a rule, shared-formula or array formula
-/// that name the shifted worksheet, in any worksheet. A relative component
-/// of such a reference is refused.
+/// that name the shifted worksheet. Array references store coordinates
+/// even when marked relative. Other templates can store offsets.
 pub(super) fn patch_rule_3d_references(
     tokens: &mut [u8],
     sheets: &ExternSheets,
     tab: usize,
     shift: AxisShift,
     edges: &mut EdgeCursor<'_>,
+    array: bool,
 ) -> Result<()> {
     if tokens.is_empty() {
         return Ok(());
@@ -500,7 +501,7 @@ pub(super) fn patch_rule_3d_references(
         let Some(span) = reference.reference else {
             continue;
         };
-        if relative_flags(tokens, span)? != 0 {
+        if !array && relative_flags(tokens, span)? != 0 {
             return Err(Error::refused(
                 RefusalKind::UnsupportedTarget,
                 "edit cells",
@@ -525,7 +526,7 @@ pub(super) fn patch_rule_record_3d(
         let tokens = payload
             .get_mut(range)
             .ok_or_else(|| Error::InvalidData("rule formula is truncated".into()))?;
-        patch_rule_3d_references(tokens, sheets, tab, shift, edges)?;
+        patch_rule_3d_references(tokens, sheets, tab, shift, edges, false)?;
     }
     Ok(())
 }
