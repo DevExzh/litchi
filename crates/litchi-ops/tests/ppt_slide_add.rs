@@ -154,7 +154,7 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
     };
     assert_eq!(
         refusal(NewNode::wire("picture"), "/"),
-        Code::UnsupportedElement
+        Code::UnsupportedType
     );
     assert_eq!(refusal(NewNode::wire("shape"), "/"), Code::UnsupportedType);
     assert_eq!(
