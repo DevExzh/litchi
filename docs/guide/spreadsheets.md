@@ -18,8 +18,15 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
-In XLS and XLSB, you can change or remove any cell in a shared formula. The other
-cells keep their formulas. To replace an array or a what-if data table
+In XLS and XLSB, you can change or remove one cell in a shared formula.
+The other cells keep their formulas, even in shared columns with more
+than 255 cells.
+
+In XLS, when you shift cells through a shared formula, surviving formulas
+follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
+for that reference.
+
+In XLS and XLSB, to replace an array or a what-if data table
 with ordinary values or formulas, select its entire output range, such as
 `/Sheet1/C4:C7`. Use the same range to clear or remove the results.
 Selecting only part of the group reports the range to use.

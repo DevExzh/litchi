@@ -58,7 +58,8 @@ impl Band {
         Ok(out)
     }
 
-    pub(super) fn features(self, sheet: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn features(self, sheet: &[u8], splits: &shared::Splits) -> Result<Vec<u8>> {
+        let mut members = splits.cells.as_slice();
         let mut output = Vec::new();
         let mut start = 0;
         let mut dval = None;
@@ -70,6 +71,20 @@ impl Band {
         for (_, r) in top_level(&raw_records(sheet)?) {
             let p = &sheet[r.start + 4..r.end];
             let k = r.kind;
+            // Use the Formula header after invalidation. Its optional
+            // String still follows the replaced Formula/ShrFmla pair.
+            if let [(range, body), rest @ ..] = members
+                && range.start == r.start
+            {
+                output.extend_from_slice(&sheet[start..r.start]);
+                let mut bytes = p[..20].to_vec();
+                bytes[14] &= !8;
+                bytes.extend_from_slice(body);
+                output.extend(record(FORMULA, &bytes)?);
+                start = range.end;
+                members = rest;
+                continue;
+            }
             if k == DVAL {
                 if p.len() < 18 {
                     return Err(refused("invalid XLS validation header"));
