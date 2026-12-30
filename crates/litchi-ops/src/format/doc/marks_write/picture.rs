@@ -33,8 +33,8 @@ fn percent(raw: &str, signed: bool) -> Option<i32> {
     i32::try_from((i64::from(n) * 65_536 + i64::from(n.signum()) * 50_000) / 100_000).ok()
 }
 
-// Only downscale when the intrinsic size overflows a PICF goal. An
-// auxiliary story can use several page layouts, so don't guess its section.
+// Never enlarge a smaller bitmap. An auxiliary story can use several
+// page layouts, so leave its size alone when the section is ambiguous.
 fn fit(doc: &Doc, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
     let sections = doc.parsed().sections();
     let section = match sections {
@@ -55,6 +55,9 @@ fn fit(doc: &Doc, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
     let (x, y) = (u32::from(x).min(32767), u32::from(y).min(32767));
     if x == 0 || y == 0 {
         return None;
+    }
+    if w <= x && h <= y {
+        return Some((w, h));
     }
     let (w, h) = (u64::from(w), u64::from(h));
     Some(if u64::from(x) * h <= u64::from(y) * w {
@@ -218,11 +221,7 @@ fn parse<'a>(
     };
     let picture = if size_key.is_none() {
         let (w, h) = Picture::bitmap_dimensions(&data).map_err(|_| source_error(&data, name))?;
-        let (w, h) = if w.max(h) > 32767 {
-            fit(doc, at, w, h).ok_or_else(size_error)?
-        } else {
-            (w, h)
-        };
+        let (w, h) = fit(doc, at, w, h).unwrap_or((w, h));
         Picture::from_parts(data, w, h).map_err(|_| size_error())?
     } else {
         Picture::sized(data, extent).map_err(|_| size_error())?

@@ -329,3 +329,24 @@ fn source_limit_is_independent_of_display_size() {
         }
     }
 }
+
+#[test]
+fn picture_defaults_fit_the_page_on_both_sides_of_the_picf_limit() {
+    let doc = create(FileFormat::Doc).unwrap();
+    for width in [577, 2184, 2185] {
+        let src = monochrome_bmp(width, 100);
+        let file = apply(
+            &doc,
+            &[add(PATHS[0], Props::from_wire([("src", src)]))],
+            BatchMode::Atomic,
+        );
+        assert_eq!(value(&file, PATHS[0], "width"), "15.24cm");
+    }
+    let portrait = add(
+        PATHS[0],
+        Props::from_wire([("src", monochrome_bmp(500, 1000))]),
+    );
+    let file = apply(&doc, &[portrait], BatchMode::Atomic);
+    assert_eq!(value(&file, PATHS[0], "height"), "22.86cm");
+    assert_eq!(value(&file, PATHS[0], "width"), "11.43cm");
+}
