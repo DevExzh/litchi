@@ -525,6 +525,7 @@
         },
         "comment": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -821,6 +822,7 @@
       "properties": {
         "font.size": {
           "type": "font-size",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -916,24 +918,28 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true

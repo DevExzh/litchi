@@ -37,14 +37,16 @@ pub(super) fn dimensions(
 }
 
 // Clearing a scalar removes the whole element. Refuse to discard children
-// or attributes that the row and cell property readers do not own.
+// or attributes that the property readers do not own.
 pub(super) fn check_clear(
     context: &super::Context<'_>,
     node: &super::Node,
     local: &'static str,
 ) -> Result<(), super::SpliceError> {
     let allowed: &[&str] = match local {
-        "vMerge" | "hMerge" | "gridBefore" | "gridAfter" => &["val"],
+        "vMerge" | "hMerge" | "gridBefore" | "gridAfter" | "tblHeader" | "cantSplit" | "hidden"
+        | "tblStyle" => &["val"],
+        "trHeight" => &["val", "hRule"],
         "wBefore" | "wAfter" | "tblCellSpacing" => &["w", "type"],
         "framePr" => &[
             "w", "h", "x", "y", "hSpace", "vSpace", "hAnchor", "vAnchor", "wrap", "dropCap",
