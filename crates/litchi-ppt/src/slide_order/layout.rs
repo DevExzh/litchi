@@ -457,9 +457,9 @@ impl Transaction {
             if geometry == old.geometry && id == old.master_id {
                 return Ok(Replacement::default());
             }
-            if round_trip {
+            if round_trip && old.master_id != id {
                 return Err(refuse(
-                    "the slide also has a PowerPoint 2007 layout binding",
+                    "the slide has a PowerPoint 2007 layout binding. Change its master in PowerPoint",
                 ));
             }
             let mut output = source.to_vec();
@@ -479,6 +479,7 @@ impl Transaction {
                     master(view.snapshot, id, new_title)?,
                 ))
             };
+            let mut positions = [0; 8];
             let slide = drawing(
                 source,
                 PlaceholderContext::PresentationSlide,
@@ -492,6 +493,13 @@ impl Transaction {
                     };
                     if shape.placeholder.is_some() || binding.is_some() {
                         super::order::placeholder(shape.bytes)?;
+                    }
+                    if let Some(ph) = shape.placeholder && ph.position >= 0 {
+                        let slot = super::blank::find_nested(
+                            shape.bytes, &[0xf011, RecordType::OEPlaceholderAtom as u16],
+                        )?.ok_or_else(ambiguous)?;
+                        let offset = slot.as_ptr() as usize - shape.bytes.as_ptr() as usize;
+                        positions[ph.position as usize] = shape.offset + offset + 8;
                     }
                     if let Some(((before, after), (pos, reference))) = binding {
                         let role = before
@@ -507,11 +515,33 @@ impl Transaction {
                 },
             )?;
             if old.geometry != geometry {
-                let placeholders = hints(geometry, &slide.occupied)?;
+                let placeholders = match hints(geometry, &slide.occupied) {
+                    Ok(hints) => hints,
+                    Err(_) => {
+                        // A placeholder that no longer has a slot keeps its
+                        // shape, master, anchor and separate outline index.
+                        let defaults = hints(geometry, &[0; 8])?;
+                        for (i, at) in positions.into_iter().enumerate() {
+                            if at != 0 && slide.occupied[i] != defaults[i] {
+                                output[at..at + 4].copy_from_slice(&(-1i32).to_le_bytes());
+                            }
+                        }
+                        defaults
+                    },
+                };
                 output[16..20].copy_from_slice(&(geometry as u32).to_le_bytes());
                 output[20..28].copy_from_slice(&placeholders);
             }
             output[28..32].copy_from_slice(&id.to_le_bytes());
+            if round_trip {
+                // PowerPoint prefers its saved custom layout over the legacy
+                // hints. An explicit layout change supersedes that binding.
+                output = super::objects::filter(&output, &mut |child| {
+                    let binding = RecordType::RoundTripContentMasterId12Atom.as_u16();
+                    Ok((wire::record_type(child)? == binding).then(Vec::new))
+                })?
+                .ok_or_else(ambiguous)?;
+            }
             Ok(Replacement {
                 slide: Some(output),
                 document: None,

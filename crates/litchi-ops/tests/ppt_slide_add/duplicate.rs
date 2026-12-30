@@ -327,3 +327,56 @@ fn notes_are_copied_with_their_own_drawing_and_slide_link() {
         }
     }
 }
+
+#[test]
+fn a_smaller_layout_keeps_text_and_allows_overrides_in_either_order() {
+    for path in [
+        MODERN,
+        super::SAMPLE,
+        "poi/test-data/slideshow/basic_test_ppt_file.ppt",
+    ] {
+        let bytes = fixture(path);
+        let file = eager(&bytes);
+        let n = file.query("slide").unwrap().count() + 1;
+        let last = format!("/slide[{n}]");
+        let mut props = [
+            ("duplicateFrom", "1"),
+            ("title", "New title"),
+            ("text", "New body"),
+            ("layout", "titleOnly"),
+        ];
+        for _ in 0..2 {
+            props.reverse();
+            let mut item = BatchItem::new("add");
+            item.kind = Some("slide".into());
+            item.parent = Some("/".into());
+            item.props = Some(Props::from_wire(props));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file
+                    .batch([&item], mode)
+                    .unwrap_or_else(|e| panic!("{path}: {e}"));
+                let copy = eager(&result.file().to_bytes().unwrap());
+                assert_eq!(
+                    value(&copy, &last, "layoutType").as_deref(),
+                    Some("titleOnly")
+                );
+                assert_eq!(value(&copy, &last, "title").as_deref(), Some("New title"));
+                assert_eq!(copy.text().unwrap().matches("New body").count(), 1);
+                assert_eq!(
+                    value(&copy, "/slide[1]", "title"),
+                    value(&file, "/slide[1]", "title")
+                );
+                assert!(
+                    result
+                        .patch()
+                        .inverse()
+                        .apply(&copy)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            }
+        }
+    }
+}

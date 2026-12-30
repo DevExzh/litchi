@@ -193,8 +193,11 @@ impl TextOwners {
             if inline
                 || selected != (index == 0)
                 || shape.depth != 2
-                || usize::try_from(placeholder.position).ok() != Some(pos)
-                || layout.placeholders[pos] != placeholder.kind as u8
+                || if layout.placeholders[pos] == placeholder.kind as u8 {
+                    usize::try_from(placeholder.position).ok() != Some(pos)
+                } else {
+                    placeholder.position != -1
+                }
                 || owner.replace(placeholder.kind).is_some()
             {
                 return Err(ambiguous());
@@ -319,10 +322,10 @@ fn check_owner(
                 P::Title | P::CenterTitle | P::VerticalTitle
             ) {
                 let slot = layout.placeholders[0];
-                let positioned = if text.inline_title.is_some() {
-                    placeholder.position == -1 && (slot == 0 || slot == placeholder.kind as u8)
+                let positioned = if text.inline_title.is_some() || slot != placeholder.kind as u8 {
+                    placeholder.position == -1
                 } else {
-                    placeholder.position == 0 && slot == placeholder.kind as u8
+                    placeholder.position == 0
                 };
                 if shape.id != id || !positioned || title.is_some() {
                     return Err(ambiguous());

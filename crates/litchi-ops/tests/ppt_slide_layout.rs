@@ -56,9 +56,12 @@ fn layout_values_identify_the_compatible_native_geometry() {
         let file = change(&file, &["layoutType=twoColumns"]);
         assert_eq!(prop(&file, "layout"), "Two Content");
         assert_eq!(source.text().unwrap(), file.text().unwrap());
+        let blank = change(&source, &["layout=blank", "hidden=true"]);
+        assert_eq!(prop(&blank, "layoutType"), "blank");
+        assert_eq!(prop(&blank, "title"), prop(&source, "title"));
+        assert_eq!(blank.text().unwrap(), source.text().unwrap());
         for fields in [
-            &["layout=blank", "hidden=true"][..],
-            &["layoutType=titleOnly", "layout=Two Content"],
+            &["layoutType=titleOnly", "layout=Two Content"][..],
             &["masterId=2147483659"],
             &["layoutType=unknown"],
         ] {

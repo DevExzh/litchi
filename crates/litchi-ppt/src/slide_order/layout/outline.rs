@@ -453,7 +453,12 @@ impl super::Transaction {
                 let Some(ph) = shape.placeholder else {
                     return Ok(());
                 };
-                if matches!(ph.kind, P::Body | P::VerticalBody | P::SubTitle)
+                // PowerPoint also stores body text in unpositioned content
+                // placeholders. A picture or table has no such text box.
+                let content = ph.kind == P::Object
+                    && ph.position == -1
+                    && blank::find_nested(shape.bytes, &[0xf00d])?.is_some();
+                if (content || matches!(ph.kind, P::Body | P::VerticalBody | P::SubTitle))
                     && (ph.position == -1 || usize::try_from(ph.position).ok() == body_slot)
                 {
                     order::placeholder(shape.bytes)?;
@@ -482,7 +487,7 @@ impl super::Transaction {
                         (ph.kind, role),
                         (P::SubTitle, TextType::CenterBody)
                             | (
-                                P::Body | P::VerticalBody,
+                                P::Body | P::VerticalBody | P::Object,
                                 TextType::Body | TextType::HalfBody | TextType::QuarterBody
                             )
                     ) {
