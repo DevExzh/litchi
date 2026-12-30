@@ -323,3 +323,33 @@ impl Edit {
         Ok(Commit::new(self.source, next, 1, Vec::new()))
     }
 }
+
+// An end preceding its start disappears during parsing. The reader
+// closes the remaining start at EOF, so a bookmark count alone cannot
+// establish that the pair survived. Allow pre-existing unpaired starts.
+pub(super) fn check_bookmarks(
+    before: &crate::BookmarkTable<'_>,
+    after: &crate::BookmarkTable<'_>,
+) -> Result<(), Error> {
+    fn unpaired<'a>(table: &'a crate::BookmarkTable<'_>) -> impl Iterator<Item = &'a str> {
+        table
+            .markers
+            .iter()
+            .zip(table.bookmarks())
+            .filter_map(|(&(_, end), b)| (end == 0).then_some(b.name.as_ref()))
+    }
+    if after.markers.iter().all(|&(_, end)| end != 0) {
+        return Ok(());
+    }
+    let mut existing = std::collections::HashMap::new();
+    for name in unpaired(before) {
+        *existing.entry(name).or_insert(0usize) += 1;
+    }
+    for name in unpaired(after) {
+        let Some(n) = existing.get_mut(name).filter(|n| **n > 0) else {
+            return Err(Error::SplitBookmark(name.to_owned()));
+        };
+        *n -= 1;
+    }
+    Ok(())
+}

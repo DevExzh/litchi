@@ -394,3 +394,37 @@ fn removal_between_word_grids_preserves_each_grid_and_the_deleted_mark() {
         String::from_utf8_lossy(&next.to_bytes().unwrap()).contains(r"{\deleted\revauthdel1\par}")
     );
 }
+
+#[test]
+fn reordering_blocks_must_not_reverse_paired_bookmark_markers() {
+    for (block, target) in [
+        (r"\pard {\*\bkmkstart hero}Title\par", "/body/p[2]"),
+        (
+            r"\trowd\cellx2000\pard\intbl {\*\bkmkstart hero}Inside\cell\row",
+            "/body/tbl[1]",
+        ),
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard First\par{block}\pard {{\*\bkmkend hero}}Next\par\pard Last\par}}"
+        );
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let next = if target.contains("tbl") {
+            "/body/p[2]"
+        } else {
+            "/body/p[3]"
+        };
+        for result in [
+            file.move_to(target, Placement::after(next).unwrap()),
+            file.move_to(next, Placement::before(target).unwrap()),
+            file.swap(target, next),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+            let litchi_ops::error::Source::RtfEdit(native) = error.leaf() else {
+                panic!("{error}")
+            };
+            assert!(native.to_string().contains("hero"), "{native}");
+        }
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}

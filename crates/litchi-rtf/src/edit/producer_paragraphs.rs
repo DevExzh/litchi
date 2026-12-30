@@ -3267,6 +3267,7 @@ fn verify_with_copies(
     }
     let model = source.model();
     let candidate_model = candidate.model();
+    order::check_bookmarks(model.bookmarks(), candidate_model.bookmarks())?;
     // A removed paragraph takes the content its segment holds whole
     // (fields, pictures, notes, objects are groups inside it), so those
     // collections may shrink, but a range it would split may not, and

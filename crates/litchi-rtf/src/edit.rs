@@ -584,6 +584,8 @@ impl HeaderFooterParagraph {
 pub enum Error {
     /// A bookmark already owns the requested name in this document.
     DuplicateBookmark,
+    /// A block edit would leave this bookmark without its closing marker.
+    SplitBookmark(String),
     /// Failure associated with a zero-based input in a native update batch.
     Update { index: usize, source: Box<Self> },
     /// A well-formed request cannot be carried through this edit route.
@@ -763,6 +765,10 @@ impl fmt::Display for Error {
         match self {
             Self::Refused(refusal) => refusal.fmt(formatter),
             Self::DuplicateBookmark => formatter.write_str("a bookmark with this name exists"),
+            Self::SplitBookmark(name) => write!(
+                formatter,
+                "this edit would separate the markers of bookmark {name:?}, move both ends together in Word"
+            ),
             Self::PictureCrop { reason, .. } => formatter.write_str(reason),
             Self::Internal(reason) => write!(formatter, "internal RTF edit error: {reason}"),
             Self::Limit {

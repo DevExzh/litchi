@@ -232,7 +232,13 @@ pub(super) fn move_block(
         block()
     };
     match first {
-        Err(error) if error.code() == Code::UnsupportedCapability => {
+        Err(error)
+            if error.code() == Code::UnsupportedCapability
+                && !matches!(
+                    error.leaf(),
+                    crate::error::Source::RtfEdit(litchi_rtf::edit::Error::SplitBookmark(_))
+                ) =>
+        {
             if paragraph_first {
                 block()
             } else {
