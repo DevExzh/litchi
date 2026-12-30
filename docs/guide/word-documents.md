@@ -199,10 +199,11 @@ that several elements share is refused.
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
-In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
-cell, a field result and a line break do not take run numbers. You can
-change text or formatting, insert or remove a run, and move or swap runs
-within or between body paragraphs. The runs must stay within the same
+In RTF, a body run such as `/body/p[2]/r[1]` counts only text in that
+body paragraph. Table cells, field results and line breaks take no body
+run numbers. Each cell numbers its own runs within each paragraph.
+You can change text or formatting, insert or remove a run, and move or
+swap runs within or between body paragraphs. The runs must stay within the same
 bookmark and comment ranges. Choose paragraphs with the same style so the
 run keeps its inherited formatting.
 

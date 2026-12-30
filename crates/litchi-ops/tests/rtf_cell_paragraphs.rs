@@ -456,3 +456,44 @@ fn a_group_ending_in_the_next_cell_suggests_setting_that_cell_text() {
     assert_eq!(text(&changed, P), "A");
     assert_eq!(prop(&changed, RUN, "bold"), "true");
 }
+
+#[test]
+fn a_cell_run_never_selects_the_same_numbered_body_run_for_placement() {
+    use litchi_ops::Placement;
+    let src=br"{\rtf1\ansi Body {\b two}\par Second\par \trowd\cellx1000\cellx2000\pard\intbl A{\b x}\cell B\cell\row\pard End\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    let body = "/body/p[1]/r[1]";
+    let para = "/body/p[1]";
+    let other = format!("{NEXT}/r[1]");
+    for (left, right) in [
+        (RUN, body),
+        (body, RUN),
+        (RUN, &other),
+        (P, para),
+        (para, P),
+    ] {
+        assert!(file.swap(left, right).is_err());
+        for placement in [Placement::before(right), Placement::after(right)] {
+            assert!(file.move_to(left, placement.unwrap()).is_err());
+        }
+    }
+    for (from, to) in [(RUN, para), (body, P), (RUN, NEXT), (P, "/body")] {
+        assert!(file.move_to(from, Placement::inside(to).unwrap()).is_err());
+    }
+    let add = |parent: &str, before: &str| {
+        file.add(
+            parent,
+            NewNode::wire("run")
+                .with_props(Props::from_wire([("text", "Here")]))
+                .unwrap()
+                .at(Placement::before(before).unwrap()),
+        )
+    };
+    assert!(add(para, RUN).is_err());
+    assert!(add(P, body).is_err());
+    assert!(add(P, &other).is_err());
+    assert_eq!(file.to_bytes().unwrap(), src);
+    let inserted = add(P, RUN).unwrap().file;
+    assert_eq!(text(&inserted, P), "HereAx");
+    assert_eq!(text(&inserted, para), "Body two");
+}
