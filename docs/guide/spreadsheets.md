@@ -204,6 +204,26 @@ For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
 
+## Moving and removing XLS sheets
+
+A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
+endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
+Mar leaves Jan’s former neighbour at the start of the range. Removing an
+endpoint also shortens the range.
+
+Removing a sheet turns a reference to that sheet alone into `#REF!`.
+In a surviving chart, Excel replaces each lost value or category range
+with one point of value 1 and linked text with `#REF!`, keeping typed labels.
+Internal hyperlinks keep their destination text. Excel can follow them
+again if you recreate the sheet. A local name used by a surviving formula
+becomes a workbook name. If a workbook name already has that spelling,
+the formula uses its definition. Other local names disappear with the sheet.
+
+Use Excel for removals involving pivot connections, embedded objects,
+shared drawing resources or a VBA project. Unlock the workbook structure
+before changing the tab order. If Excel is tracking changes, stop sharing
+the workbook in Excel before removing a sheet.
+
 ## XLS worksheet tables
 
 In an editable BIFF8 workbook, add a `table` under a worksheet with
