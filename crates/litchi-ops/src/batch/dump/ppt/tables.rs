@@ -444,6 +444,8 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .set(path, props! {Key::wire("colspan") => 2})
             .unwrap();
     }
+    let attachment = NewNode::wire("ole").prop(Key::wire("src"), "data:text/plain;base64,TGl0Y2hp");
+    source = source.add("/slide[1]", attachment).unwrap().file;
     source = source
         .set(
             "/",
@@ -457,9 +459,9 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
         .items()
         .iter()
         .filter_map(|item| item.kind.as_deref())
-        .filter(|kind| matches!(*kind, "table" | "picture"))
+        .filter(|kind| matches!(*kind, "table" | "picture" | "ole"))
         .collect::<Vec<_>>();
-    assert_eq!(stack, ["table", "picture", "table"]);
+    assert_eq!(stack, ["table", "picture", "ole", "table"]);
     let picture_order = |file: &crate::File| {
         let picture = file.get("/slide[1]/picture[1]").unwrap();
         picture
@@ -476,6 +478,17 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .batch(dump.items(), mode)
             .unwrap();
         assert_eq!(picture_order(saved.file()), picture_order(&source));
+        let object = saved.file().get("/slide[1]/ole[1]").unwrap();
+        assert_eq!(
+            object
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "progId")
+                .unwrap()
+                .to_string(),
+            "Package"
+        );
         let root = saved.file().get("/").unwrap();
         assert_eq!(
             root.view()
