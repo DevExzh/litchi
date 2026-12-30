@@ -59,7 +59,7 @@ fn copy_keeps_formats_and_rebinds_the_local_name_and_self_reference() {
         );
         assert_eq!(
             property(&copy, "/namedrange[2]", "ref").as_deref(),
-            Some("Budget!$B$2")
+            Some("'Budget'!$B$2")
         );
         assert_eq!(
             property(&copy, "/namedrange[2]", "comment").as_deref(),
