@@ -83,31 +83,16 @@ impl Edit {
         if content_type == litchi_ooxml_common::picture::SVG
             || (original.is_err() && memchr::memmem::find(part.blob(), b"svgBlip").is_some())
         {
-            let elements = self.elements(sheet)?;
-            let mut pictures = elements
-                .iter()
-                .filter(|e| e.kind == ElementKind::Picture)
-                .enumerate()
-                .filter(|(_, e)| e.id == Some(id));
-            let (index, picture) = pictures.next().ok_or_else(unsupported_drawing)?;
-            if id == 0 || pictures.next().is_some() {
-                return Err(unsupported_drawing());
-            }
-            let old = litchi_opc::PackURI::new(
-                &picture.image.as_ref().ok_or_else(unsupported_drawing)?.part,
-            )
-            .map_err(|_error| unsupported_drawing())?;
             let preview = (content_type == litchi_ooxml_common::picture::SVG)
                 .then(|| self.staged.free_name("/xl/media/image", ".png"))
                 .transpose()?;
             let media = self
                 .staged
                 .free_name("/xl/media/image", &format!(".{extension}"))?;
-            let touched = objects::replace_source(
+            let touched = objects::replace_source_by_id(
                 self.staged.opc_mut()?,
                 &drawing,
-                index,
-                &old,
+                id,
                 BlobPart::new(media, content_type.to_owned(), image),
                 preview,
             )

@@ -6,7 +6,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, constants::relationship_type as rt};
 use quick_xml::{Reader, XmlVersion, events::Event};
 
-use super::{BLIP, ElementKind, Error, Limits, Result, STRICT_REL, locate};
+use super::{BLIP, ElementKind, Error, Limits, Result, STRICT_REL, Selection, locate};
 
 fn ambiguous() -> Error {
     Error::ProtectedPaint(
@@ -25,11 +25,50 @@ pub fn replace_source(
     media: BlobPart,
     preview: Option<PackURI>,
 ) -> Result<Vec<PackURI>> {
+    replace(
+        package,
+        drawing,
+        Selection::Ordinal(index),
+        Some(expected),
+        media,
+        preview,
+    )
+}
+
+/// Replace the image of a unique top-level picture by its non-visual ID.
+///
+/// # Errors
+/// Refuses a missing or ambiguous identity or an unresolved source.
+pub fn replace_source_by_id(
+    package: &mut OpcPackage,
+    drawing: &PackURI,
+    id: u32,
+    media: BlobPart,
+    preview: Option<PackURI>,
+) -> Result<Vec<PackURI>> {
+    replace(
+        package,
+        drawing,
+        Selection::DrawingId(id),
+        None,
+        media,
+        preview,
+    )
+}
+
+fn replace(
+    package: &mut OpcPackage,
+    drawing: &PackURI,
+    selection: Selection,
+    expected: Option<&PackURI>,
+    media: BlobPart,
+    preview: Option<PackURI>,
+) -> Result<Vec<PackURI>> {
     let part = package.get_part(drawing)?;
     let limits = Limits::from_source_limits(package.read_limits());
     let xml = part.blob();
-    let pic =
-        locate(xml, ElementKind::Picture, index, None, None, limits).map_err(|_| ambiguous())?;
+    let pic = locate(xml, ElementKind::Picture, selection, None, None, limits)
+        .map_err(|_| ambiguous())?;
     let at = pic.slots[BLIP].as_ref().ok_or_else(ambiguous)?.start;
     let blip = Blip::read(xml, at).ok_or_else(ambiguous)?;
     let mut rels = part.rels().clone();
@@ -41,7 +80,7 @@ pub fn replace_source(
         Ok::<_, Error>(rel.target_partname()?)
     };
     let raster = target(blip.raster().ok_or_else(ambiguous)?)?;
-    if !raster.is_equivalent_to(expected) {
+    if expected.is_some_and(|name| !raster.is_equivalent_to(name)) {
         return Err(ambiguous());
     }
     let vector = blip.svg().map(target).transpose()?;

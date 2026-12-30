@@ -276,3 +276,41 @@ mod dump;
 
 #[path = "svg_picture/input.rs"]
 mod input;
+
+#[test]
+fn worksheet_replacement_resolves_encoded_preview_ids() {
+    for format in [FileFormat::Xlsb, FileFormat::Xlsx] {
+        let mut file = create(format).unwrap();
+        for data in [PNG, SVG] {
+            file = file
+                .add(
+                    "/sheet[1]",
+                    NewNode::wire("picture").prop(Key::wire("src"), src(data)),
+                )
+                .unwrap()
+                .into_file();
+        }
+        let name = "/xl/drawings/drawing1.xml";
+        let xml = member(&file, name);
+        let (before, second) = xml.rsplit_once("<xdr:pic>").unwrap();
+        let changed = second.replacen("r:embed=\"rId", "r:embed=\"rI&#100;", 1);
+        assert_ne!(changed, second);
+        let bytes = file.to_bytes().unwrap();
+        let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let path = litchi_opc::PackURI::new(name).unwrap();
+        package
+            .replace_part_payloads(vec![(
+                path,
+                format!("{before}<xdr:pic>{changed}").into_bytes(),
+            )])
+            .unwrap();
+        let mut bytes = Vec::new();
+        package.write_to(&mut bytes).unwrap();
+        let original = open_bytes(bytes).unwrap();
+        let replaced = original
+            .set("/sheet[1]/picture[2]", props! {Key::wire("src")=>src(PNG)})
+            .unwrap();
+        assert_eq!(image(&replaced, "/sheet[1]/picture[2]"), PNG);
+        assert!(member(&replaced, name).starts_with(before));
+    }
+}

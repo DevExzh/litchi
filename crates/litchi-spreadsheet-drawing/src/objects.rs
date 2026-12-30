@@ -15,7 +15,10 @@
 mod picture;
 mod scan;
 pub use picture::source::DrawingSource;
-pub use picture::{Effects, Gradient, PictureFormat, format_picture, format_shape, replace_source};
+pub use picture::{
+    Effects, Gradient, PictureFormat, format_picture, format_shape, replace_source,
+    replace_source_by_id,
+};
 use scan::scan;
 
 use std::fmt::{self, Write as _};
@@ -802,7 +805,7 @@ fn relationship_attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String
         .flatten()
         .find_map(|attribute| {
             (attribute.key.local_name().as_ref() == key && attribute.key.prefix().is_some())
-                .then(|| String::from_utf8_lossy(&attribute.value).into_owned())
+                .then(|| decoded(&attribute.value))
         })
 }
 
