@@ -2174,13 +2174,24 @@ fn officecli_option_spellings_reach_the_command_channel() {
             "text=fox",
         ],
     );
+    let before = std::fs::read(&path).expect("read");
+    let copy = dir.path().join("copy.docx");
     let run = expect(
         0,
-        ["add", arg(&path), "/body", "--from", "/body/p[1]", "--json"],
+        [
+            "add",
+            arg(&path),
+            "/body",
+            "--from",
+            "/body/p[1]",
+            "--out",
+            arg(&copy),
+            "--json",
+        ],
     );
     assert_eq!(applied(&run)["results"][0]["path"], "/body/p[2]");
-    assert_eq!(text_of(&path, "/body/p[2]"), "fox");
-    let before = std::fs::read(&path).expect("read");
+    assert_eq!(text_of(&copy, "/body/p[2]"), "fox");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     // Exactly one of --type and --from.
     expect(2, ["add", arg(&path), "/body"]);
     expect(
