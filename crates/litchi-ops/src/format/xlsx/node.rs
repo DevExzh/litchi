@@ -2136,9 +2136,8 @@ fn format_value(format: &CellFormat, key: CellKey) -> Option<Value<'_>> {
     let fill = (!format.has_default_fill())
         .then(|| format.fill())
         .flatten();
-    let border = (!format.has_default_border())
-        .then(|| format.border())
-        .flatten();
+    let styled_border = (!format.has_default_border()).then_some(format);
+    let border = styled_border.and_then(CellFormat::border);
     let alignment = format.alignment();
     match key {
         CellKey::Bold => font?.bold().map(Value::Bool),
@@ -2179,10 +2178,10 @@ fn format_value(format: &CellFormat, key: CellKey) -> Option<Value<'_>> {
             }
             pattern.background().and_then(style_color)
         },
-        CellKey::BorderLeft => side_line(border?.left.as_ref()),
-        CellKey::BorderLeftColor => side_color(border?.left.as_ref()),
-        CellKey::BorderRight => side_line(border?.right.as_ref()),
-        CellKey::BorderRightColor => side_color(border?.right.as_ref()),
+        CellKey::BorderLeft => side_line(styled_border?.side_borders().0),
+        CellKey::BorderLeftColor => side_color(styled_border?.side_borders().0),
+        CellKey::BorderRight => side_line(styled_border?.side_borders().1),
+        CellKey::BorderRightColor => side_color(styled_border?.side_borders().1),
         CellKey::BorderTop => side_line(border?.top.as_ref()),
         CellKey::BorderTopColor => side_color(border?.top.as_ref()),
         CellKey::BorderBottom => side_line(border?.bottom.as_ref()),

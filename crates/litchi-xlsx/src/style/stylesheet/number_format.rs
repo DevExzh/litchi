@@ -174,7 +174,13 @@ impl NumberFormat {
         }
         if quoted || bracket || operand {
             return Err(InvalidNumberFormat::InvalidSyntax {
-                reason: "unclosed literal, bracket, or character operand",
+                reason: if quoted {
+                    "missing closing quote"
+                } else if bracket {
+                    "missing closing bracket"
+                } else {
+                    "missing character after an escape, spacing or fill operator"
+                },
             });
         }
         Ok(())
