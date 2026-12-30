@@ -67,6 +67,7 @@ use litchi_codepage::Mbcs;
 use std::collections::HashSet;
 use std::io::{self, Write};
 
+mod omml;
 mod output;
 mod semantic;
 

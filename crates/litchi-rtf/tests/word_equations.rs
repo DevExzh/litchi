@@ -75,3 +75,17 @@ fn opaque_math_cannot_hide_protection_or_exhausted_limits() {
         Err(litchi_rtf::Error::LimitExceeded { .. })
     ));
 }
+
+#[test]
+fn math_xml_escapes_text_and_scopes_word_run_properties() {
+    let doc = Package::parse(
+        r"{\rtf1{\colortbl;\red35\green90\blue189;}\fs24{\mmath{\cf1\fs30{\mr x<y&z}}{\mr q}}}",
+    )
+    .unwrap();
+    let xml = doc.equation_omml(0, 1024).unwrap();
+    assert!(xml.contains("x&lt;y&amp;z"));
+    assert_eq!(xml.matches("235ABD").count(), 1);
+    assert!(xml.contains(r#"<w:sz w:val="30"/>"#));
+    assert!(xml.contains(r#"<w:sz w:val="24"/>"#));
+    assert!(doc.equation_omml(0, xml.len() - 1).is_none());
+}
