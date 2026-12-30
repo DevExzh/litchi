@@ -19,6 +19,12 @@ const CHUNK: usize = 8192;
 /// patch of a single command to 4 MiB.
 const FIELD: usize = 1024 * 1024;
 
+// Small documents reach a lower limit in tests.
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static HISTORY: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
 /// The number of leading items that a replay takes in both modes, with
 /// `later` publications still to come after all of them.
 pub(super) fn fitting<'a>(
@@ -26,6 +32,8 @@ pub(super) fn fitting<'a>(
     later: usize,
 ) -> usize {
     let limit = SemanticLimits::default().max_snapshot_bytes();
+    #[cfg(test)]
+    let limit = limit.min(HISTORY.get());
     let mut room = Room::new();
     items
         .take_while(|item| {
@@ -86,12 +94,12 @@ impl Room {
         }
     }
 
-    /// The package after the last command. A quarter covers the difference
-    /// between the sketch and the markup of the writer.
+    /// The package after the last command. The added part covers the
+    /// difference between the sketch and the markup of the writer.
     fn package(&self) -> usize {
         let packed = self.deflate.total_out() as usize + self.xml.len();
         packed
-            .saturating_add(packed / 4)
+            .saturating_add(packed / 16 * 3)
             .saturating_add(self.stored)
             .saturating_add(EMPTY)
     }

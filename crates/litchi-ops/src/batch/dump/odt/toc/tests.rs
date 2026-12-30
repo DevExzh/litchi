@@ -103,6 +103,12 @@ fn formatted_outline(n: usize, paragraph: &str) -> Dump {
 }
 
 fn dump_outline(blocks: &str) -> Dump {
+    let file = with_index(blocks);
+    REPLAYS.set(0);
+    file.dump().unwrap()
+}
+
+fn with_index(blocks: &str) -> File {
     let xml = format!(
         r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
         <office:styles/><office:automatic-styles>
@@ -115,9 +121,7 @@ fn dump_outline(blocks: &str) -> Dump {
     add.kind = Some("toc".into());
     add.parent = Some("/body".into());
     add.index = Some(0);
-    let source = file.apply(add).unwrap();
-    REPLAYS.set(0);
-    source.file().dump().unwrap()
+    file.apply(add).unwrap().file().clone()
 }
 
 #[test]
@@ -279,6 +283,84 @@ fn formatted_cells_and_many_small_tables_need_no_trial() {
         assert_eq!(count(&dump, "heading"), sections, "{cell}");
         assert_eq!(count(&dump, "toc"), 1, "{cell}");
         assert_eq!(count(&dump, "table"), sections, "{cell}");
+    }
+}
+
+/// Replay in both modes. Returns the largest history and checks the text.
+fn history(blank: &File, dump: &Dump, titles: &[String]) -> usize {
+    let mut most = 0;
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        let failed = |r: &ItemResult| matches!(r, ItemResult::Failed(_));
+        assert!(!done.value().iter().any(failed));
+        most = most.max(done.diagnostics().snapshot_bytes());
+        let text = done.file().text().unwrap();
+        for title in titles {
+            assert!(text.contains(title), "{title} is missing, {mode:?}");
+        }
+    }
+    most
+}
+
+#[test]
+fn no_title_is_lost_around_the_history_limit() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut seed = 7_u32;
+    let mut word = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        format!("{seed:08x} ")
+    };
+    let words: Vec<_> = (0..6_000).map(|_| word()).collect();
+    let cells = r#"<table:table-cell><text:p text:style-name="P">cell</text:p></table:table-cell>"#
+        .repeat(3);
+    let rows = format!("<table:table-row>{cells}</table:table-row>").repeat(5);
+    for shape in ["words", "escapes", "table", "long titles"] {
+        let titles: Vec<_> = (0..40)
+            .map(|i| {
+                let long = if shape == "long titles" { 60 } else { 0 };
+                format!("Title-{i}-{}end", words[i * 60..][..long].concat())
+            })
+            .collect();
+        let blocks: String = titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let body = match shape {
+                    "words" | "long titles" => format!("<text:p>{}</text:p>", words[i * 150..][..150].concat()),
+                    "escapes" => format!("<text:p>{}{}</text:p>", "&lt;&amp;&gt;".repeat(400), words[i]),
+                    _ => format!(r#"<table:table table:name="T{i}"><table:table-column table:number-columns-repeated="3"/>{rows}</table:table>"#),
+                };
+                format!(r#"<text:h text:outline-level="1">{title}</text:h>{body}"#)
+            })
+            .collect();
+        // The title of the document is one more command after the body.
+        let mut set = BatchItem::new("set");
+        set.path = Some("/".into());
+        set.props = Some(Props::new().with(crate::Key::wire("title"), "Report"));
+        let file = with_index(&blocks).apply(set).unwrap().into_file();
+        // Without any room, the dump is that of a document without an outline.
+        room::HISTORY.set(0);
+        let plain = file.dump().unwrap();
+        assert_eq!(count(&plain, "heading") + count(&plain, "toc"), 0);
+        let floor = history(&blank, &plain, &titles);
+        let mut last = usize::MAX;
+        // From where the plain dump just fits to where all has room.
+        let mut limit = floor;
+        loop {
+            room::HISTORY.set(limit);
+            let dump = file.dump().unwrap();
+            let headings = count(&dump, "heading");
+            assert!(headings == 0 || headings == titles.len(), "{shape} {limit}");
+            if dump.items().len() != last {
+                last = dump.items().len();
+                assert!(history(&blank, &dump, &titles) <= limit, "{shape} {limit}");
+            }
+            if headings > 0 {
+                break;
+            }
+            limit += limit / 30;
+        }
+        room::HISTORY.set(usize::MAX);
     }
 }
 

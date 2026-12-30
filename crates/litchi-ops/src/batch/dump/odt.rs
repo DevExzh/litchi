@@ -100,8 +100,9 @@ pub(super) fn complete(
     out.omitted_odt_urls = false;
     out.frames = Default::default();
     out.list_counts = Default::default();
+    let cache = next.unwrap_or(out.marks.cache);
     out.marks = Default::default();
-    out.marks.cache = next.unwrap_or_default();
+    out.marks.cache = cache;
     Some(lists)
 }
 

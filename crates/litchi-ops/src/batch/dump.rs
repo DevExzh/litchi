@@ -283,6 +283,13 @@ impl File {
                     docx::prepare(&mut out, docx, doc_sections)?;
                 }
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "odt")]
+                if out.marks.cut {
+                    out = Out::new(format);
+                    out.items.push(meta());
+                    out.marks.cache = odt::toc::Cache::Only;
+                    document(&mut out, &root, format)?;
+                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()

@@ -12,6 +12,8 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 pub(in crate::batch::dump) struct Marks {
     pub(in crate::batch::dump) contents: Option<Box<super::toc::Plan>>,
     pub(in crate::batch::dump) cache: super::toc::Cache,
+    /// The outline lost its room after the lines of its index were left out.
+    pub(in crate::batch::dump) cut: bool,
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.

@@ -17,7 +17,7 @@ pub(in crate::batch::dump) enum Cache {
     #[default]
     Keep,
     /// `all`: only if that makes room for the whole outline, because the text
-    /// with the lines fits. Otherwise any part of the outline is a gain.
+    /// with the lines can replay. Otherwise any part of the outline is a gain.
     Omit { all: bool },
     /// Even without them the text leaves no room, so keep them as plain
     /// text and leave the outline out.
@@ -129,9 +129,11 @@ impl Plan {
                 && room::fitting(items.iter().chain(added), marks) == items.len() + added.len()
         };
         match self.cache {
-            Cache::Keep if crowded || !settled(wanted, marks) => {
-                Some(Cache::Omit { all: settled(0, 0) })
-            },
+            // Only the number of commands rules out the text with its lines for
+            // sure. The estimate is a bound, so that text may still replay.
+            Cache::Keep if crowded || !settled(wanted, marks) => Some(Cache::Omit {
+                all: items.len() <= operations(),
+            }),
             Cache::Omit { .. } if !settled(wanted, marks) => Some(Cache::Only),
             _ => None,
         }
@@ -324,6 +326,7 @@ pub(super) fn finish(out: &mut Out) {
         }
         out.items.push(item);
     }
+    let planned = plan.origins.len();
     plan.origins.retain(|&pair| pair != (0, 0));
     let outline = plan.origins.len();
     let marks = plan.bookmarks.len();
@@ -333,6 +336,8 @@ pub(super) fn finish(out: &mut Out) {
         room => room::fitting(out.items[..before + room].iter(), 0).saturating_sub(before),
     };
     out.items.truncate(before + kept);
+    // Headers or settings took the room. The lines must stand in for the rest.
+    out.marks.cut = plan.cache == Cache::Omit { all: true } && kept < planned;
     let mut headings = Vec::new();
     for &(toc, heading) in plan.origins.iter().skip(kept) {
         if toc != 0 {
