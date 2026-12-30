@@ -32,6 +32,7 @@ pub(crate) struct ShiftFormula {
     pub text: Vec<(usize, bool)>,
     pub computed_text: bool,
     pub coordinates: Vec<usize>,
+    pub visible: Vec<Range<usize>>,
 }
 
 impl ShiftFormula {
@@ -91,6 +92,14 @@ impl ShiftFormula {
                 let count = starts.len() + 1 - decoder.operands.len();
                 let first = starts.len() - count;
                 let args = &starts[first..];
+                if id == 344
+                    && let [selector, first, ..] = args
+                    && !matches!(tokens[*selector..*first], [0x1e, 1..=11, 0])
+                {
+                    // SUBTOTAL codes 101 through 111 omit manually hidden
+                    // rows. A computed selector may choose any of them.
+                    result.visible.push(*first..at);
+                }
                 if id == 64 {
                     matches.push(args[0]..decoder.pos);
                 }

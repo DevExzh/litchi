@@ -67,3 +67,17 @@ fn date_system_change_follows_date_formulas_and_readers() {
     edit.set_date_1904(true).unwrap();
     check(edit.commit().unwrap().package(), &[3, 4, 5]);
 }
+
+#[test]
+fn hiding_a_row_only_changes_subtotals_that_skip_it() {
+    let src = source();
+    let mut edit = src.edit().unwrap();
+    edit.set_row_hidden(0, 1, true).unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    check(&target, &[0, 2]);
+    let reverted = target
+        .apply_semantic(patch.inverse().semantic())
+        .unwrap()
+        .into_package();
+    check(&reverted, &[]);
+}

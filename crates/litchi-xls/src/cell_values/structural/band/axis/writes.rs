@@ -248,7 +248,20 @@ impl Caches {
                 seeds.push((*sheet, *reference, true, true));
             }
         }
-        if seeds.is_empty() && renamed.is_empty() && tabs.is_none() {
+        let mut visibility = Vec::new();
+        for change in &edit.layout_changes {
+            if let crate::cell_values::layout::LayoutChange::Row {
+                sheet,
+                row,
+                before,
+                after,
+            } = change
+                && before.hidden != after.hidden
+            {
+                visibility.push((source.inner.sheets[*sheet].workbook_index, *row));
+            }
+        }
+        if seeds.is_empty() && renamed.is_empty() && tabs.is_none() && visibility.is_empty() {
             return Ok(Self::default());
         }
         let bytes = &source.inner.workbook_stream;
@@ -256,6 +269,11 @@ impl Caches {
         let bounds = bound_sheets_in(bytes, &records)?;
         let mut scan = Scan::for_writes(&bounds, renamed);
         scan.shifts = shifts;
+        for (tab, _) in &mut visibility {
+            *tab = bounds[*tab].position as usize;
+        }
+        visibility.sort_unstable();
+        scan.results.visibility = visibility;
         // The inverse runs in destination tab order. Keep its saved values
         // keyed by destination index even when the substreams are reordered.
         if let Some(kind) = tabs {

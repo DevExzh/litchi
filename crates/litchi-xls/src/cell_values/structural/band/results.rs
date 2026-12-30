@@ -62,6 +62,7 @@ enum Usage {
     Text(bool),
     Position,
     Coordinates,
+    Visible,
     Aggregate,
     Cell,
     Area,
@@ -77,6 +78,7 @@ struct Template(Option<usize>, [u16; 4], Usage);
 pub(super) struct Results {
     pub(super) track_text: bool,
     pub(super) date_changed: bool,
+    pub(super) visibility: Vec<(usize, u16)>,
     pub(super) renamed: Vec<usize>,
     pub(super) tab_order: Vec<usize>,
     pub(super) count_changed: bool,
@@ -382,7 +384,9 @@ impl Results {
                 crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
                 crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
             };
-            if writes && formula.coordinates.contains(&(at - prefix)) {
+            if writes && formula.visible.iter().any(|args| args.contains(&at)) {
+                Usage::Visible
+            } else if writes && formula.coordinates.contains(&(at - prefix)) {
                 // ROW, COLUMN, ROWS and COLUMNS use only the coordinates
                 // of a direct reference. No address changes in a value edit.
                 Usage::Coordinates
@@ -499,6 +503,18 @@ impl Results {
         }
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
+        if matches!(usage, Usage::Visible) {
+            let first = self
+                .visibility
+                .partition_point(|&p| p < (sheet, area.first_row));
+            if self
+                .visibility
+                .get(first)
+                .is_some_and(|&p| p <= (sheet, area.last_row))
+            {
+                self.pending.push(owner);
+            }
+        }
         if let Usage::Text(presence) = usage {
             let key = if presence {
                 Source::Presence(sheet, area.first_row, area.first_column)
@@ -640,7 +656,8 @@ impl Results {
         }
         // A name may have no readers of the affected kind. Avoid
         // indexing the whole workbook when there is no such reader.
-        if self.positional_groups.is_empty()
+        if self.visibility.is_empty()
+            && self.positional_groups.is_empty()
             && self.pending.iter().all(|key| {
                 matches!(
                     key,
