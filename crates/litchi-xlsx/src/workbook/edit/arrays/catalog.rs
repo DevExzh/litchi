@@ -1,20 +1,23 @@
 //! Resolve worksheet, defined-name and table identities at the old coordinates.
 
-use super::{Address, Edits, Rect, Staged, Workbook, WorksheetKind, writes};
+use super::{Action, Address, Edits, Rect, Staged, Workbook, WorksheetKind, writes};
 use crate::raw::DefinedName;
 use crate::workbook::{SourceBackedWorkbook, name_use, worksheet::TablePart};
 use litchi_sheet::formula::results::Sources;
 use litchi_sheet::names::{NameScope, NameTable};
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
 pub(super) enum Source<'a> {
-    Package(&'a Workbook),
-    Stream(&'a SourceBackedWorkbook),
+    Package(&'a Workbook, &'a Edits),
+    Stream(
+        &'a SourceBackedWorkbook,
+        &'a BTreeMap<usize, BTreeMap<Address, Action>>,
+    ),
 }
 
 pub(super) struct Catalog<'a> {
     book: Source<'a>,
-    edits: &'a Edits,
     names: OnceCell<NameTable>,
     replacement: Option<&'a [DefinedName]>,
     revised: OnceCell<NameTable>,
@@ -25,13 +28,11 @@ pub(super) struct Catalog<'a> {
 impl<'a> Catalog<'a> {
     pub(super) fn new(
         book: Source<'a>,
-        edits: &'a Edits,
         replacement: Option<&'a [DefinedName]>,
         staged: Option<&'a Staged>,
     ) -> Self {
         Self {
             book,
-            edits,
             replacement,
             staged,
             names: OnceCell::new(),
@@ -45,7 +46,7 @@ impl<'a> Catalog<'a> {
             .get_or_init(|| {
                 let mut found = Vec::new();
                 match self.book {
-                    Source::Package(book) => {
+                    Source::Package(book, _) => {
                         for sheet in book
                             .sheets()
                             .filter(|s| s.kind() == WorksheetKind::Worksheet)
@@ -55,7 +56,7 @@ impl<'a> Catalog<'a> {
                             }
                         }
                     },
-                    Source::Stream(book) => {
+                    Source::Stream(book, _) => {
                         for sheet in book
                             .sheets()
                             .ok()?
@@ -76,8 +77,8 @@ impl<'a> Catalog<'a> {
 impl Sources for Catalog<'_> {
     fn sheet(&self, name: &str) -> Option<usize> {
         match self.book {
-            Source::Package(b) => b.sheet(name).ok().flatten().map(|s| s.position()),
-            Source::Stream(b) => b
+            Source::Package(b, _) => b.sheet(name).ok().flatten().map(|s| s.position()),
+            Source::Stream(b, _) => b
                 .sheet_names()
                 .position(|s| crate::sheet::equivalent(s, name)),
         }
@@ -85,8 +86,8 @@ impl Sources for Catalog<'_> {
 
     fn definition(&self, scope: NameScope, name: &str, global: bool) -> Option<(NameScope, &str)> {
         let old = match self.book {
-            Source::Package(b) => b.defined_names(),
-            Source::Stream(b) => b.defined_names(),
+            Source::Package(b, _) => b.defined_names(),
+            Source::Stream(b, _) => b.defined_names(),
         };
         if old.is_empty() {
             return None;
@@ -124,7 +125,7 @@ impl Sources for Catalog<'_> {
             return None;
         }
         let table = part.table();
-        if let (Some(stage), Source::Package(book)) = (self.staged, &self.book) {
+        if let (Some(stage), Source::Package(book, _)) = (self.staged, &self.book) {
             let uri = litchi_opc::PackURI::new(part.part_name()).ok()?;
             if stage.blob(&uri).ok()? != book.inner.package.get_part(&uri).ok()?.blob() {
                 return None;
@@ -135,9 +136,12 @@ impl Sources for Catalog<'_> {
     }
 
     fn text_changed(&self, sheet: usize, area: Rect) -> bool {
-        self.edits.get(&sheet).is_some_and(|actions| {
-            actions
-                .cells
+        let changes = match self.book {
+            Source::Package(_, edits) => edits.get(&sheet).map(|actions| &actions.cells),
+            Source::Stream(_, plans) => plans.get(&sheet),
+        };
+        changes.is_some_and(|cells| {
+            cells
                 .range(area.start()..)
                 .take_while(|(at, _)| at.row().get() < area.end().0)
                 .any(|(at, action)| area.contains(*at) && writes(action))

@@ -112,7 +112,7 @@ fn stale(
 ) -> Result<Stale> {
     let mut graph = Dependencies::default();
     let mut found = false;
-    let resolve = Catalog::new(Source::Package(book), edits, names, staged);
+    let resolve = Catalog::new(Source::Package(book, edits), names, staged);
     for sheet in book.sheets() {
         if !has_formulas(&sheet, book) {
             continue;
@@ -299,8 +299,7 @@ pub(crate) fn source_edits(
     plans: &mut BTreeMap<usize, BTreeMap<Address, Action>>,
 ) {
     let mut graph = Dependencies::default();
-    let edits = Edits::new();
-    let resolve = Catalog::new(Source::Stream(book), &edits, None, None);
+    let resolve = Catalog::new(Source::Stream(book, plans), None, None);
     for sheet in snapshots {
         if has_formula(sheet.source_xml()) {
             scan(

@@ -266,3 +266,31 @@ fn a_structured_column_uses_its_own_cells() {
         assert!(!cached(&after, 2, "B3"));
     }
 }
+
+#[test]
+fn source_edits_track_the_formula_text_not_its_cached_value() {
+    use crate::{Address, SourceBackedWorkbook, cell_values::SheetChange, formula::Formula};
+    let source = book(
+        r#"<row r="1"><c r="A1"><f>2+1</f><v>3</v></c>
+        <c r="B1" t="str"><f>_xlfn.FORMULATEXT(A1)</f><v>=2+1</v></c>
+        <c r="C1" t="str"><f>_xlfn.FORMULATEXT(B1)</f><v>=_xlfn.FORMULATEXT(A1)</v></c></row>"#,
+        "",
+    );
+    let bytes = source.to_bytes().unwrap();
+    let src = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+    let a = Address::from_a1("A1").unwrap();
+    let replacement = Formula::new("1+2").unwrap();
+    let mut sheet = src.edit_sheet_values("Sheet1").unwrap();
+    sheet.set_formula(a, replacement.clone()).unwrap();
+    let batch = src
+        .edit_cell_values_batch([SheetChange::set_formula("Sheet1", a, replacement)])
+        .unwrap();
+    for bytes in [
+        sheet.commit().unwrap().package().to_bytes().unwrap(),
+        batch.commit().unwrap().package().to_bytes().unwrap(),
+    ] {
+        let after = Package::from_bytes(&bytes).unwrap();
+        assert!(!cached(&after, 0, "B1"));
+        assert!(cached(&after, 0, "C1"));
+    }
+}
