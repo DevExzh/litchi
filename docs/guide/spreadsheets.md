@@ -415,6 +415,21 @@ Removing a sheet also removes its own printer settings, notes and simple
 drawings, including charts with no further dependencies. If another sheet
 uses one of those parts or the sheet owns a table, detach it in Excel first.
 
+For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
+the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
+endpoint normally moves the boundary with it. If it crosses the other
+endpoint, its former neighbor becomes the new boundary. Removing an
+endpoint shortens the span to the remaining tabs. Excel recalculates affected references when it opens the workbook.
+
+Removing a sheet leaves references to its cells in formulas and workbook
+names as `#REF!`, with the original addresses. Unused local names and print
+areas disappear with the sheet. A local name still needed by a formula
+becomes a workbook name if its spelling is available. Redirect chart
+formulas and internal hyperlinks before removing their target sheet.
+
+An XLSB dump warns when a formula needs sheet links or defined names that
+replay cannot create. It keeps the cached value when available.
+
 ## XLSB worksheet layout
 
 On a worksheet, read or set `gridlines` and `headings` to control the
