@@ -328,7 +328,10 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .unwrap();
     }
     source = source
-        .set("/metadata", props! { Key::wire("title") => "Stock" })
+        .set(
+            "/",
+            props! { Key::wire("title") => "Stock", Key::wire("print.what") => "notes" },
+        )
         .unwrap();
     trial::REPLAYS.set(0);
     let dump = source.dump().unwrap();
@@ -356,6 +359,16 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .batch(dump.items(), mode)
             .unwrap();
         assert_eq!(picture_order(saved.file()), picture_order(&source));
+        let root = saved.file().get("/").unwrap();
+        assert_eq!(
+            root.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "print.what")
+                .unwrap()
+                .to_string(),
+            "notes"
+        );
         let metadata = saved.file().get("/metadata").unwrap();
         assert_eq!(
             metadata
