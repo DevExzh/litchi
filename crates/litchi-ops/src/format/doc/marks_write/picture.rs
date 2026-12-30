@@ -64,6 +64,31 @@ fn fit(doc: &Doc, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
     })
 }
 
+/// The decode budget applies to the source, even when the caller
+/// requests a smaller display size. JPEG stays encoded.
+fn source_error(data: &[u8], key: &str) -> Error {
+    let limits = litchi_imgconv::Limits::default();
+    let pixels = litchi_imgconv::frame::dimensions(data).or_else(|| {
+        // The DOC bitmap reader returns the 96 dpi size in twips.
+        Picture::bitmap_dimensions(data)
+            .ok()
+            .map(|(w, h)| [w / 15, h / 15])
+    });
+    if !data.starts_with(b"\xff\xd8")
+        && pixels.is_some_and(|[w, h]| {
+            w > limits.max_width
+                || h > limits.max_height
+                || u64::from(w) * u64::from(h) > limits.max_pixels
+        })
+    {
+        return Error::new(Code::LimitExceeded,format!(
+            "reduce the source picture to at most {} by {} pixels and {} pixels total before insertion",
+            limits.max_width, limits.max_height, limits.max_pixels,
+        )).with_format(FileFormat::Doc).with_property_wire(key.to_owned());
+    }
+    invalid("supply a complete PNG, JPEG, GIF, BMP or TIFF picture", key)
+}
+
 fn parse<'a>(
     doc: &Doc,
     at: u32,
@@ -179,13 +204,9 @@ fn parse<'a>(
             .with_property_wire("src")
     })?;
     let data = objects::source(src, maximum).map_err(|e| e.with_property_wire(name.to_owned()))?;
-    let bad = || {
-        invalid(
-            "supply a complete PNG, JPEG, GIF, BMP or TIFF picture",
-            name,
-        )
-    };
-    let data = match litchi_imgconv::frame::office_bitmap(&data, maximum).ok_or_else(bad)? {
+    let data = match litchi_imgconv::frame::office_bitmap(&data, maximum)
+        .ok_or_else(|| source_error(&data, name))?
+    {
         std::borrow::Cow::Borrowed(_) => data,
         std::borrow::Cow::Owned(encoded) => encoded,
     };
@@ -196,13 +217,13 @@ fn parse<'a>(
         )
     };
     let picture = if size_key.is_none() {
-        let (w, h) = Picture::bitmap_dimensions(&data).map_err(|_| bad())?;
+        let (w, h) = Picture::bitmap_dimensions(&data).map_err(|_| source_error(&data, name))?;
         let (w, h) = if w.max(h) > 32767 {
             fit(doc, at, w, h).ok_or_else(size_error)?
         } else {
             (w, h)
         };
-        Picture::from_parts(data, w, h).map_err(|_| bad())?
+        Picture::from_parts(data, w, h).map_err(|_| size_error())?
     } else {
         Picture::sized(data, extent).map_err(|_| size_error())?
     };

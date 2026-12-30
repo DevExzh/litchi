@@ -301,3 +301,31 @@ fn omitted_tables_name_their_pictures_once() {
         assert_eq!(warnings(&edited), 1);
     }
 }
+
+#[test]
+fn source_limit_is_independent_of_display_size() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let blank = create(FileFormat::Doc).unwrap();
+    for (w, h) in [(8193u16, 60u16), (60, 8193), (8000, 6000)] {
+        // A one-pixel frame on a larger GIF logical screen.
+        let mut gif = STANDARD
+            .decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+            .unwrap();
+        gif[6..8].copy_from_slice(&w.to_le_bytes());
+        gif[8..10].copy_from_slice(&h.to_le_bytes());
+        let src = format!("data:image/gif;base64,{}", STANDARD.encode(gif));
+        for sized in [true, false] {
+            let mut node = NewNode::wire("picture").prop(Key::wire("Src"), src.as_str());
+            if sized {
+                node = node.prop(Key::wire("width"), "4cm");
+            }
+            let err = blank.add(PATHS[0], node).unwrap_err();
+            assert_eq!(err.property_wire(), Some("Src"));
+            assert_eq!(err.code(), Code::LimitExceeded);
+            assert!(
+                err.message().contains("8192") && err.message().contains("33554432"),
+                "{err}"
+            );
+        }
+    }
+}
