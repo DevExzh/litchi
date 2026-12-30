@@ -533,15 +533,16 @@ impl Slide<'_> {
 
                 let right = cells.iter().map(|(_, anchor)| anchor.right()).max();
                 let bottom = cells.iter().map(|(_, anchor)| anchor.bottom()).max();
-                if let (Some(right), Some(bottom)) = (right, bottom) {
+                let embedded_grid = right.zip(bottom).is_some_and(|(right, bottom)| {
                     crate::slide_order::table::metro::recover(
                         escher_shape,
                         &mut column_positions,
                         &mut row_positions,
                         right,
                         bottom,
-                    );
-                }
+                    )
+                    .is_some()
+                });
 
                 let mut table = shape_enum::TableShape::new(
                     shape_id,
@@ -585,6 +586,7 @@ impl Slide<'_> {
                     column_positions.push(right);
                     row_positions.push(bottom);
                 }
+                table.embedded_grid = embedded_grid;
                 table.set_grid(row_positions, column_positions);
                 Ok(Some(ShapeEnum::Table(table)))
             },

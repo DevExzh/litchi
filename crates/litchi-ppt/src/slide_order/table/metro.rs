@@ -36,9 +36,9 @@ fn payload(props: &[u8]) -> Option<&[u8]> {
     if props.get(12..14)? != [0xa9, 0xc3] {
         return None;
     }
-    let word = |i| u32::from_le_bytes(props[i..i + 4].try_into().unwrap_or_default()) as usize;
-    let tail = props.get(18..)?.get(word(8)..)?;
-    (tail.len() == word(14)).then_some(tail)
+    let word = |i: usize| Some(u32::from_le_bytes(props.get(i..i + 4)?.try_into().ok()?) as usize);
+    let tail = props.get(18..)?.get(word(8)?..)?;
+    (tail.len() == word(14)?).then_some(tail)
 }
 
 // Office writes the grid using DrawingML's a: prefix. Read sizes only;
@@ -126,10 +126,10 @@ fn change_attr(out: &mut String, xml: &str, name: &str, value: i32) -> Option<()
         _ => return None,
     };
     let attr = tag.try_get_attribute(name).ok()??;
-    let at = attr.value.as_ptr() as usize - xml.as_ptr() as usize;
-    out.push_str(&xml[..at]);
+    let at = (attr.value.as_ptr() as usize).checked_sub(xml.as_ptr() as usize)?;
+    out.push_str(xml.get(..at)?);
     write!(out, "{}", emu(value)).ok()?;
-    out.push_str(&xml[at + attr.value.len()..]);
+    out.push_str(xml.get(at + attr.value.len()..)?);
     Some(())
 }
 
@@ -167,6 +167,26 @@ impl Layout<'_> {
         if cols.len() != table.columns() || rows.len() != table.rows() {
             return None;
         }
+        let mut joined = String::new();
+        if let Some(TableChange::Merge {
+            row,
+            column,
+            columns,
+            rows: height,
+        }) = self.change
+            && table.cell_span(row.get(), column.get()) == Some((1, 1))
+        {
+            for (r, tr) in rows.iter().enumerate().skip(row.get()).take(height) {
+                let cells = parts(tr, "a:tc")?;
+                for (c, tc) in cells.iter().enumerate().skip(column.get()).take(columns) {
+                    if !table.cell(r, c)?.is_empty() {
+                        for p in parts(tc, "a:p")? {
+                            joined.push_str(p)
+                        }
+                    }
+                }
+            }
+        }
         let mut out = String::with_capacity(xml.len());
         let offset = |part: &str| part.as_ptr() as usize - xml.as_ptr() as usize;
         let mut start = 0;
@@ -191,7 +211,7 @@ impl Layout<'_> {
             }
         }
         let last = *cols.last()?;
-        out.push_str(&xml[offset(last) + last.len()..offset(rows.first()?)]);
+        out.push_str(xml.get(offset(last) + last.len()..offset(rows.first()?))?);
         let mut spans = vec![[0; 4]; self.widths.len() * self.heights.len()];
         for &[x, y, right, bottom] in self.merges {
             for r in y..bottom {
@@ -226,8 +246,30 @@ impl Layout<'_> {
                 } else {
                     None
                 };
-                let mut body = cell.split_once('>')?.1;
+                let joining = matches!(self.change, Some(TableChange::Merge {row,column,..}) if span && (x,y)==(column.get(),row.get()) && !joined.is_empty());
+                let anchor = !span || (x, y) == (c, r);
+                if seed.is_none() && !span && old == Some((1, 1)) {
+                    out.push_str(cell);
+                    continue;
+                }
+                let mut reader = Reader::from_str(cell);
+                let Event::Start(tc) = reader.read_event().ok()? else {
+                    return None;
+                };
+                let mut body = &cell[reader.buffer_position() as usize..];
                 out.push_str("<a:tc");
+                use litchi_opc::xml_attributes::BytesStartExt as _;
+                for prop in tc.checked_attributes() {
+                    let prop = prop.ok()?;
+                    let name = prop.key.as_ref();
+                    if !matches!(name, b"hMerge" | b"vMerge" | b"rowSpan" | b"gridSpan") {
+                        let from = offset(std::str::from_utf8(name).ok()?);
+                        let value = std::str::from_utf8(&prop.value).ok()?;
+                        let end = offset(value) + value.len() + 1;
+                        out.push(' ');
+                        out.push_str(xml.get(from..end)?);
+                    }
+                }
                 if span {
                     if c > x {
                         out.push_str(" hMerge=\"1\"")
@@ -241,12 +283,21 @@ impl Layout<'_> {
                     }
                 }
                 out.push('>');
-                if let Some(text) = seed {
+                if seed.is_some() || joining {
                     if let Some(tx) = parts(cell, "a:txBody")?.first() {
                         body = &xml[offset(tx) + tx.len()..offset(cell) + cell.len()];
                     }
-                    text_body(&mut out, text.copied().unwrap_or_default());
-                } else if old.is_none() && (!span || (x, y) == (c, r)) {
+                    if joining && anchor {
+                        out.push_str("<a:txBody><a:bodyPr/><a:lstStyle/>");
+                        out.push_str(&joined);
+                        out.push_str("</a:txBody>");
+                    } else {
+                        text_body(&mut out, seed.flatten().copied().unwrap_or_default());
+                    }
+                } else if old.is_none()
+                    && anchor
+                    && !matches!(self.change, Some(TableChange::Merge { .. }))
+                {
                     // A deletion exposed a continuation. It has no text.
                     body = "</a:tc>";
                     out.push_str("<a:tcPr><a:noFill/></a:tcPr>");
@@ -277,6 +328,45 @@ fn text_body(out: &mut String, text: &str) {
 }
 
 pub(super) fn update(header: &[u8], table: &TableShape, layout: Layout<'_>) -> Result<Vec<u8>> {
+    patch(header, Some(table), &|xml| layout.edit(xml, table))
+}
+
+pub(in crate::slide_order) fn rewrite_text(
+    slide: &[u8],
+    (id, owner, row, column): (u32, Option<u32>, super::Position, super::Position),
+    text: &str,
+    repairs: &mut crate::ToleranceReport,
+    notices: (super::Position, &mut Vec<String>),
+) -> Result<Option<Vec<u8>>> {
+    let updated = crate::text_edit::rewrite_shape_text_by_id(slide, id, text, repairs, notices)?;
+    let (Some(group), Some(bytes)) = (owner, &updated) else {
+        return Ok(updated);
+    };
+    crate::hyperlink::edit::rewrite_slide_shape(bytes, group, &mut |header| {
+        patch(header, None, &|xml| {
+            let tr = *parts(xml, "a:tr")?.get(row.get())?;
+            let cell = *parts(tr, "a:tc")?.get(column.get())?;
+            let tx = parts(cell, "a:txBody")?;
+            let body = tx
+                .first()
+                .copied()
+                .unwrap_or(cell.get(cell.find('>')? + 1..)?.get(..0)?);
+            let start = body.as_ptr() as usize - xml.as_ptr() as usize;
+            let mut out = String::with_capacity(xml.len());
+            out.push_str(&xml[..start]);
+            text_body(&mut out, text);
+            out.push_str(&xml[start + body.len()..]);
+            Some(out)
+        })
+    })
+    .map(Some)
+}
+
+fn patch(
+    header: &[u8],
+    table: Option<&TableShape>,
+    change: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<u8>> {
     let opt = unique(header, &[0xf122])?;
     let props = wire::payload(opt)?;
     let create = wire::record_instance(opt)? == 2;
@@ -295,7 +385,7 @@ pub(super) fn update(header: &[u8], table: &TableShape, layout: Layout<'_>) -> R
             for &(name, data) in hidden::MEMBERS {
                 put(name, data)?;
             }
-            hidden::frame(table)?
+            hidden::frame(table?)?
         } else {
             let source = archive(old)?;
             for name in source.member_names().ok()? {
@@ -305,7 +395,7 @@ pub(super) fn update(header: &[u8], table: &TableShape, layout: Layout<'_>) -> R
             }
             String::from_utf8(source.read_member(FRAME).ok()?).ok()?
         };
-        let result = layout.edit(&xml, table)?;
+        let result = change(&xml)?;
         put(FRAME, result.as_bytes())?;
         zip.finish().ok()
     };

@@ -83,6 +83,10 @@ pub enum DrawingChange {
     ColumnWidths(Vec<i32>),
     /// Give every row this height in master units, keeping the top edge fixed.
     RowHeight(i32),
+    /// Set one row height in master units.
+    ResizeRow(Position, i32),
+    /// Set one column width in master units.
+    ResizeColumn(Position, i32),
     /// A native preset shape type. Only simple presets with no custom path
     /// or adjustment handles can be switched.
     Preset(u16),
@@ -155,7 +159,7 @@ impl Transaction {
                 element: "shape",
             }))?;
         let id = if let Some((row, col)) = cell {
-            self.table_cell_shape_id(target, row, col)?
+            self.table_cell_ids(target, row, col)?.0
         } else {
             crate::text_edit::native_shape_id(shape)
         };
@@ -164,8 +168,13 @@ impl Transaction {
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
-                ColumnWidths(_) | RowHeight(_) if cell.is_some() => false,
-                TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
+                ColumnWidths(_) | RowHeight(_) | ResizeRow(..) | ResizeColumn(..)
+                    if cell.is_some() =>
+                {
+                    false
+                },
+                TableBorder(..) | ColumnWidths(_) | RowHeight(_) | ResizeRow(..)
+                | ResizeColumn(..) => {
                     grid = true;
                     shape.as_table().is_some()
                 },
@@ -658,7 +667,7 @@ impl Fields<'_> {
                 }
                 self.bit(terminal, mask, rgb.is_some())
             },
-            TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
+            TableBorder(..) | ColumnWidths(_) | RowHeight(_) | ResizeRow(..) | ResizeColumn(..) => {
                 Err(unsupported("a table border needs a grid"))
             },
             Preset(_) | ClearGradient | ClearImage | ClearPattern => Ok(()),

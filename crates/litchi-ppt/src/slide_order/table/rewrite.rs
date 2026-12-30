@@ -96,20 +96,13 @@ fn inserted_textbox(template: &[u8], text: &str) -> Result<Vec<u8>> {
     Ok(body)
 }
 
-/// Reject dependencies on a disappearing cell, including hidden text in
-/// the merge area. Ordinary removal intentionally removes its text.
-pub(super) fn removable(cell: &[u8], merge: bool) -> Result<()> {
+/// Reject dependencies on a disappearing cell.
+pub(super) fn removable(cell: &[u8]) -> Result<()> {
     let body = unique(cell, &[TEXT])?;
     for record in wire::children(body)? {
         let record = record?;
         let kind = RecordType::from(wire::record_type(record)?);
         match kind {
-            RecordType::TextBytesAtom | RecordType::TextCharsAtom if merge && record.len() != 8 => {
-                return Err(Error::Refused(Refusal::UnsupportedElement {
-                    element: "table cell",
-                    reason: "clear covered cells before merging",
-                }));
-            },
             RecordType::TextHeaderAtom
             | RecordType::TextBytesAtom
             | RecordType::TextCharsAtom
@@ -149,6 +142,8 @@ pub(super) fn rewrite(
     let original = selected_table(group, table)?;
     let mut grid = Grid::read(original, table)?;
     let mut inserted = None;
+    let mut released = Vec::new();
+    let mut joined = None;
     let mut templates = Vec::new();
     let mut removed = Vec::new();
     let mut occupied = [false; MAX_SLOTS];
@@ -167,6 +162,21 @@ pub(super) fn rewrite(
                 || columns > table.columns().saturating_sub(c)
             {
                 return Err(invalid());
+            }
+            let (w, h) = table.cell_span(r, c).ok_or_else(unsupported)?;
+            if (w, h) == (1, 1) {
+                joined = super::join::join(original, table, [c, r, c + columns, r + rows])?;
+            } else {
+                if (columns != 1 && columns != w) || (rows != 1 && rows != h) {
+                    return Err(unsupported());
+                }
+                for y in (r..r + h).step_by(rows) {
+                    for x in (c..c + w).step_by(columns) {
+                        if (y, x) != (r, c) {
+                            released.push([x, y, x + columns, y + rows]);
+                        }
+                    }
+                }
             }
         },
         InsertRow(pos) | InsertColumn(pos) | RemoveRow(pos) | RemoveColumn(pos) => {
@@ -230,7 +240,7 @@ pub(super) fn rewrite(
     if rows * cols > MAX_SLOTS {
         return Err(unsupported());
     }
-    let added = templates.iter().filter(|(_, span)| *span != 0).count();
+    let added = released.len() + templates.iter().filter(|(_, span)| *span != 0).count();
     // All records below are slices of the original slide. Build the
     // replacement once and patch the lengths of its enclosing containers.
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
@@ -273,8 +283,9 @@ pub(super) fn rewrite(
     };
     let reset = super::reset::Edges::plan(table, change);
     let mut borders = BTreeSet::new();
+    let mut template = &[][..];
     for child in wire::children(original)?.skip(1) {
-        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, grid.mirror)?;
+        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied)?;
         match change {
             Merge {
                 row,
@@ -284,16 +295,35 @@ pub(super) fn rewrite(
             } => {
                 let (r, c) = (row.get(), column.get());
                 let [x, y, right, bottom] = part.rect;
+                if part.line() {
+                    if !reset.clip(part, &mut emit) {
+                        removed.push(word(part.shape, 16)?);
+                    }
+                    continue;
+                }
                 if x < c + columns && right > c && y < r + rows && bottom > r {
-                    if right != x + 1 || bottom != y + 1 {
+                    if released.is_empty() && (right != x + 1 || bottom != y + 1) {
                         return Err(unsupported());
                     }
                     if (x, y) != (c, r) {
-                        removable(part.shape, true)?;
+                        removable(part.shape)?;
                         removed.push(word(part.shape, 16)?);
                         continue;
                     }
+                    template = part.shape;
                     part.rect = [c, r, c + columns, r + rows];
+                    if let Some(body) = &joined {
+                        let shape =
+                            blank::replace_nested(part.shape, &[TEXT], wire::payload(body)?)?;
+                        emit(
+                            Part {
+                                shape: &shape,
+                                ..part
+                            },
+                            false,
+                        );
+                        continue;
+                    }
                 }
             },
             InsertRow(pos) | InsertColumn(pos) | RemoveRow(pos) | RemoveColumn(pos) => {
@@ -342,7 +372,7 @@ pub(super) fn rewrite(
                             && !borders.insert((part.rect, unique(part.shape, &[0xf00b])?)))
                     {
                         if !line {
-                            removable(part.shape, false)?;
+                            removable(part.shape)?;
                         }
                         removed.push(word(part.shape, 16)?);
                         continue;
@@ -381,7 +411,7 @@ pub(super) fn rewrite(
         blank::resize_drawing(
             &smaller,
             drawing_id,
-            blank::Resize::AppendShapes(line_ids.len() as u32),
+            blank::Resize::AppendShapes((added + line_ids.len()) as u32),
         )?
     } else {
         blank::resize_drawing(document, drawing_id, blank::Resize::Table(&ids, delta))?
@@ -398,6 +428,28 @@ pub(super) fn rewrite(
         Ok(id)
     };
     let mut rotate = None;
+    if !released.is_empty() {
+        let mut style = Vec::new();
+        inherit_style(template, &mut style);
+        let empty = inserted_textbox(template, "")?;
+        rotate = Some(payload.len());
+        for rect in released {
+            crate::writer::table::append_inserted_cell(
+                &mut payload,
+                allocate()?,
+                &empty,
+                bounds(rect),
+                &style,
+            )
+            .map_err(|_| unsupported())?;
+            let [c, r, x, y] = rect;
+            columns_seen[c] = true;
+            rows_seen[r] = true;
+            if x > c + 1 || y > r + 1 {
+                merges.push(rect);
+            }
+        }
+    }
     if let Some((row, at)) = inserted {
         let new_cells = payload.len();
         let texts = texts.unwrap_or_default();

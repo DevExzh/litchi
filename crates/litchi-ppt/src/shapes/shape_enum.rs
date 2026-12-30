@@ -431,6 +431,7 @@ pub struct TableShape {
     // Child-coordinate edges including the far side of the group.
     row_edges: Vec<i32>,
     column_edges: Vec<i32>,
+    pub(crate) embedded_grid: bool,
     /// Left coordinate
     left: i32,
     /// Top coordinate
@@ -458,6 +459,7 @@ impl TableShape {
             merged_cells: Default::default(),
             row_edges: Vec::new(),
             column_edges: Vec::new(),
+            embedded_grid: false,
             left: 0,
             top: 0,
             width: 0,

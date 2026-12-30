@@ -490,14 +490,13 @@ pub(super) fn missing_record() -> Error {
 }
 
 impl Transaction {
-    /// The `OfficeArt` shape ID of the cell at `row`, `column` of the table
-    /// at `target` in the working artifact.
-    pub(super) fn table_cell_shape_id(
+    /// Cell ID and optional owner of the corresponding DrawingML cell.
+    pub(super) fn table_cell_ids(
         &self,
         target: crate::text_edit::Target,
         row: Position,
         column: Position,
-    ) -> Result<u32> {
+    ) -> Result<(u32, Option<u32>)> {
         let refusal = |element| Error::Refused(Refusal::ElementNotFound { element });
         let presentation = self.working_presentation()?;
         let projected = self.document.slides()?;
@@ -525,6 +524,7 @@ impl Transaction {
         }
         table
             .cell_shape_id(row.get(), column.get())
+            .map(|id| (id, table.embedded_grid.then(|| table.id())))
             .ok_or(Error::Refused(Refusal::UnsupportedElement {
                 element: "table cell",
                 reason: "the cell is covered by a merged cell",
@@ -552,16 +552,16 @@ impl Transaction {
         text: &str,
     ) -> Result<()> {
         self.require_position(target.slide())?;
-        let shape_id = self.table_cell_shape_id(target, row, column)?;
+        let (shape_id, owner) = self.table_cell_ids(target, row, column)?;
         let mut repairs = crate::ToleranceReport::default();
         let mut warnings = Vec::new();
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
         self.stage_records(Some(target.slide()), false, |view| {
             let slide = view.slide.ok_or_else(missing_record)?;
             Ok(Replacement {
-                slide: crate::text_edit::rewrite_shape_text_by_id(
+                slide: super::table::metro::rewrite_text(
                     slide.bytes,
-                    shape_id,
+                    (shape_id, owner, row, column),
                     text,
                     &mut repairs,
                     (target.slide(), &mut warnings),
@@ -814,7 +814,7 @@ impl Transaction {
         let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
         let defaults = super::effective::Defaults::for_shape(&model, &presentation, &slide);
         let id = if let Some((row, column)) = cell {
-            self.table_cell_shape_id(target, row, column)?
+            self.table_cell_ids(target, row, column)?.0
         } else {
             let shape = slide
                 .shapes()?

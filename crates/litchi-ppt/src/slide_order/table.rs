@@ -8,6 +8,7 @@ use super::{
 use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, text_edit::Target};
 use std::collections::BTreeSet;
 
+mod join;
 pub(crate) mod metro;
 mod reset;
 mod rewrite;
@@ -28,8 +29,8 @@ pub enum TableChange {
     RemoveRow(Position),
     /// Remove this column and its contents.
     RemoveColumn(Position),
-    /// Expand one cell over empty neighbors. Every row and column must
-    /// still have a visible starting edge elsewhere in the grid.
+    /// Join nonempty cells in row order, separating them by paragraph
+    /// marks. Set a span back to one to split along existing grid lines.
     Merge {
         /// Top row of the merged cell.
         row: Position,
@@ -281,7 +282,6 @@ impl<'a> Grid<'a> {
         child: &'a [u8],
         table: &TableShape,
         occupied: &mut [bool],
-        formatting: bool,
     ) -> Result<Part<'a>> {
         if wire::record_type(child)? != SHAPE || wire::record_version(child)? != 15 {
             return Err(unsupported());
@@ -311,27 +311,47 @@ impl<'a> Grid<'a> {
         if c > end || r > bottom || (c == end && r == bottom) {
             return Err(unsupported());
         }
-        // Formatting keeps every child. PowerPoint sometimes puts extra
-        // fill or group flags between the primary properties and anchor.
-        let extra = formatting && blank::find_nested(child, &[0xf122])?.is_some();
+        // PowerPoint places checksum and paragraph metadata around the
+        // child anchor. A preceding text edit can leave only the latter.
+        let extra = blank::find_nested(child, &[0xf122])?.is_some()
+            || blank::find_nested(child, &[0xf011])?.is_some();
         if extra {
             let fields = wire::child_list(child)?;
-            let client =
-                !part.line() && fields.len() == 6 && wire::record_type(fields[4])? == 0xf011;
-            if fields.len() != 4 + usize::from(!part.line()) + usize::from(client)
-                || wire::record_type(fields[1])? != 0xf00b
-                || wire::record_type(fields[2])? != 0xf122
-                || wire::record_type(fields[3])? != ANCHOR
-                || (!part.line() && wire::record_type(fields[4 + usize::from(client)])? != TEXT)
-                || (client && !metro::cell_metadata(fields[4])?)
-                || options(fields[2])?.iter().any(|p| {
-                    !matches!(
-                        u16::from_le_bytes([p[0], p[1]]),
-                        0x1bf | 0x3bf | 0x1ff | 0xc3a9
-                    )
-                })
-            {
+            let [_, primary, tail @ ..] = fields.as_slice() else {
                 return Err(unsupported());
+            };
+            if wire::record_type(primary)? != 0xf00b {
+                return Err(unsupported());
+            }
+            let tail = match tail {
+                [secondary, rest @ ..] if wire::record_type(secondary)? == 0xf122 => {
+                    if options(secondary)?.iter().any(|p| {
+                        !matches!(
+                            u16::from_le_bytes([p[0], p[1]]),
+                            0x1bf | 0x3bf | 0x1ff | 0xc3a9
+                        )
+                    }) {
+                        return Err(unsupported());
+                    }
+                    rest
+                },
+                other => other,
+            };
+            let [anchor, tail @ ..] = tail else {
+                return Err(unsupported());
+            };
+            if wire::record_type(anchor)? != ANCHOR {
+                return Err(unsupported());
+            }
+            match tail {
+                [] if part.line() => {},
+                [body] if !part.line() && wire::record_type(body)? == TEXT => {},
+                [client, body]
+                    if !part.line()
+                        && wire::record_type(client)? == 0xf011
+                        && metro::cell_metadata(client)?
+                        && wire::record_type(body)? == TEXT => {},
+                _ => return Err(unsupported()),
             }
         }
         if part.line() {
@@ -465,6 +485,7 @@ impl Transaction {
             || table.merged_cells().any(|(r, c, w, h)| match change {
                 TableChange::RemoveRow(at) => r == at.get() && h > 1,
                 TableChange::RemoveColumn(at) => c == at.get() && w > 1,
+                TableChange::Merge { row, column, .. } => (r, c) == (row.get(), column.get()),
                 _ => false,
             });
         if allocate {
@@ -623,6 +644,21 @@ pub(super) fn format_grid(
     for change in changes {
         let (edge, stroke) = match change {
             DrawingChange::TableBorder(edge, stroke) => (edge, stroke),
+            DrawingChange::ResizeRow(pos, n) | DrawingChange::ResizeColumn(pos, n) => {
+                let row = matches!(change, DrawingChange::ResizeRow(..));
+                let sizes = if row {
+                    &mut grid.heights
+                } else {
+                    &mut grid.widths
+                };
+                let current = sizes.get_mut(pos.get()).ok_or_else(invalid)?;
+                if *current != *n {
+                    *current = *n;
+                    let axis = usize::from(row);
+                    resized[axis] = Some(resize_axis(&mut header, axis, sizes)?);
+                }
+                continue;
+            },
             DrawingChange::ColumnWidths(widths) => {
                 if widths.len() != cols {
                     return Err(invalid());
@@ -712,7 +748,7 @@ pub(super) fn format_grid(
     let mut outlined = false;
     for child in wire::children(original)?.skip(1) {
         let child = child?;
-        let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied, true)?;
+        let part = Grid::part(grid.xs, grid.ys, child, table, &mut occupied)?;
         let [x, y, end, base] = part.rect;
         let mut resized_child;
         let child = if resized.iter().any(Option::is_some) {
