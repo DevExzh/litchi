@@ -371,6 +371,8 @@ pub(crate) struct ItemJson<'a> {
     /// The failed input item, echoed so a caller can inspect and retry it.
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<&'a BatchItem<'a>>,
+    #[serde(skip)]
+    review: Option<&'static str>,
     /// Item warnings, including skipped properties and stale previews.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<ErrorJson<'a>>,
@@ -383,7 +385,11 @@ impl<'a> ItemJson<'a> {
     }
 
     /// A successful item.
-    pub(crate) fn applied(index: usize, applied: &'a Applied) -> Self {
+    pub(crate) fn applied(
+        index: usize,
+        applied: &'a Applied,
+        review: Option<&'static str>,
+    ) -> Self {
         Self {
             index,
             success: true,
@@ -396,6 +402,11 @@ impl<'a> ItemJson<'a> {
             suggestion: None,
             property: None,
             item: None,
+            review: review.filter(|_| {
+                applied.warnings.iter().any(|w| {
+                    w.format() == Some(FileFormat::Docx) && w.property_wire().is_some_and(action)
+                })
+            }),
             warnings: applied.warnings.iter().map(ErrorJson::of).collect(),
         }
     }
@@ -414,6 +425,7 @@ impl<'a> ItemJson<'a> {
             suggestion: suggestion(error),
             property: error.property_wire(),
             item,
+            review: None,
             warnings: error.warnings().iter().map(ErrorJson::of).collect(),
         }
     }
@@ -425,7 +437,9 @@ impl<'a> ItemJson<'a> {
         item: Option<&'a BatchItem<'a>>,
     ) -> Self {
         match result {
-            ItemResult::Applied(applied) => Self::applied(index, applied),
+            ItemResult::Applied(applied) => {
+                Self::applied(index, applied, item.and_then(review_action))
+            },
             ItemResult::Read(read) => Self {
                 index,
                 success: true,
@@ -438,6 +452,7 @@ impl<'a> ItemJson<'a> {
                 suggestion: None,
                 property: None,
                 item: None,
+                review: None,
                 warnings: read.warnings.iter().map(ErrorJson::of).collect(),
             },
             ItemResult::Failed(error) => Self::failed(index, error, item),
@@ -454,6 +469,7 @@ impl<'a> ItemJson<'a> {
                 suggestion: None,
                 property: None,
                 item,
+                review: None,
                 warnings: Vec::new(),
             },
         }
@@ -484,8 +500,55 @@ pub(crate) struct Report<'a> {
     pub(crate) summary: Summary,
 }
 
-fn warning_summary(line: &mut String, warnings: &[ErrorJson<'_>], label: &str) {
-    let mut skipped = warnings.iter().filter_map(|warning| warning.property);
+fn action(key: &str) -> bool {
+    key.eq_ignore_ascii_case("action") || key.eq_ignore_ascii_case("revision.action")
+}
+
+pub(crate) fn review_action(item: &BatchItem<'_>) -> Option<&'static str> {
+    if !item
+        .path
+        .as_deref()?
+        .trim_start_matches('/')
+        .split('[')
+        .next()?
+        .eq_ignore_ascii_case("revision")
+    {
+        return None;
+    }
+    let (_, value) = item
+        .props
+        .as_ref()?
+        .iter()
+        .find(|(key, _)| action(key.as_str()))?;
+    match value.as_text()? {
+        v if v.eq_ignore_ascii_case("accept") => Some("accepted"),
+        v if v.eq_ignore_ascii_case("reject") => Some("rejected"),
+        _ => None,
+    }
+}
+
+fn warning_summary(line: &mut String, item: &ItemJson<'_>, label: &str) {
+    let warnings = &item.warnings;
+    if let Some(verb) = item.review {
+        let pending = warnings
+            .iter()
+            .filter(|w| w.property.is_some_and(action))
+            .count();
+        let noun = if pending == 1 {
+            "location"
+        } else {
+            "locations"
+        };
+        line.push_str(&format!(" (pending at {pending} {noun}"));
+        if item.changed == Some(true) {
+            line.push_str(&format!(", other changes {verb}"));
+        }
+        line.push(')');
+    }
+    let mut skipped = warnings
+        .iter()
+        .filter_map(|warning| warning.property)
+        .filter(|key| item.review.is_none() || !action(key));
     if let Some(first) = skipped.next() {
         line.push_str(" (");
         line.push_str(label);
@@ -531,11 +594,16 @@ impl Report<'_> {
                 if item.changed == Some(false) {
                     effect.push_str(" (no change)");
                 }
-                warning_summary(&mut effect, &item.warnings, "skipped");
-                if single {
-                    format!("{verb}{target}: ok{effect}")
+                warning_summary(&mut effect, item, "skipped");
+                let status = if item.review.is_some() {
+                    "partial"
                 } else {
-                    format!("#{}: ok{target}{effect}", item.index)
+                    "ok"
+                };
+                if single {
+                    format!("{verb}{target}: {status}{effect}")
+                } else {
+                    format!("#{}: {status}{target}{effect}", item.index)
                 }
             } else {
                 let mut line = format!(
@@ -551,7 +619,7 @@ impl Report<'_> {
                     line.push_str(key);
                     line.push(')');
                 }
-                warning_summary(&mut line, &item.warnings, "after skipping");
+                warning_summary(&mut line, item, "after skipping");
                 line
             };
             writeln!(out, "{line}").map_err(|error| io(&error))?;
