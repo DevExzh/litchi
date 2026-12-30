@@ -110,7 +110,7 @@ impl Edit {
         image: &PackURI,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         super::validate_bounds(bounds, "picture")?;
         super::validate_shape_text(name, self.source_ref()?.limits, "picture name")?;
         let part = self.working.get_part(image)?;
@@ -294,7 +294,7 @@ impl Edit {
         shape: impl Into<crate::shape::Key<'k>>,
         description: Option<&str>,
     ) -> Result<bool> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         if let Some(description) = description {
             if description.len() > MAX_DESCRIPTION_BYTES {
                 return Err(invalid("opened-presentation description is too long"));
@@ -394,7 +394,7 @@ impl Edit {
         shape: impl Into<crate::shape::Key<'k>>,
         name: &str,
     ) -> Result<bool> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         if name.is_empty()
             || name.len() > MAX_DESCRIPTION_BYTES
             || !name.chars().all(super::is_xml_char)

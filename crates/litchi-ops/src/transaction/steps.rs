@@ -85,6 +85,7 @@ impl Leaf {
 
 #[cfg(feature = "pptx")]
 pub(super) struct PptxLeaf {
+    pub(super) warnings: Box<[String]>,
     pub(super) source: crate::format::pptx::Editable,
     pub(super) target: crate::format::pptx::Editable,
 }
@@ -114,6 +115,16 @@ impl super::Edit {
             .last
             .as_ref()
             .is_some_and(|step| matches!(&step.leaf, Leaf::Xlsx(pair) if pair.skipped_anchors))
+    }
+}
+
+#[cfg(feature = "pptx")]
+impl super::Edit {
+    pub(crate) fn drawing_warnings(&self) -> &[String] {
+        match self.steps.last.as_ref().map(|step| &step.leaf) {
+            Some(Leaf::Pptx(step)) => &step.warnings,
+            _ => &[],
+        }
     }
 }
 

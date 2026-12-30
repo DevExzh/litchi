@@ -202,6 +202,25 @@ impl Siblings {
                 retained.push(child);
             }
         }
+        // A frame the replay cannot build inside a group need not take
+        // its siblings with it. Count only the drawings actually emitted.
+        let supported = |child: &Node<'_>| {
+            matches!(
+                child.kind(),
+                ElementKind::Shape | ElementKind::Connector | ElementKind::Group
+            )
+        };
+        if retained.iter().filter(|c| supported(c)).take(2).count() < 2 {
+            return Ok(false);
+        }
+        retained.retain(|child| {
+            if supported(child) {
+                true
+            } else {
+                loss.note(child, "drawing inside a group");
+                false
+            }
+        });
         for (n, child) in retained.iter().enumerate() {
             if !has_frame(child) {
                 return Ok(false);
@@ -232,9 +251,6 @@ impl Siblings {
                 members.push(',');
             }
             members.push_str(&(first + n).to_string());
-        }
-        if retained.len() < 2 {
-            return Ok(false);
         }
         inner.attach(out, path, loss);
         let Some(frame) = super::frame(node) else {

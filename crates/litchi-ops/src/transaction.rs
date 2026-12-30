@@ -4359,6 +4359,7 @@ fn wrap_pptx<T>(
             before: File::Pptx(before.clone()),
             after: File::Pptx(commit.after),
             leaf: Leaf::Pptx(Box::new(PptxLeaf {
+                warnings: commit.warnings,
                 source: commit.source,
                 target: commit.target,
             })),

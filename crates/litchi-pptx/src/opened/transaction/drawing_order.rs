@@ -24,7 +24,7 @@ impl Edit {
     /// Returns an error for invalid positions, different parents, or a
     /// compatibility choice that cannot be moved as one drawing.
     pub fn move_drawing(&mut self, slide: usize, from: Position, to: Position) -> Result<bool> {
-        let selected = self.resolve_slide(slide.into())?;
+        let selected = self.drawing_part(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let Some(next) = Self::reorder_xml(xml, limits, from, to)? else {

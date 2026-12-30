@@ -298,3 +298,68 @@ fn grouped_child_removal_keeps_its_sibling_and_replays_in_both_directions() {
         assert_eq!(restored.to_bytes().unwrap(), source.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn a_removed_endpoint_or_click_trigger_leaves_its_neighbours_alone() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult};
+    let connections = include_bytes!("../../../test-data/ooxml/pptx/connectorConnection.pptx");
+    let trigger = include_bytes!("../../../test-data/ooxml/pptx/trigger.pptx");
+    for (bytes, path, notice, count) in [
+        (connections.as_slice(), "/slide[1]/shape[2]", "connector", 1),
+        (trigger.as_slice(), "/slide[1]/shape[4]", "click trigger", 2),
+        (trigger.as_slice(), "/slide[1]/shape[1]", "animation", 2),
+    ] {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.into());
+        for eager in [false, true] {
+            let file = open(bytes, eager);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch(std::slice::from_ref(&item), mode).unwrap();
+                let ItemResult::Applied(change) = &commit.value()[0] else {
+                    panic!("failed to remove {path}");
+                };
+                assert_eq!(change.warnings.len(), count, "{path}");
+                assert!(change.warnings.iter().all(|w| w.message().contains(notice)));
+                let saved = commit.file().to_bytes().unwrap();
+                let copy = open(&saved, eager);
+                let xml = |bytes: &[u8]| {
+                    let pkg =
+                        litchi_opc::OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+                    let part = pkg
+                        .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+                        .unwrap();
+                    std::str::from_utf8(part.blob()).unwrap().to_owned()
+                };
+                let after = xml(&saved);
+                if count == 1 {
+                    let before = xml(bytes);
+                    let connector = before
+                        .split_once("<p:cxnSp>")
+                        .unwrap()
+                        .1
+                        .split_once("</p:cxnSp>")
+                        .unwrap()
+                        .0;
+                    assert!(
+                        after.contains(&connector.replace(r#"<a:endCxn id="9" idx="2"/>"#, ""))
+                    );
+                } else {
+                    assert!(copy.get("/slide[1]/animation[1]").is_ok());
+                    assert!(copy.get("/slide[1]/animation[2]").is_err());
+                    assert_eq!(after.matches("interactiveSeq").count(), 1);
+                    assert_eq!(after.matches("<p:bldP ").count(), 1);
+                }
+                assert!(
+                    commit
+                        .patch()
+                        .inverse()
+                        .apply(&copy)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            }
+        }
+    }
+}
