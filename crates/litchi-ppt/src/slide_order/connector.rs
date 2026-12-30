@@ -280,7 +280,17 @@ impl Transaction {
         self.stage_records(Some(slide), true, |view| {
             let old = view.slide.ok_or_else(unsupported)?.bytes;
             let without_playback = if media {
-                super::objects::without_playback(old, id)?
+                use super::drawing::pictures::media::timing;
+                let mut cleaned = super::objects::without_playback(old, id)?;
+                if cleaned.is_none()
+                    && let Ok(Some(ext)) = page.animation_extension()
+                    && ext.time_node.is_some()
+                {
+                    let hash =
+                        crate::animation::Hash10::media(id, timing::legacy(&page, id)?.as_ref())?;
+                    cleaned = Some(timing::rewrite(old, id, hash, None)?);
+                }
+                cleaned
             } else {
                 None
             };

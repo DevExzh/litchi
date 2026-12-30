@@ -95,7 +95,7 @@ impl Uses {
                 }
                 self.playback = Some(
                     if reference == 1
-                        && read_payload_u32(data, 0)? == 3
+                        && matches!(read_payload_u32(data, 0)?, 3 | 4)
                         && self.playback.is_none_or(|prior| prior == id)
                     {
                         id
