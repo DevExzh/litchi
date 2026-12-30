@@ -74,16 +74,9 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
         Command::Capabilities(args) => capabilities(&args, json, out),
         Command::Schema(args) => schema(&args, json, out),
         Command::Set(args) => {
-            // OfficeCLI's `--find T` and `--replace T` are `--prop find=T`
-            // and `--prop replace=T`; they lead the assignments.
-            let assignments: Vec<String> = [("find", &args.find), ("replace", &args.replace)]
-                .into_iter()
-                .filter_map(|(key, value)| value.as_ref().map(|value| format!("{key}={value}")))
-                .chain(args.props.iter().cloned())
-                .collect();
             let mut item = BatchItem::new("set");
             item.path = Some(args.path.as_str().into());
-            item.props = Some(props(&assignments)?);
+            item.props = Some(set_props(&args)?);
             write(
                 &args.file,
                 item,
@@ -285,6 +278,27 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.
 fn props(assignments: &[String]) -> Result<Props<'_>> {
     Props::from_cli(assignments)
+}
+
+fn set_props(args: &cli::Set) -> Result<Props<'_>> {
+    let assigned = props(&args.props)?;
+    if args.clear.is_empty() && args.find.is_none() && args.replace.is_none() {
+        return Ok(assigned);
+    }
+    let mut values = Props::with_capacity(assigned.len() + args.clear.len());
+    // OfficeCLI's find and replace shortcuts lead the assignments.
+    for (key, value) in [("find", &args.find), ("replace", &args.replace)] {
+        if let Some(value) = value {
+            values.push(litchi_ops::Key::new(key), value.as_str());
+        }
+    }
+    let mut assigned = assigned.into_iter();
+    for (name, &count) in args.clear.iter().zip(&args.before_clear) {
+        values.extend(assigned.by_ref().take(count));
+        values.push(litchi_ops::Key::new(name), litchi_ops::PropValue::Null);
+    }
+    values.extend(assigned);
+    Ok(values)
 }
 
 /// The command-channel options a `--unsupported` policy selects.
@@ -725,6 +739,9 @@ fn schema(args: &cli::Schema, json: bool, out: &mut impl Write) -> Result<u8> {
                 property.name(),
                 property.value_type().schema_type()
             ));
+            if property.clearable() {
+                text.push_str(" clearable");
+            }
             let aliases: Vec<_> = property.aliases().collect();
             if !aliases.is_empty() {
                 text.push_str(&format!(" aliases={}", aliases.join(",")));
