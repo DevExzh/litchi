@@ -77,7 +77,15 @@ impl Order {
         area: Rect,
         keys: &[Key],
         system: DateSystem,
+        prior: Option<(&crate::Package, &mut Option<Address>)>,
     ) -> Result<Self> {
+        let mut previous = prior
+            .map(|(book, used)| {
+                book.workbook_ref()
+                    .sheet(sheet.name())
+                    .map(|old| (old.filter(|old| old.part_uri() == sheet.part_uri()), used))
+            })
+            .transpose()?;
         let start = area.start().row();
         let first = start.get();
         let index = |row: u32| (row - first) as usize;
@@ -100,7 +108,20 @@ impl Order {
             for (cell, value) in sheet.cells(range)? {
                 let i = index(cell.row().get());
                 if !hidden[i] {
-                    values[i] = rank(cell, value, system)?;
+                    values[i] = match rank(cell, value, system) {
+                        Err(Error::UncalculatedSortKey(_))
+                            if let Some((Some(old), used)) = &mut previous
+                                && let Cell::Formula(now) = value
+                                && let Some(entry) = old.store()?.entry(cell)
+                                && let Cell::Formula(before) = &entry.cell
+                                && now.text() == before.text()
+                                && now.kind() == before.kind() =>
+                        {
+                            used.get_or_insert(cell);
+                            rank(cell, &entry.cell, system)?
+                        },
+                        other => other?,
+                    };
                 }
             }
             // A bottom-up merge uses the inverse map as scratch. Taking

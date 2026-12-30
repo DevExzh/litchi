@@ -372,12 +372,22 @@ impl Xlsx {
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        self.set_with_prior(target, props, limits, None)
+    }
+
+    pub(crate) fn set_with_prior<'v>(
+        &self,
+        target: TargetArg<'_>,
+        props: impl IntoProps<'v>,
+        limits: &SemanticLimits,
+        prior: Option<(&Self, (&mut Vec<Error>, usize))>,
+    ) -> Result<Commit> {
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
         } else {
             self.check_source_for_replay()?;
         }
-        let result = self.set_inner(target, props, limits);
+        let result = self.set_inner(target, props, limits, prior);
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
         } else {
@@ -405,6 +415,7 @@ impl Xlsx {
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
+        prior: Option<(&Self, (&mut Vec<Error>, usize))>,
     ) -> Result<Commit> {
         let props = Props::from_props(props)?;
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
@@ -438,7 +449,7 @@ impl Xlsx {
             .iter()
             .any(|(key, _)| super::sort::TABLE.lookup(key.as_str()).is_some())
         {
-            return super::sort::set(self, target, props, limits);
+            return super::sort::set(self, target, props, limits, prior);
         }
         if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
             return Ok(commit);

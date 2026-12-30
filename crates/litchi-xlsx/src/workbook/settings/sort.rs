@@ -80,8 +80,23 @@ impl Package {
         header: Option<bool>,
         options: EditOptions,
     ) -> Result<(crate::opc::Commit, bool)> {
+        self.sort_rows_with_prior(position, range, keys, header, options, None)
+    }
+
+    /// Supply the original batch image for a key invalidated by an earlier edit.
+    /// The caller reports the first such key. Its value is used only for ordering.
+    #[doc(hidden)]
+    pub fn sort_rows_with_prior(
+        &self,
+        position: usize,
+        range: Option<Rect>,
+        keys: &[Key],
+        header: Option<bool>,
+        options: EditOptions,
+        prior: Option<(&Package, &mut Option<Address>)>,
+    ) -> Result<(crate::opc::Commit, bool)> {
         let mut staged = Staged::new_with_options(self, "sort", options)?;
-        let skipped = self.apply_sort(&mut staged, position, range, keys, header)?;
+        let skipped = self.apply_sort(&mut staged, position, range, keys, header, prior)?;
         Ok((crate::opc::Commit::new(staged.commit()?), skipped))
     }
 
@@ -92,6 +107,7 @@ impl Package {
         range: Option<Rect>,
         keys: &[Key],
         header: Option<bool>,
+        prior: Option<(&Package, &mut Option<Address>)>,
     ) -> Result<bool> {
         let uri = staged.worksheet(position)?;
         let book = self.workbook_ref();
@@ -176,7 +192,7 @@ impl Package {
                 return Err(refused("cannot sort a pivot table result"));
             }
         }
-        let order = Order::new(&sheet, area, keys, book.date_system())?;
+        let order = Order::new(&sheet, area, keys, book.date_system(), prior)?;
         if same.is_some() && !order.changed() {
             return Ok(false);
         }

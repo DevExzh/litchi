@@ -623,6 +623,8 @@ struct Savepoint {
 /// closure; no partial commit can escape. Dropping or unwinding discards it.
 /// Reads observe successful changes staged so far.
 pub struct Edit {
+    #[cfg(feature = "xlsx")]
+    sort_source: Option<crate::format::xlsx::Xlsx>,
     #[cfg(feature = "ppt")]
     ppt_removals: Option<Box<litchi_ppt::package::edit::SlideRemovals>>,
     identity: Arc<()>,
@@ -759,6 +761,11 @@ impl File {
             admit(self)?;
             let identity = Arc::new(());
             let mut edit = Edit {
+                #[cfg(feature = "xlsx")]
+                sort_source: match self {
+                    File::Xlsx(handle) => Some(handle.clone()),
+                    _ => None,
+                },
                 identity: Arc::clone(&identity),
                 // Coalescers operate on the format leaf.  A signed facade
                 // keeps the same signed disposition on that leaf, while the
@@ -1017,6 +1024,8 @@ impl Edit {
             let odp_replay = self.odp_replay;
             #[cfg(feature = "ppt")]
             let removals = self.ppt_removals.take();
+            #[cfg(feature = "xlsx")]
+            let sort_source = self.sort_source.clone();
             let result = self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
@@ -1047,7 +1056,15 @@ impl Edit {
                 #[cfg(feature = "xlsx")]
                 File::Xlsx(handle) => wrap_xlsx(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_prior(
+                        target,
+                        props,
+                        &operation_limits,
+                        sort_source
+                            .as_ref()
+                            .zip(_warnings)
+                            .filter(|(_, (_, index))| *index > 0),
+                    )?,
                     (),
                 ),
                 #[cfg(feature = "xlsb")]

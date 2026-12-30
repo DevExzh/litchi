@@ -68,6 +68,7 @@ pub(super) fn set(
     target: TargetArg<'_>,
     props: Props<'_>,
     limits: &SemanticLimits,
+    prior: Option<(&Xlsx, (&mut Vec<Error>, usize))>,
 ) -> Result<Commit> {
     let mut rest = Props::new();
     let mut protection = Props::new();
@@ -154,8 +155,20 @@ pub(super) fn set(
         (commit.into_parts().2, bytes)
     };
     let options = super::feature_write::part_edit_options(&input, max);
+    let original = prior
+        .as_ref()
+        .map(|(old, _)| old.editor_for_write_with_snapshot_limit(max))
+        .transpose()?;
+    let mut saved = None;
     let (native, skipped) = input
-        .sort_rows_with_diagnostics(position, area, &keys, header, options)
+        .sort_rows_with_prior(
+            position,
+            area,
+            &keys,
+            header,
+            options,
+            original.as_ref().map(|p| (p, &mut saved)),
+        )
         .map_err(|e| {
             Error::from(e)
                 .with_format(FileFormat::Xlsx)
@@ -178,6 +191,13 @@ pub(super) fn set(
     }
     let changed = !source.same_content(&after)?;
     let mut commit = file.publish_with_limit(source, after, changed, proof, max)?;
+    if let (Some(at), Some((_, (warnings, index)))) = (saved, prior) {
+        warnings.push(Error::new(Code::UnsupportedElement,
+            format!("Sort used a saved result from before this batch for {at}. Recalculate and sort again to use updated values."))
+            .with_format(FileFormat::Xlsx)
+            .with_property_wire(names[0].as_deref().unwrap_or("sort"))
+            .with_item(index));
+    }
     commit.skipped_anchors = skipped;
     Ok(commit)
 }

@@ -323,6 +323,11 @@ accents. Punctuation and locale-specific ordering can differ from Excel.
 Blanks come last in either direction. If a formula used as a key has no
 cached result, recalculate and save the workbook before sorting.
 
+If an earlier command in the same batch cleared a key's result, the sort
+can use the value saved at the start of the batch for the same formula
+at the same cell. Litchi warns when this happens. The result stays cleared.
+To order rows by the updated values, recalculate before sorting.
+
 Values, styles, notes, comment threads, hyperlinks and
 validation rules follow their cells. Relative references in moved formulas
 adjust to the new location. Formulas that may give a different result lose

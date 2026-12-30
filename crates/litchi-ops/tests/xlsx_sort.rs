@@ -390,3 +390,39 @@ fn protect_after_sheet_sort_in_either_order() {
         fields.reverse();
     }
 }
+
+#[test]
+fn batch_sort_warns_when_using_the_pre_edit_key_without_publishing_it() {
+    let f = sheet(
+        r#"<row r="1"><c r="A1"><v>6</v></c><c r="B1"><f>A1*2</f><v>12</v></c></row>
+    <row r="2"><c r="A2"><v>3</v></c><c r="B2"><f>A2*2</f><v>6</v></c></row>"#,
+        "",
+    );
+    let mut change = BatchItem::new("set");
+    change.path = Some("/Sheet1/A2".into());
+    change.props = Some(Props::new().with(Key::wire("value"), 100));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let out = f
+            .batch([&change, &set("/Sheet1/A1:B2", "B asc")], mode)
+            .unwrap();
+        let ItemResult::Applied(sort) = &out.value()[1] else {
+            panic!("sort failed")
+        };
+        assert_eq!(sort.warnings.len(), 1);
+        assert_eq!(sort.warnings[0].property_wire(), Some("SoRt"));
+        assert_eq!(
+            read(out.file(), "/Sheet1/A1", "value").as_deref(),
+            Some("100")
+        );
+        assert_eq!(read(out.file(), "/Sheet1/B1", "cachedValue"), None);
+        assert_eq!(
+            out.patch()
+                .inverse()
+                .apply(out.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}
