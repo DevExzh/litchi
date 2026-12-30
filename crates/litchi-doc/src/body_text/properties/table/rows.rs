@@ -180,14 +180,17 @@ impl Edit {
         let source = copy.unwrap_or(template);
         check_template(source)?;
         let r = self.row_range(source)?;
-        let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
+        let mut editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         let text = if copy.is_some() {
             if !cells.is_empty() {
                 return Err(INVALID);
             }
             self.ensure_replacement_capacity(r.len() as usize)?;
             self.check_row_content(r)?;
-            editor.capture_row(r).map_err(stories::anchored)?
+            let mut text = editor.capture_row(r).map_err(stories::anchored)?;
+            let mark = template.cp_range().ok_or(COMPLEX)?.end - 1;
+            external::place_row(&mut editor, &mut text, r.end - 1, mark)?;
+            text
         } else {
             self.refuse_tracked(r.start, r.end)?;
             self.new_row_text(source, r, cells)?

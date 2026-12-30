@@ -776,7 +776,9 @@ litchi remove report.doc '/body/tbl[1]/tr[1]'
 Move a row by its zero-based index after removing it, or place it before
 or after another row. Use `--to` to move it to another table. To move or
 swap rows across tables, both tables must have the same column count
-throughout. The row keeps its cell widths, formatting and complete fields.
+throughout. Moved, swapped and copied rows take the destination table’s
+position, text direction and table style. They keep their cell widths,
+direct formatting and complete fields.
 
 ```sh
 litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0

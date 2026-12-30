@@ -831,3 +831,39 @@ fn rows_take_the_destination_word_table_style() {
     let swapped = doc.swap(DRINK, "/body/tbl[3]/tr[2]").unwrap();
     assert_eq!(styles(&swapped), old);
 }
+#[test]
+fn copied_word_rows_use_the_target_table_position() {
+    let bytes = include_bytes!("../../../test-data/word/tables/position-and-width.doc");
+    let doc = open_bytes(bytes.to_vec()).unwrap();
+    let copy = doc
+        .add(TABLE, NewNode::copy_from(DRINK).at(Placement::Start))
+        .unwrap()
+        .file;
+    let saved = litchi_doc::Package::from_bytes(&copy.to_bytes().unwrap()).unwrap();
+    assert!(
+        saved.document().tables().unwrap()[0]
+            .iter_rows()
+            .all(|row| row.properties().unwrap().positioning.is_some())
+    );
+}
+
+#[test]
+fn copied_rows_follow_destination_position_and_direction() {
+    let doc = placed_tables();
+    for i in 1..=5 {
+        let src = format!("/body/tbl[{i}]/tr[2]");
+        for j in (1..=5).filter(|j| *j != i) {
+            let dst = format!("/body/tbl[{j}]");
+            for index in [0, 1, 3] {
+                let added = doc
+                    .add(
+                        &dst,
+                        NewNode::copy_from(&src)
+                            .at(Placement::Position(litchi_core::Position::new(index))),
+                    )
+                    .unwrap();
+                check_placement(&added.file);
+            }
+        }
+    }
+}
