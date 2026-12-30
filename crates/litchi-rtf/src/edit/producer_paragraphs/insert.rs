@@ -5,11 +5,6 @@ use super::{
 use crate::edit::{self, paragraph_format::paragraph_start};
 use std::borrow::Cow;
 
-// The restored paragraph's own mark now closes the preceding table.
-pub(super) fn needs_table_break(_: &Package, _: usize, _: &str) -> bool {
-    false
-}
-
 impl edit::Edit {
     /// Insert a formatted body paragraph as one source-bound edit.
     ///

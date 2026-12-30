@@ -483,8 +483,7 @@ fn padding_cannot_override_an_explicit_indent_on_a_fixed_grid() {
     }
 }
 
-// Word counts a bare paragraph after a table even when our table reader
-// treats its first mark as a structural separator.
+// Count the actual paragraph marks outside the grid, including blank lines.
 fn body_marks(input: &[u8]) -> Vec<&str> {
     let mut row = false;
     std::str::from_utf8(input)
