@@ -71,6 +71,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX users can use the native paths from `query revision` in `get`, `set` and batches, and accept or reject every change matching an author, type or ID even when IDs repeat.
 - DOCX `add` can track new body paragraphs and runs with `revision.author`, `revision.date`, `revision.id` and `revision.type=ins`.
+- DOCX review updates both copies of Word text boxes, completes safe paragraph joins and reports which changes still need review when the copies disagree or changes conflict.
 - DOCX bulk review includes headers, footers, footnotes, endnotes and comments. Commands name pending changes, and direct setters leave unsafe secondary parts intact. Paragraph joins preserve leading cell bookmarks.
 - DOCX review keeps final paragraphs, preserves range markers and the following paragraph’s formatting on joins, handles nested deletions, and keeps text before a whole-paragraph move in place.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
