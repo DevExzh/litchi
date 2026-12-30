@@ -25,7 +25,19 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
     {
         let r = item?;
         match r.kind().get() {
-            BOF => depth += 1,
+            BOF => {
+                if depth == 0
+                    && !matches!(
+                        (tab.kind, binary::read_u16_le_at(r.payload(), 2)?),
+                        (0, super::WORKSHEET_SUBSTREAM) | (2, 0x0020)
+                    )
+                {
+                    return Err(unsupported(
+                        "the tab is not a worksheet or chart sheet with matching records. Copy it in Excel",
+                    ));
+                }
+                depth += 1;
+            },
             EOF => {
                 depth = depth.checked_sub(1).ok_or(Error::Eof("sheet BOF"))?;
                 if depth == 0 {
@@ -50,8 +62,13 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
         }
     }
     let end = end.ok_or(Error::Eof("copied sheet EOF"))?;
+    let mask = if tab.kind == 2 {
+        WINDOW2_SELECTED
+    } else {
+        WINDOW2_SELECTED | WINDOW2_PAGED
+    };
     for at in window_offsets(book, tab.start, WINDOW2)? {
-        let flags = binary::read_u16_le_at(book, at)? & !(WINDOW2_SELECTED | WINDOW2_PAGED);
+        let flags = binary::read_u16_le_at(book, at)? & !mask;
         book[at..at + 2].copy_from_slice(&flags.to_le_bytes());
     }
     let records = raw_records_until_eof(book)?;
@@ -94,15 +111,21 @@ fn bindings(
 ) -> Result<()> {
     let globals = raw_records_until_eof(book)?;
     let internal = internal_sup_books(book, &globals)?;
-    let xti = globals.iter().find(|r| r.kind == EXTERN_SHEET);
+    // The directory rewrite has already checked each XTI count and
+    // remapped both endpoints of every multi-sheet range. Only references
+    // to the source tab alone are self-references in the copy.
+    let mut xti = None;
     let mut slots = Vec::new();
-    if let Some(record) = xti {
+    for record in globals.iter().filter(|r| r.kind == EXTERN_SHEET) {
+        xti = Some(record);
         let payload = record.payload(book)?;
         for entry in payload[2..].chunks_exact(6) {
+            let book_id = binary::read_u16_le_at(entry, 0)?;
             slots.push(
-                internal.contains(&binary::read_u16_le_at(entry, 0)?)
+                (internal.contains(&book_id)
                     && usize::from(binary::read_u16_le_at(entry, 2)?) == source
-                    && entry[2..4] == entry[4..],
+                    && entry[2..4] == entry[4..])
+                    .then_some(book_id),
             );
         }
     }
@@ -121,7 +144,7 @@ fn bindings(
             usize::from(binary::read_u16_le_at(r.payload(book)?, 8)?) == source + 1,
         ));
     }
-    if !names.contains(&1) && !slots.contains(&true) {
+    if !names.contains(&1) && slots.iter().all(Option::is_none) {
         return Ok(());
     }
     // Scan just the globals and this substream. All saved offsets below
@@ -132,8 +155,8 @@ fn bindings(
     let mut refs = Vec::new();
     if name_refs::visit_links(&data, 0..0, &mut |owner, link, at| {
         match link {
-            Link::Sheet(i) if !slots.get(i as usize).copied().unwrap_or(false) => return false,
-            Link::Name(i) if names.get(i as usize).copied().unwrap_or(0) == 0 => return false,
+            Link::Sheet(i) if slots.get(i as usize).is_none_or(Option::is_none) => return false,
+            Link::Name(i) if names.get(i as usize) == Some(&0) => return false,
             _ => {},
         }
         refs.push((owner, link, at));
@@ -149,17 +172,21 @@ fn bindings(
             *n = next;
         }
     }
-    let mut new_link = false;
+    let mut new_link = None;
     for (owner, link, at) in refs {
-        if owner != 0 && names[owner] == 0 {
+        if owner != 0 && *names.get(owner).ok_or_else(uncertain)? == 0 {
             continue;
         }
         let at = at.ok_or_else(uncertain)?;
         match link {
-            Link::Name(n) => data[at..at + 4].copy_from_slice(&names[n as usize].to_le_bytes()),
-            Link::Sheet(_) => {
-                data[at..at + 2].copy_from_slice(&(slots.len() as u16).to_le_bytes());
-                new_link = true;
+            Link::Name(n) => {
+                let ordinal = names.get(n as usize).ok_or_else(uncertain)?;
+                data[at..at + 4].copy_from_slice(&ordinal.to_le_bytes());
+            },
+            Link::Sheet(slot) => {
+                let index = u16::try_from(slots.len()).map_err(|_| uncertain())?;
+                data[at..at + 2].copy_from_slice(&index.to_le_bytes());
+                new_link = slots[usize::from(slot)];
             },
         }
     }
@@ -172,10 +199,7 @@ fn bindings(
             added.extend_from_slice(body);
         }
     }
-    if !added.is_empty() {
-        splice(book, append, append, &added)?;
-    }
-    if new_link {
+    if let Some(book_id) = new_link {
         let r = xti.ok_or_else(uncertain)?;
         let mut payload = r.payload(book)?.to_vec();
         if payload.len() + 6 > 8224 {
@@ -183,11 +207,18 @@ fn bindings(
                 "the sheet reference table is full. Copy this sheet in Excel",
             ));
         }
-        payload[..2].copy_from_slice(&((slots.len() + 1) as u16).to_le_bytes());
-        for field in [internal[0], target as u16, target as u16] {
+        let count = 1 + binary::read_u16_le_at(&payload, 0)?;
+        payload[..2].copy_from_slice(&count.to_le_bytes());
+        for field in [book_id, target as u16, target as u16] {
             payload.extend_from_slice(&field.to_le_bytes());
         }
         splice(book, r.start, r.end, &record_bytes(EXTERN_SHEET, &payload)?)?;
+        if append >= r.end {
+            append += 6;
+        }
+    }
+    if !added.is_empty() {
+        splice(book, append, append, &added)?;
     }
     Ok(())
 }
