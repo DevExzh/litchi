@@ -24,6 +24,80 @@ struct Grid {
     merges: Vec<[usize; 4]>,
 }
 
+impl Grid {
+    // A table alone on a blank slide has no other variable records. Bound
+    // both sides of the cutoff, so an uncertain last merge still goes to
+    // the shared trial. The bound is only needed for long sequences.
+    fn simple_limit(&self) -> Option<usize> {
+        let limit = SemanticLimits::default().max_snapshot_bytes();
+        if self.extra.saturating_mul((self.merges.len() + 2).pow(2)) < limit / 2 {
+            return None;
+        }
+        let data = self.props.get(crate::Key::wire("data"))?.as_text()?;
+        if data.contains("\r\n") {
+            return None;
+        }
+        let text: usize = data
+            .split([',', ';'])
+            .map(|s| {
+                let s = s.trim();
+                if s.is_ascii() {
+                    s.len()
+                } else {
+                    2 * s.encode_utf16().count()
+                }
+            })
+            .sum();
+        let mut grid = self.extra - 2 * data.len() + text;
+        // One published merge rewrites a slide and the document container,
+        // then adds the full persist directory and user edit atom. A blank
+        // slide contributes 248 bytes, document 739, directory 24, edit 36.
+        const DIRECTORY_AND_EDIT: usize = 24 + 36;
+        const REVISION: usize = 248 + 739 + DIRECTORY_AND_EDIT;
+        // The new presentation's stream, a blank slide, the table and
+        // the document-only update of slide flags.
+        let mut stream = 3361 + 2 * REVISION + grid + 739 + DIRECTORY_AND_EDIT;
+        // The initial slide and table cost their two endpoints. The
+        // wrapper charge is at most one KiB per revision.
+        let mut low = 0;
+        let mut high = 65536;
+        let mut before = 0;
+        let mut fits = 0;
+        for (i, removed) in std::iter::once(0)
+            .chain(
+                self.merges
+                    .iter()
+                    .map(|[_, _, w, h]| (w * h - 1) * EMPTY_CELL),
+            )
+            .enumerate()
+        {
+            if i != 0 {
+                grid = grid.checked_sub(removed)?;
+                stream += grid + REVISION;
+            }
+            // A 512-byte FAT sector covers 127 other sectors and itself.
+            // Below the first DIFAT extension, allow 16 sectors on top
+            // for the header, directory, other streams and sector padding.
+            let sectors = stream.div_ceil(512);
+            if sectors > 127 * 108 {
+                return None;
+            }
+            let after = 512 * (sectors + sectors.div_ceil(127));
+            low += before + after;
+            high += before + after + 2 * 16 * 512 + 1024;
+            if low > limit {
+                return (i > 0).then_some(fits);
+            }
+            if high > limit {
+                return None;
+            }
+            before = after;
+            fits = i;
+        }
+        Some(fits)
+    }
+}
+
 impl Tables {
     // Only plain grids participate in picture placement. Merged grids
     // come after pictures so neither competes with an existing command.
@@ -126,6 +200,20 @@ impl Tables {
         }
         let required = out.items.len();
         let mut weights = vec![history.retained()];
+        let mut single = None;
+        if merged
+            && let [grid] = grids.as_slice()
+            && let [_, slide] = out.items.as_slice()
+            && slide.kind.as_deref() == Some("slide")
+            && let Some(props) = &slide.props
+            && props.len() == 1
+            && props
+                .get(crate::Key::wire("layout"))
+                .and_then(|v| v.as_text())
+                == Some("Blank")
+        {
+            single = grid.simple_limit();
+        }
         let mut uncertain = false;
         let limit = SemanticLimits::default().max_snapshot_bytes();
         for Grid {
@@ -168,7 +256,10 @@ impl Tables {
         // for compound-file sector and allocation-table rounding.
         if merged {
             let near = uncertain || history.retained() > limit - limit / 8;
-            let keep = trial::settle_prefix(FileFormat::Ppt, &out.items, required, near);
+            let keep = single.map_or_else(
+                || trial::settle_prefix(FileFormat::Ppt, &out.items, required, near),
+                |n| required + 1 + n,
+            );
             if keep > required {
                 losses.add(Loss::MergedTables);
             }
@@ -477,9 +568,12 @@ fn a_free_connector_does_not_block_merged_cell_replay() {
 #[test]
 fn shrinking_grids_retain_every_merge_within_the_replay_budget() {
     use litchi_ppt::writer::{Builder, Table};
-    for (n, count) in [(20, 36), (20, 55), (30, 35), (20, 80)] {
+    for (n, count) in [(20, 36), (20, 55), (30, 35), (20, 120), (20, 80)] {
         let mut writer = Builder::new();
         let page = writer.add_slide().unwrap();
+        if count == 80 {
+            writer.add_textbox(page, 10, 20, 120, 16, "Stock").unwrap();
+        }
         let mut t = Table::new(n, n).unwrap();
         for i in 0..n {
             t.set_column_width(i, 22).unwrap();
@@ -508,11 +602,34 @@ fn shrinking_grids_retain_every_merge_within_the_replay_budget() {
         if count < 80 {
             assert_eq!(retained, count, "{n} by {n}");
             assert_eq!(trials, 0, "{n} by {n}, {count} merges");
+        } else if count == 80 {
+            assert_eq!(trials, 1, "an additional drawing needs a trial");
+            assert!((70..80).contains(&retained));
         } else {
-            assert!(trials <= 1, "{trials} trials");
-            assert!((72..80).contains(&retained), "{retained} merges");
+            assert_eq!(trials, 0, "a single grid can be sized before replay");
+            assert_eq!(retained, 73, "{retained} merges");
         }
         for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+            if count == 120 {
+                // The first omitted pair must actually exceed history.
+                let mut longer = dump.items().to_vec();
+                let mut next = longer.last().unwrap().clone();
+                let slot = 2 * retained;
+                next.path = Some(
+                    format!(
+                        "/slide[1]/table[1]/tr[{}]/tc[{}]",
+                        slot / n + 1,
+                        slot % n + 1
+                    )
+                    .into(),
+                );
+                longer.push(next);
+                let err = crate::create(FileFormat::Ppt)
+                    .unwrap()
+                    .batch(&longer, mode)
+                    .unwrap_err();
+                assert_eq!(err.code(), crate::Code::LimitExceeded);
+            }
             let saved = crate::create(FileFormat::Ppt)
                 .unwrap()
                 .batch(dump.items(), mode)
