@@ -230,6 +230,26 @@ The row below must be empty, or already hold the totals that
 `totalsRowFunction` lists. In the second case its cells stay as they are, and
 columns with `none` can hold anything.
 
+Use `totalFunction` and `totalLabel` on a table such as `/Sheet1/table[1]`
+to read or replace the lists in column order. For example,
+`totalLabel=Total,` and `totalFunction=none,sum` put a label in the first
+column and a sum in the second. Use `\,` for a literal comma in a label
+and `\\` for a backslash. Empty label slots and `none` functions clear
+their previous values. A label and a function cannot occupy the same cell.
+Hiding the totals row leaves its cells in place. On a free row,
+`totalRow=true` restores the saved labels and functions. To change them
+when showing the row, include the new lists in the same edit.
+
+If you replace a total directly in its cell, repeating the same declaration
+keeps your replacement. To change or clear that column’s total through
+the table, clear the replacement first or restore the old total. The
+error identifies the occupied cell. With `--unsupported warn`, Litchi
+skips the conflicting list and applies the other supported properties.
+
+A query such as `row[Price>20]` returns the table name as `matchedTable`.
+When the query uses a detected header block, the row reports its range
+as `matchedTable` and `detected` as `tableSource`.
+
 Without `columns`, the first row supplies the headings. Litchi converts
 the headings to text, fills blanks and numbers duplicates. Set
 `headerRow=false` to keep the first row as data. The default style is
@@ -681,6 +701,28 @@ the replay limits.
 
 ### Additional XLSX settings
 
+Read or set `numberformat` (also `numfmt` or `format`) on a column such
+as `/Sheet1/col[B]` or set it across `/Sheet1/B:D`. Use an Excel format
+code such as `0.00%`, or a cell format keyword such as `date`. Supply a
+`width` in the same edit if the column has no stored width.
+
+Cells using General or the previous column number format follow the
+change. Cells with a different number format keep it. Fonts, fills and
+other formatting stay in place. Use `General` or `null` to reset the
+column and the cells that follow it. When `set` or `add` creates a
+value in the column, an explicit cell format takes precedence, followed
+by a custom row style and then the column number format. A blank cell
+with its own style keeps its number format, including General.
+
+When a dump restores a column number format, it writes General explicitly
+on cells that need it. Near replay limits, the dump gives widths, heights
+and cell formatting priority and warns about omitted column formats.
+When the dump restores array formulas, it also omits column number formats
+to preserve the verified array results.
+
+On a worksheet picture, `anchoredTo` gives the cell or range path
+from the drawing markers. Absolute positions have no cell address. Set `src` to replace the image file.
+
 | Property | Value |
 |---|---|
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
@@ -688,6 +730,7 @@ the replay limits.
 | `theme.font.major.latin`, `theme.font.minor.latin` | Heading and body typefaces. Use `eastAsia` in place of `latin` for East Asian text. |
 | `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
+| `extended.applicationVersion`, `extended.lines`, `extended.paragraphs` | Version and counts saved by the producer, read-only |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
 

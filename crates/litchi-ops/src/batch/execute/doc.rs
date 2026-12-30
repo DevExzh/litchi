@@ -7,7 +7,7 @@ use super::{
 use crate::format::doc::ListTarget;
 use litchi_core::selector::Predicate;
 
-pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
+pub(super) fn candidate(item: &BatchItem<'_>, replay: bool) -> bool {
     match Verb::of(item) {
         Verb::Set => item.path.as_deref().is_some_and(|s| {
             s == "/"
@@ -20,7 +20,8 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
             .as_deref()
             .is_some_and(|s| s.starts_with("/styles/") || s.starts_with(LISTS)),
         Verb::Add => {
-            item.is_section_add()
+            replay && item.kind.as_deref() == Some("comment")
+                || item.is_section_add()
                 || item.parent.as_deref() == Some("/styles")
                     && item.kind.as_deref() == Some("style")
                 || (item.parent.as_deref())
@@ -89,6 +90,25 @@ fn default_key(name: &str) -> bool {
 }
 
 impl BatchItem<'_> {
+    pub(crate) fn doc_comment(&self) -> Option<(litchi_core::Position, &crate::Props<'_>)> {
+        if self.kind.as_deref() != Some("comment") || Verb::of(self) != Verb::Add {
+            return None;
+        }
+        super::fields(self, &["parent", "type", "props"]).ok()?;
+        let index = self
+            .parent
+            .as_deref()?
+            .strip_prefix("/body/p[")?
+            .strip_suffix(']')?;
+        if !index.bytes().all(|b| b.is_ascii_digit()) || index.starts_with('0') {
+            return None;
+        }
+        Some((
+            litchi_core::Position::new(index.parse::<usize>().ok()?.checked_sub(1)?),
+            self.props.as_ref()?,
+        ))
+    }
+
     pub(crate) fn is_section_add(&self) -> bool {
         self.kind
             .as_deref()
@@ -233,7 +253,11 @@ pub(super) fn apply(
                 rest = &rest[count..];
                 // A preceding run of settings must not separate the first
                 // insertion from the other breaks in its group.
-                if count > 0 && rest.first().is_some_and(BatchItem::is_section_add) {
+                if count > 0
+                    && rest
+                        .first()
+                        .is_some_and(|i| i.is_section_add() || i.doc_comment().is_some())
+                {
                     continue;
                 }
             } else {

@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
+- DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
+- In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
+- In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
+- DOCX, XLSX, PPTX and XLSB edits keep the password, encryption settings and other outer streams and storages. Rust, Python and CLI users can change or remove the password when saving.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
 - XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
@@ -54,6 +59,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX users can use the native paths from `query revision` in `get`, `set` and batches, and accept or reject every change matching an author, type or ID even when IDs repeat.
 - DOCX `add` can track new body paragraphs and runs with `revision.author`, `revision.date`, `revision.id` and `revision.type=ins`.
+- DOCX bulk review includes headers, footers, footnotes, endnotes and comments. Commands name pending changes, and direct setters leave unsafe secondary parts intact. Paragraph joins preserve leading cell bookmarks.
 - DOCX review keeps final paragraphs, preserves range markers and the following paragraph’s formatting on joins, handles nested deletions, and keeps text before a whole-paragraph move in place.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - DOCX dumps preserve smart tags, nested tables and tracked changes, including deleted text, moves, formatting history, authors and dates.
@@ -610,6 +616,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Large PPTX and XLSX files dump faster. Near the undo history limit, PPTX dumps can keep more tables by setting slide names during creation.
 - ODP decks with transitions, comments and linked speaker notes replay faster, and dumps keep more slide content near the undo history limit.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
@@ -980,6 +987,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
 - ODS cell and sheet edits clear outdated results while preserving unrelated conditional sums, averages, matrix results and external references. Atomic cell batches report the failing command.
 - DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
@@ -989,6 +997,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.
 - XLS edits keep what-if tables together and preserve results that ignore a changed input. Affected tables, `FORMULATEXT` results and their dependents are marked for recalculation when Excel opens the workbook.
 - ODS row and column edits clear affected formula values and displayed text for recalculation, including references across sheets, named database ranges and short result ranges in `SUMIF`, `AVERAGEIF` and `LOOKUP`.
+- DOCX uses the detected Office file type even when the name or type hints disagree, and keeps password-protected and rights-managed files in named packages. Replacing an attachment repairs its relationship, and validation accepts legacy Office objects.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.

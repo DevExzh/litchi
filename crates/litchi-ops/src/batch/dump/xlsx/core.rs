@@ -2,7 +2,7 @@
 //! additional content, including empty strings and hidden names.
 use super::{
     BatchItem, EXTENSION, Key, LINKED, Label, NAMES, Out, PREFIX, RULES, SemanticLimits, Sheets,
-    TABLES, blocks, fallback, order, sheet_number, trial,
+    TABLES, blocks, fallback, history, order, sheet_number, trial,
 };
 use litchi_sheet::Cell;
 use std::collections::{HashMap, HashSet};
@@ -17,6 +17,9 @@ pub(super) fn project(
 ) {
     let tags = order::arrange(&mut out.items, required, rows, labels, true);
     let near = order::core_near(&out.items);
+    if near && history::oversized_grid(&out.items) {
+        return;
+    }
     let skipped = &mut sheets.skipped;
     if near || out.items.len() > SemanticLimits::default().max_operations() {
         let used = book.dump_name_uses(true, &out.items, None);
@@ -120,12 +123,16 @@ pub(super) fn verified(
     {
         // The trailing workbook settings exceeded the item limit before
         // history was checked. Price the prefix in its final order.
-        super::history::estimate(&out.items).check(&out)
+        history::estimate(&out.items).check(&out)
+    } else if history::oversized_grid(&out.items) {
+        None
     } else {
         trial::Modes::of(out.format, &out.items)
     };
     if modes != Some(trial::Modes::Both)
-        && interleave(&mut out.items, |items| trial::accepts(out.format, items))
+        && interleave(&mut out.items, |items| {
+            !history::oversized_grid(items) && trial::accepts(out.format, items)
+        })
     {
         return Some((out, trial::Modes::Both));
     }
