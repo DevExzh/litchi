@@ -244,9 +244,16 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         &mut losses,
         complete && tables_complete,
     );
-    objects.write(reader, out, &mut history, &mut losses);
     losses.warn(out);
+    // Settle metadata against the original commands. Optional attachments
+    // must neither trigger a replay of that sequence nor displace the edit.
+    let before = out.items.len();
     super::metadata::emit(out, source, history.total());
+    if !objects.is_empty() {
+        let mut omitted = Losses::default();
+        objects.write(reader, out, &mut history, &mut omitted, before);
+        omitted.warn(out);
+    }
     file.check_source()
 }
 

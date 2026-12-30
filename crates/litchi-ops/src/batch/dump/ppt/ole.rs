@@ -54,16 +54,18 @@ impl Objects {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(super) fn write(
         self,
         reader: &Presentation,
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
+        before_metadata: usize,
     ) {
-        if self.0.is_empty() {
-            return;
-        }
         let Ok(Some(list)) = reader.ole_objects() else {
             losses.add(Loss::Objects);
             return;
@@ -87,6 +89,7 @@ impl Objects {
         let mut stored = HashMap::<u32, (String, usize)>::new();
         let (mut current, mut ordinal) = (0, 0);
         let required = out.items.len();
+        let metadata = required > before_metadata;
         let maximum = SemanticLimits::default().max_staged_bytes();
         for (slide, id, slot, mut props) in self.0 {
             let Some(&(persist, name)) = files.get(&id) else {
@@ -139,7 +142,7 @@ impl Objects {
                 losses.add(Loss::Previews);
             }
             if size.div_ceil(3) * 4 + 2 * text + 65536 > maximum
-                || !history.object(slide, size, text)
+                || !history.object(slide, size, text, metadata)
             {
                 losses.add(Loss::Objects);
                 continue;
@@ -169,6 +172,10 @@ impl Objects {
                 &|_, _| history.retained(),
                 &mut |_, _, _| losses.add(Loss::Objects),
             );
+            if metadata {
+                // The property edit stays last so its bytes only count once.
+                out.items[before_metadata..].rotate_left(1);
+            }
         }
     }
 }
@@ -190,9 +197,16 @@ fn a_file_among_many_paragraphs_needs_no_trial_replay() {
         .file;
     let ole = NewNode::wire("ole").prop(Key::wire("src"), "data:text/plain;base64,TGl0Y2hp");
     let file = deck.add("/slide[1]", ole).unwrap().file;
+    let file = file
+        .set("/metadata", Props::from_wire([("title", "Agenda")]))
+        .unwrap();
     trial::REPLAYS.set(0);
     let dump = file.dump().unwrap();
     assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(
+        dump.items().last().unwrap().path.as_deref(),
+        Some("/metadata")
+    );
     assert!(
         dump.items()
             .iter()
