@@ -665,3 +665,36 @@ fn removing_a_grid_preserves_the_font_of_the_next_empty_mark() {
     let removed = file.remove("/body/tbl[1]").unwrap();
     assert_eq!(inherited_at(&removed, at), want);
 }
+
+#[test]
+fn inserting_before_a_section_keeps_the_spacing_at_its_page_break() {
+    let src = concat!(
+        r"{\rtf1\ansi\pard\plain\sa200\sl276\slmult1 ",
+        r"{\fs24 First\par Before page\page Before section\sect }\sectd ",
+        r"\pard\plain{\par }\pard{\fs22\par }}",
+    );
+    let f = open_bytes(src.as_bytes()).unwrap();
+    for next in [
+        f.add(
+            "/body",
+            NewNode::copy_from("/body/p[3]").at(Placement::after("/body/p[1]").unwrap()),
+        )
+        .unwrap()
+        .file,
+        f.move_to("/body/p[3]", Placement::before("/body/p[2]").unwrap())
+            .unwrap(),
+    ] {
+        // Read the paragraph at the page break before the next section's reset.
+        let bytes = next.to_bytes().unwrap();
+        let (prefix, _) = std::str::from_utf8(&bytes)
+            .unwrap()
+            .split_once(r"\page")
+            .unwrap();
+        let probe = format!(r"{prefix}\par}}}}");
+        let doc = litchi_rtf::Package::from_bytes(probe.as_bytes()).unwrap();
+        let p = doc.body().paragraphs().last().unwrap();
+        assert_eq!(p.to_text(), "Before page");
+        let s = p.format().spacing();
+        assert_eq!((s.after, s.line, s.line_multiple), (200, 276, true));
+    }
+}

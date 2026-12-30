@@ -20,6 +20,23 @@ impl Segments {
             return Ok(());
         }
 
+        // A later \pard after \sect can mask the spacing of the text
+        // before the break when the reader reports one paragraph for both.
+        if !full_replay
+            && let Some(&section) = self
+                .sections
+                .get(self.sections.partition_point(|&s| s < block.start))
+            && section < block.end
+            && !self
+                .controls
+                .get(end..before(section))
+                .unwrap_or_default()
+                .iter()
+                .any(|(_, k)| *k == Reset::Paragraph)
+        {
+            return super::replay(bytes, self, block.start, out);
+        }
+
         // Only a root \plain before any content can protect the entire
         // block. A reset in a later cell does not protect the first cell.
         let mut at = block.start;

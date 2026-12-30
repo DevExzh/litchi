@@ -127,6 +127,8 @@ struct Segments {
     /// The root-level control words that set paragraph or character state,
     /// in source order, with whether each is `\pard` or `\plain`.
     controls: Vec<(Range<usize>, Reset)>,
+    /// A section can end a paragraph before its source block ends.
+    sections: Vec<usize>,
     /// Whether the last paragraph has no `\par` of its own: its segment ends
     /// before the root group's closing brace.
     unterminated_last: bool,
@@ -2403,6 +2405,7 @@ fn segment_tokens(
     // closed, while nothing else followed at the root.
     let mut marker: Option<(usize, Option<usize>)> = None;
     let mut controls = Vec::new();
+    let mut sections = Vec::new();
     // Whether each boundary ends a block that is not a body paragraph (a
     // table row or a section break block).
     let mut rows: Vec<bool> = Vec::new();
@@ -2619,6 +2622,11 @@ fn segment_tokens(
                 // Keep the section boundary between grids at its original place.
                 state = RootState::Section;
             },
+            Token::Control(ControlWord::Section)
+                if !in_destination && state == RootState::Normal =>
+            {
+                sections.push(span.start);
+            },
             Token::Control(ControlWord::SectionBreak)
                 if depth == 1 && !in_destination && state == RootState::Normal =>
             {
@@ -2713,6 +2721,7 @@ fn segment_tokens(
         paragraph_blocks,
         unknown,
         controls,
+        sections,
         unterminated_last,
     })
 }
