@@ -900,3 +900,35 @@ fn worksheet_remove_accepts_case_equivalent_opc_targets() {
             .is_none()
     );
 }
+
+#[test]
+fn moving_tabs_leaves_themes_and_chart_styles_compressed() {
+    let bytes = include_bytes!(
+        "../../../../../../test-data/microsoft-office/excel/excel-chart-families.xlsx"
+    );
+    let archive = crate::SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+    let original = crate::Package::from_opc(
+        archive
+            .source_backed_package()
+            .unwrap()
+            .to_opc_package_preserving_source()
+            .unwrap(),
+    )
+    .unwrap();
+    let check = |package: &crate::Package| {
+        let mut count = 0;
+        for part in package.inner.package.iter_parts().filter(|p| {
+            p.content_type() == litchi_opc::constants::content_type::OFC_THEME
+                || p.content_type().ends_with(".chartstyle+xml")
+        }) {
+            assert!(!part.payload_is_decoded(), "{}", part.partname());
+            count += 1;
+        }
+        assert!(count > 1);
+    };
+    check(&original);
+    let mut edit = original.edit().unwrap();
+    edit.move_to(0usize, 1).unwrap().unwrap();
+    let result = edit.commit().unwrap();
+    check(result.package());
+}

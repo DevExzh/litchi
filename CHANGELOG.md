@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Binary PPT slide copies can override the title, body and compatible layout. Slides saved by PowerPoint 2007 or later cannot be duplicated yet. Removing slides updates jumps and custom shows with warnings, and setting a background creates a missing rectangle.
 - XLS supports editing shared formulas with more than 255 cells, shifting cells through shared formulas and deleting complete array or what-if table outputs while closing the gap.
 - Removing a PPTX slide updates jumps on slides, layouts, masters and notes pages, and reports affected drawings, zooms, shows and sections. Moving or swapping slides preserves numbered ranges and presentation extensions.
 - ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
@@ -1013,6 +1014,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX sheet edits update 3-D ranges and request recalculation. Sheet paths accept spaces, and new XLSX names reject tabs and count UTF-16 units. Conversions between XLSX and XLSB and from XLSX to XLS preserve recalculation requests.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.

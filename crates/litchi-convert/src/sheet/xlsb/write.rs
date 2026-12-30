@@ -560,6 +560,12 @@ fn write_workbook(
             Mode::Automatic => litchi_xlsb::calc::Mode::Auto,
             Mode::AutomaticExceptTables => litchi_xlsb::calc::Mode::AutoNoTables,
         });
+    if objects.full_calculation_on_load() {
+        builder
+            .calc_mut()
+            .set_opt(litchi_xlsb::calc::Opts::FULL_ON_LOAD, true)
+            .map_err(|error| write_error(error.into()))?;
+    }
     let style_indexes = register_styles(workbook, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
