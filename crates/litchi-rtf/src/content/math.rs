@@ -475,6 +475,9 @@ pub(crate) enum ZoneSource {
     #[default]
     Opaque,
     Body(usize),
+    // The raw model also indexes cell equations in the body stream, but
+    // their body offset cannot identify a cell during reconstruction.
+    Cell(usize),
     Story(Box<MathZone<'static>>),
 }
 
@@ -491,7 +494,9 @@ impl crate::Package {
     #[must_use]
     pub fn equation(&self, index: usize) -> Option<&MathZone<'_>> {
         match &self.raw().text_provenance().equations.get(index)?.source {
-            ZoneSource::Body(index) => self.raw().math_zones().get(*index),
+            ZoneSource::Body(index) | ZoneSource::Cell(index) => {
+                self.raw().math_zones().get(*index)
+            },
             ZoneSource::Story(zone) => Some(zone),
             ZoneSource::Opaque => None,
         }

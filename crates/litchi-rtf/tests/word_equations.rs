@@ -92,13 +92,18 @@ fn math_xml_escapes_text_and_scopes_word_run_properties() {
 
 #[test]
 fn a_canonical_rewrite_cannot_silently_drop_story_math() {
-    let bytes = br"{\rtf1{\header A{\mmath{\mr x}}B}body}";
-    let doc = Package::from_bytes(bytes).unwrap();
-    let err = litchi_rtf::write::Writer::new(Vec::new())
-        .write_document(doc.raw())
-        .unwrap_err();
-    assert!(err.to_string().contains("story equations"));
-    assert_eq!(doc.to_bytes().unwrap(), bytes);
+    for bytes in [
+        br"{\rtf1{\header A{\mmath{\mr x}}B}body}".as_slice(),
+        br"{\rtf1\trowd\cellx2400\pard\intbl A{\mmath{\mr x}}B\cell\row}",
+    ] {
+        let doc = Package::from_bytes(bytes).unwrap();
+        assert_eq!(doc.equation_count(), 1);
+        let err = litchi_rtf::write::Writer::new(Vec::new())
+            .write_document(doc.raw())
+            .unwrap_err();
+        assert!(err.to_string().contains("story equations"));
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+    }
 }
 
 #[test]

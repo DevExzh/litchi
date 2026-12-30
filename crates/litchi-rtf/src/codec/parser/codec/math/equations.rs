@@ -71,7 +71,12 @@ impl Parser<'_> {
                 .push(super::ParsedBodyStoryEvent::Resolved(
                     crate::BodyStoryEvent::MathZone(index),
                 ));
-            ZoneSource::Body(index)
+            let state = self.current_state()?;
+            if state.in_table || state.table_nesting_level >= 2 {
+                ZoneSource::Cell(index)
+            } else {
+                ZoneSource::Body(index)
+            }
         };
         if let Some(entry) = self.text_provenance.equations.last_mut() {
             entry.source = source;
