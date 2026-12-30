@@ -54,6 +54,11 @@ fn cutting_a_shared_range_shifts_each_members_original_references() {
             bytes
         );
     }
+    let later = file.apply(add("row", Some(10), Props::new())).unwrap();
+    assert_eq!(
+        records(later.file(), kind::SHR_FMLA),
+        records(&file, kind::SHR_FMLA)
+    );
     let changed = file.remove("/Sheet1/col[B]").unwrap();
     assert_eq!(
         read(&changed, "/Sheet1/B4", "formula").as_deref(),
