@@ -811,3 +811,102 @@ fn moving_the_only_run_keeps_empty_paragraphs_and_marked_text() {
         assert_eq!(text(replay.file(), "/body/p[1]"), "B");
     }
 }
+
+#[test]
+fn transferring_runs_keeps_opaque_destinations_notes_and_pictures() {
+    let objects = r"{\*\private unchanged}{\pict\pngblip 89504e47}{\super\chftn{\footnote Note}}";
+    let input = format!(r"{{\rtf1\ansi\pard A{objects}B\par Longer\par}}");
+    let source = open_bytes(input.as_bytes()).unwrap();
+    let commands = batch::from_bytes(
+        br#"[{"command":"swap","path":"/body/p[1]/r[1]","path2":"/body/p[2]/r[1]"},
+             {"command":"move","path":"/body/p[1]/r[2]","to":"/body/p[2]"}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch(&commands, mode).unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(objects));
+        let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        let offset = "Longer".len();
+        assert_eq!(
+            native.opaque()[0].anchor(),
+            litchi_rtf::opaque::Anchor::Body(offset)
+        );
+        assert_eq!(native.notes()[0].position, offset);
+        assert_eq!(native.picture_body_offset(0), Some(offset));
+        let reopened = open_bytes(bytes).unwrap();
+        assert_eq!(text(&reopened, "/body/p[1]"), "Longer");
+        assert_eq!(text(&reopened, "/body/p[2]"), "AB");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_run_cannot_silently_change_inherited_formatting() {
+    for input in [
+        r"{\rtf1\ansi\pard {\mystery7 One}\par Two\par}",
+        r"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1\b Heading;}}\pard\s1 One\par\pard Two\par}",
+    ] {
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        assert!(file.swap(path, "/body/p[2]/r[1]").is_err());
+        assert!(
+            file.move_to(path, litchi_ops::Placement::inside("/body/p[2]").unwrap())
+                .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn paragraph_replacements_resolve_each_command_against_its_input() {
+    use litchi_ops::{
+        Code,
+        batch::{Options, Unsupported},
+    };
+    let bytes = br"{\rtf1\ansi\pard Left{\field{\*\fldinst PAGE}{\fldrslt 1}}Right\par}";
+    let file = open_bytes(bytes).unwrap();
+    let path = "/body/p[1]";
+    let items = batch::from_bytes(
+        br#"[{"command":"set","path":"/body/p[1]","props":{"text":"Changed"}},
+             {"command":"set","path":"/body/p[1]","props":{"text":"LeftRight"}}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(&items, mode).unwrap();
+        assert_eq!(text(edit.file(), path), "LeftRight");
+    }
+    for (first, last) in [("text", "TeXt"), ("TeXt", "text")] {
+        let mut cmd = litchi_ops::BatchItem::new("set");
+        cmd.path = Some(path.into());
+        cmd.props = Some(
+            litchi_ops::Props::from_props(wire_props! {first=>"A", "align"=>"right",last=>"B"})
+                .unwrap(),
+        );
+        let err = file.apply(&cmd).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(last));
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let once = file.apply_with(&cmd, &warn).unwrap();
+        assert_eq!(once.value().warnings[0].property_wire(), Some(last));
+        assert_eq!(text(once.file(), path), "B");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch_with([&cmd], &warn.mode(mode)).unwrap();
+            assert_eq!(
+                result.file().to_bytes().unwrap(),
+                once.file().to_bytes().unwrap()
+            );
+        }
+    }
+}
