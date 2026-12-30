@@ -185,6 +185,9 @@ fn text_size(body: Body<'_>, text: &str) -> usize {
 }
 
 pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -> Result<bool> {
+    if out.marks.packs() {
+        return Ok(true);
+    }
     let Some(file) = blank.odt_family() else {
         return Ok(false);
     };

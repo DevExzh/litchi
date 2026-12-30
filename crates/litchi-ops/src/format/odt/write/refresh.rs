@@ -10,8 +10,8 @@ use litchi_odt::body::text_fields;
 
 use super::super::Odt;
 use super::{Commit, finish, staging_error};
-use crate::error::{Error, Result};
-use crate::refresh::{Field, Options, Status, Summary, odf_field};
+use crate::error::{Code, Error, Result};
+use crate::refresh::{Field, Options, PageNumbers, Status, Summary, odf_field};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 /// Refresh the body's text fields. `None` means nothing changed.
@@ -75,24 +75,59 @@ pub(crate) fn refresh(
             updates.push((field, text));
             report.push(entry(Status::Refreshed));
         }
-        let summary = Summary::from_fields(report);
-        if updates.is_empty() {
-            return Ok((None, summary));
+        let indexes = body.contents_ranges().len();
+        if updates.is_empty() && indexes == 0 {
+            return Ok((None, Summary::from_fields(report)));
         }
-        if updates.len() > limits.max_expanded_targets() {
+        if updates.len() + indexes > limits.max_expanded_targets() {
             return Err(TransactionError::Limit {
                 kind: LimitKind::ExpandedTargets,
-                observed: updates.len(),
+                observed: updates.len() + indexes,
                 maximum: limits.max_expanded_targets(),
             }
             .into());
         }
         let mut edit = file.body_edit()?;
-        let operations = updates.len();
+        let mut operations = updates.len();
         for (field, text) in updates {
             edit.set_field_text(field, &text).map_err(staging_error)?;
         }
-        Ok((Some(finish(file, edit, operations, limits)?), summary))
+        let mut missing = 0;
+        for index in 0..indexes {
+            let status = if body.has_rebound_prefixes() {
+                Status::Unsupported
+            } else {
+                match edit.edit_contents(index, Some(&Default::default()), true) {
+                    Ok(changed) => {
+                        let pages=edit.missing_index_pages();
+                        if pages>0 && options.page_number_policy()==PageNumbers::Require {
+                            return Err(Error::new(
+                                Code::RefreshFailed,
+                                "a table of contents needs page numbers Litchi cannot compute without layout",
+                            ).with_suggestion(
+                                "refresh with page numbers kept, or update the table in a word processor",
+                            ));
+                        }
+                        if changed {
+                            operations+=1;
+                            missing+=pages;
+                            Status::Refreshed
+                        }else{Status::Unchanged}
+                    },
+                    Err(litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_))) => {
+                        Status::Unsupported
+                    },
+                    Err(error) => return Err(staging_error(error)),
+                }
+            };
+            report.push(Field::new("TOC", None, status));
+        }
+        let mut summary = Summary::from_fields(report);
+        summary.missing_page_numbers=missing;
+        let commit = (operations != 0)
+            .then(|| finish(file, edit, operations, limits))
+            .transpose()?;
+        Ok((commit, summary))
     })()
     .map_err(|error: Error| error.with_format(format));
     file.check_source()?;
