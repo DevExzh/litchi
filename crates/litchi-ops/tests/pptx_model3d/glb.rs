@@ -670,3 +670,35 @@ fn a_point_material_can_break_export_beside_a_surface() {
         .push(json!({"nodes":[1]}));
     add_glb(&new(), &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
 }
+
+#[test]
+fn specular_glossiness_textures_need_a_drawable_source() {
+    let (mut doc, b) = triangle();
+    let file = add_glb(&new(), GLB).unwrap();
+    let extension = "KHR_materials_pbrSpecularGlossiness";
+    doc["extensionsUsed"] = json!([extension, "EXT_texture_webp"]);
+    doc["images"] = json!([{"uri":PNG}]);
+    for slot in ["diffuseTexture", "specularGlossinessTexture"] {
+        doc["materials"][0]["extensions"][extension] = json!({slot:{"index":0}});
+        for texture in [
+            json!({}),
+            json!({"extensions":{"EXT_texture_webp":{"source":0}}}),
+        ] {
+            doc["textures"] = json!([texture]);
+            let data = source(&serde_json::to_vec(&doc).unwrap(), &b);
+            let e = add_glb(&file, &data).unwrap_err();
+            assert!(e.message().contains("PNG or JPEG"), "{e}");
+            let e = file
+                .set(FIRST, Props::from_wire([("PaTh", data.as_str())]))
+                .unwrap_err();
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some("PaTh"));
+            doc["textures"][0]["source"] = json!(0);
+            add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+        }
+    }
+    doc["materials"][0]["extensions"] = json!({"KHR_materials_clearcoat":{"clearcoatTexture":{"index":0}},
+        "KHR_materials_transmission":{"transmissionTexture":{"index":0}}});
+    doc["textures"] = json!([{}]);
+    add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+}

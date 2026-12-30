@@ -114,16 +114,19 @@ fn vertex_attributes(doc: &Value) -> Result<()> {
     Ok(())
 }
 
-// Only core texture slots of a material in use affect PowerPoint's PDF
-// export. Extension images are usable when the texture also has a source.
+// PowerPoint loads the core and legacy specular/glossiness textures.
+// Other extensions such as clearcoat and transmission may be ignored.
 pub(super) fn textures(doc: &Value, material: &Value) -> Result<()> {
     let pbr = &material["pbrMetallicRoughness"];
+    let legacy = &material["extensions"]["KHR_materials_pbrSpecularGlossiness"];
     for info in [
         pbr.get("baseColorTexture"),
         pbr.get("metallicRoughnessTexture"),
         material.get("normalTexture"),
         material.get("occlusionTexture"),
         material.get("emissiveTexture"),
+        legacy.get("diffuseTexture"),
+        legacy.get("specularGlossinessTexture"),
     ]
     .into_iter()
     .flatten()
