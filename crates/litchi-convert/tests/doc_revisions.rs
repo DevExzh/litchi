@@ -476,3 +476,40 @@ fn rtf_warns_about_removed_text_in_flattened_stories_and_cached_results() {
         }
     }
 }
+
+#[test]
+fn settled_table_insertions_and_formatting_are_reported() {
+    let input = with_body_xml(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:tbl><w:tr><w:trPr><w:ins w:id="1" w:author="Ada"/></w:trPr>
+        <w:tc><w:tcPr><w:cellIns w:id="2" w:author="Bob"/></w:tcPr><w:p><w:r><w:rPr>
+        <w:b/><w:rPrChange w:id="3" w:author="Cy"><w:rPr/></w:rPrChange>
+        </w:rPr><w:t>Current</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#.into());
+    let out = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
+    let count: u32 = out
+        .report
+        .findings_in(Category::TrackedChanges)
+        .filter_map(|finding| match finding.reason {
+            litchi_convert::Reason::FormattingProperty { count, .. } => Some(count),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(count, 3);
+    assert!(
+        Package::from_bytes(&out.output)
+            .unwrap()
+            .document()
+            .text()
+            .unwrap()
+            .contains("Current")
+    );
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_reports_a_lost_paragraph_revision() {
+    let input = with_body_xml(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>
+        <w:p><w:r><w:t>B</w:t></w:r></w:p></w:body></w:document>"#.into());
+    let out = convert(&input, FileFormat::Odt, &Options::new()).unwrap();
+    assert!(out.report.findings_in(Category::TrackedChanges).any(|finding| matches!(finding.reason,litchi_convert::Reason::FormattingProperty{name,..} if name.contains("paragraph"))));
+}

@@ -205,21 +205,23 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         .report
         .findings_in(Category::TrackedChanges)
         .filter_map(|f| {
-            if let Reason::FormattingProperty { count, .. } = f.reason {
-                Some(count)
+            if let Reason::FormattingProperty { name, count } = f.reason {
+                Some((name, count))
             } else {
                 None
             }
         })
-        .reduce(u32::saturating_add)
-        .map(|count| {
+        .reduce(|(name, total), (next, count)| {
+            let summary = if name == next { name } else {
+                "some tracked changes could not be preserved. Review the content, formatting and paragraph breaks"
+            };
+            (summary, total.saturating_add(count))
+        })
+        .map(|(name, count)| {
             Finding::degraded(
                 Category::TrackedChanges,
                 Location::Document,
-                Reason::FormattingProperty {
-                    name: "unsupported tracked insertions kept and deletions omitted",
-                    count,
-                },
+                Reason::FormattingProperty { name, count },
             )
         });
     let warnings = exported.report.xlsb_warnings().chain(
