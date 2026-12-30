@@ -1012,7 +1012,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- RTF opens Word equations, preserves unrecognized math and lists linked equations separately from label text. Markdown renders supported body equations as LaTeX. Text views, dumps and conversions warn about omitted equations.
+- RTF files with Word equations now open and keep unrecognized math intact. Linked equations appear separately from their labels. Markdown renders supported body equations as LaTeX, and exports and text views report how many equations they omit and where the first appears.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
