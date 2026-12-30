@@ -306,12 +306,29 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
     trial::REPLAYS.set(0);
     let dump = source.dump().unwrap();
     assert_eq!(trial::REPLAYS.get(), 0);
+    let stack = dump
+        .items()
+        .iter()
+        .filter_map(|item| item.kind.as_deref())
+        .filter(|kind| matches!(*kind, "table" | "picture"))
+        .collect::<Vec<_>>();
+    assert_eq!(stack, ["table", "picture", "table"]);
+    let picture_order = |file: &crate::File| {
+        let picture = file.get("/slide[1]/picture[1]").unwrap();
+        picture
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "zorder")
+            .unwrap()
+            .to_string()
+    };
     for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
         let saved = crate::create(FileFormat::Ppt)
             .unwrap()
             .batch(dump.items(), mode)
             .unwrap();
-        assert_eq!(saved.file().query("picture").unwrap().count(), 1);
+        assert_eq!(picture_order(saved.file()), picture_order(&source));
         for path in [
             "/slide[1]/table[2]/tr[1]/tc[1]",
             "/slide[1]/table[2]/tr[3]/tc[2]",
