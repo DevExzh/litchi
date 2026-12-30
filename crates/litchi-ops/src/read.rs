@@ -446,7 +446,10 @@ impl File {
                 crate::format::iwork::find(handle, &path)
             },
             #[allow(unreachable_patterns)]
-            other => Err(pending(other)),
+            other => {
+                let _ = path; // A build without format adapters has only this arm.
+                Err(pending(other))
+            },
         }
     }
 
