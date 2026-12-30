@@ -56,65 +56,6 @@ fn structural(file: &File, verb: &str, a: &str, b: &str) -> Result<()> {
     .map(drop)
 }
 
-#[cfg(feature = "encryption")]
-fn encrypted(fmt: FileFormat) -> File {
-    let path = match fmt {
-        Xlsx => "microsoft-office/excel/excel-encrypted.xlsx",
-        Xlsb => "microsoft-office/excel/excel-encrypted.xlsb",
-        Docx => "microsoft-office/word/word-encrypted.docx",
-        _ => unreachable!(),
-    };
-    let File::Locked(locked) = fixture(path) else {
-        panic!("{fmt:?} expected encrypted input")
-    };
-    locked
-        .unlock(litchi_ops::Password::new(
-            if fmt == Docx {
-                "Office42!"
-            } else {
-                "OfficeFixture42!"
-            }
-            .into(),
-        ))
-        .unwrap()
-}
-
-#[cfg(feature = "encryption")]
-fn protected(file: &File, verb: &str) -> Result<()> {
-    let word = file.format() == Some(Docx);
-    let (parent, kind, target) = if word {
-        ("/body", "paragraph", "/body/p[1]")
-    } else {
-        ("/", "sheet", "/sheet[1]")
-    };
-    match verb {
-        "set" => change(
-            file,
-            target,
-            if word { &["text=New"] } else { &["name=New"] },
-        ),
-        "add" => insert(file, parent, kind, &[]),
-        "edit" => file.edit(|_| Ok(())).map(drop),
-        "batch" => rejected_batch(
-            file,
-            r#"[{"command":"set","path":"/","props":{"title":"New"}}]"#,
-        ),
-        "save" => file
-            .save_as(
-                tempfile::tempdir()
-                    .unwrap()
-                    .path()
-                    .join(match file.format() {
-                        Some(Docx) => "edited.docx",
-                        Some(Xlsb) => "edited.xlsb",
-                        _ => "edited.xlsx",
-                    }),
-            )
-            .map(drop),
-        _ => structural(file, verb, target, "/body/p[2]"),
-    }
-}
-
 fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
     let p = "/body/p[1]";
     let a = add(f, "/body", "paragraph", &["text=First"]);
@@ -123,7 +64,6 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         return rejected_batch(
             &b,
             match context {
-                "read-and-extended-commands" => r#"[{"command":"get","path":"/"}]"#,
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
                 "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
                 "move-properties" => {
@@ -385,19 +325,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             &["accent1=FF0000"],
         ),
         ("set", "graph-object") => change(&other(), "/slide[27]/chart[1]", &["title=New"]),
-        (_, "text-positions") => {
-            let a = add(
-                &deck,
-                s,
-                "shape",
-                &["text=Hello", "width=1in", "height=1in"],
-            );
-            if verb == "remove" {
-                a.remove("/slide[1]/shape[1]/p[1]/r[1]").map(drop)
-            } else {
-                insert(&a, "/slide[1]/shape[1]/p[1]", element, &[])
-            }
-        },
         (_, "table-layout") => {
             // Rotate the table group by 90 degrees in its OfficeArt properties.
             let mut data = fixture("ole/ppt/table-options.ppt").to_bytes().unwrap();
@@ -655,9 +582,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
-        ("batch", "workbook", "structural-and-coalesced-commands") => {
-            rejected_batch(f, r#"[{"command":"get","path":"/"}]"#)
-        },
         ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
         ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
         ("set", "cell", "border-native-only-edges") => change(f, a, &["border.start=thin"]),
@@ -706,8 +630,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
 fn refused_contexts_report_the_declared_code() {
     for fmt in FORMATS {
         let file = create(fmt).unwrap();
-        #[cfg(feature = "encryption")]
-        let mut unlocked = None;
         for gap in Capabilities::of(fmt).gaps() {
             let op = match gap.subject() {
                 Subject::OperationWire {
@@ -730,10 +652,6 @@ fn refused_contexts_report_the_declared_code() {
             let outcome = match op {
                 ("create", _, _) => creation(fmt, context),
                 ("get", "metadata", "path-read") => file.get("/metadata").map(drop),
-                #[cfg(feature = "encryption")]
-                (_, _, "encrypted-without-reencrypt" | "unlocked-encrypted-owner") => {
-                    protected(unlocked.get_or_insert_with(|| encrypted(fmt)), verb)
-                },
                 _ => match fmt {
                     Docx => word(&file, op),
                     Rtf => rtf(op),

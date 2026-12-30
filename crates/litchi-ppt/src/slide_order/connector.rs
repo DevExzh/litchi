@@ -3,7 +3,7 @@ use super::{Error, PackageError, Position, Refusal, Result, Transaction, blank, 
 use crate::{RecordType, odraw, record_wire as wire, text_edit::Target};
 use geometry::Frame;
 use litchi_odraw::rule::{self, Connector, Rule};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 mod geometry;
 
@@ -46,12 +46,12 @@ fn unsupported() -> Error {
 
 fn fixed(reason: &'static str) -> Error {
     Error::Refused(Refusal::UnsupportedElement {
-        element: "drawing removal",
+        element: "drawing",
         reason,
     })
 }
 
-const ANIMATED: &str = "remove the animations and links of this shape first";
+const ANIMATED: &str = "remove the animations or links targeting this drawing in PowerPoint first";
 
 fn drawing(slide: &[u8]) -> Result<&[u8]> {
     blank::find_nested(slide, DRAWING)?.ok_or_else(unsupported)
@@ -67,7 +67,7 @@ fn write_rule(out: &mut Vec<u8>, rule: u32, id: u32, ends: Ends) -> Result<()> {
 // Preserve rule identifiers, physical order, and the bytes of unrelated rules.
 // `ends` holds the new ends by connector, sorted. A removal also drops the
 // constraints referring to the removed frame.
-fn solver(slide: &[u8], ends: &[(u32, Ends)], removed: Option<u32>) -> Result<Vec<u8>> {
+fn solver(slide: &[u8], ends: &[(u32, Ends)], removed: Option<&BTreeSet<u32>>) -> Result<Vec<u8>> {
     let dg = drawing(slide)?;
     let existing = blank::find_nested(dg, &[SOLVER])?;
     let mut rules = Vec::new();
@@ -86,9 +86,11 @@ fn solver(slide: &[u8], ends: &[(u32, Ends)], removed: Option<u32>) -> Result<Ve
                 rule::parse(child, odraw::Limits::default()).map_err(PackageError::from)?
             {
                 let id = c.connector_shape_id();
-                if removed
-                    .is_some_and(|gone| [id, c.start_shape_id(), c.end_shape_id()].contains(&gone))
-                {
+                if removed.is_some_and(|gone| {
+                    [id, c.start_shape_id(), c.end_shape_id()]
+                        .iter()
+                        .any(|id| gone.contains(id))
+                }) {
                     continue;
                 }
                 if let Ok(at) = ends.binary_search_by_key(&id, |e| e.0) {
@@ -211,7 +213,7 @@ pub(super) fn attach(
 impl Transaction {
     /// The working presentation and the position of a slide in it.
     #[inline(never)]
-    fn located(&self, slide: Position) -> Result<(crate::Presentation, usize)> {
+    pub(super) fn located(&self, slide: Position) -> Result<(crate::Presentation, usize)> {
         self.require_position(slide)?;
         let persist = self.document.slides()?[slide.get()].persist_id();
         let mut slides = self.working.document.slides().iter();
@@ -261,25 +263,20 @@ impl Transaction {
         let media = shapes
             .iter()
             .any(|s| s.id() == id && s.as_media_frame().is_some());
-        if !shapes.iter().any(|s| {
-            s.id() == id
-                && (matches!(
-                    s,
-                    ShapeEnum::Line(_) | ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_)
-                ) || s
-                    .as_picture()
-                    .is_some_and(|frame| frame.external_object_id().is_some()))
-        }) {
+        let Some(shape) = shapes.iter().find(|s| s.id() == id) else {
+            return Err(unsupported());
+        };
+        let grouped = matches!(shape, ShapeEnum::Group(_) | ShapeEnum::Table(_));
+        let picture = shape
+            .as_picture()
+            .is_some_and(|p| p.frame_kind() == crate::shapes::PictureFrameKind::Picture);
+        if matches!(shape, ShapeEnum::Placeholder(_)) {
             return Err(fixed(
-                "only lines, connectors, text shapes and external object frames directly on a slide can be removed",
+                "remove a direct slide drawing other than a placeholder",
             ));
         }
         let refs = super::scan_slide_relationships(page.record())?;
-        if refs.other_shape_reference_ids.contains(&id)
-            || (!media && page.animations()?.iter().any(|a| a.shape_id == id))
-        {
-            return Err(fixed(ANIMATED));
-        }
+        let mut discarded = None;
         self.stage_records(Some(slide), true, |view| {
             let old = view.slide.ok_or_else(unsupported)?.bytes;
             let without_playback = if media {
@@ -288,15 +285,30 @@ impl Transaction {
                 None
             };
             let old = without_playback.as_deref().unwrap_or(old);
+            let mut removed = BTreeSet::new();
+            let next = if grouped {
+                without_group(old, id, view.snapshot.limits, &mut removed)?
+            } else {
+                removed.insert(id);
+                crate::hyperlink::edit::rewrite_slide_shape(old, id, &mut |_| Ok(Vec::new()))?
+            };
+            if !refs.other_shape_reference_ids.is_disjoint(&removed)
+                || (!media
+                    && page
+                        .animations()?
+                        .iter()
+                        .any(|a| removed.contains(&a.shape_id)))
+            {
+                return Err(fixed(ANIMATED));
+            }
             // BuildAtom and VisualShapeAtom both carry the shape ID at
             // offset 8 in their payload. Do not refuse unrelated animations.
             let mentions_target = |records: &[u8]| {
                 records.windows(20).any(|w| {
-                    w[16..] == id.to_le_bytes()
-                        && matches!(
-                            RecordType::from(u16::from_le_bytes([w[2], w[3]])),
-                            RecordType::VisualShapeAtom | RecordType::BuildAtom
-                        )
+                    matches!(
+                        RecordType::from(u16::from_le_bytes([w[2], w[3]])),
+                        RecordType::VisualShapeAtom | RecordType::BuildAtom
+                    ) && removed.contains(&u32::from_le_bytes([w[16], w[17], w[18], w[19]]))
                 })
             };
             for child in wire::children(old)? {
@@ -320,26 +332,37 @@ impl Transaction {
             let dg = drawing(old)?;
             let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
             let count = super::read_payload_u32(fdg, 8)?
-                .checked_sub(1)
+                .checked_sub(removed.len() as u32)
                 .ok_or_else(unsupported)?;
             let (document, _) = blank::resize_drawing(
                 view.document.ok_or_else(unsupported)?,
                 u32::from(wire::record_instance(fdg)?),
-                blank::Resize::Table(&refs.shape_ids, -1),
+                blank::Resize::Table(&refs.shape_ids, -(removed.len() as i32)),
             )?;
             let mut data = wire::payload(fdg)?.to_vec();
             data[..4].copy_from_slice(&count.to_le_bytes());
-            let next =
-                crate::hyperlink::edit::rewrite_slide_shape(old, id, &mut |_| Ok(Vec::new()))?;
             let updated = blank::replace_nested(&next, &[DRAWING[0], DRAWING[1], 0xf008], &data)?;
-            let released =
-                super::drawing::pictures::release_slots(&reader, Some(&document), old, &updated)?;
+            let mut freed = Vec::new();
+            let released = super::drawing::pictures::release(
+                &reader,
+                Some(&document),
+                old,
+                &updated,
+                &mut freed,
+            )?;
+            let mut document = released.unwrap_or(document);
+            if (picture || grouped) && !freed.is_empty() {
+                discarded = super::drawing::pictures::discard(&reader, &mut document, &freed)?;
+            }
             Ok(records::Replacement {
-                slide: Some(solver(&updated, &[], Some(id))?),
-                document: Some(released.unwrap_or(document)),
+                slide: Some(solver(&updated, &[], Some(&removed))?),
+                document: Some(document),
             })
-        })
-        .map(drop)
+        })?;
+        if let Some(rewrite) = discarded {
+            self.publish_pages(vec![rewrite])?;
+        }
+        Ok(())
     }
 }
 
@@ -450,4 +473,34 @@ fn followed(slide: &[u8], moved: u32, limits: crate::SourceLimits) -> Result<Opt
         }
     }
     blank::replace_nested(slide, &[DRAWING[0], DRAWING[1], 0xf003], &output).map(Some)
+}
+
+/// A table is an OfficeArt group too. Count every physical child, including
+/// nested groups and divider lines that have no independent public path.
+fn without_group(
+    slide: &[u8],
+    id: u32,
+    limits: crate::SourceLimits,
+    removed: &mut BTreeSet<u32>,
+) -> Result<Vec<u8>> {
+    let path = &[DRAWING[0], DRAWING[1], 0xf003];
+    let root = blank::find_nested(slide, path)?.ok_or_else(unsupported)?;
+    let mut out = Vec::with_capacity(root.len());
+    for record in wire::children(root)? {
+        let record = record?;
+        if wire::record_type(record)? == 0xf003 && super::stacking::identity(record)?.0 == id {
+            records::inspect_shape_atoms(record, limits, |sp| {
+                if !removed.insert(super::read_payload_u32(sp, 8)?) {
+                    return Err(fixed("the group contains duplicate drawing IDs"));
+                }
+                Ok(())
+            })?;
+        } else {
+            out.extend_from_slice(record);
+        }
+    }
+    if !removed.contains(&id) {
+        return Err(fixed("select a group or table directly on the slide"));
+    }
+    blank::replace_nested(slide, path, &out)
 }

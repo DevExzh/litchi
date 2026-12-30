@@ -23,6 +23,9 @@ pub(crate) struct Cli {
     /// Print JSON: the node view for reads, the batch result for writes.
     #[arg(long, global = true)]
     json: bool,
+    /// Unlock the input with a password read from this environment variable.
+    #[arg(long, global = true, value_name = "NAME")]
+    password_env: Option<String>,
     /// Accept .xls files that link a workbook of up to N sheets (default
     /// 256, at most 65535). Raise it only for trusted input.
     #[arg(long, global = true, value_name = "N")]
@@ -49,10 +52,17 @@ impl Cli {
     /// Record the limits `--xls-max-external-sheets`,
     /// `--xls-max-cached-cells` and `--xml-attribute-limit` select.
     pub(crate) fn install_limits(&self) -> litchi_ops::Result<()> {
+        if self.password_env.is_some() && matches!(self.command, Command::Create(_)) {
+            return Err(litchi_ops::Error::new(
+                litchi_ops::Code::InvalidArgument,
+                "--password-env unlocks an existing file and cannot protect a new one",
+            ));
+        }
         crate::limits::install(
             self.xls_max_external_sheets,
             self.xls_max_cached_cells,
             self.xml_attribute_limit,
+            self.password_env.clone(),
         )
     }
 }
@@ -65,6 +75,8 @@ pub(crate) enum Command {
     /// Create a blank document; the type comes from `--type` or the
     /// extension.
     Create(Create),
+    /// Save an unlocked OOXML file, optionally changing its password.
+    Save(Save),
     /// Print the node at a path.
     Get(Get),
     /// Print every node a selector matches.
@@ -85,7 +97,9 @@ pub(crate) enum Command {
     Move(Move),
     /// Swap two nodes.
     Swap(Swap),
-    /// Run a JSON array of OfficeCLI batch items.
+    /// Run a JSON array of OfficeCLI batch items. Interleave writes with
+    /// get, query, view, raw, validate or dump. Each read sees earlier edits
+    /// and returns its standalone JSON in the indexed item's output field.
     Batch(Batch),
     /// Print what a file or a format supports.
     Capabilities(Capabilities),
@@ -212,6 +226,20 @@ pub(crate) struct Output {
     pub(crate) out: Option<PathBuf>,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct Save {
+    /// The encrypted document.
+    pub(crate) file: PathBuf,
+    /// Replace the password with the value of this environment variable.
+    #[arg(long, value_name = "NAME", conflicts_with = "remove_password")]
+    pub(crate) new_password_env: Option<String>,
+    /// Explicitly save a plaintext copy.
+    #[arg(long)]
+    pub(crate) remove_password: bool,
+    #[command(flatten)]
+    pub(crate) output: Output,
+}
+
 /// Placement options shared by `add` and `move`.
 #[derive(Debug, Args)]
 pub(crate) struct Position {
@@ -255,6 +283,15 @@ pub(crate) struct Get {
     /// Child levels to list below the node (0 lists none).
     #[arg(long, default_value_t = 1)]
     pub(crate) depth: u32,
+    /// Save a picture or embedded file. For a selector, give a directory.
+    #[arg(long, value_name = "PATH", conflicts_with = "depth")]
+    pub(crate) save: Option<PathBuf>,
+    /// Maximum total saved bytes (default 512 MiB). Raise only for trusted inputs.
+    #[arg(long, requires = "save", value_name = "N")]
+    pub(crate) max_extract_bytes: Option<u64>,
+    /// Replace existing extracted files.
+    #[arg(long, requires = "save")]
+    pub(crate) force: bool,
 }
 
 #[derive(Debug, Args)]

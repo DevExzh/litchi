@@ -338,10 +338,48 @@ To reset a whole element, use `plotLayout=auto`, `titleLayout=auto` or
 `legend=bottom` to `legend=top`, resets its manual layout unless you also
 supply legend coordinates in that command.
 
+In Excel, `plotArea.w=auto` also gives up the horizontal position, and
+`plotArea.h=auto` gives up the vertical position. With `legend.w=auto`,
+a small manual legend height can hide entries.
+
 Use `get` or `query` to read manual coordinates. For a manually placed plot,
 `plotArea.layoutTarget` reports `inner` for the data rectangle or `outer`
 for the area including the axis labels. New placements use `inner`.
 Editing an existing placement keeps its target.
+
+## Individual points and series markers
+
+On ordinary XLSX, XLSB, DOCX and PPTX charts, use `point1` through `point6`
+on the chart to address the first six values of its first series. The number
+is the position in the data, including gaps. The position must have a value.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop chartType=pie \
+  --prop 'data=Sales:8,9,7' --prop point2.color=E06030 --prop point2.explosion=20
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop point2.line=7A2300
+litchi query sales.xlsx 'chart[point2.explosion=20]'
+```
+
+- `point2.color` sets the fill and `point2.line` sets the outline of a column,
+  bar, bubble or slice. A negative column or bar keeps its explicit point
+  fill even when the series uses `invertIfNeg=true`. Excel displays bubbles
+  with negative sizes in white, even when the point has an explicit fill.
+  Use `RRGGBB`, `AARRGGBB` or `#RRGGBBAA`. Excel also
+  saves these settings for individual points on a two-dimensional area
+  chart, but displays the area with one continuous fill and outline.
+- `point2.explosion` moves a pie or doughnut slice out by a percentage
+  from 0 through 400.
+- On line, scatter and radar charts the two colors apply to the marker.
+  Use `point2.marker=diamond` to change its symbol while keeping the
+  marker size and colors. A new point starts with the series formatting.
+  Later series edits leave that point’s explicit settings in place. Use
+  `series1.marker=circle`, `series2.marker=square` or `series3.marker=triangle`
+  for a whole series. Use a separate command for the chart-wide marker.
+  A point symbol takes precedence over its series symbol.
+
+Use `get` or `query` to read explicit settings. Worksheet dumps include
+charts with these settings when the add command reproduces the original
+chart markup. Word and PowerPoint dumps skip embedded charts.
 
 ## Chart presets
 
@@ -584,20 +622,40 @@ A batch is a list of OfficeCLI batch items, for example decoded from JSON.
 `BatchMode::BestEffort` keeps the items that succeed and reports each failure
 in input order.
 
+Each `get`, `query`, `view`, `raw`, `validate` or `dump` sees the preceding
+successful writes. The `ItemResult::Read` at that position holds the
+[standalone JSON value](../cli.md#output). Read errors follow the same
+rollback rules as writes. Protection, I/O, cancellation, internal errors
+and resource limits abort either mode. The snapshot limit separately
+bounds the total bytes retained for read results. A batch requires an
+editable file even when all items are reads. Use standalone reads on signed
+files and read-only formats. In PPTX files without application properties,
+`get /` omits the `extended.*` values that saving the file will generate.
+
+Reading between writes can require a native commit to make the changes
+visible. When a new full snapshot replaces an intermediate one, the batch
+can reuse its history budget. Each edit still has to fit alongside the
+retained undo data. If that limit is reached, group more writes between
+reads or split the work into separate batches. Each batch has its own undo
+patch.
+
 ```rust
-use litchi::{BatchMode, FileFormat, batch};
+use litchi::{BatchMode, FileFormat, ItemResult, batch};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?;
     let items = batch::from_bytes(
         br#"[
           {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Hello"}},
+          {"command":"get","path":"/body/p[1]","depth":0},
           {"command":"set","path":"/body/p[1]/r[1]","props":{"bold":true}}
         ]"#,
         &batch::SourceLimits::default(),
     )?;
     let commit = file.batch(items, BatchMode::Atomic)?;
-    assert_eq!(commit.value().len(), 2);
+    let ItemResult::Read(read) = &commit.value()[1] else { unreachable!() };
+    assert!(read.json().contains("Hello"));
+    assert_eq!(commit.diagnostics().operations(), 2);
     Ok(())
 }
 ```

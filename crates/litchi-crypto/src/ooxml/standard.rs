@@ -13,11 +13,11 @@ use sha1::{Digest, Sha1};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-use super::{Error, Limits, Mode, Result, container, declared_size, malformed, password_bytes};
+use super::{Error, Limits, Mode, Result, declared_size, malformed, password_bytes};
 
 const BLOCK: usize = 16;
 const BLOCK_U32: u32 = 16;
-const SPIN_COUNT: u32 = 50_000;
+pub(super) const SPIN_COUNT: u32 = 50_000;
 const FLAGS_AES: u32 = 0x24;
 const CRYPTO_API: u32 = 0x04;
 const DOC_PROPERTIES: u32 = 0x08;
@@ -91,7 +91,7 @@ pub(super) fn encrypt(
     password: &str,
     mode: Mode,
     limits: &Limits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let cipher = cipher_for_mode(mode)?;
     let mut rng = SysRng;
     let mut salt = Zeroizing::new([0u8; BLOCK]);
@@ -121,13 +121,13 @@ fn encrypt_with(
     salt: &[u8; BLOCK],
     verifier: &[u8; BLOCK],
     limits: &Limits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let key = key(password, salt, cipher.key_bits(), limits)?;
     let (encrypted_verifier, encrypted_hash, hash_len) = encrypt_verifier(&key, cipher, verifier)?;
     let info = build_info(cipher, salt, &encrypted_verifier, &encrypted_hash, hash_len)?;
     Limits::bytes("EncryptionInfo", info.len(), limits.max_info_bytes)?;
     let encrypted = encrypt_package(package, &key, cipher, limits)?;
-    container::write(&info, encrypted, limits)
+    Ok((info, encrypted))
 }
 
 pub(super) fn decrypt(
@@ -561,7 +561,7 @@ fn array_slice(bytes: &[u8], offset: usize, length: usize) -> Result<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ooxml::{Kind, inspect, open};
+    use crate::ooxml::{Kind, encrypt, inspect, open};
 
     const SALT: [u8; BLOCK] = [
         0x92, 0x25, 0x50, 0xf6, 0xb6, 0x4f, 0xfe, 0x5b, 0xd3, 0x96, 0xdf, 0x5e, 0xe9, 0x17, 0xda,

@@ -83,9 +83,15 @@ You can write a formula in this syntax or the way Excel shows it:
   means the same.
 - References to tables, such as `Sales[Total]`, are not translated.
 
-After you insert, remove or move ODS rows or columns, litchi shows an empty
-value for each affected formula until a spreadsheet application recalculates
-and saves the file.
+When you change an ODS cell, import data, replace text or change the worksheet
+layout, litchi clears stored formula results that may be out of date. This
+includes formulas that read other formulas or named ranges. Affected cells
+show an empty value until a spreadsheet application recalculates and saves
+the file. To supply a known result when setting a formula, set `value` and
+`formula` together.
+When the inputs cannot be determined, litchi clears the stored result as a
+precaution. This can happen with unresolved names, including parameters of
+`LAMBDA` and `LET`, relative named expressions and calculated addresses.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};
@@ -134,6 +140,13 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 ```
 
 ## ODS and FODS worksheet layout
+
+In a packaged ODS workbook, set a sheet's `name` to update references in
+formulas, named ranges, validations and linked chart series, including
+charts on other sheets. Moving a sheet keeps these references. You can copy
+a sheet that supplies data to a chart on another sheet. To duplicate a sheet
+that contains a chart, copy the cells and add a separate chart. Before
+removing a sheet, retarget any references to it on the remaining sheets.
 
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
@@ -963,9 +976,10 @@ file or base64 data URI as `src` (alias `path`). Litchi stores unprotected
 Office files directly. Older formats such as `.xls` and `.doc` also keep
 their original bytes when password-protected.
 Password-protected Office Open XML files, ZIP archives and OpenDocument
-files go inside a named OLE Package. Set `progId` to override
-the program inferred from the file. Use `preview` on add to supply an
-image. Replacing the file keeps the existing image.
+files go inside a named OLE Package. Set `progId` to override the program
+recorded in the worksheet. Excel still identifies a packaged workbook
+as `Package`. Use `preview` on add to supply an image. Replacing the file
+keeps the existing image.
 
 Use an inclusive cell range for `anchor` (alias `ref`), or give zero-based
 `x` and `y` and positive `width` and `height` in cells. The default is four
@@ -974,10 +988,18 @@ partial cells. A dump carries the file and preview as data URIs with
 `oleKind` and `embedExt`. When several objects share an image, replay uses
 that preview once and the default icon for the other files. The dump warns
 about omitted previews, settings such as icon display or alternative text,
-and parts beyond the replay budget.
+and parts beyond the replay budget. Dumps omit native macro-enabled
+attachments, including `.xlsb` files. Extract them with `raw` before replay.
+
+When you insert or delete rows or columns, or shift cells up or left,
+new attachments follow their top-left cell and keep their physical size.
+An existing object set to move and size with cells grows or shrinks with
+its range. To shift a resizable object up, select its full width. To
+shift it left, select its full height. If the edit would erase the object,
+move or remove it first. Objects set to a fixed position stay in place.
 
 Remove each `ole` node before deleting its worksheet to remove the stored
-files as well. Shifting cells on a sheet with attachments is unsupported.
+files as well.
 
 ## XLS, XLSX and XLSB pictures
 

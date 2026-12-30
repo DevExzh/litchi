@@ -12387,6 +12387,168 @@
           "set": false,
           "get": true
         },
+        "point1.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "constraint": {
@@ -15004,15 +15166,6 @@
       "subject": "operation",
       "verb": "batch",
       "element": "document",
-      "context": "read-and-extended-commands",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
       "context": "non-v2-dump-metadata",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
@@ -15044,78 +15197,6 @@
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
       "reason": "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "document",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",
