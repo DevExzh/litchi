@@ -1,0 +1,274 @@
+//! Keep each totals cell and its ListObject declaration in one edit.
+
+use super::{
+    Commit, EditOptions, Function, Package, Result, editable, invalid, subtotal, total_refused,
+};
+use crate::{Address, Cell, Content, Formula, Rect, Value};
+
+fn function_refused(reason: &'static str) -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedProperty,
+        "table_total",
+        reason,
+    )
+}
+
+impl Package {
+    /// Update the functions and labels of a visible table totals row in column order.
+    /// An omitted list preserves that property. An empty slot clears it.
+    ///
+    /// # Errors
+    /// Refuses conflicting totals, protected sheets and custom formulas that
+    /// cannot be kept intact.
+    #[doc(hidden)]
+    #[cold]
+    pub fn set_table_totals(
+        &self,
+        sheet: usize,
+        index: usize,
+        functions: Option<&[Option<Function>]>,
+        labels: Option<&[String]>,
+        options: EditOptions,
+    ) -> Result<Commit> {
+        let mut edit = self.edit_worksheet_settings(options)?;
+        let uri = edit.table_uri(sheet, index)?;
+        let xml = edit.staged.blob(&uri)?;
+        let mut tags = Vec::new();
+        let table = crate::table::with_column_tags(xml, &mut tags)?
+            .ok_or_else(|| invalid("missing table definition"))?;
+        if table.totals_row_count != Some(1) || table.totals_row_shown == Some(false) {
+            return Err(total_refused("a visible totals row is required"));
+        }
+        let area = table.range()?;
+        let row = area.end().0 - 1;
+        let first = area
+            .start()
+            .row()
+            .get()
+            .checked_add(table.header_row_count.unwrap_or(1))
+            .filter(|&start| start <= row)
+            .ok_or_else(|| total_refused("the totals row overlaps the header"))?;
+        let width = table.columns.len();
+        if tags.len() != width
+            || functions.is_some_and(|v| v.len() != width)
+            || labels.is_some_and(|v| v.len() != width)
+        {
+            return Err(invalid("totals must match the table width"));
+        }
+        let missing = || invalid("missing table worksheet");
+        let grid = self.workbook_ref().sheet(sheet)?.ok_or_else(missing)?;
+        let mut cells = self.edit_with_options(options)?;
+        let mut ws = cells.sheet(sheet)?.ok_or_else(missing)?;
+        let mut output = Vec::new();
+        let mut copied = 0;
+        let mut written = false;
+        for (i, (column, tag)) in table.columns.iter().zip(tags).enumerate() {
+            let old = column.total_label()?;
+            let label = labels.map_or(old.as_deref(), |v| {
+                (!v[i].is_empty()).then_some(v[i].as_str())
+            });
+            let function = functions.map_or(column.totals_row_function, |v| v[i]);
+            let change = function != column.totals_row_function || label != old.as_deref();
+            let selected =
+                function.is_some() && functions.is_some() || label.is_some() && labels.is_some();
+            if !(change || selected) {
+                continue;
+            }
+            if function.is_some() && label.is_some() {
+                return Err(total_refused(
+                    "a column cannot have both a total function and a label",
+                ));
+            }
+            let col = area.start().column().get() + i as u32;
+            let at = Address::at(row, col)?;
+            let cell = grid.cell(at)?;
+            let stored = cell.stored();
+            let empty = matches!(stored, None | Some(Cell::Empty));
+            if !change && !empty {
+                // The declaration can outlive an independent cell edit.
+                continue;
+            }
+            let range = || {
+                Rect::at(first, col, row, col + 1)
+                    .map_err(|_| function_refused("a totals function requires data rows"))
+            };
+            let matches = |f: Option<Function>, label: Option<&str>| match stored {
+                Some(Cell::Value(Value::Text(t))) => label == Some(t.as_str()),
+                Some(Cell::Formula(formula)) => f.is_some_and(|f| {
+                    if f == Function::Custom {
+                        return column
+                            .totals_row_formula
+                            .as_ref()
+                            .is_some_and(|old| old.text == formula.text());
+                    }
+                    range().is_ok_and(|data| {
+                        matches_subtotal(
+                            formula.text(),
+                            f,
+                            data,
+                            grid.name(),
+                            &table.display_name,
+                            &column.heading(),
+                        )
+                    })
+                }),
+                _ => false,
+            };
+            let already = !empty && matches(function, label);
+            if !empty && !already && !matches(column.totals_row_function, old.as_deref()) {
+                return Err(crate::Error::TableTotalOccupied {
+                    address: at,
+                    key: if function != column.totals_row_function {
+                        "totalFunction"
+                    } else {
+                        "totalLabel"
+                    },
+                });
+            }
+            if change && (column.totals_row_formula.is_some() || function == Some(Function::Custom))
+            {
+                return Err(function_refused(
+                    "changing a custom total requires its formula",
+                ));
+            }
+            if change {
+                output.extend_from_slice(&xml[copied..tag.start]);
+                output.extend_from_slice(&super::attrs(
+                    &xml[tag.clone()],
+                    &[
+                        ("totalsRowFunction", function.map(|v| v.as_str().to_owned())),
+                        (
+                            "totalsRowLabel",
+                            label.map(crate::workbook::edit::encoded_heading),
+                        ),
+                    ],
+                )?);
+                copied = tag.end;
+            }
+            if already || (empty && function.is_none() && label.is_none()) {
+                continue;
+            }
+            if let Some(f) = function {
+                let formula = if f == Function::Custom {
+                    column
+                        .totals_row_formula
+                        .as_ref()
+                        .filter(|f| f.array != Some(true))
+                        .ok_or_else(|| {
+                            function_refused("a custom total requires a scalar formula")
+                        })?
+                        .text
+                        .clone()
+                } else {
+                    format!("SUBTOTAL({},{})", subtotal(f), range()?.a1())
+                };
+                ws.set(at, Content::Formula(Formula::new(formula)?))?;
+            } else if let Some(text) = label {
+                ws.set(at, Content::from(text))?;
+            } else {
+                ws.clear(at)?;
+            }
+            written = true;
+        }
+        if written || copied != 0 {
+            editable(edit.staged.blob(&edit.staged.worksheet(sheet)?)?)?;
+        }
+        if copied != 0 {
+            output.extend_from_slice(&xml[copied..]);
+            crate::parse_table_xml(&output)?.ok_or_else(|| invalid("invalid edited table"))?;
+        }
+        if written {
+            let cells = cells.commit()?.into_package();
+            edit.staged.update_all(&mut |opc| {
+                *opc = cells.opc().clone();
+                Ok(())
+            })?;
+        }
+        if copied != 0 {
+            edit.staged.replace_blob(&uri, output)?;
+        }
+        edit.commit()
+    }
+}
+
+/// Only the column's data cells, spelled as A1 coordinates or a structured
+/// reference, can identify the generated total.
+pub(super) fn matches_subtotal(
+    text: &str,
+    function: Function,
+    range: Rect,
+    sheet: &str,
+    table: &str,
+    heading: &str,
+) -> bool {
+    use litchi_sheet::formula::{Expr, Function::Named, SheetScope, Target, text};
+    let Ok(Expr::Call(Named(name), args)) = &text::parse(text) else {
+        return false;
+    };
+    let [Expr::Number(code), arg] = args.as_slice() else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case("SUBTOTAL") || *code != f64::from(subtotal(function)) {
+        return false;
+    }
+    match arg {
+        Expr::Structured(reference) => {
+            let Some((owner, field)) = reference.split_once('[') else {
+                return false;
+            };
+            if !owner.is_empty() && !owner.eq_ignore_ascii_case(table) {
+                return false;
+            }
+            let mut escaped = String::new();
+            for c in heading.chars() {
+                if matches!(c, '[' | ']' | '#' | '\'') {
+                    escaped.push('\'');
+                }
+                escaped.push(c);
+            }
+            escaped.push(']');
+            // Excel doubles the brackets around a name with outer spaces or
+            // other special characters: `Table[[Name ]]`.
+            field.eq_ignore_ascii_case(&escaped)
+                || field
+                    .strip_prefix('[')
+                    .and_then(|field| field.strip_suffix(']'))
+                    .is_some_and(|field| field.eq_ignore_ascii_case(&escaped))
+        },
+        Expr::Reference(r) => {
+            if !matches!(&r.scope, SheetScope::Local)
+                && !matches!(&r.scope, SheetScope::Sheet(name) if name.eq_ignore_ascii_case(sheet))
+            {
+                return false;
+            }
+            let (a, b) = match r.target {
+                Target::Cell(a) => (a, a),
+                Target::Area(a, b) => (a, b),
+                _ => return false,
+            };
+            let first = range.start();
+            a.column == first.column().get()
+                && b.column == a.column
+                && a.row.min(b.row) == first.row().get()
+                && a.row.max(b.row) + 1 == range.end().0
+        },
+        _ => false,
+    }
+}
+
+impl crate::TableColumn {
+    /// Does the stored formula match this column's declared total?
+    #[doc(hidden)]
+    pub fn holds_total(&self, cell: Option<&Cell>, range: Rect, sheet: &str, table: &str) -> bool {
+        let (Some(Cell::Formula(formula)), Some(f)) = (cell, self.totals_row_function) else {
+            return false;
+        };
+        if f == Function::Custom {
+            return self
+                .totals_row_formula
+                .as_ref()
+                .is_some_and(|c| c.text == formula.text());
+        }
+        matches_subtotal(formula.text(), f, range, sheet, table, &self.heading())
+    }
+}
