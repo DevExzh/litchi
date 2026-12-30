@@ -288,3 +288,59 @@ fn cell_format_capacity_applies_even_without_a_checksum() {
     let same = file.set(path, props! {key.clone()=>45}).unwrap();
     assert_eq!(rendered(&same, path, key.as_str()).as_deref(), Some("45"));
 }
+
+#[test]
+fn active_fill_patterns_use_excel_palette_indices_in_either_order() {
+    use litchi_ops::Key;
+    let original = fixture();
+    let source = open_owner(&original, false);
+    let path = "/Data/A1";
+    for (props, expected) in [
+        (props! {Key::wire("fillPattern") => "lightGrid"}, (64, 65)),
+        (
+            props! {Key::wire("fillPattern") => "lightGrid", Key::wire("fillBg") => "#00FF00"},
+            (64, 11),
+        ),
+        (
+            props! {Key::wire("fillPattern") => "lightGrid", Key::wire("fill") => "#FF0000"},
+            (10, 65),
+        ),
+        (
+            props! {Key::wire("fill") => "#FF0000", Key::wire("fillPattern") => "lightGrid"},
+            (10, 65),
+        ),
+    ] {
+        let commit = source
+            .edit(|tx| tx.set(path, props.clone()).map(|_| ()))
+            .unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(&bytes)).unwrap();
+        let sheet = reader.xls_worksheet(0).unwrap();
+        let fill = sheet.format_for_cell(0, 0).unwrap().fill();
+        assert_eq!(fill.pattern(), litchi_xls::FillPattern::LightGrid);
+        assert_eq!(
+            (fill.foreground_color_index(), fill.background_color_index()),
+            expected
+        );
+        let reopened = open_owner(&bytes, true);
+        assert_eq!(
+            reopened.set(path, props).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        let reset = reopened
+            .set(path, props! {Key::wire("fillPattern") => "none"})
+            .unwrap();
+        assert_eq!(property(&reset, path, "fillPattern"), None);
+        assert_eq!(property(&reset, path, "fill"), None);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}

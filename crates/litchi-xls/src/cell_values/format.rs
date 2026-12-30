@@ -381,6 +381,16 @@ pub(crate) fn apply(
     if let Some(color) = change.fill_background {
         fill = (fill & !0x3f80) | (u16::try_from(palette_index(palette, color)?).unwrap_or(0) << 7);
     }
+    if change.fill_pattern.is_some_and(|p| p != FillPattern::None) {
+        // An unfilled XF can have 0x7f in both slots. Excel requires
+        // window text and window background when the pattern becomes active.
+        if fill & 0x7f == 0x7f {
+            fill = (fill & !0x7f) | 0x40;
+        }
+        if fill & 0x3f80 == 0x3f80 {
+            fill = (fill & !0x3f80) | (0x41 << 7);
+        }
+    }
     if fill != source_fill || (lower >> 26) & 0x3f != source_pattern {
         attributes |= ATTRIBUTE_PATTERN;
     }
