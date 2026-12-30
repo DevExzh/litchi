@@ -469,10 +469,20 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
-Litchi's acceptance removes picture and note references from the document
-body. The package can still contain their data. Review pending table edits
-before converting a DOCX to binary DOC if you want to choose which rows
-and cells to keep.
+Removing a body paragraph, run, table or row also removes pictures,
+charts and embedded files that lose their last reference. Content that
+holds a footnote or endnote reference cannot be removed this way. Remove
+the note first, or track the deletion and accept it. Setting `text` can
+keep these objects in their runs. To delete a picture while
+keeping its paragraph, remove the picture directly, for example with
+`litchi remove draft.docx '/body/p[3]/picture[1]'`.
+
+While a deletion is pending, the package keeps its pictures and notes so
+you can reject it. Accepting the deletion removes pictures and notes that
+lose their last reference. Converting a DOCX to binary DOC keeps pending
+deletions as tracked deletions. Deleted table rows are left out instead,
+with a warning. Review pending table edits before conversion if you want to
+choose which rows and cells to keep.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews

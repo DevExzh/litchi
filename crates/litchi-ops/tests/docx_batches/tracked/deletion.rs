@@ -219,6 +219,25 @@ fn picture_and_note_references_stay_in_the_original_package() {
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     assert_eq!(parts(&file), parts(changed));
+    assert_eq!(parts(&file), parts(&reject(changed, "/revision")));
+    let saved = changed.to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opened = litchi_ops::open_bytes(saved.clone()).unwrap();
+        let mut review = BatchItem::new("set");
+        review.path = Some("/revision".into());
+        review.props = Some(Props::from_wire([("action", "accept")]));
+        let commit = opened.batch([review], mode).unwrap();
+        applied(&commit.value()[0]);
+        let left = parts(commit.file());
+        assert!(!left.keys().any(|name| name.starts_with("word/media/")));
+        for name in ["word/footnotes.xml", "word/endnotes.xml"] {
+            let notes = std::str::from_utf8(&left[name]).unwrap();
+            assert!(notes.contains("separator"));
+            assert!(!notes.contains(">note<") && !notes.contains(">end<"));
+        }
+        let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), saved);
+    }
     for index in 2..=4 {
         let single = file
             .apply(remove(&format!("/body/p[1]/r[{index}]")))
