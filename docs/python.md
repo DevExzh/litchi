@@ -92,6 +92,29 @@ three: the `File` holds its single-file form, and `save()` writes it back as
 a directory. The family classes below read iWork inputs through the same
 `File`.
 
+## Saving pictures and embedded files
+
+`File.extract(target, output, overwrite=False, max_bytes=None)` accepts a
+node path for one file or a selector for a directory. The result is a dict.
+Each saved node has a string path. Skips and a stopping error identify
+the node and give a code and reason. A selector with no matches raises
+an exception. Only raise the 512 MiB total limit for trusted files.
+
+```python
+import litchi_py
+
+with litchi_py.open("document.docx") as doc:
+    report = doc.extract("picture", "images")
+    for saved in report["saved"]:
+        print(saved["node"], saved["path"])
+    for skipped in report["skipped"]:
+        print(skipped["node"], skipped["reason"])
+    if report["stopped"]:
+        print(report["stopped"]["reason"])
+```
+
+See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
+
 ## Editing
 
 A `File` never changes: every write verb returns a new `File`, and the old one
