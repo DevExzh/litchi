@@ -482,6 +482,8 @@ fn array_formula_changes_from_a_follower_and_clears_from_another() {
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         let changed = set(&file, "A4:A7+B4:B7");
         let read = open_owner(&changed.to_bytes().unwrap(), false);
+        let repeated = set(&read, "A4:A7+B4:B7");
+        assert_eq!(repeated.to_bytes().unwrap(), read.to_bytes().unwrap());
         for path in ["/sheet[1]/C4", "/sheet[1]/C5", "/sheet[1]/C7"] {
             assert!(formula(&read, path).contains("A4:A7+B4:B7"));
             assert_eq!(
@@ -495,10 +497,7 @@ fn array_formula_changes_from_a_follower_and_clears_from_another() {
                 litchi_ops::props! {litchi_ops::Key::wire("clear") => true},
             )
             .unwrap();
-        assert_eq!(
-            cell_text(&clear, "/sheet[1]/C4").as_deref(),
-            Some("")
-        );
+        assert_eq!(cell_text(&clear, "/sheet[1]/C4").as_deref(), Some(""));
         assert!(cell_property(&clear, "/sheet[1]/C7", "formula").is_none());
     }
 }
