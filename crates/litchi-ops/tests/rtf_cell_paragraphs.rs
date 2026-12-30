@@ -143,7 +143,7 @@ fn cell_warnings_keep_supported_properties() {
 
 #[test]
 fn body_queries_and_cell_resets_keep_their_scope() {
-    let source = br"{\rtf1\ansi\pard Body\par\trowd\cellx2000\cellx4000\pard\intbl A\par\pard\intbl B\cell\pard\intbl\qr Caf\'e9\par Second\cell\row\pard End\par}";
+    let source = br"{\rtf1\ansi\pard Body\par\trowd\cellx2000\cellx4000\pard\intbl A\par\pard\intbl\yts35 B\cell\pard\intbl\qr Caf\'e9\par Second\cell\row\pard End\par}";
     let file = open_bytes(source.as_slice()).unwrap();
     for query in ["p", "/body/p"] {
         assert_eq!(file.query(query).unwrap().count(), 2);

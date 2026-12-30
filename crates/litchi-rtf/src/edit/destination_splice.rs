@@ -359,6 +359,8 @@ fn formatting(
                 // The writer scopes Unicode fallbacks in their own groups.
                 // These belong to the text and disappear with it on undo.
                 Some(b"uc") if depth > 0 => {},
+                // Word repeats the row style on each cell paragraph.
+                Some(b"yts") if cell => keep = true,
                 Some(name) if is_character_format_control(name) => keep = true,
                 _ => {
                     return Err(Error::unsupported_source(
