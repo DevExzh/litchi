@@ -607,7 +607,11 @@ fn deleting_a_query_backed_table_sheet_keeps_the_other_query_and_connections() {
                         .is_none()
                 );
             }
-            for name in ["/xl/connections.bin", "/xl/queryTables/queryTable2.bin"] {
+            for name in [
+                "/xl/connections.bin",
+                "/xl/queryTables/queryTable2.bin",
+                "/customXml/item1.xml",
+            ] {
                 let uri = litchi_opc::PackURI::new(name).unwrap();
                 assert_eq!(
                     opc.get_part(&uri).unwrap().blob(),

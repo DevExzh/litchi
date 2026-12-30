@@ -3810,7 +3810,13 @@ fn removal_candidate(
         workbook.raw_limits_value(),
         &mut names,
     )?;
-    reject_sheet_xml_dependencies(&workbook.package, &modeled_parts, &bundle_records, &removed)?;
+    reject_sheet_xml_dependencies(
+        workbook,
+        &modeled_parts,
+        &bundle_records,
+        &removed,
+        &dropped_tables,
+    )?;
 
     for (position, tab) in workbook.sheets().enumerate() {
         if removed[position] {
@@ -4300,11 +4306,13 @@ fn remove_modeled_sheet_parts(
 }
 
 fn reject_sheet_xml_dependencies(
-    package: &litchi_opc::OpcPackage,
+    workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     records: &[crate::package::records::BundleSheetRecord],
     removed: &[bool],
+    dropped_tables: &HashSet<u32>,
 ) -> Result<()> {
+    let package = &workbook.package;
     let mut replacement_name = "__litchi_removed_sheet__".to_string();
     let mut suffix = 0usize;
     while records
@@ -4347,13 +4355,14 @@ fn reject_sheet_xml_dependencies(
         if !(content_type.contains("xml") || part_name.ends_with(".vml")) {
             continue;
         }
-        if litchi_ooxml_common::xml::sheet_name::rewrite(
+        let xml = children::check_xml(
+            workbook,
+            dropped_tables,
+            &content_type,
             package.get_part(part.partname())?.blob(),
-            &renames,
-            &[],
-            excel_name_eq,
-        )?
-        .is_some()
+        )?;
+        if litchi_ooxml_common::xml::sheet_name::rewrite(&xml, &renames, &[], excel_name_eq)?
+            .is_some()
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,

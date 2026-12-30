@@ -64,3 +64,40 @@ fn connections_without_sheet_parameters_stay_byte_identical() {
         source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn utf16_xml_still_blocks_deleting_a_referenced_sheet() {
+    use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
+    // The package writer accepts only UTF-8 for authored XML. Exercise a
+    // source member, as in Excel's native DataMashup.
+    let source = super::package_with_retained_xml_reference()
+        .to_bytes()
+        .unwrap();
+    let archive = ArchiveReader::new(&source, Default::default()).unwrap();
+    for little_endian in [true, false] {
+        let mut writer = StreamingArchiveWriter::new(Default::default());
+        for name in archive.file_names() {
+            let mut bytes = archive.read(name).unwrap();
+            if name == "custom/retained.xml" {
+                let xml = std::str::from_utf8(&bytes).unwrap();
+                bytes = std::iter::once(0xfeff)
+                    .chain(xml.encode_utf16())
+                    .flat_map(if little_endian {
+                        u16::to_le_bytes
+                    } else {
+                        u16::to_be_bytes
+                    })
+                    .collect();
+            }
+            writer.write_stored(name, &bytes).unwrap();
+        }
+        let source = Package::from_bytes(&writer.finish_to_bytes().unwrap()).unwrap();
+        let mut edit = source.edit().unwrap();
+        let result = edit.remove_sheet("A");
+        assert!(
+            matches!(result, Err(super::PackageError::Refused(_))),
+            "{little_endian} {result:?}"
+        );
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}

@@ -6,6 +6,7 @@ use super::{
 use crate::package::connections::{self, ParameterType, ParameterValue};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Relationship};
+use std::borrow::Cow;
 
 const TABLE: &str = "application/vnd.ms-excel.table";
 const QUERY: &str =
@@ -117,29 +118,7 @@ pub(super) fn check_sources(
         if ty.eq_ignore_ascii_case(connections::package::CONNECTIONS_CONTENT_TYPE) {
             check_connections(book, part.partname())?;
         }
-        if removed.contains(part.partname()) {
-            continue;
-        }
-        if !tables.is_empty()
-            && (ty == ct::OFC_VML_DRAWING
-                || (super::is_xml_content_type(ty)
-                    && ["chart", "rawing", "controlproperties"]
-                        .iter()
-                        .any(|kind| ty.contains(kind))))
-        {
-            let xml = book.package.get_part(part.partname())?.blob();
-            if xml.contains(&b'[')
-                && book.tables().iter().any(|table| {
-                    tables.contains(&table.table_id())
-                        && crate::sheet::settings::names_table(xml, table.display_name())
-                })
-            {
-                return Err(unsupported(
-                    "an XML part refers to a column of the table. Redirect the reference before deleting the sheet",
-                ));
-            }
-        }
-        if !ty.eq_ignore_ascii_case(TABLE) {
+        if !ty.eq_ignore_ascii_case(TABLE) || removed.contains(part.partname()) {
             continue;
         }
         for item in Records::new(
@@ -199,4 +178,58 @@ fn unsupported(reason: &'static str) -> Error {
         "remove_sheet",
         reason,
     )
+}
+
+pub(super) fn check_xml<'a>(
+    book: &Workbook,
+    tables: &HashSet<u32>,
+    content_type: &str,
+    bytes: &'a [u8],
+) -> Result<Cow<'a, [u8]>> {
+    let xml = xml_for_scan(bytes)?;
+    if !tables.is_empty()
+        && ["chart", "drawing", "controlproperties"]
+            .iter()
+            .any(|kind| content_type.contains(kind))
+        && xml.contains(&b'[')
+        && book.tables().iter().any(|table| {
+            tables.contains(&table.table_id())
+                && crate::sheet::settings::names_table(&xml, table.display_name())
+        })
+    {
+        return Err(unsupported(
+            "an XML part refers to a column of the table. Redirect the reference before deleting the sheet",
+        ));
+    }
+    Ok(xml)
+}
+
+/// Excel can store a Power Query DataMashup as UTF-16 custom XML. Only
+/// the dependency scan needs UTF-8. The package keeps the original bytes.
+fn xml_for_scan(data: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let units = match data {
+        [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..] => rest,
+        _ => return Ok(Cow::Borrowed(data)),
+    };
+    let (pairs, tail) = units.as_chunks::<2>();
+    if !tail.is_empty() {
+        return Err(Error::Encoding("truncated UTF-16 XML"));
+    }
+    let mut text = String::new();
+    text.try_reserve_exact(pairs.len().saturating_mul(3))
+        .map_err(|source| Error::Allocation {
+            resource: "XLSB sheet reference XML",
+            source,
+        })?;
+    let words = pairs.iter().map(|&bytes| {
+        if data[0] == 0xff {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        }
+    });
+    for ch in char::decode_utf16(words) {
+        text.push(ch.map_err(|_| Error::Encoding("invalid UTF-16 XML"))?);
+    }
+    Ok(Cow::Owned(text.into_bytes()))
 }
