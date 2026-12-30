@@ -614,13 +614,18 @@ fn patch_fill(fill: &mut Vec<u8>, format: &Format) -> Result<()> {
         if format.fill_pattern == Some(None) {
             fill[..4].fill(0);
         }
-        if let Some(fg) = format.fill
-            && (fg.is_some() || !patterned || format.fill_pattern.is_some())
-        {
-            patch_color(field(fill, 4..12, "BrtFill")?, fg);
-        }
-        if let Some(bg) = format.fill_bg {
-            patch_color(field(fill, 12..20, "BrtFill")?, bg);
+        let fg = format
+            .fill
+            .filter(|fg| fg.is_some() || !patterned || format.fill_pattern.is_some());
+        for (range, color) in [(4..12, fg), (12..20, format.fill_bg)] {
+            if let Some(color) = color {
+                let bytes = field(fill, range, "BrtFill")?;
+                // Excel writes indexed defaults even without a pattern.
+                // A direct RGB value can still be explicitly cleared.
+                if pattern != 0 || color.is_some() || bytes[0] == 0x05 {
+                    patch_color(bytes, color);
+                }
+            }
         }
     }
     Ok(())
@@ -632,10 +637,13 @@ fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
     }
     if format.changes_diagonal() {
         if let Some(style) = format.diagonal {
-            border[41] = super::resources::border_style_bits(style);
             if style == BorderStyle::None {
                 border[0] &= !3;
-                border[41..51].fill(0);
+                if border[41] != 0 {
+                    border[41..51].fill(0);
+                }
+            } else {
+                border[41] = super::resources::border_style_bits(style);
             }
         }
         for (flag, set) in [(1, format.diagonal_down), (2, format.diagonal_up)] {
@@ -650,7 +658,9 @@ fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
                 "a diagonal color or direction requires a diagonal line",
             ));
         }
-        if let Some(color) = format.diagonal_color {
+        if let Some(color) = format.diagonal_color
+            && border[41] != 0
+        {
             patch_color(&mut border[43..51], color);
         }
     }
@@ -670,7 +680,9 @@ fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
                 side[1] = 0;
                 side[2..10].copy_from_slice(&color_bytes(line.color));
             },
-            Some(_) | None => side.copy_from_slice(&[0; 10]),
+            // An absent side may already carry Excel's automatic color.
+            _ if side[0] != 0 => side.fill(0),
+            _ => {},
         }
     }
     Ok(())

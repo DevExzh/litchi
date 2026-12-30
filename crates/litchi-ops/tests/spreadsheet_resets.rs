@@ -385,3 +385,23 @@ fn xlsx_reset_preserves_extensions_on_the_color_elements() {
         );
     }
 }
+
+#[test]
+fn xlsb_resets_leave_excels_unused_fill_and_border_colors_intact() {
+    // Excel stores indexed colors for the no-pattern fill and automatic
+    // colors for the absent lines of its default border.
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    for key in [
+        "fill",
+        "fillBg",
+        "border.left",
+        "border.all",
+        "border.diagonal",
+        "border.diagonal.color",
+    ] {
+        let clear = Props::from_wire([(key, PropValue::Null)]);
+        let unchanged = file.set("/Sheet1/A1:B1", clear).unwrap();
+        assert!(unchanged.to_bytes().unwrap() == bytes, "{key}");
+    }
+}
