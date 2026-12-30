@@ -89,3 +89,19 @@ fn sort_drops_positions_of_let_parameters() {
         .unwrap();
     assert_eq!(cached(&out, "/Sheet1/B2"), None);
 }
+
+#[test]
+fn empty_spill_followers_do_not_invalidate_unrelated_shared_readers() {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/libreoffice-core/sc/qa/unit/data/functions/dynamic_array/xlsx/DynamicArrayFixture.xlsx"
+    ));
+    let before = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let out = set(&before, "/sheet[1]/AZX900");
+    for at in ["A3", "C39", "C40", "C41"] {
+        assert!(
+            cached(&out, &format!("/Spill Operator/{at}")).is_some(),
+            "{at}"
+        );
+    }
+}

@@ -243,7 +243,11 @@ impl Scan<'_> {
                 },
                 _ => return true,
             };
-            self.record(at, body, &kind);
+            // Empty scalar or array markers on spill followers read as
+            // values in the worksheet codec. Their anchor owns the result.
+            if !body.is_empty() || matches!(kind, Kind::DataTable { .. }) {
+                self.record(at, body, &kind);
+            }
             false
         })
         .unwrap_or(false)
