@@ -115,6 +115,12 @@ pub(super) fn insert(
     let mut size = None;
     let mut texts = Vec::new();
     let mut seen = 0u32;
+    let mut covered = None;
+    let change = if row {
+        TableChange::InsertRow(at)
+    } else {
+        TableChange::InsertColumn(at)
+    };
     for (key, value) in node.props().iter() {
         let (index, entry) = if row {
             ROW_WRITE_TABLE.resolve(key.as_str())
@@ -149,6 +155,17 @@ pub(super) fn insert(
                         if col >= table.columns() {
                             return Err(super::out_of_range("seed text is past the last column"));
                         }
+                        // A column seed must fit every row. Check all keys
+                        // before reporting a skipped assignment.
+                        let pos = at.get();
+                        if !text.is_empty()
+                            && let Some((r, c, ..)) =
+                                change.inserted_merges(table).find(|&(r, c, w, _)| {
+                                    !row || ((r < pos || c < col) && (c..c + w).contains(&col))
+                                })
+                        {
+                            covered = Some((key.as_str(), r + 1, c + 1));
+                        }
                         if !row {
                             staged = staged.saturating_add(
                                 text.len().saturating_mul(table.rows().saturating_sub(1)),
@@ -170,6 +187,14 @@ pub(super) fn insert(
             })?;
     }
     super::bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+    if let Some((key, r, c)) = covered {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            format!("the merge at tr[{r}]/tc[{c}] covers this insertion. Omit the seed text or edit that cell"),
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key));
+    }
     let native = super::stage_structural(file, 1, limits, |edit| {
         if row {
             let seeds = texts.iter().map(String::as_str).collect::<Vec<_>>();

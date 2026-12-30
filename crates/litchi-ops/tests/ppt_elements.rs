@@ -11,6 +11,9 @@ use std::path::PathBuf;
 #[path = "ppt_elements/language.rs"]
 mod language;
 
+#[path = "ppt_elements/merged_tables.rs"]
+mod merged_tables;
+
 #[path = "ppt_elements/insert_run.rs"]
 mod insert_run;
 
