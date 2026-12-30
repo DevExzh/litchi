@@ -11,6 +11,7 @@
 
 mod connector;
 mod slides;
+pub use slides::PictureSource;
 
 #[doc(hidden)]
 pub use crate::slide_order::navigation::SlideRemovals;
@@ -884,12 +885,13 @@ impl Edit {
 
     /// Replace an existing run range and style its resulting characters.
     /// An empty range inserts a new run there. Positions count UTF-16
-    /// units. A rejected style discards the text
-    /// replacement as part of the same staged operation.
+    /// units. A single vertical tab inserts a soft break with the default
+    /// style. Replace just that character with empty text to remove it.
+    /// A rejected style discards the entire replacement.
     ///
     /// # Errors
     ///
-    /// Refuses cuts across runs, line breaks, invalid Unicode boundaries,
+    /// Refuses cuts across runs or breaks, invalid Unicode boundaries,
     /// ambiguous annotations, empty styled replacements and signed changes.
     pub fn replace_run(
         &mut self,
