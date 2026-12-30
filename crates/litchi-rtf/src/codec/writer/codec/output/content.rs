@@ -364,20 +364,12 @@ impl<W: Write + ?Sized> Writer<W> {
         self.write_text(remainder)
     }
 
-    /// Write character formatting
-    pub(crate) fn write_formatting(&mut self, fmt: &Formatting) -> io::Result<()> {
-        if let Some(character_style) = fmt.character_style {
-            self.write_control_word("cs", Some(i32::from(character_style)))?;
-        }
-        if let Some(insert_rsid) = fmt.insert_rsid {
-            self.write_control_word("insrsid", Some(insert_rsid.cast_signed()))?;
-        }
-        if let Some(delete_rsid) = fmt.delete_rsid {
-            self.write_control_word("delrsid", Some(delete_rsid.cast_signed()))?;
-        }
-        if let Some(char_style_rsid) = fmt.char_style_rsid {
-            self.write_control_word("charrsid", Some(char_style_rsid.cast_signed()))?;
-        }
+    fn write_script_selection(
+        &mut self,
+        fmt: &Formatting,
+        composite: bool,
+        selector: Option<&str>,
+    ) -> io::Result<()> {
         if let Some(direction) = fmt.direction {
             self.write_control_word(
                 match direction {
@@ -391,16 +383,6 @@ impl<W: Write + ?Sized> Writer<W> {
         if let Some(complex_script) = fmt.complex_script {
             self.write_control_word("fcs", Some(i32::from(complex_script)))?;
         }
-        let [low, high, east, complex] = fmt.script_fonts;
-        let composite = low.is_some()
-            || high.is_some()
-            || east.is_some()
-            || complex.is_some() && fmt.character_type.is_some();
-        let selector = fmt.character_type.map(|kind| match kind {
-            CharacterType::LowAnsi => "loch",
-            CharacterType::HighAnsi => "hich",
-            CharacterType::DoubleByte => "dbch",
-        });
         if !composite && let Some(word) = selector {
             self.write_control_word(word, None)?;
         }
@@ -438,7 +420,43 @@ impl<W: Write + ?Sized> Writer<W> {
         if fmt.no_proof {
             self.write_control_word("noproof", None)?;
         }
+        Ok(())
+    }
 
+    /// Write character formatting
+    pub(crate) fn write_formatting(&mut self, fmt: &Formatting) -> io::Result<()> {
+        if let Some(character_style) = fmt.character_style {
+            self.write_control_word("cs", Some(i32::from(character_style)))?;
+        }
+        if let Some(insert_rsid) = fmt.insert_rsid {
+            self.write_control_word("insrsid", Some(insert_rsid.cast_signed()))?;
+        }
+        if let Some(delete_rsid) = fmt.delete_rsid {
+            self.write_control_word("delrsid", Some(delete_rsid.cast_signed()))?;
+        }
+        if let Some(char_style_rsid) = fmt.char_style_rsid {
+            self.write_control_word("charrsid", Some(char_style_rsid.cast_signed()))?;
+        }
+        let [low, high, east, complex] = fmt.script_fonts;
+        let composite = low.is_some()
+            || high.is_some()
+            || east.is_some()
+            || complex.is_some() && fmt.character_type.is_some();
+        let selector = fmt.character_type.map(|kind| match kind {
+            CharacterType::LowAnsi => "loch",
+            CharacterType::HighAnsi => "hich",
+            CharacterType::DoubleByte => "dbch",
+        });
+        // Word treats the first script selector as the associated properties
+        // and the second as the active ones. A lone \ltrch\fcs0 can leak
+        // character formatting beyond the closing brace of the edited run.
+        let paired =
+            fmt.direction == Some(TextDirection::LeftToRight) && fmt.complex_script == Some(false);
+        if paired {
+            self.write_str("\\rtlch\\fcs1")?;
+        } else {
+            self.write_script_selection(fmt, composite, selector)?;
+        }
         fmt.associated
             .validate()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
@@ -503,6 +521,9 @@ impl<W: Write + ?Sized> Writer<W> {
             self.write_control_word("aup", Some(i32::from(value)))?;
         }
 
+        if paired {
+            self.write_script_selection(fmt, composite, selector)?;
+        }
         if fmt.font_ref != 0 {
             self.write_control_word("f", Some(i32::from(fmt.font_ref)))?;
         }

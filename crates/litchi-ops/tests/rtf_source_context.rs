@@ -952,3 +952,6 @@ fn wrapped_destinations_are_not_text_and_insertions_stay_outside_field_results()
         }
     }
 }
+
+#[path = "rtf_source_context/run_format.rs"]
+mod run_format;
