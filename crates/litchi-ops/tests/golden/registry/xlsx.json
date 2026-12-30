@@ -1139,7 +1139,9 @@
         "border.left": {
           "type": "enum",
           "aliases": [
-            "border.left.style"
+            "border.left.style",
+            "border.start",
+            "border.start.style"
           ],
           "values": [
             "thin",
@@ -1163,6 +1165,9 @@
         },
         "border.left.color": {
           "type": "color",
+          "aliases": [
+            "border.start.color"
+          ],
           "colorContext": "spreadsheet",
           "clearable": true,
           "add": true,
@@ -1172,7 +1177,9 @@
         "border.right": {
           "type": "enum",
           "aliases": [
-            "border.right.style"
+            "border.right.style",
+            "border.end",
+            "border.end.style"
           ],
           "values": [
             "thin",
@@ -1196,6 +1203,9 @@
         },
         "border.right.color": {
           "type": "color",
+          "aliases": [
+            "border.end.color"
+          ],
           "colorContext": "spreadsheet",
           "clearable": true,
           "add": true,
@@ -2262,7 +2272,9 @@
         "border.left": {
           "type": "enum",
           "aliases": [
-            "border.left.style"
+            "border.left.style",
+            "border.start",
+            "border.start.style"
           ],
           "values": [
             "thin",
@@ -2287,6 +2299,9 @@
         },
         "border.left.color": {
           "type": "color",
+          "aliases": [
+            "border.start.color"
+          ],
           "colorContext": "spreadsheet",
           "clearable": true,
           "add": false,
@@ -2296,7 +2311,9 @@
         "border.right": {
           "type": "enum",
           "aliases": [
-            "border.right.style"
+            "border.right.style",
+            "border.end",
+            "border.end.style"
           ],
           "values": [
             "thin",
@@ -2321,6 +2338,9 @@
         },
         "border.right.color": {
           "type": "color",
+          "aliases": [
+            "border.end.color"
+          ],
           "colorContext": "spreadsheet",
           "clearable": true,
           "add": false,
@@ -7232,46 +7252,10 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
-      "context": "number-format-input-repair",
-      "code": "invalid_value",
-      "followUp": "XLSX explicit number-format compatibility input policy",
-      "reason": "Litchi can restore a missing closing quote only after a simple unit suffix."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
       "context": "fill-replacement-opaque-content",
-      "code": "unsupported_capability",
-      "followUp": "XLSX lossless replacement of extended fill children",
-      "reason": "Replacing the entire fill would discard unknown formatting, so change individual colors instead."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "border-color-without-line",
       "code": "unsupported_property",
-      "followUp": "XLSX explicit invisible-border color authoring policy",
-      "reason": "Set a visible line before or alongside its border color, or warning mode will skip the color."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "border-opaque-content",
-      "code": "unsupported_capability",
-      "followUp": "XLSX lossless replacement of extended border content",
-      "reason": "Clearing the border color would discard unknown markup, so change the color without removing it."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "cell",
-      "context": "border-native-only-edges",
-      "code": "unsupported_property",
-      "followUp": "XLSX logical and interior border property vocabulary",
-      "reason": "Logical start and end borders cannot be set here, so specify the left or right edge."
+      "followUp": "XLSX fill replacements that remove extended colors or stops",
+      "reason": "A color or stop has extension data. Keep the fill kind and gradient stop positions when changing colors."
     },
     {
       "subject": "operation",

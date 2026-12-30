@@ -565,19 +565,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             let data = xml(
                 &set(f, a, &["fill=FF0000"]),
                 "/xl/styles.xml",
-                "</patternFill>",
-                "<extra/></patternFill>",
+                r#"<fgColor rgb="FFFF0000""#,
+                r#"<fgColor custom="keep" rgb="FFFF0000""#,
             );
             change(&data, a, &["fill=gradient;FF0000;0000FF;45"])
-        },
-        ("set", "cell", "border-opaque-content") => {
-            let data = xml(
-                &set(f, a, &["border.left=thin"]),
-                "/xl/styles.xml",
-                "</left>",
-                r#"<color rgb="FF123456" custom="keep"/></left>"#,
-            );
-            data.set(a, litchi_ops::props! {litchi_ops::Key::wire("border.left.color") => litchi_ops::PropValue::Null}).map(drop)
         },
         ("set", "cell", "font-authoring-profile") => {
             let data = xml(
@@ -599,9 +590,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("batch", "workbook", "structural-and-coalesced-commands") => {
             rejected_batch(f, r#"[{"command":"get","path":"/"}]"#)
         },
-        ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
-        ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
-        ("set", "cell", "border-native-only-edges") => change(f, a, &["border.start=thin"]),
         ("remove", "sheet", "non-worksheet-tabs") => {
             fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx")
                 .remove(tab)
