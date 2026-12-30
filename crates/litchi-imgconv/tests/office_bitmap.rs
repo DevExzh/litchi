@@ -170,3 +170,17 @@ fn v4_header_to_png() {
 fn v5_header_to_png() {
     check_header(124, &[1, 4, 8, 16, 24, 32]);
 }
+
+#[test]
+fn unused_alpha_mask_keeps_the_picture_visible() {
+    for header in [56, 108, 124] {
+        let mut bmp = column(header, 32);
+        bmp[30] = 3;
+        for i in [56, 59, 62, 69] {
+            bmp[i] = 255;
+        }
+        check_png(&bmp, [255, 255]);
+        bmp[14 + header + 3] = 96;
+        check_png(&bmp, [0, 96]);
+    }
+}

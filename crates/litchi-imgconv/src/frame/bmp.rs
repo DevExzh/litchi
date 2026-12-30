@@ -49,6 +49,16 @@ pub(super) fn prepare(data: &[u8], maximum: usize) -> Option<Cow<'_, [u8]>> {
     if info.header == HeaderKind::Info && info.bit_count <= 24 && !info.top_down {
         return Some(Cow::Borrowed(bare));
     }
-    let image = dib.to_dynamic_image().ok()?;
+    let mut image = dib.to_dynamic_image().ok()?;
+    // Some producers declare an alpha mask but leave the entire plane
+    // unused. A single nonzero value makes every alpha sample meaningful.
+    if info.masks[3] != 0
+        && let Some(rgba) = image.as_mut_rgba8()
+        && rgba.pixels().all(|p| p[3] == 0)
+    {
+        for pixel in rgba.pixels_mut() {
+            pixel[3] = 255;
+        }
+    }
     super::as_png(&image, maximum)
 }
