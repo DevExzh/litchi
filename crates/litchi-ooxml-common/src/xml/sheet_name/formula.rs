@@ -1,6 +1,6 @@
 //! Local sheet prefixes in SpreadsheetML and DrawingML formulas.
 
-use super::Rename;
+use super::{Mapping, Rename, order::Span};
 use litchi_core::selector::sheet_name_needs_quotes;
 
 /// Result of scanning one formula-like value. The allocation is deferred
@@ -17,12 +17,8 @@ pub(super) struct FormulaRenameResult {
 /// String constants, structured-reference brackets, and nonzero/external
 /// workbook prefixes remain exact. All mappings observe the source formula,
 /// so swaps such as `One <-> Two` do not cascade.
-pub(super) fn rename_formula_sheets(
-    formula: &str,
-    renames: &[Rename<'_>],
-    equivalent: &impl Fn(&str, &str) -> bool,
-) -> FormulaRenameResult {
-    if formula.is_empty() || renames.is_empty() {
+pub(super) fn rename_formula_sheets(formula: &str, mapping: &Mapping<'_>) -> FormulaRenameResult {
+    if !formula.contains('!') || (mapping.renames.is_empty() && !formula.contains(':')) {
         return FormulaRenameResult {
             text: None,
             matched: false,
@@ -50,7 +46,7 @@ pub(super) fn rename_formula_sheets(
         if let Some((end, quoted)) = candidate {
             let prefix_end = end - 1;
             let raw = &formula[index..prefix_end];
-            if let Some(rewritten) = rewrite_sheet_prefix(raw, quoted, renames, equivalent) {
+            if let Some(rewritten) = rewrite_sheet_prefix(raw, quoted, mapping) {
                 matched = true;
                 if rewritten != raw {
                     let target = output.get_or_insert_with(|| {
@@ -70,6 +66,24 @@ pub(super) fn rename_formula_sheets(
             continue;
         }
 
+        // An indexed workbook prefix has already been consumed above.
+        // A table column can itself contain formula-like text.
+        if bytes[index] == b'[' {
+            let mut depth = 1usize;
+            index += 1;
+            while index < bytes.len() && depth != 0 {
+                match bytes[index] {
+                    b'[' => depth += 1,
+                    b']' => depth -= 1,
+                    b'\'' if matches!(bytes.get(index + 1), Some(b'[' | b']' | b'\'')) => {
+                        index += 1;
+                    },
+                    _ => {},
+                }
+                index += 1;
+            }
+            continue;
+        }
         let Some(character) = formula[index..].chars().next() else {
             break;
         };
@@ -113,15 +127,12 @@ fn is_prefix_start(bytes: &[u8], start: usize) -> bool {
 }
 
 fn is_prefix_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
+    !byte.is_ascii()
+        || byte.is_ascii_alphanumeric()
+        || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
 }
 
-fn rewrite_sheet_prefix(
-    raw: &str,
-    quoted: bool,
-    renames: &[Rename<'_>],
-    equivalent: &impl Fn(&str, &str) -> bool,
-) -> Option<String> {
+fn rewrite_sheet_prefix(raw: &str, quoted: bool, mapping: &Mapping<'_>) -> Option<String> {
     let decoded;
     let prefix = if quoted {
         let inner = raw.strip_prefix('\'')?.strip_suffix('\'')?;
@@ -146,8 +157,20 @@ fn rewrite_sheet_prefix(
     }
 
     let mut matched = false;
-    let first = mapped_name(first, renames, &mut matched, equivalent);
-    let last = last.map(|last| mapped_name(last, renames, &mut matched, equivalent));
+    let (first, last) = match (mapping.order, last) {
+        (Some(order), Some(end)) => match order.adjust(first, end) {
+            Span::Deleted => return Some("#REF".into()),
+            Span::Changed(a, b) => {
+                matched = true;
+                (a, b)
+            },
+            Span::Unchanged => (first, last),
+        },
+        _ => (first, last),
+    };
+    let first = mapped_name(first, mapping.renames, &mut matched, mapping.equivalent);
+    let last =
+        last.map(|last| mapped_name(last, mapping.renames, &mut matched, mapping.equivalent));
     if !matched {
         return None;
     }
@@ -192,7 +215,7 @@ fn mapped_name<'a>(
     name: &'a str,
     renames: &'a [Rename<'a>],
     matched: &mut bool,
-    equivalent: &impl Fn(&str, &str) -> bool,
+    equivalent: &dyn Fn(&str, &str) -> bool,
 ) -> &'a str {
     for rename in renames {
         if equivalent(name, rename.before) {

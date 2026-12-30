@@ -5,6 +5,9 @@
 //! before publication instead of being guessed at.
 
 mod formula;
+mod order;
+
+pub use order::{SheetOrder, ordered_endpoints};
 
 use std::collections::{BTreeSet, TryReserveError};
 use std::str::Utf8Error;
@@ -30,6 +33,7 @@ const SML: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const STRICT_SML: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
 const CHART: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/chart";
 const STRICT_CHART: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/chart";
+const CHART_EX: &[u8] = b"http://schemas.microsoft.com/office/drawing/2014/chartex";
 const EXCEL_FORMULA: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const EXTENDED_PROPERTIES: &[u8] =
@@ -275,9 +279,38 @@ pub fn rewrite<F>(
 where
     F: Fn(&str, &str) -> bool,
 {
-    if renames.is_empty() {
+    rewrite_with_order(content, renames, sheet_titles, &equivalent, None)
+}
+
+struct Mapping<'a> {
+    renames: &'a [Rename<'a>],
+    order: Option<&'a SheetOrder<'a>>,
+    equivalent: &'a dyn Fn(&str, &str) -> bool,
+}
+
+/// Apply simultaneous tab renames and catalog changes to one XML part.
+///
+/// # Errors
+///
+/// Returns the same XML, reference and editing errors as [`rewrite`].
+pub fn rewrite_with_order(
+    content: &[u8],
+    renames: &[Rename<'_>],
+    sheet_titles: &[&str],
+    equivalent: &dyn Fn(&str, &str) -> bool,
+    order: Option<&SheetOrder<'_>>,
+) -> Result<Option<Vec<u8>>> {
+    if renames.is_empty()
+        && (order.is_none()
+            || (!content.contains(&b'!') && memchr::memmem::find(content, b"&#").is_none()))
+    {
         return Ok(None);
     }
+    let mapping = Mapping {
+        renames,
+        order,
+        equivalent,
+    };
     // Branches are recognized on namespace values as written; a binding
     // spelled with references could hide a reference inside one.
     if crate::mce::binds_namespace_by_reference(content) {
@@ -353,8 +386,7 @@ where
                         start: event_start,
                         end: event_end,
                     },
-                    renames,
-                    &equivalent,
+                    &mapping,
                     &mut replacements,
                 )?;
                 stack.push(Frame {
@@ -409,8 +441,7 @@ where
                         start: event_start,
                         end: event_end,
                     },
-                    renames,
-                    &equivalent,
+                    &mapping,
                     &mut replacements,
                 )?;
                 if matches!(element_mode, Mode::SheetTitle(_)) {
@@ -424,9 +455,8 @@ where
                             titles,
                         },
                         event_end,
-                        renames,
+                        &mapping,
                         sheet_titles,
-                        &equivalent,
                         &mut replacements,
                     )?;
                 }
@@ -472,9 +502,8 @@ where
                 finish_frame(
                     frame,
                     event_start,
-                    renames,
+                    &mapping,
                     sheet_titles,
-                    &equivalent,
                     &mut replacements,
                 )?;
             },
@@ -2547,8 +2576,7 @@ fn attribute_replacement(
     empty: bool,
     alternate: bool,
     span: Span,
-    renames: &[Rename<'_>],
-    equivalent: &impl Fn(&str, &str) -> bool,
+    mapping: &Mapping<'_>,
     replacements: &mut Vec<Replacement>,
 ) -> Result<()> {
     let direct_carrier = spreadsheet && matches!(element_local, "worksheetSource" | "dataRef");
@@ -2579,12 +2607,15 @@ fn attribute_replacement(
             })?;
         let direct_name_attribute = direct_carrier && local == "sheet";
         let known_direct = direct_name_attribute && !has_relationship;
-        let known_formula = hyperlink && local == "location" && !has_relationship;
+        let known_formula = !has_relationship
+            && ((hyperlink && local == "location")
+                || (spreadsheet && element_local == "cfvo" && local == "val")
+                || (direct_carrier && matches!(local, "ref" | "name")));
         if direct_name_attribute && has_relationship {
             continue;
         }
         if known_direct {
-            if let Some(after) = direct_name(&value, renames, equivalent) {
+            if let Some(after) = direct_name(&value, mapping.renames, mapping.equivalent) {
                 ensure_direct(alternate)?;
                 changed.push((name.into(), after.to_owned()));
             }
@@ -2592,7 +2623,7 @@ fn attribute_replacement(
         }
         let suspicious_formula = formula_like(element_local) || formula_like(local);
         if known_formula || suspicious_formula {
-            let result = rename_formula_sheets(&value, renames, equivalent);
+            let result = rename_formula_sheets(&value, mapping);
             if known_formula {
                 if let Some(text) = result.text {
                     ensure_direct(alternate)?;
@@ -2604,7 +2635,7 @@ fn attribute_replacement(
         }
         if !known_direct
             && sheet_name_like(local)
-            && direct_name(&value, renames, equivalent).is_some()
+            && direct_name(&value, mapping.renames, mapping.equivalent).is_some()
         {
             if spreadsheet && element_local == "sheetProtection" && local == "sheet" {
                 continue;
@@ -2625,9 +2656,8 @@ fn attribute_replacement(
 fn finish_frame(
     frame: Frame,
     inner_end: usize,
-    renames: &[Rename<'_>],
+    mapping: &Mapping<'_>,
     sheet_titles: &[&str],
-    equivalent: &impl Fn(&str, &str) -> bool,
     replacements: &mut Vec<Replacement>,
 ) -> Result<()> {
     if frame.mode == Mode::Other {
@@ -2635,11 +2665,11 @@ fn finish_frame(
     }
     let (text, matched) = match frame.mode {
         Mode::Formula => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, mapping);
             (result.text, result.matched)
         },
         Mode::Suspicious => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, mapping);
             if result.matched {
                 return Err(unsupported(frame.alternate));
             }
@@ -2649,15 +2679,16 @@ fn finish_frame(
             let expected = sheet_titles.get(index).ok_or_else(|| {
                 invalid("extended-property sheet-title index escaped its checked catalog")
             })?;
-            if !equivalent(&frame.text, expected) {
+            if !(mapping.equivalent)(&frame.text, expected) {
                 return Err(unsupported(frame.alternate));
             }
-            let direct = direct_name(&frame.text, renames, equivalent).map(str::to_owned);
+            let direct =
+                direct_name(&frame.text, mapping.renames, mapping.equivalent).map(str::to_owned);
             let matched = direct.is_some();
             (direct, matched)
         },
         Mode::NamedRangeTitle => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, mapping);
             (result.text, result.matched)
         },
         Mode::Other => (None, false),
@@ -2686,7 +2717,7 @@ fn finish_frame(
 fn direct_name<'a>(
     value: &str,
     renames: &'a [Rename<'a>],
-    equivalent: &impl Fn(&str, &str) -> bool,
+    equivalent: &dyn Fn(&str, &str) -> bool,
 ) -> Option<&'a str> {
     renames
         .iter()
@@ -2709,7 +2740,14 @@ fn mode(
     } else if formula_element(local)
         && is_namespace(
             namespace,
-            &[SML, STRICT_SML, CHART, STRICT_CHART, EXCEL_FORMULA],
+            &[
+                SML,
+                STRICT_SML,
+                CHART,
+                STRICT_CHART,
+                CHART_EX,
+                EXCEL_FORMULA,
+            ],
         )
     {
         Mode::Formula
