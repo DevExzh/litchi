@@ -1392,7 +1392,13 @@ pub(crate) fn picture_source(
     let blip = owner
         .descend(Presentation, b"blipFill")?
         .descend(Drawing, b"blip")?;
-    litchi_ooxml_common::picture::Blip::read(xml, start + blip.node.span.start).ok_or_else(|| {
+    litchi_ooxml_common::picture::Blip::scoped(
+        xml,
+        0,
+        start + blip.node.span.start,
+        Some(&blip.inherited),
+    )
+    .ok_or_else(|| {
         Error::refused(
             RefusalKind::UnsupportedProperty,
             "src",

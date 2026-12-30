@@ -183,8 +183,9 @@ impl PictureFill {
                             })?
                             .span
                             .start;
+                        let scope = super::element_scope(fill, &root, &inner)?;
                         let blip =
-                            litchi_ooxml_common::picture::Blip::scoped(fill, 0, at, Some(&inner))
+                            litchi_ooxml_common::picture::Blip::scoped(fill, 0, at, Some(&scope))
                                 .ok_or_else(|| {
                                 unsupported(
                                     "image",

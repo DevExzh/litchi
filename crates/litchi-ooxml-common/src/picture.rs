@@ -146,18 +146,22 @@ impl Blip {
         Self::scoped(xml, base, at, None)
     }
 
-    /// A fill fragment may inherit its namespace bindings from a shape.
+    /// With the blip's inherited bindings, start at its opening tag. The
+    /// offsets still refer to the same XML as the caller's other edits.
     pub fn scoped(
         xml: &[u8],
         base: usize,
         at: usize,
         scope: Option<&quick_xml::name::NamespaceResolver>,
     ) -> Option<Self> {
-        let mut reader = NsReader::from_reader(xml);
+        let target = base.checked_add(at)?;
+        let skip = if scope.is_some() { target } else { 0 };
+        let input = xml.get(skip..)?;
+        let mut reader = NsReader::from_reader(input);
         if let Some(scope) = scope {
             reader.resolver_mut().clone_from(scope);
         }
-        let origin = ReaderOrigin::of(xml);
+        let origin = ReaderOrigin::of(input);
         let mut depth = 0usize;
         let mut source = Self {
             raster: None,
@@ -171,10 +175,10 @@ impl Blip {
         let mut list = false;
         let mut svg = false;
         loop {
-            let start = origin.offset(reader.buffer_position())?;
+            let start = skip + origin.offset(reader.buffer_position())?;
             let event = reader.read_event().ok()?;
-            let end = origin.offset(reader.buffer_position())?;
-            if start < base.checked_add(at)? && !matches!(event, Event::Eof) {
+            let end = skip + origin.offset(reader.buffer_position())?;
+            if start < target && !matches!(event, Event::Eof) {
                 continue;
             }
             let (start, end) = (start.checked_sub(base)?, end.checked_sub(base)?);
