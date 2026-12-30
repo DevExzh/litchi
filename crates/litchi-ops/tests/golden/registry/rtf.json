@@ -4378,6 +4378,15 @@
       "subject": "operation",
       "verb": "set",
       "element": "cell",
+      "context": "table-cell-find-replace",
+      "code": "unsupported_type",
+      "followUp": "follow-up: native RTF table structure editor",
+      "reason": "Find and replace only searches body paragraphs and runs, so set the text of a table cell or its runs directly."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "cell",
       "context": "nested-table-cells",
       "code": "unsupported_path",
       "followUp": "follow-up: native RTF table structure editor",

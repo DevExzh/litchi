@@ -149,6 +149,10 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
         ("move" | "swap", "run", "native-run-edit") => {
             structural(&file, verb, run, "/body/p[2]/r[1]")
         },
+        ("set", "cell", "table-cell-find-replace") => rejected_batch(
+            &grid(),
+            r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"find":"A","replace":"X"}}]"#,
+        ),
         ("set", "cell", "nested-table-cells") => change(
             &grid(),
             &format!("{cell}/tbl[1]/tr[1]/tc[1]"),

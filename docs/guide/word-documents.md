@@ -199,6 +199,8 @@ the first group's formatting.
 In an RTF table, each cell numbers its own paragraphs and runs. Use
 `tc > p > r` to query cell runs. A bare `r` still searches the body.
 You can read, edit, add and remove paragraphs and runs by path.
+Find and replace searches only the body, so use `text` to change cell
+contents. Removing the last paragraph clears its text and keeps the cell mark.
 
 ```sh
 litchi query report.rtf 'tc > p > r[bold=true]'
@@ -220,7 +222,7 @@ Renaming keeps references intact. Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
-On a body run, `rStyle` selects a character style by name. Set `rStyle` to
+On a body or cell run, `rStyle` selects a character style by name. Set `rStyle` to
 an empty string to clear it. Explicit run settings in the same command
 take precedence.
 
