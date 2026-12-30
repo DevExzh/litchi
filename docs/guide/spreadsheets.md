@@ -204,7 +204,17 @@ For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
 
-## Moving and removing XLS sheets
+## Copying, moving and removing XLS sheets
+
+Use `litchi add book.xls / --from /Data --prop name=Budget` to copy a sheet within
+the workbook. The copy retains cell formatting, formulas, local names,
+notes and drawings. Its local references point to the copy. References
+to other sheets keep their targets. The copy goes at the end unless you
+give a position. Copy sheets with tables, pivot reports or embedded OLE
+objects in Excel.
+
+You can set `name`, `hidden` and `visibility` on chart and macro tabs.
+Removing a macro sheet requires a workbook without a VBA project.
 
 A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
 endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
@@ -235,8 +245,14 @@ A worksheet filter must stay outside the table. A dump of an older file
 with overlapping filters keeps the worksheet filter and warns about the
 omitted table.
 
+Use `row[Price>20]` to select data rows by column heading. The query
+checks Excel tables first, then looks for a block of cells with a header
+row. Use `Sheet1!row[col.Price>20]` to specify the sheet and to distinguish
+a heading from a row property.
+
 Editing a heading cell renames the column, including during import and
-find and replace. Numbers in a new header row become their displayed
+find and replace. An existing pivot report keeps its cached field names
+until you refresh the report in Excel. Numbers in a new header row become their displayed
 text. Headings must be unique and cannot be empty or contain formulas.
 
 Address the table by name at `/table[@name=Sales]` or by position at
