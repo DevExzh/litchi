@@ -127,3 +127,13 @@ fn revision_properties_never_fall_back_to_an_ordinary_move() {
         );
     }
 }
+
+#[test]
+fn a_text_box_run_addition_reports_the_tracking_request_before_staging() {
+    let file=litchi_ops::open_bytes(include_bytes!("../../../../../test-data/libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx").to_vec()).unwrap();
+    unchanged(
+        &file,
+        r#"[{"command":"add","parent":"/body/textbox[1]/p[1]","type":"run","props":{"revision.author":"Tia","text":"new"}}]"#,
+        &["revision.author"],
+    );
+}
