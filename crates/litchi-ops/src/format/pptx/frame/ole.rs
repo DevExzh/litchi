@@ -240,7 +240,7 @@ impl Input {
             // Keep the supplied basename on the frame when the native
             // package needs a different extension for PowerPoint.
             if matches!(operation, Operation::Add)
-                && file.content.is_package()
+                && file.keep_source_name
                 && let Some(source) = hints.source.as_deref().filter(|s| !s.starts_with("data:"))
             {
                 let path = std::path::Path::new(source);
