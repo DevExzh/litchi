@@ -415,6 +415,13 @@ pub(super) fn lower(
             },
         ));
     }
+    if let Some(warning) = source.deletion_warning() {
+        rec.degraded(
+            Category::TrackedChanges,
+            Location::Document,
+            Reason::UnresolvedDeletion { warning },
+        )?;
+    }
     if source.has_formatted_cell_text() || source.has_flattened_story_formatting() {
         unsupported(rec, Category::CharacterFormatting)?;
     }

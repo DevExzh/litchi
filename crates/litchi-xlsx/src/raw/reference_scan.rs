@@ -120,8 +120,52 @@ impl<'a> Rewrites<'a> {
 /// Check remaining dependencies against the same operands the edit writes.
 pub(crate) fn scan(edits: &mut Rewrites<'_>, sheets: &[Sheet<'_>]) -> Result<Option<Hit>> {
     let content = edits.content;
-    let origin = ReaderOrigin::of(content);
-    let mut reader = NsReader::from_reader(content);
+    if !matches!(content, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        return scan_xml(edits, sheets, NsReader::from_reader(content));
+    }
+
+    // Excel uses UTF-16 for Power Query parts. Keep offsets in the decoded
+    // buffer throughout the walk and preserve the source byte order on edit.
+    let (pairs, tail) = content[2..].as_chunks::<2>();
+    let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
+    if !tail.is_empty() {
+        return Err(malformed());
+    }
+    let little = content[0] == 0xff;
+    let units = pairs.iter().map(|&pair| {
+        if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    let decoded = char::decode_utf16(units)
+        .collect::<std::result::Result<String, _>>()
+        .map_err(|_| malformed())?;
+    let mut utf8 = Rewrites::new(decoded.as_bytes(), edits.order);
+    let hit = scan_xml(&mut utf8, sheets, NsReader::from_str(&decoded))?;
+    if hit.is_none()
+        && let Some(after) = utf8.finish()
+    {
+        let text = std::str::from_utf8(&after).map_err(|_| malformed())?;
+        let encode = if little {
+            u16::to_le_bytes
+        } else {
+            u16::to_be_bytes
+        };
+        edits.output.extend_from_slice(&content[..2]);
+        edits.output.extend(text.encode_utf16().flat_map(encode));
+        edits.copied = content.len();
+    }
+    Ok(hit)
+}
+
+fn scan_xml(
+    edits: &mut Rewrites<'_>,
+    sheets: &[Sheet<'_>],
+    mut reader: NsReader<&[u8]>,
+) -> Result<Option<Hit>> {
+    let origin = ReaderOrigin::of(edits.content);
     let mut stack = Vec::<Frame>::new();
     let mut captured_text_bytes = 0usize;
 
@@ -584,6 +628,50 @@ mod tests {
                 dependency: Dependency::Modeled,
             })
         );
+    }
+
+    #[test]
+    fn checks_references_and_rejects_malformed_utf16_in_either_byte_order() {
+        let catalog = ["One", "Middle", "Three"];
+        let xml = format!(r#"<?xml version="1.0" encoding="utf-16"?><f xmlns="{S}">Middle!A1</f>"#);
+        for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+            let mut bytes: Vec<_> = std::iter::once(0xfeff)
+                .chain(xml.encode_utf16())
+                .flat_map(encode)
+                .collect();
+            assert_eq!(
+                dependency(&bytes, &catalog).unwrap(),
+                Some(Dependency::Modeled)
+            );
+            bytes.extend(encode(0xd800));
+            assert!(dependency(&bytes, &catalog).is_err());
+            bytes.pop();
+            assert!(dependency(&bytes, &catalog).is_err());
+        }
+    }
+
+    #[test]
+    fn utf16_ranges_keep_their_encoding_and_surrounding_bytes_on_removal() {
+        let catalog = ["One", "Middle", "Three"];
+        let order = SheetOrder::new(&catalog, &[0, usize::MAX, 1], None).unwrap();
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-16"?><root xmlns="{S}"><!-- 前📈 --><f>SUM(Middle:Three!A1)</f><hyperlink location="One:Middle!A2"/></root>"#
+        );
+        let expected = xml
+            .replace("Middle:Three!", "Three!")
+            .replace("One:Middle!", "One!");
+        for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+            let bytes = |s: &str| {
+                std::iter::once(0xfeff)
+                    .chain(s.encode_utf16())
+                    .flat_map(encode)
+                    .collect::<Vec<_>>()
+            };
+            let original = bytes(&xml);
+            let mut edits = Rewrites::new(&original, order.as_ref());
+            assert_eq!(scan(&mut edits, &[sheet(&catalog)]).unwrap(), None);
+            assert_eq!(edits.finish().unwrap(), bytes(&expected));
+        }
     }
 
     #[test]

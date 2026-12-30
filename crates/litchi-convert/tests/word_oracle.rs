@@ -34,11 +34,6 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
         "one TOC entry hyperlink lives inside the content control the snapshot skips",
     ),
     (
-        "word-tracked-moves",
-        "body",
-        "DOC has no move revisions: a tracked move reads as a deletion and an insertion, and the paragraph text omits the deleted copy",
-    ),
-    (
         "word-vector-diagram",
         "body",
         "drawing text is flattened into the DOC story while vector shapes remain bounded findings",
