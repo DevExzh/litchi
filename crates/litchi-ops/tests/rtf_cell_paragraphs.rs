@@ -497,3 +497,25 @@ fn a_cell_run_never_selects_the_same_numbered_body_run_for_placement() {
     assert_eq!(text(&inserted, P), "HereAx");
     assert_eq!(text(&inserted, para), "Body two");
 }
+
+#[test]
+fn list_markers_keep_their_own_paragraph_resets() {
+    for marker in ["listtext", "pntext"] {
+        let source = format!(
+            r"{{\rtf1{{{{}}{{}}\defpap \sa160}}{{{{}}}}{{{{}}}}\intbl\par {{\{marker}\pard\tab}}two\cell }}"
+        );
+        let file = open_bytes(source.into_bytes()).unwrap();
+        let next = format!("{CELL}/p[2]");
+        let changed = file
+            .set(P, Props::from_wire([("spaceAfter", "12pt")]))
+            .unwrap();
+        assert_eq!(prop(&changed, P, "spaceAfter"), "12pt");
+        assert_eq!(text(&changed, &next), "two");
+        assert_eq!(
+            prop(&changed, &next, "spaceAfter"),
+            prop(&file, &next, "spaceAfter")
+        );
+        let bytes = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+        assert!(bytes.contains(&format!(r"{{\{marker}\pard\tab}}")));
+    }
+}

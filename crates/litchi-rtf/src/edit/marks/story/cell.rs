@@ -138,8 +138,14 @@ impl Place {
 // Carry the entire group through both directions without touching its bytes.
 fn next_item(scanner: &mut Scanner<'_>) -> Option<(Item, Range<usize>)> {
     let (item, span) = scanner.next()?;
-    if item != Item::Open
-        || !crate::edit::producer_paragraphs::opens_destination(scanner.bytes.get(span.end..)?)
+    if item != Item::Open {
+        return Some((item, span));
+    }
+    // A list label has its own paragraph resets. They must not consume
+    // a pending table entry control for the surrounding paragraph.
+    let after = scanner.bytes.get(span.end..)?.trim_ascii_start();
+    if !crate::edit::producer_paragraphs::opens_destination(after)
+        && !matches!(super::super::control_name(after), b"listtext" | b"pntext")
     {
         return Some((item, span));
     }
