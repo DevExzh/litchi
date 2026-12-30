@@ -33,11 +33,12 @@ pub(crate) fn write(
         Mode::Automatic => litchi_xls::CalculationMode::Automatic,
         Mode::AutomaticExceptTables => litchi_xls::CalculationMode::AutomaticExceptTables,
     };
-    let (written, indices) = leaf::write_projected_with_shown_notes(
+    let (written, indices) = leaf::write_projected_with_calculation(
         &book,
         indexed_operands,
         external_links,
         mode,
+        objects.full_calculation_on_load(),
         &|sheet| objects.first_page_number(sheet),
         &|sheet, note| shown.binary_search(&(sheet, note)).is_ok(),
     )

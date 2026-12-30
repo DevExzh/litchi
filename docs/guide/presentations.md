@@ -105,8 +105,24 @@ a name, type or binary layout number. For example, `Title Slide`,
 on its own to change an existing slide's title. Litchi restores a missing
 title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
-manual line break (a vertical tab). PPT dumps
-restore the slide size, slide names, layouts and backgrounds, and the first
+manual line break (a vertical tab).
+
+Use `duplicateFrom=1` to copy the first slide. You can also supply a
+compatible `layout`, `title` and `text` to change the copy’s layout, title
+and first body or subtitle. On a Blank or Title Only copy without a body
+slot, `text` adds a separate placeholder below existing text when space
+allows. Set the name, timing, visibility or background separately on the copy.
+
+Litchi cannot yet duplicate PPT slides saved by PowerPoint 2007 or later,
+or slides with notes, pictures or embedded objects. Duplicate those slides
+in PowerPoint. If a copy fails, `--unsupported warn` adds no slide.
+
+Removing a slide also removes its entries from custom shows. A jump to a
+deleted slide goes to the next surviving slide. If there is no next slide,
+the jump becomes inactive. Warnings identify the show or hyperlink and
+the affected slides.
+
+PPT dumps restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
 directly on a slide keep their place in the stacking order, and connectors
@@ -855,7 +871,8 @@ color or `none`, when present. Picture placement and opacity edits use
 the visible fill. New tiles use a top-left origin, and changing only the
 opacity keeps the origin of the current tiles. LibreOffice may
 center tiles when opening a PPT file. Use `none` to follow the master
-again on a slide or disable the fill on a master. The page needs a
+again on a slide or disable the fill on a master. Setting a local fill
+creates a missing slide background rectangle. A master needs an existing
 background rectangle.
 Earlier content remains recoverable in the incremental save.
 
