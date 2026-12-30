@@ -6333,6 +6333,11 @@ fn encoded_run_insertion(
         output.append(&encoded_run_format_controls(format, limits)?)?;
     }
     output.append(&encoded)?;
+    // Word can carry the East Asian font selection into the next
+    // run, even across a closing brace and a paragraph mark.
+    if exact.is_some_and(|f| f.character_type == Some(crate::CharacterType::DoubleByte)) {
+        output.append(br"\loch")?;
+    }
     output.append(b"}")?;
     Ok(output.into_inner())
 }

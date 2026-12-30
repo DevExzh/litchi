@@ -450,10 +450,13 @@ impl<W: Write + ?Sized> Writer<W> {
         // Word treats the first script selector as the associated properties
         // and the second as the active ones. A lone \ltrch\fcs0 can leak
         // character formatting beyond the closing brace of the edited run.
-        let paired =
-            fmt.direction == Some(TextDirection::LeftToRight) && fmt.complex_script == Some(false);
+        let paired = fmt.direction.is_some() && fmt.complex_script == Some(false);
         if paired {
-            self.write_str("\\rtlch\\fcs1")?;
+            self.write_str(if fmt.direction == Some(TextDirection::RightToLeft) {
+                "\\ltrch\\fcs1"
+            } else {
+                "\\rtlch\\fcs1"
+            })?;
         } else {
             self.write_script_selection(fmt, composite, selector)?;
         }

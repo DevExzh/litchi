@@ -236,7 +236,15 @@ impl Edit {
         };
         let encode = |run: Run<'_>, context: Run<'_>| {
             let ids = |f: &crate::Formatting| (f.insert_rsid, f.delete_rsid, f.char_style_rsid);
-            if ids(run.format().raw()) != ids(context.format().raw()) {
+            let format = run.format().raw();
+            let neighbor = context.format().raw();
+            // A direction change swaps Word's two sets of character
+            // properties. Reapply both rather than inheriting the old pair.
+            if ids(format) != ids(neighbor)
+                || (format.direction != neighbor.direction
+                    && format.direction.is_some()
+                    && format.complex_script == Some(false))
+            {
                 return exact(run);
             }
             let patch = RunFormatPatch::changed_from(
