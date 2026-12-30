@@ -17,7 +17,6 @@ pub(in crate::batch::dump) struct Blocks {
     headings: usize,
     sections: usize,
     blank: bool,
-    started: bool,
     waiting: Vec<usize>,
 }
 
@@ -268,17 +267,18 @@ pub(in crate::batch::dump) fn field_text(
             );
         }
         out.items.extend(runs);
+        field_warning(out, path);
     } else {
         out.marks.blocks.field(path, gaps);
     }
+    true
+}
+
+fn field_warning(out: &mut Out, path: &str) {
     out.warnings.push(Error::new(
         Code::UnsupportedElement,
-        format!(
-            "dump kept field results as ordinary text at {}",
-            node.positional_path()
-        ),
+        format!("dump kept field results as ordinary text at {path}"),
     ));
-    true
 }
 
 /// With more blocks than commands, keep visible text in order. A single

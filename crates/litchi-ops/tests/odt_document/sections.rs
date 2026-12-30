@@ -255,6 +255,12 @@ fn extra_blocks_cannot_displace_colours_at_the_command_limit() {
         let file = source(&format!("{}{extra}", red.repeat(4995)), RED);
         let dump = file.dump().unwrap();
         assert!(dump.items().len() <= 10_000);
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|w| w.to_string().contains("kept field results"))
+        );
         assert_eq!(
             dump.items()
                 .iter()

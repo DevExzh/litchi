@@ -80,7 +80,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     let mut room = budget.take(&out.items);
     out.marks.blocks.writing = true;
     out.marks.extra_runs.clear();
-    let mut parents = std::collections::HashMap::<String, Blocks>::new();
+    // Each cell is visited once. Its deferred children remain adjacent.
+    let mut previous = String::new();
+    let mut at = Blocks::default();
     let mut compact = false;
     // Complete required paragraphs before adding new siblings that could
     // shift them. A table promoted from a section can also shift a cell's
@@ -132,15 +134,18 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 before,
             } => {
                 let node = saved.resolve(source)?;
-                let at = parents.entry(parent.clone()).or_default();
+                let first = parent != &previous;
+                if first {
+                    previous.clone_from(parent);
+                    at = Blocks::default();
+                }
                 let (paragraphs, tables) = (*paragraphs, *tables);
                 if node.kind() == K::Section {
                     section = Some(format!("{parent}/section[{}]", at.sections + 1));
                 }
-                if parent != "/body" && paragraphs == 0 && before.is_none() && !at.started {
+                if parent != "/body" && paragraphs == 0 && before.is_none() && first {
                     out.remove(&format!("{parent}/p[1]"));
                 }
-                at.started = true;
                 let (mut p, mut t) = (at.paragraphs + paragraphs, at.tables + tables);
                 at.paragraphs = p;
                 at.tables = t;
@@ -181,6 +186,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             && next.take(&out.items[start..])
             && (section.is_none() || !compact && next.reserves(count - index - 1))
         {
+            if let Extra::Field(path, _) = &extra {
+                super::field_warning(out, path);
+            }
             budget = next;
             continue;
         }
@@ -219,12 +227,10 @@ fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) ->
                 .as_odt()
                 .and_then(|n| n.leaf())
                 .and_then(|n| n.attribute(litchi_odt::body::Attribute::Name));
-            format!(
-                "{} {:?} at {}",
-                node.kind(),
-                name.unwrap_or_default(),
-                node.positional_path()
-            )
+            match name {
+                Some(name) => format!("{} {name:?} at {}", node.kind(), node.positional_path()),
+                None => format!("{} at {}", node.kind(), node.positional_path()),
+            }
         },
         Extra::Field(path, _) => format!("field results at {path}"),
         Extra::Note(_, path) => format!("section structure at {path}"),
