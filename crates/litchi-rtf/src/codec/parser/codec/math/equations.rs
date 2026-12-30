@@ -54,7 +54,8 @@ impl Parser<'_> {
         let start = self.pos;
         // A math group may contain destinations we intentionally skip,
         // including the fallback picture. Never hide protection in them.
-        if super::super::group_has_protection(self.tokens, start.saturating_sub(1)) {
+        let end = super::super::group_end(self.tokens, start.saturating_sub(1));
+        if super::super::group_has_protection(self.tokens, start, end) {
             return Err(crate::Error::MalformedDocument(
                 "RTF protection controls cannot occur inside an equation".into(),
             ));
@@ -62,7 +63,6 @@ impl Parser<'_> {
         // A comment can start inside a math run and end outside the
         // equation. Resolve the markers even if the formula stays opaque.
         if story.is_none() {
-            let end = super::super::group_end(self.tokens, start.saturating_sub(1));
             while self.pos < end {
                 if self.is_math_comment_marker() {
                     self.pos += 1;
@@ -128,15 +128,11 @@ impl Parser<'_> {
                 // inert, including its picture, at the original anchor.
                 self.states.truncate(depth);
                 self.current_state_mut()?.formatting.font_ref = font;
-                self.pos = start;
                 let offset = self.token_offset(start.saturating_sub(1));
                 self.tolerance.record(
                     crate::leniency::DestinationDefect::UninterpretableDestination,
                     offset,
                 );
-                if let Some(entry) = self.text_provenance.equations.last_mut() {
-                    entry.runs = Vec::new();
-                }
                 None
             },
             Err(error) => return Err(error),
@@ -144,12 +140,21 @@ impl Parser<'_> {
         // Deleted runs are retained in the source, never projected as current
         // math. Keep their physical destinations in the count limit.
         if self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
-            || zone.is_some()
-                && self
-                    .text_provenance
-                    .equations
-                    .last()
-                    .is_some_and(|e| e.has_deletion && e.runs.is_empty())
+            || self.text_provenance.equations.last().is_some_and(|e| {
+                // Unknown trailing controls cannot restore a deleted run.
+                // If any unparsed content remains, keep the error visible.
+                e.has_deletion
+                    && e.runs.is_empty()
+                    && (zone.is_some()
+                        || self.tokens.get(self.pos..end).is_some_and(|tail| {
+                            tail.iter().all(|t| {
+                                matches!(
+                                    t,
+                                    Token::Control(ControlWord::Unknown(..)) | Token::CloseBrace
+                                )
+                            })
+                        }))
+            })
         {
             self.text_provenance.equations.pop();
             self.text_provenance.deleted_equations += 1;
@@ -157,6 +162,10 @@ impl Parser<'_> {
             return self.preserve_unknown_destination();
         }
         let Some(zone) = zone else {
+            self.pos = start;
+            if let Some(entry) = self.text_provenance.equations.last_mut() {
+                entry.runs = Vec::new();
+            }
             if story.is_some()
                 && self.current_state()?.destination == super::super::Destination::DocumentBody
             {

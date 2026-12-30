@@ -300,3 +300,19 @@ fn deletions_are_scoped_in_opaque_math_comments_and_text_boxes() {
         assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
     }
 }
+
+#[test]
+fn unknown_suffix_cannot_make_a_deleted_run_current() {
+    for (body, count) in [
+        (r"{\deleted{\mr gone}}\extension1", 0),
+        (r"{\mr here}{\deleted{\mr gone}}\extension1", 1),
+        (r"{\deleted{\mr gone}}\extension1{\mr here}", 1),
+    ] {
+        let input = format!(r"{{\rtf1 A{{\mmath{body}}}B}}");
+        let file = Package::parse(&input).unwrap();
+        assert_eq!(file.equation_count(), count, "{input}");
+        assert!(file.equation(0).is_none());
+        assert_eq!(file.text(), "AB");
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}

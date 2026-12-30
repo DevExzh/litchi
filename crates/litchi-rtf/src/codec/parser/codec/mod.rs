@@ -75,12 +75,12 @@ pub(super) fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> b
                     | ControlWord::Unknown(..)
             ))
         )
-        && !group_has_protection(tokens, start)
+        && !group_has_protection(tokens, start, group_end(tokens, start))
 }
 
-fn group_has_protection(tokens: &[Token<'_>], start: usize) -> bool {
+fn group_has_protection(tokens: &[Token<'_>], start: usize, end: usize) -> bool {
     tokens
-        .get(start..group_end(tokens, start))
+        .get(start..end)
         .unwrap_or_default()
         .iter()
         .any(|token| {
