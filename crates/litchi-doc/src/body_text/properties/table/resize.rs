@@ -96,7 +96,7 @@ impl Resize {
             // every existing chunk in its original place among other SPRMs.
             let record = &mut output[if parts[i].is_some() { i } else { i - 1 }];
             record.extend(codes[i].to_le_bytes());
-            record.push(bytes.len() as u8);
+            record.push(u8::try_from(bytes.len()).map_err(|_error| COMPLEX)?);
             record.extend_from_slice(bytes);
         }
         Ok(Some(output))
@@ -310,7 +310,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shading_moves_across_both_word_boundaries() {
+    fn shading_moves_across_both_word_boundaries() -> Result<()> {
         for codes in &SHADING {
             for count in [22u8, 24, 44, 46, 62] {
                 let mut body = op::SPRM_T_INSERT.to_le_bytes().to_vec();
@@ -322,7 +322,7 @@ mod tests {
                     body.extend(op::SPRM_T_TABLE_HEADER.to_le_bytes());
                     body.push(0);
                     body.extend(code.to_le_bytes());
-                    body.push(part.len() as u8);
+                    body.push(u8::try_from(part.len()).map_err(|_error| COMPLEX)?);
                     body.extend(part);
                 }
                 for at in [0, count - 1, count] {
@@ -331,29 +331,32 @@ mod tests {
                         count,
                         width: Some(100),
                     }
-                    .apply(&body)
-                    .unwrap();
+                    .apply(&body)?;
                     let remove = Resize {
                         at,
                         count: count + 1,
                         width: None,
                     }
-                    .apply(&add)
-                    .unwrap();
-                    let colors = |bytes: &[u8]| {
-                        records_of(bytes)
-                            .unwrap()
+                    .apply(&add)?;
+                    let colors = |bytes: &[u8]| -> Result<Vec<u8>> {
+                        let mut result = Vec::new();
+                        for r in records_of(bytes)?
                             .iter()
                             .filter(|r| codes.contains(&r.opcode))
-                            .flat_map(|r| r.operand_bytes().chunks_exact(10).map(|entry| entry[4]))
-                            .collect::<Vec<_>>()
+                        {
+                            assert_eq!(r.opcode, codes[result.len() / 22]);
+                            assert!(r.operand_bytes().len() <= 220);
+                            result.extend(r.operand_bytes().chunks_exact(10).map(|entry| entry[4]));
+                        }
+                        Ok(result)
                     };
                     let mut expected: Vec<_> = (0..count).collect();
-                    assert_eq!(colors(&remove), expected);
+                    assert_eq!(colors(&remove)?, expected);
                     expected.insert(usize::from(at), at.min(count - 1));
-                    assert_eq!(colors(&add), expected);
+                    assert_eq!(colors(&add)?, expected);
                 }
             }
         }
+        Ok(())
     }
 }
