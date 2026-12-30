@@ -44,11 +44,27 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &[
     prop("data", ValueType::Text, ADD_ONLY),
 ];
 
+pub(crate) static COLUMN_PROPS: &[PropSpec] = &[
+    prop("width", ValueType::Text, READ_ADD),
+    prop("text", ValueType::Text, ADD_ONLY),
+];
+
+pub(super) const COLUMN: super::ElementSpec<super::Kind> = super::element(
+    super::Kind::Column,
+    "column",
+    &["col", "column"],
+    &[super::Kind::Table],
+    &[],
+    &[],
+    &["/body/tbl[N]/col[N]"],
+    COLUMN_PROPS,
+);
+
 /// Cell properties in node and setter index order.
 pub(crate) static CELL_PROPS: &[PropSpec] = &[
-    read("text", ValueType::Text),
+    prop("text", ValueType::Text, READ_ADD),
     prop("fill", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("width", ValueType::Text, READ_SET),
+    prop("width", ValueType::Text, READ_SET_ADD),
     read("vmerge", ValueType::Token(&MERGE)),
     read("hmerge", ValueType::Token(&MERGE)),
     prop("valign", ValueType::Token(&TABLE_VERTICAL), READ_SET),

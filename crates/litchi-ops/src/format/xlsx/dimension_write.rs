@@ -51,6 +51,7 @@ pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &{
         p[5],
         AUTOFIT.readable(),
         name,
+        super::spec::COLUMN_PROPS[5],
     ]
 };
 
@@ -68,6 +69,7 @@ struct RowAssignments {
 struct ColumnAssignments {
     width: Option<Option<f64>>,
     autofit: Option<bool>,
+    format: Option<(String, Option<Box<str>>)>,
     hidden: Option<Option<bool>>,
     outline_level: Option<Option<i32>>,
     collapsed: Option<Option<bool>>,
@@ -127,7 +129,7 @@ pub(crate) fn try_set_dimensions(
                 )
             },
             DimensionKind::Column => {
-                let assignments = admit_columns(file, props)?;
+                let assignments = admit_columns(file, props, Some(limits))?;
                 (
                     column_charge(&assignments, limits)?,
                     DimensionAssignments::Column(assignments),
@@ -138,15 +140,44 @@ pub(crate) fn try_set_dimensions(
 
         let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        match assignments {
+        match &assignments {
             DimensionAssignments::Row(assignments) => {
-                apply_rows(&mut edit, &resolved.targets, &assignments)?;
+                apply_rows(&mut edit, &resolved.targets, assignments)?;
             },
             DimensionAssignments::Column(assignments) => {
-                apply_columns(&source, &mut edit, &resolved.targets, &assignments)?;
+                apply_columns(&source, &mut edit, &resolved.targets, assignments)?;
             },
         }
-        let native = edit.commit().map_err(|err| {
+        let format = match &assignments {
+            DimensionAssignments::Column(a) => a.format.as_ref(),
+            _ => None,
+        };
+        let result = if let Some((_, code)) = format {
+            let targets = resolved
+                .targets
+                .iter()
+                .map(|t| {
+                    let column = litchi_sheet::Column::new(t.index)
+                        .map_err(|_| out_of_range("invalid column"))?;
+                    Ok((t.sheet, column))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            edit.commit_column_format(&targets, code.as_deref())
+        } else {
+            edit.commit()
+        };
+        let native = result.map_err(|err| {
+            if let Some((key, _)) = format
+                && matches!(
+                    err,
+                    xlsx::Error::ColumnEditBlocked { .. }
+                        | xlsx::Error::Unsupported { .. }
+                        | xlsx::Error::EditBlocked { .. }
+                )
+            {
+                return Error::new(Code::UnsupportedProperty, err.to_string())
+                    .with_property_wire(key.as_str());
+            }
             if matches!(
                 err,
                 xlsx::Error::RowEditBlocked {
@@ -527,9 +558,32 @@ fn physical_width(file: &Xlsx, value: &PropValue<'_>) -> Result<Option<PropValue
     )))
 }
 
-fn admit_columns(file: &Xlsx, props: &Props<'_>) -> Result<ColumnAssignments> {
+fn admit_columns(
+    file: &Xlsx,
+    props: &Props<'_>,
+    limits: Option<&SemanticLimits>,
+) -> Result<ColumnAssignments> {
     let mut assignments = ColumnAssignments::default();
     for (key, value) in props.iter() {
+        let name = key.as_str();
+        if let Some(limits) = limits
+            && ["numberformat", "format", "numfmt"]
+                .iter()
+                .any(|k| name.eq_ignore_ascii_case(k))
+        {
+            assign_once(&mut assignments.format, "numberformat")
+                .map_err(|e| property_error(e, key))?;
+            let code = if value.is_null() {
+                None
+            } else {
+                let text = value
+                    .as_text()
+                    .ok_or_else(|| property_error(invalid_property("numberformat"), key))?;
+                Some(super::write::admit_number_format(text, name, limits)?)
+            };
+            assignments.format = Some((name.to_owned(), code));
+            continue;
+        }
         if key.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name) {
             AUTOFIT
                 .prepare(Operation::Set, value, |(), value| {
@@ -627,7 +681,7 @@ pub(super) fn insert_layout(
             .map_err(|_| invalid_property("height"))?;
         Ok((height, None, r.hidden.flatten().unwrap_or_default()))
     } else {
-        let c = admit_columns(file, props)?;
+        let c = admit_columns(file, props, None)?;
         let width = c
             .width
             .flatten()

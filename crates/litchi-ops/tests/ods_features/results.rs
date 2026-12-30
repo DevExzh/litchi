@@ -558,3 +558,375 @@ fn unresolved_names_and_labels_expire_but_literals_do_not() {
     }
     assert!(part(&out, "content.xml").contains(&stable));
 }
+
+fn set(
+    path: &'static str,
+    key: &'static str,
+    value: impl Into<litchi_ops::PropValue<'static>>,
+) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(litchi_ops::Props::from_wire([(key, value)]));
+    item
+}
+
+#[test]
+fn changed_inputs_reach_names_and_other_sheets_without_discarding_unrelated_results() {
+    let formulas = [
+        cell("SUM(Sales)", 3663),
+        cell("Total+1", 3664),
+        cell("[.B1]+1", 3665),
+        cell("ROWS(Sales)", 6),
+        cell("SUM([Data.B:.B])", 780),
+        cell("SUM([Data.A:.A])", 78),
+        cell("SUM([Data.A5:.A6])", 11),
+        cell("SUM([Data.A3:.A4])", 7),
+        cell("ROW([Data.A4])", 4),
+        cell("SUM(Region)", 7),
+        cell("INDIRECT(&quot;Data.A4&quot;)", 4),
+        cell("INDIRECT(&quot;Data.B4&quot;)", 40),
+    ]
+    .concat();
+    let names = r#"<table:named-expressions><table:named-expression table:name="Total" table:base-cell-address="$Data.$A$1" table:expression="of:=SUM(sales)"/><table:named-range table:name="Region" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$3:.$A$4"/></table:named-expressions>"#;
+    let file = sales(&formulas, names);
+    for edit in [
+        set("/Data/A4", "value", 99),
+        set("/Data/A4", "clear", true),
+        set("/Data/A4", "formula", "2+3"),
+    ] {
+        let edited = file.apply(edit.clone()).must();
+        for col in ['A', 'B', 'C', 'F', 'H', 'J', 'K'] {
+            assert_eq!(
+                cache(edited.file(), &format!("/Refs/{col}1")),
+                None,
+                "{col}"
+            );
+        }
+        for (col, value) in [
+            ('D', "6"),
+            ('E', "780"),
+            ('G', "11"),
+            ('I', "4"),
+            ('L', "40"),
+        ] {
+            assert_eq!(
+                cache(edited.file(), &format!("/Refs/{col}1")).as_deref(),
+                Some(value),
+                "{col}"
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let group = file
+                .batch([set("/Data/A5", "value", 5), edit.clone()], mode)
+                .must();
+            assert_eq!(
+                part(group.file(), "content.xml"),
+                part(edited.file(), "content.xml")
+            );
+            assert_eq!(
+                group
+                    .patch()
+                    .inverse()
+                    .apply(group.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}
+
+#[test]
+fn moving_copying_renaming_and_dropping_tabs_clear_only_affected_results() {
+    let refs = format!(
+        r#"<table:table-row>{}</table:table-row></table:table><table:table table:name="Third"><table:table-row>{}</table:table-row>"#,
+        [
+            cell("SHEETS()", 3),
+            cell("SHEET()", 2),
+            cell("SHEET([Third.A1])", 3),
+            cell("SUM([Data.A1:Third.A1])", 9),
+            cell("SHEETS([Data.A1:Third.A1])", 3),
+            cell("[Third.A1]", 5),
+            cell("INDIRECT(&quot;Third.A1&quot;)", 5),
+            cell("[.C1]*2", 6),
+        ]
+        .concat(),
+        cell("", 5),
+    );
+    let file = sheet(&refs, &SALES.replace("Data.A3:Data.C8", "Data.A3:Data.B5"));
+    let moved = file.move_to("/Third", pos(0)).must();
+    for c in ['B', 'C', 'D', 'E', 'H'] {
+        assert_eq!(cache(&moved, &format!("/Refs/{c}1")), None, "{c}");
+    }
+    assert_eq!(cache(&moved, "/Refs/A1").as_deref(), Some("3"));
+    assert_eq!(cache(&moved, "/Refs/F1").as_deref(), Some("5"));
+    let renamed = file.apply(set("/Third", "name", "Renamed")).must();
+    assert_eq!(cache(renamed.file(), "/Refs/G1"), None);
+    assert_eq!(cache(renamed.file(), "/Refs/F1").as_deref(), Some("5"));
+    let mut copy = BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Third".into());
+    let copied = file.apply(copy).must();
+    assert_eq!(cache(copied.file(), "/Refs/A1"), None);
+    assert_eq!(cache(copied.file(), "/Refs/B1").as_deref(), Some("2"));
+    let short = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell("SHEETS()", 2),
+            cell("SHEET()", 2)
+        ),
+        "",
+    );
+    let dropped = short.remove("/Data").must();
+    assert_eq!(cache(&dropped, "/Refs/A1"), None);
+    assert_eq!(cache(&dropped, "/Refs/B1"), None);
+}
+
+#[test]
+fn refused_cell_names_its_wire_item_even_after_noops_and_other_sheets() {
+    let bad = r#"<table:table-row><table:table-cell table:formula="of:=NA()" office:value-type="string" calcext:value-type="error"><text:p>#N/A</text:p></table:table-cell></table:table-row>"#;
+    let file = sheet(bad, "");
+    let items = [
+        set("/Data/A2", "value", 2),
+        set("/Data/B1", "value", 55),
+        set("/Refs/A1", "value", 77),
+        set("/Data/B2", "value", 44),
+    ];
+    assert_eq!(
+        file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+        Some(2)
+    );
+    let best = file.batch(&items, BatchMode::BestEffort).must();
+    assert!(matches!(&best.value()[2], litchi_ops::ItemResult::Failed(e) if e.item()==Some(2)));
+    assert_eq!(
+        prop(best.file(), "/Data/B2", "value").as_deref(),
+        Some("44")
+    );
+}
+
+#[test]
+fn a_supplied_result_belongs_to_its_place_in_the_batch() {
+    use litchi_ops::{Key, Props};
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}</table:table-row>",
+            cell("[Data.A1]*2", 2)
+        ),
+        "",
+    );
+    let value = Key::wire("value");
+    let formula = Key::wire("formula");
+    for props in [
+        Props::new()
+            .with(value.clone(), 6)
+            .with(formula.clone(), "[Data.A1]*2"),
+        Props::new()
+            .with(formula.clone(), "[Data.A1]*2")
+            .with(value.clone(), 6),
+    ] {
+        let mut supplied = BatchItem::new("set");
+        supplied.path = Some("/Refs/A1".into());
+        supplied.props = Some(props);
+        let change = set("/Data/A1", "value", 3);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let forward = file.batch([&change, &supplied], mode).must();
+            if mode == BatchMode::Atomic {
+                assert_eq!(forward.diagnostics().commits(), 1);
+            }
+            assert_eq!(cache(forward.file(), "/Refs/A1").as_deref(), Some("6"));
+            let reverse = file.batch([&supplied, &change], mode).must();
+            assert_eq!(cache(reverse.file(), "/Refs/A1"), None);
+        }
+    }
+}
+
+#[test]
+fn many_supplied_results_share_one_edit_across_sheets() {
+    use litchi_ops::Key;
+    let file = sheet("<table:table-row/>", "");
+    let mut items = vec![set("/Data/A1", "value", 7)];
+    for r in 1..=200 {
+        let mut item = set("/Refs/A1", "formula", "[Data.A1]*2");
+        item.path = Some(format!("/Refs/A{r}").into());
+        item.props.as_mut().unwrap().push(Key::wire("value"), 14);
+        items.push(item);
+    }
+    let batch = file.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(cache(batch.file(), "/Refs/A200").as_deref(), Some("14"));
+    items.rotate_left(1);
+    let batch = file.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(cache(batch.file(), "/Refs/A200"), None);
+}
+
+#[test]
+fn a_matrix_has_one_origin_even_for_relative_inputs() {
+    let anchor = cell("[Data.A1:.A2]*2",2).replace(" table:formula",r#" table:number-matrix-rows-spanned="2" table:number-matrix-columns-spanned="1" table:formula"#);
+    let file = sheet(
+        &format!(
+            "<table:table-row>{anchor}{}</table:table-row><table:table-row>{}</table:table-row>",
+            cell("SUM([.A1:.A2])", 6),
+            cell("", 4)
+        ),
+        "",
+    );
+    for at in ["/Data/B3", "/Data/A2"] {
+        let edited = file.apply(set(at, "value", 99)).must();
+        let changed = at == "/Data/A2";
+        assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), changed);
+        assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), changed);
+        assert_eq!(
+            part(edited.file(), "content.xml")
+                .rsplit_once("table:name=\"Refs\"")
+                .unwrap()
+                .1
+                .contains(&cell("", 4)),
+            !changed
+        );
+    }
+}
+
+#[test]
+fn an_external_reference_does_not_read_the_local_grid() {
+    let ext = "['file:///missing.ods'#$Data.A1]";
+    let plain = cell(ext, 77);
+    let mixed = cell(&format!("{ext}+[Data.A1]"), 78);
+    let addin = cell("[1]!custom([Data.A1])", 9);
+    let file = sheet(
+        &format!("<table:table-row>{plain}{mixed}{addin}</table:table-row>"),
+        "",
+    );
+    for at in ["/Data/B2", "/Data/A1"] {
+        let edited = file.apply(set(at, "value", 42)).must();
+        assert!(part(edited.file(), "content.xml").contains(&plain));
+        assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), at == "/Data/A1");
+        assert_eq!(cache(edited.file(), "/Refs/C1").is_none(), at == "/Data/A1");
+    }
+}
+
+#[test]
+fn conditional_sums_read_the_projected_rectangle_only() {
+    for function in ["SUMIF", "AVERAGEIF"] {
+        let sum = function == "SUMIF";
+        let total = if sum { 50 } else { 25 };
+        let refs = format!(
+            "<table:table-row>{}</table:table-row>",
+            [
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;1&quot;;[Data.B1:.B3])"),
+                    total
+                ),
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;1&quot;;[Data.B1])"),
+                    total
+                ),
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;1&quot;;[Data.B1:.B6])"),
+                    total
+                ),
+                cell("[.B1]*2", total * 2),
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;0&quot;)"),
+                    if sum { 6 } else { 2 }
+                ),
+            ]
+            .concat()
+        );
+        let file = sheet(&refs, "");
+        for at in ["/Refs/G1", "/Data/B5", "/Data/B3", "/Data/A2"] {
+            let edited = file.apply(set(at, "value", 99)).must();
+            for col in 'A'..='E' {
+                let hit = at == "/Data/A2" || at == "/Data/B3" && col != 'E';
+                let path = format!("/Refs/{col}1");
+                assert_eq!(
+                    cache(edited.file(), &path),
+                    if hit { None } else { cache(&file, &path) },
+                    "{function} {at} {path}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_intersection_reads_only_its_operands() {
+    let f = cell("SUM([Data.A1:.B2]![Data.B1:.B3])", 30);
+    let file = sheet(&format!("<table:table-row>{f}</table:table-row>"), "");
+    for at in ["/Data/B4", "/Data/B1"] {
+        let edited = file.apply(set(at, "value", 98)).must();
+        assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), at == "/Data/B1");
+    }
+}
+
+#[test]
+fn removing_a_sheet_removes_its_database_input() {
+    let file = sales(&(cell("SUM(Sales)", 3663) + &cell("[.A1]+1", 3664)), "");
+    let out = file.remove("/Data").must();
+    assert_eq!(cache(&out, "/Refs/A1"), None);
+    assert_eq!(cache(&out, "/Refs/B1"), None);
+}
+
+#[test]
+fn a_projection_into_an_external_file_cannot_extend_into_local_cells() {
+    let ext = "['file:///missing.ods'#$Data.B1]";
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell(&format!("SUMIF([Data.A1:.A3];1;{ext})"), 10),
+            cell(&format!("AVERAGEIF({ext};1;{ext})"), 1)
+        ),
+        "",
+    );
+    for at in ["/Data/B1", "/Data/A1"] {
+        let edited = file.apply(set(at, "value", 42)).must();
+        assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), at == "/Data/A1");
+        assert_eq!(cache(edited.file(), "/Refs/B1").as_deref(), Some("1"));
+    }
+}
+
+#[test]
+fn a_broken_reference_has_no_cell_dependency() {
+    let names = r##"<table:named-expressions><table:named-range table:name="Gone" table:base-cell-address="$Data.$A$1" table:cell-range-address="#REF!"/></table:named-expressions>"##;
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell("IFERROR(Gone;9)", 9),
+            cell("IFERROR([.#REF!];[Data.B1])", 10)
+        ),
+        names,
+    );
+    for at in ["/Data/A1", "/Data/B1"] {
+        let edited = file.apply(set(at, "value", 42)).must();
+        assert_eq!(cache(edited.file(), "/Refs/A1").as_deref(), Some("9"));
+        assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), at == "/Data/B1");
+    }
+}
+
+#[test]
+fn intersections_of_names_keep_unrelated_results() {
+    let names = r#"<table:named-expressions><table:named-range table:name="Part" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$3:.$A$4"/></table:named-expressions>"#;
+    let file = sales(&cell("SUM(Sales!Part)", 7), names);
+    for at in ["/Data/A1", "/Data/A3"] {
+        let out = file.apply(set(at, "value", 99)).must();
+        assert_eq!(cache(out.file(), "/Refs/A1").is_none(), at == "/Data/A3");
+    }
+}
+
+#[test]
+fn moving_a_sheet_can_change_which_part_of_a_cycle_calc_evaluates_first() {
+    let subtotal = r#"<table:table-cell table:formula="of:=SUBTOTAL(109;Sales)" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>Err:522</text:p></table:table-cell>"#;
+    let file = sales(
+        &format!("{subtotal}{}{}", cell("COUNT([.A1])", 0), cell("2+3", 5)),
+        "",
+    );
+    let xml =
+        part(&file, "content.xml").replacen(&cell("", 3), &cell("MATCH(5;[Refs.A1:.C1];0)", 3), 1);
+    let book = packed(&xml).must();
+    let moved = book.move_to("/Refs", pos(0)).must();
+    for path in ["/Refs/A1", "/Refs/B1", "/Data/A3"] {
+        assert_eq!(cache(&moved, path), None, "{path}");
+    }
+    assert_eq!(cache(&moved, "/Refs/C1").as_deref(), Some("5"));
+}

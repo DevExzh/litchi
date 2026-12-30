@@ -177,7 +177,7 @@ pub(super) fn form_value(form: &LegacyFormField, index: usize) -> Option<Value<'
     }
 }
 
-pub(super) fn date(time: DateTime) -> String {
+pub(crate) fn date(time: DateTime) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:00",
         time.year, time.month, time.day, time.hour, time.minute

@@ -64,6 +64,40 @@ impl super::Node<'_> {
     }
 }
 
+use crate::format::workbook::drawing::PICTURE_PROPS as FIELDS;
+use crate::node::spec::PropSpec;
+use litchi_xlsx::Rect;
+
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = [FIELDS[0]; FIELDS.len() + 1];
+    let (base, extra) = props.split_at_mut(FIELDS.len());
+    base.copy_from_slice(FIELDS);
+    extra[0] = PropSpec::new("anchoredTo", super::TEXT);
+    props
+};
+
+fn area(element: &Element) -> Option<Rect> {
+    let placement = element.placement?;
+    placement.validate().ok()?;
+    let (from, bottom, right) = match placement {
+        Placement::OneCell { from, .. } => (from, from.row + 1, from.col + 1),
+        Placement::TwoCell { from, to } => (
+            from,
+            to.row + u32::from(to.row_offset > 0),
+            to.col + u32::from(to.col_offset > 0),
+        ),
+        _ => return None,
+    };
+    Rect::at(from.row, from.col, bottom, right).ok()
+}
+
+pub(super) fn value<'a>(element: &'a Element, index: usize, sheet: &str) -> Option<Value<'a>> {
+    if index == FIELDS.len() {
+        return Some(super::owned(format!("/{sheet}/{}", area(element)?.a1())));
+    }
+    picture_value(element, index)
+}
+
 impl super::Node<'_> {
     pub(crate) fn content(
         &self,

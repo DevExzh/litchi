@@ -501,6 +501,13 @@ fn parse_underline(
 
 /// Read a run fragment's direct properties.
 pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Result<Run> {
+    with_field(xml, inherited).map(|(run, _)| run)
+}
+
+pub(super) fn with_field(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Result<(Run, Option<bool>)> {
     parse_with(xml, inherited, Reader::default())
 }
 
@@ -513,13 +520,16 @@ pub(crate) fn parse_style_run(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>
             ..Reader::default()
         },
     )
+    .map(|(run, _)| run)
 }
 
 fn parse_with(
     xml: &[u8],
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
     mut reader: Reader,
-) -> Result<Run> {
+) -> Result<(Run, Option<bool>)> {
+    let mut dirty = None;
+    let mut seen = false;
     scan::walk(
         xml,
         inherited,
@@ -527,6 +537,20 @@ fn parse_with(
         &[b"rPr"],
         "run",
         &mut |context, site, local, element| match site {
+            Site::Field => {
+                let mut begin = false;
+                let mut flag = None;
+                let parsed = context.attributes(element, |name, value| match name {
+                    b"fldCharType" => begin = value == "begin",
+                    b"dirty" => flag = on_off(&value),
+                    _ => {},
+                });
+                if begin {
+                    dirty = if seen || parsed.is_err() { None } else { flag };
+                    seen = true;
+                }
+                Ok(())
+            },
             Site::Property(_) => reader.property(context, local, element),
             Site::Effect { mark: false, raw } => {
                 reader.effect(local, raw);
@@ -535,7 +559,7 @@ fn parse_with(
             Site::Effect { .. } | Site::Nested(..) => Ok(()),
         },
     )?;
-    Ok(reader.finish())
+    Ok((reader.finish(), dirty))
 }
 
 impl std::fmt::Debug for Run {

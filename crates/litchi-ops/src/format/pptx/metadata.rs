@@ -14,7 +14,6 @@ use super::write::{Commit, Proof, native_snapshot_budget};
 use super::{Editable, Pptx, PptxOwner, PptxState};
 use crate::error::Result;
 use crate::format::metadata::{self, Assignments};
-use crate::format::signature::Opened;
 use crate::options::OpenOptions;
 use crate::props::Props;
 use crate::target::TargetArg;
@@ -152,7 +151,7 @@ impl Pptx {
     /// Adopt an eager metadata revision with its committed metadata cached.
     fn adopt_metadata(&self, package: Arc<pptx::Package>, metadata: Metadata) -> Self {
         let source_guard = self.eager_source_guard();
-        Self(Opened::new(PptxState {
+        Self(self.0.committed(PptxState {
             owner: PptxOwner::Eager(package),
             source_guard,
             metadata: OnceLock::from(Some(metadata).filter(Metadata::has_data)),
@@ -174,7 +173,6 @@ impl Pptx {
             cells: std::sync::Mutex::new(None),
             notes: std::sync::Mutex::new(None),
         }))
-        .with_origin(self.origin())
     }
 }
 
