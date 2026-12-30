@@ -219,6 +219,7 @@ impl Shift<'_> {
                     names: used..graph.names.len(),
                     all,
                     text,
+                    visible: false,
                     dirty: false,
                 });
             }
@@ -368,6 +369,7 @@ struct Node {
     all: bool,
     /// It shows the text of a formula it names.
     text: bool,
+    visible: bool,
     dirty: bool,
 }
 
@@ -378,6 +380,9 @@ struct Graph {
     bounds: Vec<Option<(usize, usize, [u32; 4])>>,
     // Name, table, date or visibility changes need not edit a stored cell.
     other_inputs: bool,
+    // Keep visibility separate from value changes. SUM and SUBTOTAL
+    // may read the same name but only one observes hidden rows.
+    hidden_names: Vec<bool>,
     nodes: Vec<Node>,
     areas: Vec<(usize, usize, [u32; 4])>,
     names: Vec<usize>,
@@ -399,7 +404,20 @@ impl Graph {
                 if node.dirty {
                     continue;
                 }
-                node.dirty = pass == PASSES
+                let hidden = !self.hidden_names.is_empty()
+                    && (node.visible || matches!(node.target, Target::Name(_)))
+                    && self.names[node.names.clone()]
+                        .iter()
+                        .any(|&n| self.hidden_names.get(n).copied().unwrap_or(true));
+                if hidden
+                    && let Target::Name(n) = node.target
+                    && let Some(mark) = self.hidden_names.get_mut(n)
+                    && !*mark
+                {
+                    *mark = true;
+                    changed = true;
+                }
+                node.dirty = node.visible && hidden || pass == PASSES
                     || node.all && (self.other_inputs || !cells.is_empty())
                     || self.names[node.names.clone()]
                         .iter()

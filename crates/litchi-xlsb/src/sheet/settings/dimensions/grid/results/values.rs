@@ -114,6 +114,9 @@ impl crate::Workbook {
             .resize(self.defined_names().len(), Name::default());
         if !effects.names.is_empty() {
             graph.bounds.resize(effects.names.len(), None);
+            if !inputs.hidden.is_empty() {
+                graph.hidden_names.resize(effects.names.len(), false);
+            }
             let mut n = 0;
             for item in Records::new(self.package.main_document_part()?.blob(), limits) {
                 let rec = item?;
@@ -165,6 +168,7 @@ impl crate::Workbook {
                         names: 0..0,
                         all: false,
                         text: false,
+                        visible: false,
                         dirty: false,
                     });
                     continue;
@@ -238,6 +242,7 @@ impl Inputs<'_> {
                 names: used..used,
                 all: true,
                 text: false,
+                visible: false,
                 dirty: false,
             });
             return;
@@ -329,12 +334,19 @@ impl Inputs<'_> {
         {
             *slot = Some(*area);
         }
-        if visible {
-            all |= graph.areas[areas..].iter().any(|&(a, b, r)| {
+        if !self.hidden.is_empty() && (visible || matches!(target, Target::Name(_))) {
+            let hidden = graph.areas[areas..].iter().any(|&(a, b, r)| {
                 self.hidden
                     .iter()
                     .any(|&(s, row)| (a..=b).contains(&s) && (r[0]..=r[1]).contains(&row))
             });
+            all |= visible && hidden;
+            if hidden
+                && let Target::Name(n) = target
+                && let Some(mark) = graph.hidden_names.get_mut(n)
+            {
+                *mark = true;
+            }
         }
 
         if all || text || areas != graph.areas.len() || used != graph.names.len() {
@@ -344,6 +356,7 @@ impl Inputs<'_> {
                 names: used..graph.names.len(),
                 all,
                 text,
+                visible,
                 dirty: false,
             });
         }
