@@ -182,6 +182,11 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                         litchi_ops::conversion::Reason::UnmappedSourceItem { .. }
                     ))
                     || (show_pivots && f.category == Category::Pivots)
+                    || (f.category == Category::TrackedChanges
+                        && matches!(
+                            f.reason,
+                            litchi_ops::conversion::Reason::FormattingProperty { .. }
+                        ))
                     || (matches!(
                         exported.target,
                         litchi_core::FileFormat::Xls | litchi_core::FileFormat::Xlsx

@@ -345,9 +345,10 @@ fn finish_doc(
 }
 
 fn write_doc(
-    (document, resources): model::Composition,
+    (mut document, resources): model::Composition,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
+    to_doc::revisions::prepare(&mut document, recorder)?;
     let expected = recorder
         .options()
         .verify_output

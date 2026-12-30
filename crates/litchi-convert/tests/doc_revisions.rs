@@ -1,0 +1,245 @@
+//! Current text and review history of conversions to binary Word.
+#![cfg(feature = "word")]
+
+use litchi_convert::{Category, FileFormat, Options, convert};
+use litchi_doc::{Package, tracked_revision::RevisionKind};
+
+const REVIEW: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/word/word-review-controls.docx");
+const MOVES: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/word/word-tracked-moves.docx");
+
+fn doc(input: &[u8]) -> Package {
+    let output = convert(input, FileFormat::Doc, &Options::new()).unwrap();
+    Package::from_bytes(&output.output).unwrap()
+}
+
+fn review(package: &Package, accept: bool) -> String {
+    let mut edit = package.edit_tracked_revisions().unwrap();
+    for _ in edit.revisions().unwrap() {
+        if accept {
+            edit.accept(0).unwrap();
+        } else {
+            edit.reject(0).unwrap();
+        }
+    }
+    let commit = edit.commit().unwrap();
+    let reopened = commit.package();
+    assert!(reopened.tracked_revisions().unwrap().is_empty());
+    reopened.document().text().unwrap()
+}
+
+#[test]
+fn replacement_ends_before_the_unchanged_paragraph_mark() {
+    let package = doc(REVIEW);
+    let revisions = package.tracked_revisions().unwrap();
+    assert_eq!(revisions.len(), 2);
+    for (rev, kind) in revisions
+        .iter()
+        .zip([RevisionKind::Insertion, RevisionKind::Deletion])
+    {
+        assert_eq!(rev.kind, kind);
+        assert_eq!(rev.author, "Ryker Zhu");
+        let date = rev.timestamp.unwrap();
+        assert_eq!(
+            (date.year, date.month, date.day, date.hour, date.minute),
+            (2026, 10, 15, 13, 49)
+        );
+        assert_eq!(rev.end_cp - rev.start_cp, 17);
+    }
+    let current = package.document().text().unwrap();
+    assert!(current.contains("REVIEW_INSERT_003"));
+    assert!(!current.contains("REVIEW_DELETE_003"));
+    assert_eq!(review(&package, true), current);
+    assert_eq!(
+        review(&package, false),
+        current.replace("REVIEW_INSERT_003", "REVIEW_DELETE_003")
+    );
+}
+
+#[test]
+fn moving_a_paragraph_tracks_its_boundary_at_both_ends() {
+    let package = doc(MOVES);
+    let original = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/word/word-tracked-moves.doc"
+    ))
+    .unwrap();
+    for accept in [false, true] {
+        assert_eq!(review(&package, accept), review(&original, accept));
+    }
+}
+
+#[test]
+fn deleted_word_and_cell_do_not_become_ordinary_text() {
+    let input = include_bytes!("../../../test-data/officecli/examples/word/revisions.docx");
+    let output = convert(input, FileFormat::Doc, &Options::new()).unwrap();
+    let package = Package::from_bytes(&output.output).unwrap();
+    let text = package.document().text().unwrap();
+    for removed in [
+        "OBSOLETE",
+        "tracked-deleted",
+        "being relocated",
+        "row3 a",
+        "as a DELETION",
+    ] {
+        assert!(!text.contains(removed), "{removed}: {text}");
+    }
+    for kept in [
+        "row3 b",
+        "row3 c",
+        "The cat jumped",
+        "Replace BAZ",
+        "Destination:",
+    ] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+    assert!(
+        output
+            .report
+            .findings_in(Category::TrackedChanges)
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
+fn changes_in_other_stories_settle_before_binary_publication() {
+    use litchi_docx::compose::{
+        Block, Comment, Document, HeaderFooterSet, Inline, Note, NoteKind, Paragraph, Revision,
+        RevisionKind, RunProps, Section, write,
+    };
+    let change = |kind| RunProps {
+        revision: Some(Revision {
+            kind,
+            author: "Ada".into(),
+            date: None,
+        }),
+        ..Default::default()
+    };
+    let story = |label: &str| {
+        vec![Block::Paragraph(Paragraph {
+            inlines: vec![
+                Inline::Text {
+                    text: format!("old{label}"),
+                    props: change(RevisionKind::Deleted),
+                },
+                Inline::Text {
+                    text: format!("new{label}"),
+                    props: change(RevisionKind::Inserted),
+                },
+            ],
+            ..Default::default()
+        })]
+    };
+    let source = Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![
+                Inline::Text {
+                    text: "body".into(),
+                    props: Default::default(),
+                },
+                Inline::NoteReference {
+                    kind: NoteKind::Footnote,
+                    index: 0,
+                    props: Default::default(),
+                },
+                Inline::NoteReference {
+                    kind: NoteKind::Endnote,
+                    index: 0,
+                    props: Default::default(),
+                },
+                Inline::CommentReference {
+                    index: 0,
+                    props: Default::default(),
+                },
+            ],
+            ..Default::default()
+        })],
+        sections: vec![Section {
+            end: 1,
+            props: Default::default(),
+            headers: HeaderFooterSet {
+                default: Some(story("header")),
+                ..Default::default()
+            },
+            footers: HeaderFooterSet {
+                default: Some(story("footer")),
+                ..Default::default()
+            },
+        }],
+        comments: vec![Comment {
+            author: "Ada".into(),
+            blocks: story("comment"),
+            ..Default::default()
+        }],
+        footnotes: vec![Note {
+            blocks: story("footnote"),
+        }],
+        endnotes: vec![Note {
+            blocks: story("endnote"),
+        }],
+        ..Default::default()
+    };
+    let bytes = write(&source).unwrap().package.to_bytes().unwrap();
+    let output = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    assert_eq!(
+        output.report.findings_in(Category::TrackedChanges).count(),
+        1
+    );
+    let package = Package::from_bytes(&output.output).unwrap();
+    let text = package.document().text().unwrap();
+    for label in ["header", "footer", "footnote", "endnote", "comment"] {
+        assert!(!text.contains(&format!("old{label}")), "{text}");
+        assert!(text.contains(&format!("new{label}")), "{text}");
+    }
+}
+
+#[cfg(all(feature = "odt", feature = "rtf"))]
+#[test]
+fn rtf_and_odt_deletions_are_also_native_in_doc() {
+    for target in [FileFormat::Rtf, FileFormat::Odt] {
+        let other = convert(REVIEW, target, &Options::new()).unwrap();
+        let package = doc(&other.output);
+        let visible = package.document().text().unwrap();
+        assert!(visible.contains("REVIEW_INSERT_003"));
+        assert!(!visible.contains("REVIEW_DELETE_003"));
+        assert!(review(&package, false).contains("REVIEW_DELETE_003"));
+    }
+}
+
+#[test]
+fn removed_structures_are_not_flattened_into_the_story() {
+    let mut source = litchi_opc::OpcPackage::from_bytes(REVIEW, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    let xml = String::from_utf8(source.get_part(&uri).unwrap().blob().to_vec()).unwrap();
+    let (before, _) = xml.split_once("<w:body>").unwrap();
+    let body = r#"
+      <w:p>
+        <w:r><w:t>Public</w:t></w:r>
+        <w:del w:id="1" w:author="A">
+          <w:ins w:id="2" w:author="B"><w:r><w:t>secret nested</w:t></w:r></w:ins>
+          <w:fldSimple w:instr=" AUTHOR "><w:r><w:delText>secret author</w:delText></w:r></w:fldSimple>
+          <m:oMath><m:r><m:t>secret</m:t></m:r></m:oMath>
+        </w:del>
+      </w:p>
+      <w:tbl>
+        <w:tr><w:trPr><w:del w:id="3" w:author="A"/></w:trPr><w:tc><w:p><w:r><w:t>secret row</w:t></w:r></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p><w:r><w:t>Visible</w:t></w:r></w:p></w:tc></w:tr>
+      </w:tbl>
+      <w:p><w:r><w:drawing><wp:anchor><w:txbxContent><w:p>
+        <w:moveFrom w:id="4" w:author="A"><w:r><w:t>secret box</w:t></w:r></w:moveFrom>
+        <w:r><w:t>Caption</w:t></w:r>
+      </w:p></w:txbxContent></wp:anchor></w:drawing></w:r></w:p>"#;
+    let modified = format!("{before}<w:body>{body}</w:body></w:document>");
+    source
+        .replace_part_payloads(vec![(uri, modified.into_bytes())])
+        .unwrap();
+    let mut bytes = Vec::new();
+    source.write_to(&mut bytes).unwrap();
+    let package = doc(&bytes);
+    let text = package.document().text().unwrap();
+    assert!(!text.contains("secret"), "{text}");
+    for word in ["Public", "Visible", "Caption"] {
+        assert!(text.contains(word), "{text}");
+    }
+}
