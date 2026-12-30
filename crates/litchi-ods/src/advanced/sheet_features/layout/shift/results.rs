@@ -22,12 +22,19 @@ impl Area {
     }
 }
 
-struct Formula {
+#[derive(Clone, Copy)]
+enum Scan {
+    Splice,
+    Inputs(Area),
+}
+
+struct Formula<'a> {
     span: usize,
     edit: usize,
     at: Area,
     matrix: bool,
-    text: String,
+    text: std::borrow::Cow<'a, str>,
+    named: bool,
 }
 
 // LOOKUP can read past its result vector. SUMIF and AVERAGEIF always
@@ -83,10 +90,10 @@ impl Readers {
 }
 
 #[derive(Default)]
-pub(super) struct Results {
+pub(super) struct Results<'a> {
     sheets: HashMap<String, usize>,
     names: HashMap<(usize, String), usize>,
-    formulas: Vec<Formula>,
+    formulas: Vec<Formula<'a>>,
     matrix_end: u32,
     members: Readers,
     here: Area,
@@ -103,7 +110,7 @@ pub(super) struct Results {
     removed: Vec<(u32, u32)>,
 }
 
-impl Results {
+impl Results<'_> {
     pub(super) fn database(
         &mut self,
         span: usize,
@@ -133,7 +140,25 @@ impl Results {
                 r + 1,
                 sf::column_letters(x),
                 y + 1
-            ),
+            )
+            .into(),
+            named: true,
+        });
+    }
+
+    fn definition(&mut self, name: &str, local: usize, span: usize, edit: usize, text: String) {
+        self.names
+            .insert((local, name.to_lowercase()), self.formulas.len());
+        self.formulas.push(Formula {
+            span,
+            edit,
+            at: Area {
+                sheet: local,
+                ..Area::default()
+            },
+            matrix: false,
+            text: text.into(),
+            named: true,
         });
     }
 
@@ -225,7 +250,8 @@ impl Results {
                         edit,
                         at,
                         matrix: at.hi != self.here.hi,
-                        text: text.to_owned(),
+                        text: text.to_owned().into(),
+                        named: false,
                     });
                 }
             },
@@ -238,22 +264,11 @@ impl Results {
                     .and_then(|p| grid.spans[p].parent)
                     .filter(|&p| sf::is_element(&grid.spans[p], TABLE, "table"))
                     .unwrap_or(0);
-                self.names
-                    .insert((local, name.to_lowercase()), self.formulas.len());
                 let text = attr("table:expression").map_or_else(
                     || format!("[{}]", attr("table:cell-range-address").unwrap_or("")),
                     str::to_owned,
                 );
-                self.formulas.push(Formula {
-                    span: index,
-                    edit,
-                    at: Area {
-                        sheet: local,
-                        ..Area::default()
-                    },
-                    matrix: false,
-                    text,
-                });
+                self.definition(name, local, index, edit, text);
             },
             _ => {},
         }
@@ -297,7 +312,7 @@ fn body(text: &str) -> &str {
         .trim()
 }
 
-impl Results {
+impl Results<'_> {
     fn name(&self, sheet: usize, token: &str) -> Option<usize> {
         if self.names.is_empty() || token.starts_with('[') {
             return None;
@@ -363,7 +378,7 @@ impl Results {
 
     fn scan(
         &self,
-        grid: Option<&Grid<'_>>,
+        scan: Scan,
         change: Change<'_>,
         inputs: &mut Vec<(Area, usize)>,
         links: &mut HashMap<usize, Vec<usize>>,
@@ -386,7 +401,7 @@ impl Results {
             }
         };
         for (index, f) in self.formulas.iter().enumerate() {
-            let named = grid.is_some_and(|g| g.spans[f.span].local != "table-cell");
+            let named = f.named;
             let moved = self.touched(f.at, change);
             let text = body(&f.text);
             let mut rest = text;
@@ -479,7 +494,7 @@ impl Results {
                         // Concatenation, a name or a mode flag can change
                         // the address and must take the dynamic path.
                         if call == Indirect
-                            && grid.is_some()
+                            && matches!(scan, Scan::Splice)
                             && !named
                             && let Some((raw, tail)) = rest.trim_start()[1..]
                                 .trim_start()
@@ -542,12 +557,6 @@ impl Results {
                 {
                     continue;
                 }
-                // The quick check has no name catalog. Even a token that
-                // looks like a cell (DB1) can name a database range.
-                if grid.is_none() && !token.starts_with('[') {
-                    pending.push(index);
-                    break;
-                }
                 let mut addr = token;
                 if let Some(n) = self.name(f.at.sheet, token) {
                     let definition = body(&self.formulas[n].text);
@@ -574,6 +583,10 @@ impl Results {
                         links.entry(n).or_default().push(index);
                         continue;
                     }
+                } else if !matches!(scan, Scan::Splice) && !token.starts_with('[') {
+                    // Even a cell-shaped word can be an unknown database name.
+                    pending.push(index);
+                    break;
                 }
                 // The quoted IRI and its following # select another file,
                 // even when that file has a sheet with a local name.
@@ -625,6 +638,15 @@ impl Results {
                             lookup.result = Some(size);
                         }
                     }
+                }
+                // During the preliminary check a single possible reader
+                // suffices. Leave the reverse index to the splice planner.
+                if let Scan::Inputs(bounds) = scan {
+                    if area.sheet != last || area.overlaps(bounds) {
+                        pending.push(index);
+                        return expressions;
+                    }
+                    continue;
                 }
                 // Only a direct range argument can inherit its function's
                 // range semantics. Operators can force scalar intersection
@@ -732,7 +754,7 @@ impl Results {
         let mut pending = Vec::new();
         let mut dynamic = Vec::new();
         let mut expressions = self.scan(
-            Some(grid),
+            Scan::Splice,
             change,
             &mut inputs,
             &mut links,

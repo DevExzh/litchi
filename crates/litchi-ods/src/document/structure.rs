@@ -29,7 +29,12 @@ impl Edit {
     ) -> litchi_core::Result<Option<crate::package::Archive>> {
         if writes.is_empty()
             || !package.content_xml().contains(":formula")
-            || shift::results::independent(sheets, writes)
+            || self.steps.is_empty()
+                && self
+                    .before
+                    .workbook
+                    .get()
+                    .is_some_and(|book| shift::results::independent(book, sheets, writes))
         {
             return Ok(None);
         }

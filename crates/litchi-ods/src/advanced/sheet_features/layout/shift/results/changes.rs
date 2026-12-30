@@ -36,16 +36,14 @@ impl Input {
     }
 }
 
-// With the worksheet already decoded, the usual single-sheet run can
-// rule out all readers without opening the XML again. Only the first
-// dependency matters here. A name, matrix or repeated formula that needs
-// more context falls through to the full splice plan.
-pub(crate) fn independent(sheets: &[Sheet], writes: &[Input]) -> bool {
+// The worksheet pass already decoded the formulas and their name catalogs.
+pub(crate) fn independent(book: &crate::Workbook, sheets: &[Sheet], writes: &[Input]) -> bool {
+    use crate::names::Definition;
     let Some(first) = writes.first() else {
         return true;
     };
     let mut bounds = Area {
-        sheet: first.sheet,
+        sheet: first.sheet + 1,
         lo: first.at,
         hi: first.at,
     };
@@ -63,41 +61,60 @@ pub(crate) fn independent(sheets: &[Sheet], writes: &[Input]) -> bool {
         ..Results::default()
     };
     for (sheet, data) in sheets.iter().enumerate() {
-        tracker.sheets.insert(data.name.to_lowercase(), sheet);
+        // Zero denotes workbook scope in the splice planner.
+        tracker.sheets.insert(data.name.to_lowercase(), sheet + 1);
+    }
+    for (name, owner, rect) in book.layout_index().database_inputs() {
+        tracker.database(0, 0, name, owner, *rect);
+    }
+    for def in book.definitions() {
+        let local = match def.scope().sheet_name() {
+            Some(name) => {
+                let Some(&sheet) = tracker.sheets.get(&name.to_lowercase()) else {
+                    return false;
+                };
+                sheet
+            },
+            None => 0,
+        };
+        let text = match def {
+            Definition::Range(r) => format!("[{}]", r.cell_range_address),
+            Definition::Expression(e) => e.expression.clone(),
+        };
+        tracker.definition(def.name(), local, 0, 0, text);
+    }
+    for (sheet, data) in sheets.iter().enumerate() {
         for row in &data.rows {
             for cell in &row.cells {
                 if let Some(text) = &cell.formula {
-                    if row.repeat() > 1 || cell.repeat() > 1 {
-                        return false;
-                    }
                     tracker.formulas.push(super::Formula {
                         span: 0,
                         edit: 0,
                         at: Area {
-                            sheet,
+                            sheet: sheet + 1,
+                            // Only the extent matters for repeated relative inputs.
+                            hi: [row.repeat() as u32 - 1, cell.repeat() as u32 - 1],
                             ..Area::default()
                         },
                         matrix: false,
-                        text: text.clone(),
+                        text: text.as_str().into(),
+                        named: false,
                     });
                 }
             }
         }
     }
-    let mut inputs = Vec::new();
     let mut pending = Vec::new();
     let mut dynamic = Vec::new();
     tracker.scan(
-        None,
+        super::Scan::Inputs(bounds),
         Change::Reorder,
-        &mut inputs,
+        &mut Vec::new(),
         &mut std::collections::HashMap::new(),
         &mut pending,
         &mut dynamic,
     );
-    pending.is_empty()
-        && dynamic.is_empty()
-        && !inputs.iter().any(|(area, _)| area.overlaps(bounds))
+    pending.is_empty() && dynamic.is_empty()
 }
 
 pub(crate) fn refresh(
@@ -110,6 +127,8 @@ pub(crate) fn refresh(
     if !xml.contains(":formula") {
         return Ok(None);
     }
+    #[cfg(test)]
+    FULL_SCANS.set(FULL_SCANS.get() + 1);
     let spans = sf::scan(xml)?;
     let parent = one(&spans, OFFICE, "spreadsheet")?;
     let tables = children(&spans, parent, TABLE, "table");
@@ -209,7 +228,7 @@ pub(super) struct Tabs {
 }
 
 impl Tabs {
-    fn new(before: &str, tracker: &Results, tables: &[usize]) -> Result<Self> {
+    fn new(before: &str, tracker: &Results<'_>, tables: &[usize]) -> Result<Self> {
         let spans = sf::scan(before)?;
         let old = children(&spans, one(&spans, OFFICE, "spreadsheet")?, TABLE, "table");
         let mut tab = Self {
@@ -256,7 +275,7 @@ impl Tabs {
     }
 }
 
-impl Results {
+impl Results<'_> {
     pub(super) fn ordinal_changed(
         &self,
         sheet: usize,
@@ -281,5 +300,75 @@ impl Results {
         } else {
             tabs.position(first.sheet)
         }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FULL_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn named_book() -> crate::Package {
+    use crate::{
+        Builder, Cell, CellValue,
+        names::{Range, Scope},
+    };
+    let mut builder = Builder::new();
+    let mut data = Sheet::new("Data").unwrap();
+    let mut row = crate::Row::new();
+    row.push_cell(Cell::empty()).unwrap();
+    row.push_cell(Cell::new(CellValue::Number(2.), "2"))
+        .unwrap();
+    let mut formula = Cell::repeated(CellValue::Number(2.), "2", 2).unwrap();
+    formula.set_formula("of:=Rate+SUM(Items)").unwrap();
+    row.push_cell(formula).unwrap();
+    data.push_row(row).unwrap();
+    builder.add_sheet(data).unwrap();
+    builder
+        .add_range(Range::new("Rate", "$Data.$B$1", Scope::Global).unwrap())
+        .unwrap();
+    let mut items = crate::database_range::Range::new("Data.B2:Data.B4");
+    items.name = Some("Items".into());
+    builder
+        .edit_database_ranges(|ranges| ranges.editor().add(items))
+        .unwrap();
+    crate::Package::from_bytes(builder.build().unwrap().as_bytes()).unwrap()
+}
+
+#[test]
+fn unrelated_named_input_skips_the_splice_scan() {
+    let book = named_book();
+    let mut edit = book.edit().unwrap();
+    FULL_SCANS.set(0);
+    edit.worksheets(|w| {
+        w.set_cell(
+            "Data",
+            0,
+            0,
+            crate::Cell::new(crate::CellValue::Number(9.), "9"),
+        )
+        .map(drop)
+    })
+    .unwrap();
+    assert_eq!(FULL_SCANS.get(), 0);
+    let saved = edit.commit().unwrap().package().workbook().unwrap();
+    assert_eq!(saved.sheets()[0].cell(0, 3).unwrap().text, "2");
+    for row in [0, 3] {
+        let mut edit = book.edit().unwrap();
+        FULL_SCANS.set(0);
+        edit.worksheets(|w| {
+            w.set_cell(
+                "Data",
+                row,
+                1,
+                crate::Cell::new(crate::CellValue::Number(9.), "9"),
+            )
+            .map(drop)
+        })
+        .unwrap();
+        assert_eq!(FULL_SCANS.get(), 1);
+        let saved = edit.commit().unwrap().package().workbook().unwrap();
+        assert_eq!(saved.sheets()[0].cell(0, 3).unwrap().text, "");
     }
 }
