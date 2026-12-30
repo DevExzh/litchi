@@ -518,18 +518,10 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                             .and_then(|t| litchi_sheet::Rect::from_a1(t).ok())
                             .map_or(0, |r| 512 * r.columns() as usize);
                     },
-                    Some("pivottable" | "slicer") => {
-                        // A control adds a button per cache member at most.
-                        n += if kind == Some("slicer") {
-                            8192 + growth / 4 + 4 * len
-                        } else {
-                            growth
-                        };
-                        // The sheet and both endpoints are already in edit.
-                        // Even if every existing companion part changes,
-                        // their two images together take at most twice book.
-                        additional += 2 * book + 4 * n;
-                    },
+                    Some("pivottable") => n += growth,
+                    // The cache has at most one button per source row.
+                    // The frame, view and links have fixed overhead too.
+                    Some("slicer") => n += 8192 + growth / 4 + 4 * len,
                     // VML, drawing, worksheet, image and payload, their
                     // relationships and content type declarations.
                     Some("ole") => {
@@ -545,17 +537,20 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                             .filter(|(k, _)| k.as_str().ends_with(".values"))
                             .count();
                         more += 12 * 1024 + 1024 * series + 32 * len;
-                        // The worksheet is already included in edit. Even
-                        // replacing every existing drawing and relationship
-                        // would retain at most the rest of the book twice.
-                        additional += 2 * book + 4 * (more + n);
                     },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,
                     _ => {},
                 }
-                if !rule && !matches!(kind, Some("chart" | "pivottable" | "slicer")) {
-                    additional += 2 * edit + 4 * n;
+                if !rule {
+                    // When the chart parts or the pivot cache and output
+                    // have been priced, only existing companion parts remain.
+                    // Their before and after images cost at most twice the book
+                    // in addition to the worksheet already included in edit.
+                    let priced = kind == Some("chart")
+                        || growth != 0 && matches!(kind, Some("pivottable" | "slicer"));
+                    let parts = if priced { book } else { edit };
+                    additional += 2 * parts + 4 * (more + n);
                 }
                 n
             },

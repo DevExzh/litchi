@@ -478,19 +478,17 @@ fn two_slicers_beside_a_validated_date_grid_need_no_trial() {
     trial::REPLAYS.set(0);
     let dump = file.dump().unwrap();
     assert_eq!(trial::REPLAYS.get(), 0);
-    assert_eq!(
+    let count = |kind: &str| {
         dump.items()
             .iter()
-            .filter(|i| i.kind.as_deref() == Some("slicer"))
-            .count(),
-        2
+            .filter(|i| i.kind.as_deref() == Some(kind))
+            .count()
+    };
+    assert_eq!(
+        (count("slicer"), count("dataValidation"), count("cells")),
+        (2, 3, 0)
     );
-    assert!(
-        !dump
-            .items()
-            .iter()
-            .any(|i| i.kind.as_deref() == Some("cells"))
-    );
+    check_charge(dump.items(), false);
 }
 
 #[test]
