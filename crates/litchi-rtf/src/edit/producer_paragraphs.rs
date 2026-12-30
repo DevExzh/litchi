@@ -44,6 +44,7 @@ mod control_names;
 mod controls;
 mod insert;
 pub(super) mod labels;
+mod removal;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
@@ -141,7 +142,7 @@ enum Slot<'a> {
 
 /// The control syntax is ASCII. For an 8-bit source, use one placeholder
 /// per high byte to locate boundaries, then copy from the original bytes.
-fn syntax(bytes: &[u8]) -> Cow<'_, str> {
+pub(super) fn syntax(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
         Ok(input) => Cow::Borrowed(input),
         Err(_) => Cow::Owned(
@@ -193,7 +194,7 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
 pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, Error> {
     super::ensure_changed_publication_allowed(&source)?;
     let count = source.paragraph_count();
-    let (order, touched) = match operation {
+    let order: Vec<_> = match operation {
         Operation::RestoreParagraph { position, text } => {
             if *position > count {
                 return Err(Error::ParagraphOutOfRange {
@@ -203,15 +204,14 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             }
             let mut order: Vec<Slot<'_>> = (0..count).map(Slot::Source).collect();
             order.insert(*position, Slot::New(text));
-            (order, Vec::new())
+            order
         },
         Operation::RemoveParagraph { position, text } => {
             check_text(&source, *position, text)?;
-            let order = (0..count)
+            (0..count)
                 .filter(|index| index != position)
                 .map(Slot::Source)
-                .collect();
-            (order, vec![*position])
+                .collect()
         },
         Operation::MoveParagraph {
             position,
@@ -227,10 +227,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
                 });
             }
             order.insert(*final_position, *position);
-            (
-                order.into_iter().map(Slot::Source).collect(),
-                vec![*position, *final_position],
-            )
+            order.into_iter().map(Slot::Source).collect()
         },
         Operation::SwapParagraph {
             first,
@@ -242,10 +239,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             check_text(&source, *second, second_text)?;
             let mut order: Vec<usize> = (0..count).collect();
             order.swap(*first, *second);
-            (
-                order.into_iter().map(Slot::Source).collect(),
-                vec![*first, *second],
-            )
+            order.into_iter().map(Slot::Source).collect()
         },
         _ => {
             return Err(Error::unsupported_operation(
@@ -255,44 +249,39 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
     };
     let (input, cut) = paragraph_segments(&source)?;
     let source_bytes = input.as_ref();
-    let last = count.saturating_sub(1);
-    if cut.unterminated_last
-        && touched.contains(&last)
-        && !matches!(operation, Operation::RemoveParagraph { .. })
-    {
-        return Err(Error::unsupported_source(
-            "the last paragraph has no \\par of its own and cannot move",
-        ));
-    }
     // The exact splice first; when a paragraph relied on state its old
     // neighbours set at the root, the splice again with that state replayed
     // where the order changed (value-exact).
     let removed = match operation {
-        Operation::RemoveParagraph { position, .. } => {
-            let range = cut.ranges.get(*position).cloned().unwrap_or_default();
-            if cut.unknown.iter().any(|offset| range.contains(offset)) {
-                return Err(Error::unsupported_source(
-                    "the removed paragraph holds control words this reader does not know",
-                ));
-            }
-            source_bytes.get(range)
-        },
+        Operation::RemoveParagraph { position, .. } => cut.ranges.get(*position),
         _ => None,
     };
+    let retain = removed.filter(|range| cut.unknown.iter().any(|at| range.contains(at)));
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
-        let bytes = splice(source_bytes, &cut, operation, &order, replay, &source)?;
+        let bytes = if let Some(range) = retain {
+            let state = removal::retain_state(&source, source_bytes, range.clone())?;
+            super::splice_body(source_bytes, range.clone(), &state, source.limits())?
+        } else {
+            splice(source_bytes, &cut, operation, &order, replay, &source)?
+        };
         let snapshot =
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
             })?;
         let snapshot = labels::after_structure(&source, snapshot, &order)?;
-        verify(&source, &snapshot, &order, removed)?;
+        verify(
+            &source,
+            &snapshot,
+            &order,
+            removed.and_then(|r| source_bytes.get(r.clone())),
+        )?;
         Ok((bytes, snapshot))
     };
     let (bytes, snapshot) = match attempt(false) {
         Ok(done) => done,
         Err(first @ Error::Refused(refusal))
             if refusal.kind() == super::RefusalKind::UnsupportedContent
+                && retain.is_none()
                 && !cut.controls.is_empty() =>
         {
             attempt(true).map_err(|_second| first)?
@@ -2374,6 +2363,7 @@ fn segment_tokens(
     // table row or a section break block).
     let mut rows: Vec<bool> = Vec::new();
     let mut unknown = Vec::new();
+    let mut grouped_text = None;
     // Where the paragraph a `\par` inside a formatting group ended would
     // end if the group continues; see `inner_boundaries`.
     let mut pending_boundary = 0usize;
@@ -2424,7 +2414,8 @@ fn segment_tokens(
                 controls.push((span.clone(), reset));
             }
         }
-        if matches!(token, Token::Control(ControlWord::Unknown(..)))
+        if (matches!(token, Token::Control(ControlWord::Unknown(..)))
+            || matches!(token, Token::OpenBrace) && removal::opaque(tokens, index))
             && !destinations.last().copied().unwrap_or(false)
         {
             unknown.push(span.start);
@@ -2451,6 +2442,15 @@ fn segment_tokens(
             }
         }
         let in_destination = destinations.last().copied().unwrap_or(false);
+        if depth > 1
+            && !in_destination
+            && matches!(
+                token,
+                Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
+            )
+        {
+            grouped_text = Some(span.start);
+        }
         match token {
             Token::OpenBrace => {
                 let destination =
@@ -2627,8 +2627,8 @@ fn segment_tokens(
     // The lexer drops physical line endings but keeps literal spaces.
     // A final paragraph of just spaces still needs its own paragraph mark.
     let unterminated_last = tail_has_content(tail)
-        || (source.text().ends_with(' ')
-            && tail.contains(&b' ')
+        || ((grouped_text.is_some_and(|at| at >= start)
+            || source.text().ends_with(' ') && tail.contains(&b' '))
             && blocks.iter().filter(|b| b.paragraph).count() < source.paragraph_count());
     if unterminated_last {
         blocks.push(Block {
@@ -3086,6 +3086,14 @@ fn splice(
                     replay(source, cut, range.start, &mut output)?;
                 }
                 output.extend_from_slice(part(source, range.clone())?);
+                // A moved final paragraph now has a successor. Delimit the
+                // mark even when the successor begins with literal letters.
+                if cut.unterminated_last
+                    && *block + 1 == blocks.len()
+                    && matches!(items.get(index + 1), Some(Item::Block(_)))
+                {
+                    output.extend_from_slice(br"\par ");
+                }
                 previous = Some(*block);
             },
         }
