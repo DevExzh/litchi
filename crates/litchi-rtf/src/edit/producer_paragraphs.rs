@@ -71,6 +71,7 @@ enum Reset {
     Paragraph,
     Character,
     CharacterProperty,
+    Section,
 }
 
 /// Where the body cut stands at the root while the tokens are read.
@@ -127,8 +128,6 @@ struct Segments {
     /// The root-level control words that set paragraph or character state,
     /// in source order, with whether each is `\pard` or `\plain`.
     controls: Vec<(Range<usize>, Reset)>,
-    /// A section can end a paragraph before its source block ends.
-    sections: Vec<usize>,
     /// Whether the last paragraph has no `\par` of its own: its segment ends
     /// before the root group's closing brace.
     unterminated_last: bool,
@@ -2405,7 +2404,6 @@ fn segment_tokens(
     // closed, while nothing else followed at the root.
     let mut marker: Option<(usize, Option<usize>)> = None;
     let mut controls = Vec::new();
-    let mut sections = Vec::new();
     // Whether each boundary ends a block that is not a body paragraph (a
     // table row or a section break block).
     let mut rows: Vec<bool> = Vec::new();
@@ -2625,7 +2623,8 @@ fn segment_tokens(
             Token::Control(ControlWord::Section)
                 if !in_destination && state == RootState::Normal =>
             {
-                sections.push(span.start);
+                // Record the break with the root controls, but never replay it.
+                controls.push((span.clone(), Reset::Section));
             },
             Token::Control(ControlWord::SectionBreak)
                 if depth == 1 && !in_destination && state == RootState::Normal =>
@@ -2721,7 +2720,6 @@ fn segment_tokens(
         paragraph_blocks,
         unknown,
         controls,
-        sections,
         unterminated_last,
     })
 }
@@ -3025,16 +3023,17 @@ fn part(source: &[u8], range: Range<usize>) -> Result<&[u8], Error> {
 fn replay(source: &[u8], cut: &Segments, offset: usize, output: &mut Vec<u8>) -> Result<(), Error> {
     let before = cut
         .controls
-        .iter()
-        .take_while(|(range, _)| range.end <= offset)
-        .count();
+        .partition_point(|(range, _)| range.end <= offset);
     let controls = cut.controls.get(..before).unwrap_or_default();
     let last = |kind: Reset| controls.iter().rposition(|(_, reset)| *reset == kind);
     let start = match (last(Reset::Paragraph), last(Reset::Character)) {
         (Some(paragraph), Some(character)) => paragraph.min(character),
         _ => 0,
     };
-    for (range, _) in controls.get(start..).unwrap_or_default() {
+    for (range, kind) in controls.get(start..).unwrap_or_default() {
+        if *kind == Reset::Section {
+            continue;
+        }
         let raw = part(source, range.clone())?;
         output.extend_from_slice(raw.strip_suffix(b" ").unwrap_or(raw));
         output.push(b' ');
@@ -3176,8 +3175,20 @@ fn splice(
                     let from = previous
                         .and_then(|i| blocks.get(i))
                         .map_or(first.range.start, |b| b.range.end);
+                    let before = output.len();
                     cut.inherit(source, from, range, full, &mut output)?;
-                    if full {
+                    // When the second paragraph takes the first one's
+                    // place, keep the original replay of its inherited style.
+                    if !full
+                        && previous.is_none()
+                        && *block == 1
+                        && first.paragraph
+                        && current.paragraph
+                        && output.len() != before
+                    {
+                        output.truncate(before);
+                        replay(source, cut, range.start, &mut output)?;
+                    } else if full {
                         replay(source, cut, range.start, &mut output)?;
                     }
                 }

@@ -22,17 +22,12 @@ impl Segments {
 
         // A later \pard after \sect can mask the spacing of the text
         // before the break when the reader reports one paragraph for both.
+        let next = self.controls.get(end..).unwrap_or_default();
         if !full_replay
-            && let Some(&section) = self
-                .sections
-                .get(self.sections.partition_point(|&s| s < block.start))
-            && section < block.end
-            && !self
-                .controls
-                .get(end..before(section))
-                .unwrap_or_default()
+            && next
                 .iter()
-                .any(|(_, k)| *k == Reset::Paragraph)
+                .take_while(|(s, k)| s.start < block.end && *k != Reset::Paragraph)
+                .any(|(_, k)| *k == Reset::Section)
         {
             return super::replay(bytes, self, block.start, out);
         }
@@ -40,8 +35,15 @@ impl Segments {
         // Only a root \plain before any content can protect the entire
         // block. A reset in a later cell does not protect the first cell.
         let mut at = block.start;
-        for (span, reset) in self.controls.get(end..).unwrap_or_default() {
-            if span.start >= block.end || !part(bytes, at..span.start)?.trim_ascii().is_empty() {
+        for (span, reset) in next {
+            if span.start >= block.end {
+                break;
+            }
+            let gap = part(bytes, at..span.start)?.trim_ascii();
+            // Word can put a self-contained list label before the reset.
+            let label = gap.starts_with(br"{\listtext\pard\plain")
+                && gap.iter().position(|&c| c == b'}') == Some(gap.len() - 1);
+            if !gap.is_empty() && !label {
                 break;
             }
             if *reset == Reset::Character {
@@ -83,11 +85,10 @@ impl RowCharacters {
 
     pub(in crate::edit) fn after_removal(&self, bytes: &[u8], row: Range<usize>) -> Vec<u8> {
         let mut out = Vec::new();
-        let tail = bytes.get(row.end..).unwrap_or_default().trim_ascii_start();
-        let next = tail
-            .strip_prefix(br"\pard")
-            .unwrap_or(tail)
-            .trim_ascii_start();
+        let mut next = bytes.get(row.end..).unwrap_or_default().trim_ascii_start();
+        while let Some(rest) = next.strip_prefix(br"\pard") {
+            next = rest.trim_ascii_start();
+        }
         if !next.starts_with(br"\plain") && !next.starts_with(b"}") {
             let at = self.0.partition_point(|(span, _)| span.start < row.start);
             restore(bytes, &self.0, at, self.0.len(), false, &mut out);
@@ -126,6 +127,10 @@ fn restore(
         actual
     } else {
         let wanted = since_reset(0, end).unwrap_or(0);
+        // A full replay already includes the source's last \plain.
+        if full_replay && wanted != 0 {
+            return;
+        }
         let previous = since_reset(0, actual).unwrap_or(0);
         if properties(previous, actual).eq(properties(wanted, end)) {
             return;

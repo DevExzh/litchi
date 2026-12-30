@@ -170,6 +170,25 @@ fn pieces(source: &Package, cut: &Segments) -> Result<Vec<Piece>, Error> {
     Ok(pieces)
 }
 
+// Hidden separators and section boundaries have no user-facing slot.
+#[inline(never)]
+fn slot(items: &[Piece], n: Position, allow_end: bool) -> Result<usize, Error> {
+    let mut count = 0;
+    for (i, piece) in items.iter().enumerate() {
+        if piece.kind != Kind::Fixed {
+            if count == n.get() {
+                return Ok(i);
+            }
+            count += 1;
+        }
+    }
+    if allow_end && count == n.get() {
+        Ok(items.len())
+    } else {
+        Err(boundary())
+    }
+}
+
 impl Edit {
     /// Splice a whole block at a zero-based position among paragraphs and
     /// tables. A move's destination counts the siblings after detaching it.
@@ -202,14 +221,6 @@ impl Edit {
         edit::ensure_changed_publication_allowed(source)?;
         let (bytes, mut cut, anchors) = body_segments(source)?;
         let mut items = pieces(&anchors, &cut)?;
-        let slot = |items: &[Piece], n: Position| {
-            items
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.kind != Kind::Fixed)
-                .nth(n.get())
-                .map(|(i, _)| i)
-        };
         let start = items.first().ok_or_else(boundary)?.range.start;
         let end = items.last().ok_or_else(boundary)?.range.end;
         let mut inserted = Vec::new();
@@ -224,7 +235,7 @@ impl Edit {
                 })
             },
             BodyChange::Move(from) | BodyChange::Copy(from) | BodyChange::Swap(from) => {
-                let i = slot(&items, *from).ok_or_else(boundary)?;
+                let i = slot(&items, *from, false)?;
                 match change {
                     BodyChange::Copy(_) => {
                         let item = items.get(i).ok_or_else(boundary)?.clone();
@@ -237,7 +248,7 @@ impl Edit {
                         Some(item)
                     },
                     BodyChange::Swap(_) => {
-                        let j = slot(&items, at).ok_or_else(boundary)?;
+                        let j = slot(&items, at, false)?;
                         items.swap(i, j);
                         None
                     },
@@ -246,21 +257,12 @@ impl Edit {
             },
         };
         if let Some(item) = item {
-            let i = slot(&items, at).unwrap_or(items.len());
-            if i == items.len()
-                && at.get() != items.iter().filter(|p| p.kind != Kind::Fixed).count()
-            {
-                return Err(boundary());
-            }
-            items.insert(i, item);
+            items.insert(slot(&items, at, true)?, item);
         }
-        let mut paragraphs = Vec::new();
-        let mut tables = Vec::new();
+        let mut paragraphs = Vec::with_capacity(source.paragraph_count() + 1);
         for p in &items {
-            match p.kind {
-                Kind::Paragraph(i) => paragraphs.push(Slot::Source(i)),
-                Kind::Table(_) | Kind::Insert => tables.push((p.kind, paragraphs.len())),
-                Kind::Fixed => {},
+            if let Kind::Paragraph(i) = p.kind {
+                paragraphs.push(Slot::Source(i));
             }
         }
         let splice = |cut: &Segments, restore: bool| {
@@ -303,23 +305,34 @@ impl Edit {
             output.extend_from_slice(part(&bytes, end..bytes.len())?);
             let next = Package::from_owned_bytes_with_options(output, source.options())?;
             let next = labels::after_structure(source, next, &paragraphs)?;
-            if tables.len() != next.tables().len() {
-                return Err(boundary());
-            }
-            for (i, (&(kind, p), table)) in tables.iter().zip(next.tables()).enumerate() {
-                let same = match kind {
-                    Kind::Table(t) => source
-                        .tables()
-                        .get(t)
-                        .is_some_and(|old| super::same_table(old, table)),
-                    Kind::Insert => {
-                        matches!(change, BodyChange::Table(seed, pos) if seed.matches_inserted(table, pos))
+            let mut i = 0;
+            let mut paragraphs_seen = 0;
+            for piece in &items {
+                match piece.kind {
+                    Kind::Paragraph(_) => paragraphs_seen += 1,
+                    Kind::Fixed => {},
+                    kind => {
+                        let table = next.tables().get(i).ok_or_else(boundary)?;
+                        let same = match kind {
+                            Kind::Table(t) => source
+                                .tables()
+                                .get(t)
+                                .is_some_and(|old| super::same_table(old, table)),
+                            _ => {
+                                matches!(change, BodyChange::Table(seed, pos) if seed.matches_inserted(table, pos))
+                            },
+                        };
+                        if !same
+                            || next.table_replay_position(i).map(|at| at.0) != Some(paragraphs_seen)
+                        {
+                            return Err(boundary());
+                        }
+                        i += 1;
                     },
-                    _ => false,
-                };
-                if !same || next.table_replay_position(i).map(|at| at.0) != Some(p) {
-                    return Err(boundary());
                 }
+            }
+            if i != next.tables().len() {
+                return Err(boundary());
             }
             super::verify_with_copies(source, &next, &paragraphs, None, copied, true)?;
             edit::run_fields::verify_revisions(source, &next)?;

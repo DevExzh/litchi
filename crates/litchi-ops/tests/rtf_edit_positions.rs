@@ -698,3 +698,56 @@ fn inserting_before_a_section_keeps_the_spacing_at_its_page_break() {
         assert_eq!((s.after, s.line, s.line_multiple), (200, 276, true));
     }
 }
+
+#[test]
+fn a_full_format_replay_does_not_duplicate_the_character_reset() {
+    let input = concat!(
+        r"{\rtf1\ansi\pard\plain\qc\fs32 A\par \pard B\par C\par ",
+        r"\trowd\cellx2000\pard\plain\intbl Cell\cell\row \pard End\par}",
+    );
+    let f = open_bytes(input.as_bytes()).unwrap();
+    for next in [
+        f.move_to("/body/p[1]", Placement::after("/body/p[2]").unwrap())
+            .unwrap(),
+        f.swap("/body/p[1]", "/body/p[2]").unwrap(),
+    ] {
+        let bytes = next.to_bytes().unwrap();
+        assert!(
+            bytes.starts_with(br"{\rtf1\ansi\pard \plain \qc \fs32 \pard B\par "),
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+}
+
+#[test]
+fn a_reset_before_the_next_mark_or_list_item_needs_no_extra_controls() {
+    let input = concat!(
+        r"{\rtf1\ansi\pard\plain\fs32 A\par ",
+        r"\trowd\cellx2000\pard\plain\intbl\fs28 B\cell\row ",
+        r"\pard \pard\plain C\par}",
+    );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let removed = file.remove("/body/tbl[1]").unwrap();
+    let bytes = removed.to_bytes().unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains(r"\fs28"));
+
+    let list = r"{\listtext\pard\plain 1.\tab}\pard\plain Item\par ";
+    let src = format!(r"{{\rtf1\ansi{list}\pard\plain\b Bold\par \pard\plain End\par}}");
+    let file = open_bytes(src.into_bytes()).unwrap();
+    let moved = file
+        .move_to("/body/p[1]", Placement::after("/body/p[2]").unwrap())
+        .unwrap();
+    let bytes = moved.to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(&format!(r"Bold\par {list}")));
+}
+
+#[test]
+fn inherited_runs_keep_the_original_paragraph_splice() {
+    let input = br"{\rtf1\ansi\pard\plain\fs32 First\par \pard Second\par \pard\plain End\par}";
+    let f = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(
+        f.remove("/body/p[1]").unwrap().to_bytes().unwrap(),
+        br"{\rtf1\ansi\pard \plain \fs32 \pard Second\par \pard\plain End\par}"
+    );
+}
