@@ -50,6 +50,12 @@ impl Assignments {
 
     pub(super) fn charge(&self) -> usize {
         match &self.0.image {
+            // The SVG also stages the preview, its relationship and the extension.
+            Some(Image::Set(bytes))
+                if litchi_pptx::ImageFormat::detect_from_bytes(bytes).is_none() =>
+            {
+                bytes.len().saturating_add(512)
+            },
             Some(Image::Set(bytes)) => bytes.len(),
             _ => 0,
         }

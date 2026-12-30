@@ -28,7 +28,7 @@ fn sample(name: &str) -> File {
 fn set(path: &str, data: &[u8]) -> BatchItem<'static> {
     let mut item = BatchItem::new("set");
     item.path = Some(path.to_owned().into());
-    item.props = Some(props! {Key::wire("src") => src(data)});
+    item.props = Some(litchi_ops::Props::from_wire([("src", src(data))]));
     item
 }
 
@@ -155,9 +155,19 @@ fn replacing_the_fallback_itself_also_removes_the_vector() {
         )
         .unwrap()
         .into_file();
+    let file = file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table")
+                .prop(Key::wire("rows"), 2)
+                .prop(Key::wire("cols"), 2),
+        )
+        .unwrap()
+        .into_file();
     let preview = litchi_ooxml_common::picture::TRANSPARENT_PNG;
     for (path, key, prefix) in [
         ("/slide[1]/shape[1]", "image", ""),
+        ("/slide[1]/table[1]/tr[1]/tc[1]", "image", ""),
         ("/slide[1]", "background", "image:"),
     ] {
         let paint = |file: &File, data: &[u8]| {
@@ -181,5 +191,55 @@ fn replacing_the_fallback_itself_also_removes_the_vector() {
                 .iter_parts()
                 .any(|p| p.content_type() == "image/svg+xml")
         );
+    }
+}
+
+#[test]
+fn source_and_caption_in_either_order_preserve_crop_and_click_target() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let picture = NewNode::wire("picture")
+            .prop(Key::wire("src"), src(SVG))
+            .prop(Key::wire("width"), 4)
+            .prop(Key::wire("height"), 3)
+            .prop(Key::wire("crop"), "10")
+            .prop(Key::wire("hyperlink"), "https://example.org/logo");
+        let added = create(format)
+            .unwrap()
+            .add("/sheet[1]", picture)
+            .unwrap()
+            .into_file();
+        let path = "/sheet[1]/picture[1]";
+        assert_eq!(image(&added, path), SVG);
+        let attributes = |file: &File| {
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .filter(|p| matches!(p.key(), "crop" | "width" | "height" | "hyperlink"))
+                .map(|p| (p.key().to_owned(), p.value().to_string()))
+                .collect::<Vec<_>>()
+        };
+        let before = attributes(&added);
+        assert_eq!(before.len(), 4);
+        let png = src(PNG);
+        let keys = [("src", png.as_str()), ("alt", "New")];
+        for order in [keys, [keys[1], keys[0]]] {
+            let edit = added
+                .set(path, litchi_ops::Props::from_wire(order))
+                .unwrap();
+            let reopened = open_bytes(edit.to_bytes().unwrap()).unwrap();
+            assert_eq!(image(&reopened, path), PNG);
+            assert_eq!(attributes(&reopened), before);
+            assert!(
+                reopened
+                    .get(path)
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "alt" && p.value().to_string() == "New")
+            );
+        }
     }
 }

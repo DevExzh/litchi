@@ -77,8 +77,11 @@ impl Edit {
         }
         let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
         let part = package.get_part(&drawing)?;
+        // A single embedded raster stays on the ordinary path even when
+        // another anchor on this sheet uses SVG.
+        let original = drawing_layout(part.blob(), &limits, false)?.picture_relationship(id);
         if content_type == litchi_ooxml_common::picture::SVG
-            || memchr::memmem::find(part.blob(), b"svgBlip").is_some()
+            || (original.is_err() && memchr::memmem::find(part.blob(), b"svgBlip").is_some())
         {
             let elements = self.elements(sheet)?;
             let mut pictures = elements
@@ -114,9 +117,7 @@ impl Edit {
             }
             return Ok(!touched.is_empty());
         }
-        let (relationship, shared) = drawing_layout(part.blob(), &limits, false)?
-            .picture_relationship(id)
-            .map_err(|_error| unsupported_drawing())?;
+        let (relationship, shared) = original.map_err(|_error| unsupported_drawing())?;
         let old = part
             .rels()
             .get(&relationship)
