@@ -714,9 +714,9 @@ impl Edit {
                 return Err(invalid("the hyperlink target or tooltip is not valid"));
             }
         }
-        let selected = self.resolve_slide(slide)?;
+        let selected = self.drawing_part(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
-        crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        crate::parts::validate_content_type(owner, selected.content_type)?;
         expanded::refuse_unwritten_namespace_forms(owner.blob(), "set_hyperlink")?;
         let xml = owner.blob().to_vec();
         let shape_limits = self.semantic_limits().shape();

@@ -219,6 +219,19 @@ pub(super) fn remove_from(
     limit: usize,
     reference: Option<(&[u8], crate::shape::Limits)>,
 ) -> Result<Vec<u8>> {
+    refit(xml, scene, spans, removed, limit, reference, None)
+}
+
+/// Refit the ancestors of deleted drawings or the group receiving a new child.
+pub(super) fn refit(
+    xml: &[u8],
+    scene: &Scene<'_>,
+    spans: &[Range<usize>],
+    removed: &BTreeSet<u32>,
+    limit: usize,
+    reference: Option<(&[u8], crate::shape::Limits)>,
+    inserted_into: Option<usize>,
+) -> Result<Vec<u8>> {
     let mut edits: Vec<_> = spans
         .iter()
         .map(|span| Replacement {
@@ -227,11 +240,12 @@ pub(super) fn remove_from(
         })
         .collect();
     let mut ancestors = BTreeSet::new();
-    for shape in scene
+    let parents = scene
         .iter()
         .filter(|s| s.id().is_some_and(|id| removed.contains(&id)))
-    {
-        let mut parent = shape.common().parent_index();
+        .filter_map(|s| s.common().parent_index());
+    for first in parents.chain(inserted_into) {
+        let mut parent = Some(first);
         while let Some(index) = parent {
             let group = scene.at(index)?;
             if group.id().is_some_and(|id| removed.contains(&id)) || !ancestors.insert(index) {
