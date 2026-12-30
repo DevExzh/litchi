@@ -100,6 +100,36 @@ fn extension_rules(typ: Kind, entries: Entries) -> Entries {
     source
 }
 
+fn inline_style_rule() -> Entries {
+    use litchi_xlsb::conditional_formatting::{Formatting, Rule, RuleMetadata, RuleType};
+
+    let mut rule = Rule::new(RuleType::Expression, 1);
+    rule.dxf_id = Some(0);
+    rule.formulas.push(TOKENS.to_vec());
+    rule.extension14 = Some(RuleMetadata {
+        priority: 1,
+        unused: 0,
+        guid: [1; 16],
+        guid_present: true,
+        linked_classic_priority: None,
+    });
+    let mut group = Formatting::new_extension14(vec!["A1".into()]);
+    group.rules.push(rule);
+    let header = group.serialize_extension14_header(Limits::DEFAULT).unwrap();
+    let rule = group.rules[0]
+        .serialize_extension14(Limits::DEFAULT)
+        .unwrap();
+    after(&encoded(&[
+        (kind::BEGIN_COND_FORMATTING14, header),
+        (kind::BEGIN_CF_RULE14, rule),
+        (kind::BEGIN_DXFS, vec![0, 0, 0, 0, 1, 0, 0, 0]),
+        (kind::DXF, vec![0; 10]),
+        (kind::END_DXFS, vec![]),
+        (kind::END_CF_RULE14, vec![]),
+        (kind::END_COND_FORMATTING14, vec![]),
+    ]))
+}
+
 fn synthetic() -> Vec<(&'static [u8], Entries)> {
     let mut inputs = Vec::new();
     let body = [
@@ -149,6 +179,9 @@ fn synthetic() -> Vec<(&'static [u8], Entries)> {
     let mut list = native(DV);
     list.insert(index(&list, kind::D_VAL), (kind::D_VAL_LIST, wide("a,b")));
     inputs.push((DV, list));
+    let styled = inline_style_rule();
+    check_entries(SAMPLE, &styled).unwrap();
+    inputs.push((SAMPLE, styled));
     inputs.push((CF, extension_rules(kind::BEGIN_COLOR_SCALE14, vec![])));
     inputs.push((CF, extension_rules(kind::BEGIN_ICON_SET14, vec![])));
     inputs.push((
