@@ -52,7 +52,7 @@ fn ordered_bullet_existing_and_restart() {
         assert_eq!(prop(&file, n, key).as_deref(), Some(value), "{n} {key}");
     }
     let held = file.to_bytes().unwrap();
-    assert!(String::from_utf8_lossy(&held).contains(r"\leveltext\'01\u8226 ?;"));
+    assert!(String::from_utf8_lossy(&held).contains(r"\leveltext\'01\uc0\u8226 ;"));
     for fields in [
         r#""start":7,"numId":1,"numLevel":0,"listStyle":"ordered""#,
         r#""listStyle":"ordered","numLevel":0,"numId":1,"start":7"#,
@@ -265,24 +265,27 @@ fn obsolete_markers_do_not_survive_renumbering() {
 }
 
 #[test]
-fn replay_warns_when_it_normalizes_list_formats() {
+fn replay_preserves_custom_list_formats() {
     let input = three_items();
     for changed in [
         input.replace(r"\levelnfc0", r"\levelnfc1"),
         input.replace(r"\'00.;", r"\'00);"),
     ] {
-        let dump = open_bytes(changed.into_bytes()).unwrap().dump().unwrap();
-        assert_eq!(
-            dump.warnings()
+        let file = open_bytes(changed.into_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        assert!(
+            !dump
+                .warnings()
                 .iter()
-                .filter(|w| w.message().contains("list definitions"))
-                .count(),
-            1
+                .any(|w| w.message().contains("list definitions"))
         );
-        create(FileFormat::Rtf)
+        let replay = create(FileFormat::Rtf)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
+        let original = litchi_rtf::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let copied = litchi_rtf::Package::from_bytes(&replay.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(original.lists(), copied.lists());
     }
 }
 

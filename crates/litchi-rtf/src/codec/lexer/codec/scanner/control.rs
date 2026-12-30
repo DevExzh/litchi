@@ -15,6 +15,11 @@ impl<'a> Lexer<'a> {
         match ch {
             '{' => {
                 self.advance()?;
+                // A producer may wrap immediately before the destination.
+                // Keep those line breaks in the opening token's byte span.
+                while matches!(self.input.as_bytes().get(self.pos), Some(b'\r' | b'\n')) {
+                    self.pos += 1;
+                }
                 Ok(Token::OpenBrace)
             },
             '}' => {
