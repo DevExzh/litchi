@@ -81,6 +81,19 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "pptx")]
+    if verb == Verb::Remove && result.changed && !edit.drawing_warnings().is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(edit.drawing_warnings().iter().map(|text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Pptx)
+                .with_item(index)
+        }));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "ppt")]
     if result.changed && !edit.animation_warnings(None).is_empty() {
         let mut warnings = result.warnings.into_vec();
