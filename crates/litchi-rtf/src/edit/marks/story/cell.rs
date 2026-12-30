@@ -306,28 +306,10 @@ impl Edit {
         // changes those initial controls, keep them outside a fresh scope.
         let original = bytes.get(p.lead.clone()).ok_or_else(boundary)?;
         if changed_prefix || !new.starts_with(original) {
-            let inside = overrides(original, &new)?;
-            let mut scanner = Scanner {
-                bytes: &inside,
-                pos: 0,
-            };
-            let mut depth = 0;
-            let mut ended = false;
-            while let Some((item, _)) = next_item(&mut scanner) {
-                match item {
-                    Item::Open => depth += 1,
-                    Item::Close => depth -= 1,
-                    Item::Word { word: (a, b), .. } if inside.get(a..b) == Some(br"par") => {
-                        ended = true
-                    },
-                    _ => {},
-                }
-                if ended && depth == 0 {
-                    break;
-                }
-            }
-            let (first, remaining) = inside.split_at_checked(scanner.pos).ok_or_else(boundary)?;
-            new = [original, b"{", first, b"}", remaining].concat();
+            // Include the paragraph reset in the scope. Otherwise a later
+            // edit sees the neighbour's leading properties instead of the
+            // overrides, and cannot change them independently.
+            new = scoped_paragraph(original, &new)?;
         }
         let mut edits = Vec::new();
         if head != bytes.get(..places.head).ok_or_else(boundary)? {
@@ -355,42 +337,47 @@ impl Edit {
     }
 }
 
-// The controls before Word's first character group can govern several
-// cells. Copy just the new controls into this cell's scope, leaving shared
-// formatting and unknown controls in their original positions.
-fn overrides(original: &[u8], new: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut before = Scanner {
-        bytes: original,
-        pos: 0,
-    };
-    let mut after = Scanner { bytes: new, pos: 0 };
-    let mut inside = Vec::new();
-    let mut current = before.next();
-    while let Some((item, range)) = after.next() {
-        let raw = new.get(range.clone()).ok_or_else(boundary)?;
-        if let Some((_, span)) = &current
-            && original.get(span.clone()) == Some(raw)
-        {
-            current = before.next();
-            continue;
+// Word can put the mark in a separate character group. Close the
+// paragraph scope after that group, before any following paragraphs.
+fn scoped_paragraph(original: &[u8], new: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut scanner = Scanner { bytes: new, pos: 0 };
+    let mut out = original.to_vec();
+    out.push(b'{');
+    if !new.starts_with(br"\pard") {
+        out.extend_from_slice(br"\pard\intbl ");
+    }
+    let mut depth = 0;
+    let mut ended = false;
+    let mut leading = true;
+    while let Some((item, range)) = next_item(&mut scanner) {
+        let raw = new.get(range).ok_or_else(boundary)?;
+        match item {
+            Item::Open => {
+                depth += 1;
+                leading = false;
+            },
+            Item::Close => depth -= 1,
+            Item::Other if !raw.trim_ascii().is_empty() => leading = false,
+            Item::Word { word: (a, b), .. } => match new.get(a..b) {
+                // The table style handle already belongs to the shared
+                // leading controls. It is opaque to the paragraph reader.
+                Some(b"yts") if leading => continue,
+                Some(b"par" | b"cell") => ended = true,
+                _ => {},
+            },
+            _ => {},
         }
-        if !matches!(item, Item::Word { .. }) || current.is_none() {
-            inside.extend_from_slice(new.get(range.start..).ok_or_else(boundary)?);
+        out.extend_from_slice(raw);
+        if ended && depth == 0 {
             break;
         }
-        inside.extend_from_slice(raw);
-        // A replacement consumes one original control. An insertion leaves
-        // that control in place immediately after the new one.
-        if !current.as_ref().is_some_and(|(_, span)| {
-            original.get(span.clone()).is_some_and(|old| {
-                new.get(range.end..)
-                    .is_some_and(|rest| rest.starts_with(old))
-            })
-        }) {
-            current = before.next();
-        }
     }
-    Ok(inside)
+    if depth != 0 {
+        return Err(boundary());
+    }
+    out.push(b'}');
+    out.extend_from_slice(new.get(scanner.pos..).ok_or_else(boundary)?);
+    Ok(out)
 }
 
 fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error> {

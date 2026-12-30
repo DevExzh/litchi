@@ -177,3 +177,36 @@ fn word_can_share_a_run_group_across_two_cell_marks() {
         assert_eq!(text(&cleared, NEXT), "Value");
     }
 }
+
+#[test]
+fn each_cell_can_revise_its_own_alignment_in_a_batch() {
+    for file in inputs() {
+        for (path, other) in [(P, NEXT), (NEXT, P)] {
+            let json = format!(
+                r#"[
+                {{"command":"set","path":"{path}","props":{{"align":"center"}}}},
+                {{"command":"set","path":"{path}","props":{{"align":"left"}}}},
+                {{"command":"set","path":"{path}","props":{{"align":"left"}}}}
+            ]"#
+            );
+            let items =
+                batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file.batch(&items, mode).unwrap();
+                assert!(
+                    result
+                        .value()
+                        .iter()
+                        .all(|i| matches!(i, ItemResult::Applied(_)))
+                );
+                assert_eq!(prop(result.file(), path, "align"), "left");
+                assert_eq!(prop(result.file(), other, "align"), "left");
+                let again = result
+                    .file()
+                    .set(path, Props::from_wire([("align", "left")]))
+                    .unwrap();
+                assert!(again.to_bytes().unwrap() == result.file().to_bytes().unwrap());
+            }
+        }
+    }
+}
