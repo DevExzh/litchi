@@ -164,7 +164,6 @@ fn refusals_on_attached_connectors_name_the_property() {
         ("rotation", "30"),
         ("ROTATION", "30"),
         ("flipV", if mirrored { "false" } else { "true" }),
-        ("zorder", "1"),
     ] {
         let mut item = BatchItem::new("set");
         item.path = Some(LINK.into());
@@ -176,7 +175,14 @@ fn refusals_on_attached_connectors_name_the_property() {
         assert_eq!(change.value().warnings[0].property_wire(), Some(key));
         assert_eq!(props(change.file(), LINK)["color"], "#AABBCC");
     }
-    assert!(file.set(LINK, wire_entries(&["color=#112233"])).is_ok());
+    let moved = set(&file, LINK, &["color=#112233", "zorder=1"]);
+    let line = props(&moved, LINK);
+    assert_eq!(line["color"], "#112233");
+    assert_eq!(line["zorder"], "1");
+    let before = props(&file, LINK);
+    for key in ["startShape", "endShape", "startIdx", "endIdx"] {
+        assert_eq!(line[key], before[key]);
+    }
 }
 
 #[test]
