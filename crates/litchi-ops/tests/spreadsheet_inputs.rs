@@ -416,7 +416,12 @@ fn border_colors_keep_each_cells_line_and_replay_on_both_excel_dialects() {
         let path = "/sheet[1]/J42";
         let range = "/sheet[1]/J42:K42";
         let original = file.apply(set(path, "border.start", "double")).unwrap();
-        let file = original.file();
+        assert_eq!(property(original.file(), path, "border.left"), "double");
+        let populated = original
+            .file()
+            .apply(set(range, "value", "sample"))
+            .unwrap();
+        let file = populated.file();
         let before = file.to_bytes().unwrap();
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let color = set(range, "border.start.color", "#112233");
