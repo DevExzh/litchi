@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-mod boxes;
+pub(super) mod boxes;
 mod bulk;
 pub(super) mod selection;
 pub(super) mod stories;

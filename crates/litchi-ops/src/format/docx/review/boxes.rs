@@ -40,9 +40,9 @@ pub(super) fn active(xml: &[u8], raw: &[Revision]) -> Result<Vec<u32>> {
     .map_err(|e| litchi_docx::Error::from(e).into())
 }
 
-struct Story {
-    span: Range<usize>,
-    xml: Arc<Vec<u8>>,
+pub(in crate::format::docx) struct Story {
+    pub span: Range<usize>,
+    pub xml: Arc<Vec<u8>>,
     head: usize,
     tail: usize,
 }
@@ -50,7 +50,12 @@ struct Story {
 impl Story {
     // The existing reviewer accepts a stand-alone Word story. Give it
     // exactly the bindings at txbxContent and publish only the interior.
-    fn read(reader: &mut NsReader<&[u8]>, tag: &BytesStart<'_>, source: &[u8]) -> Result<Self> {
+    fn read(
+        reader: &mut NsReader<&[u8]>,
+        tag: &BytesStart<'_>,
+        source: &[u8],
+        empty: bool,
+    ) -> Result<Self> {
         let scope =
             mce::InScopeNamespaces::from_declarations(in_scope_declarations(reader.resolver()));
         let qname = tag.name();
@@ -62,7 +67,11 @@ impl Story {
             .map_err(litchi_docx::Error::from)?
             .into_owned();
         let head = xml.len();
-        let span = reader.read_to_end(tag.name()).map_err(bad_xml)?;
+        let span = if empty {
+            reader.buffer_position()..reader.buffer_position()
+        } else {
+            reader.read_to_end(tag.name()).map_err(bad_xml)?
+        };
         let bom = ReaderOrigin::of(source).skipped();
         let span = span.start as usize + bom..span.end as usize + bom;
         xml.extend_from_slice(&source[span.clone()]);
@@ -157,7 +166,13 @@ impl Ranges {
 
 type Selection = HashMap<usize, R>;
 
-fn pair(a: &Story, b: &Story, selected: &Selection) -> Result<[Selection; 2]> {
+/// Verify both stories before editing either one. An empty selection only
+/// checks correspondence, for a writer preparing new changes.
+pub(in crate::format::docx) fn pair(
+    a: &Story,
+    b: &Story,
+    selected: &Selection,
+) -> Result<[Selection; 2]> {
     let mut ranges = Ranges::default();
     let mut left = NsReader::from_reader(a.xml.as_slice());
     let mut right = NsReader::from_reader(b.xml.as_slice());
@@ -199,6 +214,83 @@ fn pair(a: &Story, b: &Story, selected: &Selection) -> Result<[Selection; 2]> {
     ))
 }
 
+/// Visit the copies of each logical text box in document order. Word groups
+/// several boxes under a single choice and repeats that order in the fallback.
+/// Unequal counts make the whole group ambiguous. Never pair a partial prefix.
+pub(in crate::format::docx) fn for_each_pair(
+    source: &[u8],
+    visit: &mut dyn FnMut(usize, &[Story], bool) -> Result<()>,
+) -> Result<()> {
+    let mut reader = NsReader::from_reader(source);
+    let mut depth = 0usize;
+    let mut branches = Vec::new();
+    let mut stories = Vec::<Story>::new();
+    let mut number = 0;
+    loop {
+        let e = reader.read_event().map_err(bad_xml)?;
+        let name = match &e {
+            Event::Start(t) | Event::Empty(t) => t.name(),
+            Event::End(t) => t.name(),
+            Event::Eof => break,
+            _ => continue,
+        };
+        let (ns, local) = reader.resolver().resolve_element(name);
+        if !matches!(&ns, ResolveResult::Bound(n) if n.as_ref()==mce::NAMESPACE.as_bytes()) {
+            if depth != 0
+                && local.as_ref() == b"txbxContent"
+                && word(ns)
+                && let Event::Start(t) | Event::Empty(t) = &e
+            {
+                stories.push(Story::read(
+                    &mut reader,
+                    t,
+                    source,
+                    matches!(e, Event::Empty(_)),
+                )?);
+            }
+            continue;
+        }
+        match (local.as_ref(), &e) {
+            (b"AlternateContent", Event::Start(_)) => depth += 1,
+            (b"Choice", Event::Start(_) | Event::Empty(_)) => branches.push((true, stories.len())),
+            (b"Fallback", Event::Start(_) | Event::Empty(_)) => {
+                branches.push((false, stories.len()))
+            },
+            (b"AlternateContent", Event::End(_)) if depth > 0 => {
+                depth -= 1;
+                if depth != 0 {
+                    continue;
+                }
+
+                let copies = std::mem::take(&mut stories);
+                let middle = copies.len() / 2;
+                let paired =
+                    branches == [(true, 0), (false, middle)] && copies.len().is_multiple_of(2);
+                branches.clear();
+                if copies.is_empty() {
+                    continue;
+                }
+                if !paired {
+                    number += 1;
+                    visit(number, &copies, false)?;
+                } else if middle == 1 {
+                    number += 1;
+                    visit(number, &copies, true)?;
+                } else {
+                    let mut choice = copies;
+                    let fallback = choice.split_off(middle);
+                    for (a, b) in choice.into_iter().zip(fallback) {
+                        number += 1;
+                        visit(number, &[a, b], true)?;
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Prepared {
     pub xml: Arc<Vec<u8>>,
     pub ordinals: HashMap<usize, usize>,
@@ -221,102 +313,64 @@ pub(super) fn settle(
     if selected.is_empty() && hidden.is_empty() || !possible(source) {
         return Ok(prepared);
     }
-    let mut reader = NsReader::from_reader(source.as_slice());
-    let mut depth = 0usize;
-    let mut branches = Vec::new();
-    let mut stories = Vec::<Story>::new();
     let mut edits = Vec::new();
-    let mut number = 0;
     let mut positions = selected.keys().copied().collect::<Vec<_>>();
     positions.sort_unstable();
     let inside = |s: &Story| {
         let from = positions.partition_point(|&p| p < s.span.start);
         &positions[from..positions.partition_point(|&p| p < s.span.end)]
     };
-    loop {
-        let e = reader.read_event().map_err(bad_xml)?;
-        let name = match &e {
-            Event::Start(t) => t.name(),
-            Event::End(t) => t.name(),
-            Event::Eof => break,
-            _ => continue,
-        };
-        let (ns, local) = reader.resolver().resolve_element(name);
-        if !matches!(&ns, ResolveResult::Bound(n) if n.as_ref()==mce::NAMESPACE.as_bytes()) {
-            if depth != 0
-                && local.as_ref() == b"txbxContent"
-                && word(ns)
-                && let Event::Start(t) = e
-            {
-                stories.push(Story::read(&mut reader, &t, source)?);
+    for_each_pair(source, &mut |number, copies, paired| {
+        if !copies.iter().any(|s| {
+            !inside(s).is_empty()
+                || hidden
+                    .get(hidden.partition_point(|&p| p < s.span.start))
+                    .is_some_and(|&p| p < s.span.end)
+        }) {
+            return Ok(());
+        }
+        let checkpoint = edits.len();
+        let result: Result<()> = (|| {
+            if !paired {
+                return Err(unsupported(
+                    "the text box has no unique DrawingML and VML pair",
+                ));
             }
-            continue;
+            let targets = pair(&copies[0], &copies[1], selected)?;
+            for (s, targets) in copies.iter().zip(targets) {
+                if targets.is_empty() {
+                    continue;
+                }
+                trial.blocked.clear();
+                let xml = review
+                    .doc
+                    .review_xml(&s.xml, limits, &targets, accept, trial)?;
+                edits.push((s.span.clone(), xml[s.head..xml.len() - s.tail].to_vec()));
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            edits.truncate(checkpoint);
+            if e.code() != Code::UnsupportedCapability {
+                return Err(e);
+            }
+            review.pending_box(part, number, e)?;
         }
-        match (local.as_ref(), &e) {
-            (b"AlternateContent", Event::Start(_)) => depth += 1,
-            (b"Choice", Event::Start(_)) => branches.push((true, stories.len())),
-            (b"Fallback", Event::Start(_)) => branches.push((false, stories.len())),
-            (b"AlternateContent", Event::End(_)) if depth > 0 => {
-                depth -= 1;
-                if depth != 0 {
-                    continue;
-                }
-                let copies = std::mem::take(&mut stories);
-                let paired = branches == [(true, 0), (false, 1)] && copies.len() == 2;
-                branches.clear();
-                if copies.is_empty() {
-                    continue;
-                }
-                number += 1;
-                if !copies.iter().any(|s| {
-                    !inside(s).is_empty()
-                        || hidden
-                            .get(hidden.partition_point(|&p| p < s.span.start))
-                            .is_some_and(|&p| p < s.span.end)
-                }) {
-                    continue;
-                }
-                let checkpoint = edits.len();
-                let result: Result<()> = (|| {
-                    if !paired {
-                        return Err(unsupported(
-                            "the text box has no unique DrawingML and VML pair",
-                        ));
-                    }
-                    let targets = pair(&copies[0], &copies[1], selected)?;
-                    for (s, targets) in copies.iter().zip(targets) {
-                        if targets.is_empty() {
-                            continue;
-                        }
-                        trial.blocked.clear();
-                        let xml = review
-                            .doc
-                            .review_xml(&s.xml, limits, &targets, accept, trial)?;
-                        edits.push((s.span.clone(), xml[s.head..xml.len() - s.tail].to_vec()));
-                    }
-                    Ok(())
-                })();
-                if let Err(e) = result {
-                    edits.truncate(checkpoint);
-                    if e.code() != Code::UnsupportedCapability {
-                        return Err(e);
-                    }
-                    review.pending_box(part, number, e)?;
-                }
-                for s in &copies {
-                    for at in inside(s) {
-                        selected.remove(at);
-                    }
-                }
-            },
-            _ => {},
+        for s in copies {
+            for at in inside(s) {
+                selected.remove(at);
+            }
         }
-    }
+
+        Ok(())
+    })?;
     if selected.len() == positions.len() {
         return Ok(prepared);
     }
     // Translate the remaining source positions by the exact splices, retaining
     // their original ordinals for diagnostics outside the boxes.
+    // Paired edits of a group alternate between the two branches.
+    edits.sort_unstable_by_key(|(span, _)| span.start);
     let mut offsets = edits.iter().peekable();
     let (mut removed, mut added) = (0, 0);
     let old = std::mem::take(selected);

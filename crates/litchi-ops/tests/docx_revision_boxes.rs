@@ -109,3 +109,45 @@ fn different_bookmark_pairings_are_not_equivalent() {
     assert!(out.value().warnings[0].message().contains("text box 1"));
     assert_eq!(out.file().to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn grouped_boxes_follow_their_corresponding_copy() {
+    for verb in ["accept", "reject"] {
+        let x = reviewed("group", verb);
+        assert_eq!(x.matches("<w:txbxContent>").count(), 4);
+        assert_eq!(
+            x.matches(if verb == "accept" { ">NEW<" } else { ">OLD<" })
+                .count(),
+            2
+        );
+        assert_eq!(
+            x.matches(">G2<").count(),
+            if verb == "accept" { 2 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn group_mismatch_leaves_only_the_disagreeing_member_pending() {
+    let file = fixture("group");
+    let before = xml(&file, "document");
+    let fallback = before.split_once("<mc:Fallback>").unwrap().1;
+    let changed = replace(&file, fallback, &fallback.replace(">G2<", ">other<"));
+    let result = changed.apply(action("/revision", "accept")).unwrap();
+    let x = xml(result.file(), "document");
+    assert_eq!(x.matches(">NEW<").count(), 2);
+    assert!(!x.contains(">OLD<"));
+    assert!(x.contains(">other<") && x.contains(">G2<"));
+    assert_eq!(result.value().warnings.len(), 1);
+    assert!(result.value().warnings[0].message().contains("text box 2"));
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}
