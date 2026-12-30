@@ -200,7 +200,7 @@ impl TableChange<'_> {
                 out.extend_from_slice(br"{\par }");
             } else if last.is_some_and(|w| matches!(w.control, C::TableRow)) {
                 // The preceding producer may have left the root in table mode.
-                out.extend_from_slice(br"{\pard\par }");
+                out.extend_from_slice(br"{\pard\v\par }");
             }
             self.write_table(edit, &mut out, alignment, indent)?;
             let pos = tokens
@@ -310,11 +310,31 @@ impl TableChange<'_> {
                     }
                     end = input.len() - suffix.len() + 1;
                 }
+                let line = provenance
+                    .table_starts
+                    .get(t)
+                    .and_then(|s| s.leading_line)
+                    .filter(|_| r == 0);
                 match *self {
                     Self::Rows(_, at, counts) => {
                         let pos = if at == r { start } else { end };
                         let (_, definition) = defs.last().ok_or_else(unsafe_row)?;
                         definition.rows(edit, counts, &mut out)?;
+                        if at == 0
+                            && let Some(line) = line
+                        {
+                            // Keep the break with the old first cell, past the new rows.
+                            let span = spans.get(line.token).ok_or_else(unsafe_row)?;
+                            let text = provenance
+                                .cell((t, 0, 0))
+                                .and_then(|s| s.text.as_ref())
+                                .map_or(first, |s| s.start);
+                            return Ok(vec![
+                                (span.clone(), line.replacement()),
+                                (pos..pos, out),
+                                (text..text, br"\line ".to_vec()),
+                            ]);
+                        }
                         return Ok(vec![(pos..pos, out)]);
                     },
                     Self::Cell(_, _, text, width) => {
@@ -337,10 +357,21 @@ impl TableChange<'_> {
                         return Ok(edits);
                     },
                     _ => {
+                        if let Some(line) = line {
+                            let span = spans.get(line.token).ok_or_else(unsafe_row)?;
+                            let keep_boundary =
+                                !whole && (1..table.row_count()).any(|r| !self.removes(t, Some(r)));
+                            edits.push((
+                                span.clone(),
+                                if keep_boundary {
+                                    line.replacement()
+                                } else {
+                                    Vec::new()
+                                },
+                            ));
+                        }
                         edits.push((start..end, Vec::new()));
-                        // The first non-table paragraph mark immediately after
-                        // the table closes it. Left behind it would create a
-                        // new blank paragraph. Keep all surrounding controls.
+                        // Remove only the hidden mark separating adjacent grids.
                         if r + 1 == table.row_count()
                             && (whole || (0..table.row_count()).all(|r| self.removes(t, Some(r))))
                         {
