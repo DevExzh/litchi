@@ -255,7 +255,7 @@ fn writer_rounds_decimal_digits_and_shares_equal_precision_styles() {
         .unwrap();
     let xml = super::list_regressions::part(&file, "content.xml");
     assert_eq!(xml.matches(r#"number:decimal-places="3""#).count(), 1);
-    let changed = file
+    let changed = src
         .set(SECOND, props! {Key::wire("value")=>3.14159265})
         .unwrap();
     assert!(
@@ -458,4 +458,56 @@ fn writer_row_edits_clear_only_results_that_read_shifted_cells() {
     assert_eq!(prop(&swapped, CELL, "value"), None);
     assert_eq!(text(&swapped, SECOND), "");
     check(&swapped, "/body/tbl[1]/tr[2]/tc[1]", &[("value", "10")]);
+}
+
+#[test]
+fn writer_reuses_german_formats_for_the_same_type() {
+    let xml = flat_xml(&super::flat_table(
+        r#"<number:currency-style xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" style:name="N" number:language="de" number:country="DE"><number:number number:decimal-places="2" number:grouping="true"/><number:text> </number:text><number:currency-symbol>€</number:currency-symbol></number:currency-style><style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#,
+        "<table:table-column/>",
+        r#"<table:table-row><table:table-cell table:style-name="C" office:value-type="currency" office:currency="EUR" office:value="1234.5"><text:p>1.234,50 €</text:p></table:table-cell></table:table-row>"#,
+    ));
+    let src=super::open_bytes(xml.replace("<office:document ",r#"<office:document xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" "#).into_bytes()).unwrap();
+    let changed = src
+        .set(CELL, Props::from_cli(&["value=EUR 2000".into()]).unwrap())
+        .unwrap();
+    check(&changed, CELL, &[("text", "2.000,00 €")]);
+    assert!(flat_xml(&changed).contains(r#"table:style-name="C""#));
+}
+
+#[test]
+fn writer_preserves_decimal_and_date_patterns() {
+    for (style, kind, attr, before, value, expected) in [
+        (
+            r#"<number:number-style xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" style:name="N" number:language="de"><number:number number:decimal-places="3" number:min-decimal-places="3"/></number:number-style>"#,
+            "float",
+            "value",
+            "1.5",
+            "2.5",
+            "2,500",
+        ),
+        (
+            r#"<number:date-style xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" style:name="N" number:language="de"><number:day number:style="long"/><number:text>.</number:text><number:month number:style="long"/><number:text>.</number:text><number:year number:style="long"/></number:date-style>"#,
+            "date",
+            "date-value",
+            "2024-02-29",
+            "2025-01-02",
+            "02.01.2025",
+        ),
+    ] {
+        let src = super::flat_table(
+            &format!(
+                r#"{style}<style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#
+            ),
+            "<table:table-column/>",
+            &format!(
+                r#"<table:table-row><table:table-cell table:style-name="C" office:value-type="{kind}" office:{attr}="{before}"><text:p>old</text:p></table:table-cell></table:table-row>"#
+            ),
+        );
+        let src=super::open_bytes(flat_xml(&src).replace("<office:document ",r#"<office:document xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" "#).into_bytes()).unwrap();
+        let result = src.set(CELL, cli([("value", value)])).unwrap();
+        check(&result, CELL, &[("text", expected), ("value", value)]);
+        let same = result.set(CELL, cli([("value", value)])).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), result.to_bytes().unwrap());
+    }
 }

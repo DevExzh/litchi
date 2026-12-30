@@ -596,7 +596,9 @@ pub(super) fn format(
         }
         changes.push((ns, name, Some(value.clone())));
     }
-    if let Some(value) = &edit.cell_value {
+    if let Some(value) = &edit.cell_value
+        && !value.keep_style
+    {
         changes.push((
             Ns::Style,
             "data-style-name",

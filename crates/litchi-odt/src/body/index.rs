@@ -134,6 +134,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         has_common_formatting,
         common_insert,
         display_names: Default::default(),
+        data_formats: Default::default(),
         writer_grid: Default::default(),
         column_defaults: Default::default(),
         automatic_insert,

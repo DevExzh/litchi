@@ -2,6 +2,7 @@
 
 mod decimal;
 pub(in crate::body) mod formula;
+pub(in crate::body) mod localized;
 mod results;
 
 use super::{
@@ -47,6 +48,7 @@ pub struct CellValue {
     display: String,
     currency: Option<String>,
     formula: Option<String>,
+    pub(in crate::body::edit) keep_style: bool,
 }
 
 pub(super) static VALUE_ATTRIBUTES: &[&str] = &[
@@ -140,6 +142,7 @@ impl CellValue {
             display,
             currency,
             formula: None,
+            keep_style: false,
         })
     }
 
@@ -365,6 +368,8 @@ impl BodyEdits {
                 "use Writer formula syntax and references to existing cells with the Writer namespace",
             ));
         }
+        let mut value = value.clone();
+        value.retain_style(target)?;
         if self
             .nodes
             .get(&id.0)
@@ -376,7 +381,7 @@ impl BodyEdits {
             self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
         }
         self.changed_input(target);
-        self.edit_mut(id).cell_value = Some(Box::new(value.clone()));
+        self.edit_mut(id).cell_value = Some(Box::new(value));
         Ok(())
     }
 }

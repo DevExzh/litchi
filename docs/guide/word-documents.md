@@ -928,6 +928,10 @@ three-letter uppercase currency codes. Durations of 24 hours or more
 are unsupported. Move footnotes and endnotes outside a cell before writing
 a typed value because Writer drops those notes when it opens the file.
 
+Changing a value of the same type keeps its number format, including
+decimal places, grouping, currency placement and numeric date order.
+Simplify custom formats that Litchi cannot reproduce in Writer first.
+
 Writer formula results must be numeric, including dates, times, percentages
 or currency amounts. To write a formula, supply
 its cached result in the same command. Litchi stores the Writer expression
