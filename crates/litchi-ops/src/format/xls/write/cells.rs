@@ -673,15 +673,6 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
             })
             .map_err(|error| error.with_format(FileFormat::Xls))?;
     }
-    // Apply the default only after an explicit pattern in either order.
-    if let CellAssignment::Format(change) = &mut assignment
-        && change.format.fill_foreground.is_some()
-    {
-        change
-            .format
-            .fill_pattern
-            .get_or_insert(litchi_xls::FillPattern::Solid);
-    }
     Ok(CellPlan {
         assignment,
         staged_bytes,

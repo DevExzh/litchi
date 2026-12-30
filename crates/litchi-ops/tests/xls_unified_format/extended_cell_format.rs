@@ -327,6 +327,19 @@ fn active_fill_patterns_use_excel_palette_indices_in_either_order() {
             reopened.set(path, props).unwrap().to_bytes().unwrap(),
             bytes
         );
+        if expected.0 == 10 {
+            let same = reopened
+                .set(path, props! {Key::wire("fill") => "#FF0000"})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            let solid = reopened
+                .set(
+                    path,
+                    props! {Key::wire("fill") => "#FF0000", Key::wire("fillPattern") => "solid"},
+                )
+                .unwrap();
+            assert_eq!(property(&solid, path, "fillPattern"), None);
+        }
         let reset = reopened
             .set(path, props! {Key::wire("fillPattern") => "none"})
             .unwrap();
@@ -341,6 +354,27 @@ fn active_fill_patterns_use_excel_palette_indices_in_either_order() {
                 .to_bytes()
                 .unwrap(),
             original
+        );
+    }
+}
+
+#[test]
+fn automatic_solid_fill_survives_dump_and_replay() {
+    use litchi_ops::{BatchMode, Key, create};
+    let path = "/Sheet1/A1";
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .set(path, props! {Key::wire("fillPattern") => "solid"})
+        .unwrap();
+    let items = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let restored = create(FileFormat::Xls)
+            .unwrap()
+            .batch(items.items(), mode)
+            .unwrap();
+        assert_eq!(
+            property(restored.file(), path, "fillPattern").as_deref(),
+            Some("solid")
         );
     }
 }

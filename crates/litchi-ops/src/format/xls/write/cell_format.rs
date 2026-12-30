@@ -232,7 +232,10 @@ pub(in crate::format::xls) fn stage_format(
             "fillPattern",
             token(&value).and_then(style::fill_pattern)
         ),
-        CellSetter::Fill => assign!(change.fill_foreground, "fill", style::rgb(value)),
+        CellSetter::Fill => {
+            assign!(change.fill_foreground, "fill", style::rgb(value));
+            change.solid_on_color_change = true;
+        },
         CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
         CellSetter::Merge
         | CellSetter::Value
