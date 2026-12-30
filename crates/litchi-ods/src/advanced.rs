@@ -728,7 +728,9 @@ pub(crate) fn edit_logical_rows(
                 || is_element(s, TABLE, "table")
                     && xml[s.start..s.tag_end].contains("table:print-ranges")
                 || is_element(s, TABLE, "table-cell")
-                    && xml[s.start..s.tag_end].contains("table:formula")
+                    && (xml[s.start..s.tag_end].contains("table:formula")
+                        || xml[s.start..s.tag_end].contains("table:number-rows-spanned")
+                        || xml[s.start..s.tag_end].contains("table:number-columns-spanned"))
                 || s.namespace.as_deref() == Some(TABLE)
                     && matches!(
                         s.local.as_str(),

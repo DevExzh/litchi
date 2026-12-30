@@ -15,6 +15,7 @@ pub(in crate::advanced) mod charts;
 mod columns;
 mod database;
 mod insert;
+mod merges;
 mod parts;
 mod pictures;
 mod references;
@@ -137,10 +138,14 @@ impl Grid<'_> {
 
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
-        self.plan_with_rows(change, &[])
+        self.plan_with_rows(change, &[]).map(|(edits, _)| edits)
     }
 
-    fn plan_with_rows(&self, change: Change<'_>, added: &[crate::Row]) -> Result<Vec<Splice>> {
+    fn plan_with_rows(
+        &self,
+        change: Change<'_>,
+        added: &[crate::Row],
+    ) -> Result<(Vec<Splice>, merges::Covered)> {
         if !matches!(change, Change::Drop)
             && self.spans.iter().any(sf::drawing::grid_object)
             && !self.package.standard_drawing_prefixes()
@@ -157,9 +162,10 @@ impl Grid<'_> {
             return invalid("ODS sheet edit cannot update scripts or event listeners");
         }
         let mut edits = Vec::new();
-        if matches!(change, Change::Drop) {
+        let covered = if matches!(change, Change::Drop) {
             self.databases(change, &mut edits, None)?;
             self.removal(&mut edits)?;
+            merges::Covered::default()
         } else {
             let parent = self.spans[self.table]
                 .parent
@@ -171,10 +177,10 @@ impl Grid<'_> {
                 Some(parent),
                 &mut edits,
                 added,
-            )?;
-        }
+            )?
+        };
         sf::sort_edits(&mut edits);
-        Ok(edits)
+        Ok((edits, covered))
     }
 
     #[inline(never)]
@@ -186,7 +192,8 @@ impl Grid<'_> {
         parent: Option<usize>,
         edits: &mut Vec<Splice>,
         added: &[crate::Row],
-    ) -> Result<()> {
+    ) -> Result<merges::Covered> {
+        let mut covered = merges::Covered::default();
         let sheet = &self.spans[self.table];
         let mut database_end = 0;
         let mut row = 0u32;
@@ -291,6 +298,13 @@ impl Grid<'_> {
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
+            if selected
+                && s.local == "table-cell"
+                && original.contains("-spanned")
+                && let Some(rows) = change.rows()
+            {
+                tag = self.merge(index, rows, change, &mut positions, &mut covered)?;
+            }
             let attrs = tag_parts(original)?.1;
             let attr = |name: &str| {
                 attrs
@@ -414,6 +428,7 @@ impl Grid<'_> {
                         }
                         self.formula(&value, change, origin)?
                     },
+                    "table:number-rows-spanned" | "table:number-columns-spanned" if s.local == "table-cell" => continue,
                     _ if key.ends_with("-spanned")
                         && (!selected || change.rows().is_none()) =>
                     {
@@ -441,7 +456,8 @@ impl Grid<'_> {
         if let Some(results) = results {
             results.finish(self, change, edits, added)?;
         }
-        Ok(())
+        covered.sort()?;
+        Ok(covered)
     }
 }
 
@@ -522,7 +538,7 @@ pub(in crate::advanced) fn shift(
     } else {
         Action::Remove(at)
     };
-    let mut edits = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    let (mut edits, covered) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     // A database may extend far beyond the last materialized row.
     if at >= total && (at > total || insert.is_none()) {
@@ -577,6 +593,7 @@ pub(in crate::advanced) fn shift(
                     1,
                 );
             }
+            data = covered.row(at, data)?;
             if run.repeat < MAX_ROWS && data == repeat(1, true)? {
                 markup = repeat(run.repeat + 1, true)?;
                 columns::consume(inner);

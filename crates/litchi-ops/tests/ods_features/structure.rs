@@ -188,3 +188,51 @@ fn insert_runs_keep_paths_undo_and_error_positions() {
     assert!(matches!(&best.value()[2], ItemResult::Failed(_)));
     assert!(xml(best.file()).contains("S.A1:S.D9"));
 }
+
+#[test]
+fn merged_cells_follow_row_and_column_edits() {
+    use litchi_ops::{BatchItem, BatchMode};
+    for file in [super::workbook(), super::calc()] {
+        let file = file
+            .set("/sheet[1]/C5:E7", props! {Key::wire("merge")=>true})
+            .must();
+        let check = |file: &File, range: &str| {
+            let (_, last) = range.split_once(':').unwrap();
+            let addr = format!("/sheet[1]/{last}");
+            assert_eq!(super::prop(file, &addr, "merge").as_deref(), Some(range));
+        };
+        let add = |kind, at| {
+            file.add("/sheet[1]", NewNode::wire(kind).at(pos(at)))
+                .must()
+                .file
+        };
+        check(&add("row", 1), "C6:E8");
+        check(&add("col", 2), "D5:F7");
+        check(&add("row", 5), "C5:E8");
+        check(&add("col", 4), "C5:F7");
+        check(&file.remove("/sheet[1]/row[6]").must(), "C5:E6");
+        check(&file.remove("/sheet[1]/col[D]").must(), "C5:D7");
+        assert!(file.remove("/sheet[1]/row[5]").is_err());
+        assert!(file.move_to("/sheet[1]/col[C]", pos(0)).is_err());
+        let items = [5, 6, 8].map(|i| {
+            let mut item = BatchItem::new("add");
+            item.parent = Some("/sheet[1]".into());
+            item.kind = Some("row".into());
+            item.index = Some(i);
+            item
+        });
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch(items.clone(), mode).must();
+            check(edit.file(), "C5:E10");
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}

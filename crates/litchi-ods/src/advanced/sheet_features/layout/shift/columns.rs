@@ -27,10 +27,13 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         table,
         sheet,
     };
-    let mut edits = grid.plan(Change::Line {
-        rows: false,
-        action,
-    })?;
+    let (mut edits, covered) = grid.plan_with_rows(
+        Change::Line {
+            rows: false,
+            action,
+        },
+        &[],
+    )?;
     let refs = edits.len();
     let cols = sf::column_runs(xml, &spans, table)?;
     let before = spans
@@ -50,7 +53,9 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         grid.lines(
             &cells,
             action,
-            Runs::Cells,
+            Runs::Cells {
+                covered: covered.column(&row)?,
+            },
             spans[row.span].close_start,
             refs,
             &mut edits,
@@ -74,7 +79,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
 pub(super) enum Runs {
     Rows,
     Columns,
-    Cells,
+    Cells { covered: bool },
 }
 
 impl Grid<'_> {
@@ -139,7 +144,8 @@ impl Grid<'_> {
         let blank = match kind {
             Runs::Rows => "",
             Runs::Columns => "<table:table-column/>",
-            Runs::Cells => "<table:table-cell/>",
+            Runs::Cells { covered: true } => "<table:covered-table-cell/>",
+            Runs::Cells { covered: false } => "<table:table-cell/>",
         };
         let repeat = if rows {
             "table:number-rows-repeated"
