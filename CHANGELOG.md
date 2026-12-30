@@ -59,6 +59,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX users can use the native paths from `query revision` in `get`, `set` and batches, and accept or reject every change matching an author, type or ID even when IDs repeat.
 - DOCX `add` can track new body paragraphs and runs with `revision.author`, `revision.date`, `revision.id` and `revision.type=ins`.
+- DOCX bulk review includes headers, footers, footnotes, endnotes and comments. Commands name pending changes, and direct setters leave unsafe secondary parts intact. Paragraph joins preserve leading cell bookmarks.
 - DOCX review keeps final paragraphs, preserves range markers and the following paragraph’s formatting on joins, handles nested deletions, and keeps text before a whole-paragraph move in place.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - DOCX dumps preserve smart tags, nested tables and tracked changes, including deleted text, moves, formatting history, authors and dates.
@@ -989,6 +990,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODT dumps keep text, headings, tables, lists and supported drawings inside sections and warn when replay can expose hidden text or lose section settings.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
+- ODS cell and sheet edits clear outdated results while preserving unrelated conditional sums, averages, matrix results and external references. Atomic cell batches report the failing command.
 - DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
 - PPTX single commands and batches can remove pictures, charts, SmartArt and embedded files without disturbing adjacent equations, embedded objects, zooms or shared media.
 - DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, theme colours and font size. Strict conversion reports circular styles and row layout differences.

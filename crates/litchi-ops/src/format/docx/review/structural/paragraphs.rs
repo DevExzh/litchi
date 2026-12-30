@@ -35,6 +35,11 @@ pub(super) fn surviving_paragraphs(
                 return None;
             }
             let paragraph = at.checked_sub(removed)?.checked_add(added)?;
+            // Ordinary marks need their original location for diagnostics.
+            // Only moves need a boundary in the edited paragraph.
+            if matches!(kind, R::ParagraphMarkInsert | R::ParagraphMarkDelete) {
+                return Some((paragraph, (kind, start)));
+            }
             // The range marker itself is spliced out. Translate its position
             // through the edits in the prefix, including edits to the mark.
             let mut boundary = paragraph;
@@ -56,7 +61,7 @@ pub(super) fn surviving_paragraphs(
 pub(super) fn merge_paragraphs(
     xml: &Arc<Vec<u8>>,
     merge: &HashMap<usize, (R, usize)>,
-    budget: usize,
+    trial: &mut super::super::bulk::Trial,
 ) -> Result<Arc<Vec<u8>>> {
     let index = Index::read(xml, &HashMap::new(), true)?;
     let mut edits = Vec::new();
@@ -82,6 +87,15 @@ pub(super) fn merge_paragraphs(
                 ));
             }
             empty_chain = empty_chain && index.blank(index.paragraph_content(last));
+            let mut blocked = |error| {
+                for p in preceding.iter().map(|entry| entry.0).chain([last]) {
+                    let (kind, at) = merge[&index.elements[p].start];
+                    if matches!(kind, R::ParagraphMarkInsert | R::ParagraphMarkDelete) {
+                        trial.chain.push(at);
+                    }
+                }
+                error
+            };
             let following = match index.following_paragraph(last, revision, empty_chain) {
                 // Only the mark is selected. If the following block cannot
                 // take these runs, retain the independent revision in its
@@ -93,7 +107,7 @@ pub(super) fn merge_paragraphs(
                 {
                     break;
                 },
-                result => result?,
+                result => result.map_err(&mut blocked)?,
             };
             let Some(boundary) = following else {
                 // The final mark belongs to its story. There is no paragraph
@@ -123,10 +137,10 @@ pub(super) fn merge_paragraphs(
                     edits.push((index.elements[last].range(), Vec::new()));
                     continue 'paragraphs;
                 }
-                return Err(unsupported_kind(
+                return Err(blocked(unsupported_kind(
                     revision,
                     "cannot join this paragraph to a following paragraph in the same story",
-                ));
+                )));
             };
             consumed.insert(boundary.next);
             target = boundary.next_block;
@@ -149,7 +163,7 @@ pub(super) fn merge_paragraphs(
                 prefix.extend_from_slice(&index.lift_content(p, last, content)?);
             }
             edits.push((index.elements[boundary.block].range(), Vec::new()));
-            for marker in boundary.markers {
+            for marker in boundary.markers.into_iter().flatten() {
                 let range = index.elements[marker].range();
                 prefix.extend_from_slice(&index.lift_content(marker, last, range.clone())?);
                 edits.push((range, Vec::new()));
@@ -181,7 +195,7 @@ pub(super) fn merge_paragraphs(
     if edits.is_empty() {
         Ok(xml.clone())
     } else {
-        splice(xml, edits, budget)
+        splice(xml, edits, trial.budget)
     }
 }
 
@@ -189,7 +203,7 @@ pub(super) fn merge_paragraphs(
 /// content control. Word keeps the control around just its own runs.
 struct Boundary {
     block: usize,
-    markers: Range<usize>,
+    markers: [Range<usize>; 2],
     next: usize,
     next_block: usize,
 }
@@ -383,7 +397,7 @@ impl Index<'_> {
                 ordinal += 1;
                 continue;
             }
-            let markers = owner.after..next;
+            let mut markers = [owner.after..next, 0..0];
             // A mark before a table joins only into the first cell.
             let next_block = if sibling.kind == "tbl" {
                 let Some(cell) = self.child(next, "tr").and_then(|row| self.child(row, "tc"))
@@ -391,11 +405,27 @@ impl Index<'_> {
                     break;
                 };
                 let mut blocks = self.children(cell).peekable();
-                let ordinal =
+                let mut ordinal =
                     usize::from(blocks.next_if(|&i| elements[i].kind == "tcPr").is_some());
+                // Word puts the incoming text before the first bookmark
+                // in the cell, inside the surviving paragraph.
+                let Some(&start) = blocks.peek() else { break };
+                while blocks
+                    .next_if(|&i| {
+                        let n = &elements[i];
+                        n.ordinal == ordinal
+                            && n.kind == "anchor"
+                            && n.after == i + 1
+                            && self.blank(n.head..n.tail)
+                    })
+                    .is_some()
+                {
+                    ordinal += 1;
+                }
                 let Some(first) = blocks.next().filter(|&i| elements[i].ordinal == ordinal) else {
                     break;
                 };
+                markers[1] = start..first;
                 first
             } else {
                 next
