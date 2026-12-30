@@ -98,7 +98,9 @@ impl Assignments {
                 let maximum = limits.max_staged_bytes();
                 bound(LimitKind::StagedBytes, text.len(), maximum)?;
                 let bytes = crate::format::pptx::picture::read_source(text, maximum)?;
-                if litchi_pptx::ImageFormat::detect_from_bytes(&bytes).is_none() {
+                if litchi_pptx::ImageFormat::detect_from_bytes(&bytes).is_none()
+                    && litchi_ooxml_common::picture::svg_type(&bytes).is_none()
+                {
                     return Err(error(
                         Code::InvalidValue,
                         "the picture is not in a known image format",

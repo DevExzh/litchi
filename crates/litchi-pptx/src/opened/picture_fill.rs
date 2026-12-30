@@ -36,6 +36,7 @@ pub struct PictureFill {
     pub source_rect: Option<Option<RelativeRect>>,
     /// The relationship of the edited part to the image, once it is embedded.
     pub(super) relationship: Option<String>,
+    pub(super) preview: Option<String>,
 }
 
 impl PictureFill {
@@ -173,7 +174,32 @@ impl PictureFill {
                     ));
                 };
                 match current {
-                    Some(fill) if picture_relationship(fill, &inner)?.as_deref() == Some(id) => {
+                    Some(fill) if memchr::memmem::find(fill, b"svgBlip").is_some() => {
+                        let root = root(fill)?;
+                        let kids = drawing_children(fill, &root, Some(&inner))?;
+                        let at = child(fill, &kids, b"blip")
+                            .ok_or_else(|| {
+                                unsupported("image", "the fill has no picture to replace")
+                            })?
+                            .span
+                            .start;
+                        let blip =
+                            litchi_ooxml_common::picture::Blip::scoped(fill, 0, at, Some(&inner))
+                                .ok_or_else(|| {
+                                unsupported(
+                                    "image",
+                                    "cannot identify the SVG picture, remove the image fill first",
+                                )
+                            })?;
+                        let raster = self.preview.as_deref().unwrap_or(id);
+                        let vector = self.preview.as_ref().map(|_| id);
+                        let replaced = blip.replace(fill, raster, vector, strict);
+                        Some(self.place(&replaced, &inner, strict)?)
+                    },
+                    Some(fill)
+                        if self.preview.is_none()
+                            && picture_relationship(fill, &inner)?.as_deref() == Some(id) =>
+                    {
                         Some(self.place(fill, &inner, strict)?)
                     },
                     _ => Some(bind(self.new_fill(id, prefix, &inner, strict))?),
@@ -251,8 +277,17 @@ impl PictureFill {
             xml.push(b'"');
         }
         xml.extend_from_slice(b" r:embed=\"");
-        xml.extend_from_slice(litchi_drawingml::lexical::escape_attribute(id).as_bytes());
-        xml.extend_from_slice(b"\"/>");
+        let raster = self.preview.as_deref().unwrap_or(id);
+        xml.extend_from_slice(litchi_drawingml::lexical::escape_attribute(raster).as_bytes());
+        if self.preview.is_some() {
+            xml.extend_from_slice(b"\">");
+            xml.extend_from_slice(litchi_ooxml_common::picture::bound_list(id, strict).as_bytes());
+            xml.extend_from_slice(b"</");
+            xml.extend(name("blip"));
+            xml.push(b'>');
+        } else {
+            xml.extend_from_slice(b"\"/>");
+        }
         if let Some(rect) = self.source_rect.flatten() {
             xml.extend(rect_xml(prefix, "srcRect", Some(rect), strict));
         }
