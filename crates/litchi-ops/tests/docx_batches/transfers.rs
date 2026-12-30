@@ -328,3 +328,24 @@ fn copying_before_a_wrapped_row_preserves_the_wrapper_and_addresses_the_copy() {
         super::main_document_xml(result.file()).contains(&format!("{}{wrapped}", row("first")))
     );
 }
+
+#[test]
+fn a_tracked_run_replacement_cannot_move_only_one_side_of_the_revision() {
+    let input = items(
+        r#"[{"command":"move","path":"/body/p[1]/r[1]","after":"/body/p[1]/r[2]",
+        "props":{"Revision.Author":"Pat","text":"new","revision.id":91}}]"#,
+    );
+    let file = open(false);
+    let strict = file.apply(&input[0]).unwrap_err();
+    assert_eq!(strict.code(), Code::UnsupportedProperty);
+    assert_eq!(strict.property_wire(), Some("Revision.Author"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let commit = file.batch_with(&input, &opts).unwrap();
+        let warnings = &applied(&commit.value()[0]).warnings;
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0].property_wire(), Some("Revision.Author"));
+        assert_eq!(warnings[1].property_wire(), Some("revision.id"));
+        assert_eq!(content(commit.file(), "/body/p[1]"), "tailnew");
+    }
+}
