@@ -189,7 +189,6 @@ fn native_math_wrappers_reject_non_formatting_content_and_bound_recursion() {
         r"{\rtf1{\mmath{\*\moMath{\f1\object bad}}}}",
         r"{\rtf1{\mmath{\*\moMath{\f1\bin1 x}}}}",
         r"{\rtf1{\mmath{\*\moMath{\f1 ungrouped text}}}}",
-        r"{\rtf1{\mmath{\*\unknown{\mr x}}}}",
         r"{\rtf1{\mmath{\*\moMath{\mr x}}{\*\moMath{\mr y}}}}",
         r"{\rtf1{\mmath{\mr x}{\*\moMath{\mr y}}}}",
         r"{\rtf1{\mmath{\*\moMath{\mr x}}{\mr y}}}",
@@ -254,13 +253,10 @@ fn native_post_script_orders_round_trip_without_weakening_role_validation() {
 #[test]
 fn math_paragraph_equation_boundaries_are_not_silently_flattened() {
     let source = r"{\rtf1{\mmath{\*\moMathPara{\*\moMath\f34{\mr x}}{\*\moMath\f34{\mr y}}}}}";
-    let error = Tree::parse(source, litchi_rtf::read::OpenOptions::default())
-        .err()
-        .unwrap();
-    assert!(matches!(
-        error,
-        litchi_rtf::Error::UnsupportedContent("multiple equations in one math paragraph")
-    ));
+    let doc = litchi_rtf::Package::parse(source).unwrap();
+    assert!(doc.raw().math_zones().is_empty());
+    assert_eq!(doc.raw().opaque_nodes().len(), 1);
+    assert_eq!(doc.to_bytes().unwrap(), source.as_bytes());
 }
 
 #[test]
@@ -325,8 +321,6 @@ fn rejects_misplaced_or_malformed_math() {
         r"{\rtf1{\mmath{\mf{\mdeg{\mr 1}}{\mden{\mr 2}}}}}",
         // Duplicate property names in one destination.
         r"{\rtf1{\mmath{\mf{\mfPr{\mtype bar}{\mtype f}}{\mnum{\mr 1}}{\mden{\mr 2}}}}}",
-        // Unsupported property control.
-        r"{\rtf1{\mmath{\mf{\mfPr{\mfoo bar}}{\mnum{\mr 1}}{\mden{\mr 2}}}}}",
         // Ungrouped text inside a zone.
         r"{\rtf1{\mmath x}}",
         // Matrix row outside a matrix.

@@ -525,6 +525,9 @@ impl<'a> Parser<'a> {
                     link_hidden = visibility.pop();
                     self.pos += 1;
                 },
+                Some(Token::OpenBrace) if self.is_story_math() => {
+                    self.parse_story_math(text.len())?
+                },
                 Some(Token::OpenBrace) if self.is_root_drawing_group() => {
                     let order_start = drawing_order.len();
                     self.parse_story_drawing_group(

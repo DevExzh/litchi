@@ -42,3 +42,36 @@ fn word_equations_in_other_stories_do_not_enter_the_body() {
     assert_eq!(doc.text().trim(), "Footnote");
     assert_eq!(doc.notes()[0].content.trim(), "Note    end");
 }
+
+#[test]
+fn unknown_math_keeps_its_source_and_cannot_leak_a_formatting_scope() {
+    for group in [
+        r"{\mmath{\*\unknown{\mr x}}}",
+        r"{\mmath{\mf{\mfPr{\mfoo bar}}{\mnum{\mr 1}}{\mden{\mr 2}}}}",
+        r"{\mmath{\*\moMath{\rtlch\uc0{\mr a}{\mnew{\mr b}}}}{\mmathPict{\pict deadbeef}}}",
+    ] {
+        let source = format!(r"{{\rtf1\uc1 A{group}B{{\mmath{{\mr \u945?}}}}C}}");
+        let doc = Package::parse(&source).unwrap();
+        assert_eq!(doc.text(), "ABC");
+        assert_eq!(doc.raw().opaque_nodes()[0].source(), group.as_bytes());
+        assert_eq!(doc.equation_count(), 2);
+        assert!(doc.equation(0).is_none());
+        let MathObject::Run(run) = &doc.equation(1).unwrap().content[0] else {
+            panic!("expected run after unknown equation")
+        };
+        assert_eq!(run.text, "α");
+        assert_eq!(doc.to_bytes().unwrap(), source.as_bytes());
+    }
+}
+
+#[test]
+fn opaque_math_cannot_hide_protection_or_exhausted_limits() {
+    let protected = r"{\rtf1{\mmath{\mextension{\*\protstart 1}}}}";
+    assert!(Package::parse(protected).is_err());
+    let large = "x".repeat(65_537);
+    let input = format!(r"{{\rtf1{{\mmath{{\mr {large}}}{{\mextension}}}}}}");
+    assert!(matches!(
+        Package::parse(&input),
+        Err(litchi_rtf::Error::LimitExceeded { .. })
+    ));
+}

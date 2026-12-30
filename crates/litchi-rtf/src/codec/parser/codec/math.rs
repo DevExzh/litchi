@@ -1,3 +1,5 @@
+mod equations;
+
 use super::ceiling;
 use super::{ControlWord, Cow, ParsedBodyStoryEvent, Parser, Token};
 
@@ -255,8 +257,15 @@ impl<'a> Parser<'a> {
     /// Expects `self.pos` at the zone control word and consumes tokens through
     /// the group's closing brace. Math run text is stored in the typed zone
     /// tree only and never enters the body story (like field results).
-    pub(super) fn parse_math_zone_destination(&mut self, mut display: bool) -> crate::Result<()> {
-        ceiling::MATH_ZONE_COUNT.check(self.math_zones.len() + 1)?;
+    pub(super) fn parse_math_zone_destination(&mut self, display: bool) -> crate::Result<()> {
+        self.read_equation(display, None)
+    }
+
+    fn decode_zone(
+        &mut self,
+        mut display: bool,
+        position: usize,
+    ) -> crate::Result<crate::MathZone<'a>> {
         self.pos += 1; // zone control
         let mut paragraph_properties = None;
         let mut content = Vec::new();
@@ -266,13 +275,7 @@ impl<'a> Parser<'a> {
         } else {
             crate::MathZoneKind::Inline
         };
-        let zone = crate::MathZone::new(kind, paragraph_properties, content, self.body_text_len)?;
-        let index = self.math_zones.len();
-        self.math_zones.push(zone);
-        self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
-            crate::BodyStoryEvent::MathZone(index),
-        ));
-        Ok(())
+        crate::MathZone::new(kind, paragraph_properties, content, position)
     }
 
     /// Word nests moMath/moMathPara inside an mmath envelope. Keep one zone
@@ -372,8 +375,8 @@ impl<'a> Parser<'a> {
     }
 
     /// Native Word groups character formatting around mr and structure
-    /// destinations. Like formatting inside mr, it is not modeled. Decode
-    /// children in order, retain the group's Unicode fallback scope, and
+    /// destinations. Decode children in order, scope Unicode fallback,
+    /// foreground color and size to the surrounding group, and
     /// reject controls that would change the destination or document state.
     fn append_math_content_group(
         &mut self,
@@ -400,8 +403,22 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::OpenBrace) => self.append_math_content_group(content, depth + 1)?,
                 Some(Token::Control(control)) if Self::math_character_control(control) => {
-                    if let ControlWord::UnicodeSkip(skip) = *control {
-                        self.current_state_mut()?.unicode_skip = skip;
+                    let control = *control;
+                    let state = self.current_state_mut()?;
+                    match control {
+                        ControlWord::UnicodeSkip(skip) => state.unicode_skip = skip,
+                        ControlWord::ColorForeground(color) => {
+                            if let Ok(index) = u16::try_from(color) {
+                                state.formatting.color_ref = index;
+                            }
+                        },
+                        ControlWord::FontSize(size) => {
+                            if let Ok(size) = super::font_size(size) {
+                                state.formatting.font_size = size;
+                            }
+                        },
+                        ControlWord::Plain => state.formatting = super::Formatting::default(),
+                        _ => {},
                     }
                     self.pos += 1;
                 },
@@ -421,6 +438,13 @@ impl<'a> Parser<'a> {
             control,
             ControlWord::LeftToRightCharacter
                 | ControlWord::RightToLeftCharacter
+                | ControlWord::LowAnsiCharacter(_)
+                | ControlWord::HighAnsiCharacter(_)
+                | ControlWord::DoubleByteCharacter(_)
+                | ControlWord::LanguageNoProof(_)
+                | ControlWord::LanguageEastAsianNoProof(_)
+                | ControlWord::NoProof(_)
+                | ControlWord::CharacterGrid(_)
                 | ControlWord::FontComplexScript(_)
                 | ControlWord::AssociatedFontNumber(_)
                 | ControlWord::AssociatedFontSize(_)
@@ -686,6 +710,12 @@ impl<'a> Parser<'a> {
         }
         self.math_text_bytes = self.math_text_bytes.saturating_add(text.len());
         ceiling::AGGREGATE_MATH_TEXT_BYTES.check(self.math_text_bytes)?;
+        let format = self.current_state()?.formatting;
+        if let Some(equation) = self.text_provenance.equations.last_mut() {
+            equation
+                .runs
+                .push((format.color_ref, format.font_size.get()));
+        }
         Ok(crate::MathObject::Run(crate::MathRun {
             properties,
             normal_text,

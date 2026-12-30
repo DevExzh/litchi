@@ -462,7 +462,43 @@ pub struct MathStructure<'a> {
     pub children: Vec<MathStructureChild<'a>>,
 }
 
-/// An inert math zone anchored at a body-text position.
+/// An occurrence in source order. Body zones live in the body model.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Equation {
+    pub(crate) source: ZoneSource,
+    /// Foreground palette index and half-point size at each math run.
+    pub(crate) runs: Vec<(u16, u16)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) enum ZoneSource {
+    #[default]
+    Opaque,
+    Body(usize),
+    Story(Box<MathZone<'static>>),
+}
+
+impl crate::Package {
+    /// Number of native math destinations in source order across all stories.
+    /// Includes opaque equations and repeated header or footer definitions.
+    #[must_use]
+    pub fn equation_count(&self) -> usize {
+        self.raw().text_provenance().equations.len()
+    }
+
+    /// Decoded native math destination at a zero-based source index.
+    /// Returns None for opaque equations and out-of-range indices.
+    #[must_use]
+    pub fn equation(&self, index: usize) -> Option<&MathZone<'_>> {
+        match &self.raw().text_provenance().equations.get(index)?.source {
+            ZoneSource::Body(index) => self.raw().math_zones().get(*index),
+            ZoneSource::Story(zone) => Some(zone),
+            ZoneSource::Opaque => None,
+        }
+    }
+}
+
+/// An inert math zone anchored in a text story.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathZone<'a> {
     /// Zone kind (inline or display).
@@ -471,7 +507,7 @@ pub struct MathZone<'a> {
     pub paragraph_properties: Option<MathProperties<'a>>,
     /// Ordered top-level objects.
     pub content: Vec<MathObject<'a>>,
-    /// UTF-8 byte offset in the document body text where the zone is anchored.
+    /// UTF-8 byte offset in the text story where the zone is anchored.
     pub position: usize,
 }
 
