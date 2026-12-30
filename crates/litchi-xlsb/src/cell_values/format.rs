@@ -617,9 +617,12 @@ fn patch_fill(fill: &mut Vec<u8>, format: &Format) -> Result<()> {
         for (range, color) in [(4..12, format.fill), (12..20, format.fill_bg)] {
             if let Some(color) = color {
                 let bytes = field(fill, range, "BrtFill")?;
-                // Excel writes indexed defaults even without a pattern.
-                // A direct RGB value can still be explicitly cleared.
-                if pattern != 0 || color.is_some() || bytes[0] == 0x05 {
+                // Excel can set fValidRGB on an automatic color. Preserve
+                // that encoding if there is no tint to clear.
+                let automatic = bytes[0] >> 1 == 0 && bytes[2..4] == [0, 0];
+                // Only a direct RGB color is authored on a no-pattern fill.
+                let unused = pattern == 0 && bytes[0] != 0x05;
+                if color.is_some() || (!automatic && !unused) {
                     patch_color(bytes, color);
                 }
             }
@@ -934,4 +937,21 @@ pub(super) fn restyle(
         limits,
     )?;
     Ok(u32::from(index))
+}
+
+#[test]
+fn clearing_an_automatic_pattern_color_preserves_excels_encoding() -> Result<()> {
+    let mut fill = vec![0; 68];
+    fill[0] = 15; // lightGrid
+    // Excel sets fValidRGB even on an automatic pattern color.
+    fill[4] = 1;
+    fill[12..20].copy_from_slice(&color_bytes(Some(0xFF00_FF00)));
+    let original = fill.clone();
+    let reset = Format {
+        fill: Some(None),
+        ..Format::default()
+    };
+    patch_fill(&mut fill, &reset)?;
+    assert_eq!(fill, original);
+    Ok(())
 }
