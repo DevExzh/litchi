@@ -8375,9 +8375,9 @@ fn scan_run_sources(
         return Err(Error::unsupported_source("missing RTF root boundary"));
     }
     let root_end = spans.pop().ok_or(Error::PatchConflict)?.start;
-    let mut separators = source
-        .model()
-        .text_provenance()
+    let provenance = source.model().text_provenance();
+    let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut separators = provenance
         .table_starts
         .iter()
         .filter_map(|table| table.separator)
@@ -8448,6 +8448,7 @@ fn scan_run_sources(
         if ignored_before != 0
             || ignored_group_depth != 0
             || separators.next_if_eq(&token_index).is_some()
+            || deleted.next_if_eq(&token_index).is_some()
             || cell.skip(token)
         {
             token_index = token_index.saturating_add(1);

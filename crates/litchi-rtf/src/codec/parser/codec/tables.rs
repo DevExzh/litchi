@@ -5,6 +5,21 @@ use super::{
 };
 
 impl<'a> Parser<'a> {
+    /// Only the hidden separator disappears. A deletion still goes
+    /// through revision capture, even when its formatting is also hidden.
+    pub(super) fn table_mark(&mut self) -> crate::Result<bool> {
+        let state = self.current_state()?;
+        if state.revision_type == Some(crate::RevisionType::Deletion) {
+            self.text_provenance.deleted_table_marks.push(self.pos);
+        } else if state.formatting.hidden {
+            if let Some(table) = self.text_provenance.table_starts.last_mut() {
+                table.separator = Some(self.pos);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn preceding_body_paragraphs(&self) -> usize {
         self.body_paragraph_breaks
             + usize::from(self.body_text_len > self.body_after_last_paragraph_break)

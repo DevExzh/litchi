@@ -55,14 +55,8 @@ impl<'a> Parser<'a> {
                 // Only a hidden separator between adjacent grids is structural.
                 // A visible paragraph mark after a row is an empty paragraph.
                 let closed = self.finalize_table_before_non_table_body_content(true)?;
-                let structural_table_boundary = closed
-                    && matches!(control, ControlWord::Par)
-                    && self.current_state()?.formatting.hidden;
-                if structural_table_boundary
-                    && let Some(table) = self.text_provenance.table_starts.last_mut()
-                {
-                    table.separator = Some(self.pos);
-                }
+                let structural_table_boundary =
+                    closed && matches!(control, ControlWord::Par) && self.table_mark()?;
                 self.pos += 1;
                 // Paragraph break - flush current text
                 if !text_buffer.is_empty() {

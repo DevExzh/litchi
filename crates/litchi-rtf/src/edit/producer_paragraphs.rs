@@ -2390,15 +2390,15 @@ fn segment_tokens(
     // Where the paragraph a `\par` inside a formatting group ended would
     // end if the group continues; see `inner_boundaries`.
     let mut pending_boundary = 0usize;
-    let mut marks = source
-        .model()
-        .text_provenance()
+    let provenance = source.model().text_provenance();
+    let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut marks = provenance
         .table_starts
         .iter()
         .filter_map(|t| t.separator)
         .peekable();
     for (index, (token, span)) in tokens.iter().zip(spans).enumerate() {
-        let structural = marks.next_if_eq(&index).is_some();
+        let structural = marks.next_if_eq(&index).is_some() || deleted.next_if_eq(&index).is_some();
         if state == RootState::Section {
             match token {
                 Token::Control(control) if depth == 1 && !matches!(control, ControlWord::Pard) => {

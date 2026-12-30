@@ -144,3 +144,40 @@ fn native_word_rows_move_as_one_and_keep_their_source() {
         2
     );
 }
+
+#[test]
+fn deleted_table_mark_is_tracked_but_does_not_advance_a_body_path() {
+    let mark = r"{\pard\plain\deleted\revauth1\par}";
+    let src = MIXED.replace(r"{\pard\v\par }", mark);
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let mut find = BatchItem::new("set");
+    find.path = Some("/".into());
+    find.props = Some(
+        Props::new()
+            .with(Key::wire("find"), "Second")
+            .with(Key::wire("replace"), "Next"),
+    );
+    let mut run = BatchItem::new("set");
+    run.path = Some("/body/p[2]/r[1]".into());
+    run.props = Some(Props::new().with(Key::wire("text"), "Next"));
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("p".into());
+    add.props = Some(Props::new().with(Key::wire("text"), "End"));
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[2]".into());
+    for (item, expected) in [
+        (find, "First\nA\nB\nNext\nThird\n"),
+        (run, "First\nA\nB\nNext\nThird\n"),
+        (add, "First\nA\nB\nSecond\nThird\nEnd\n"),
+        (remove, "First\nA\nB\nThird\n"),
+    ] {
+        let result = file.apply(&item).unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(mark));
+        let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        assert_eq!(package.revisions().len(), 1);
+        assert_eq!(package.revisions()[0].content, "\n");
+        check(&file, item, expected);
+    }
+}
