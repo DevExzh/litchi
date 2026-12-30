@@ -1,0 +1,154 @@
+//! Cached values, display text and formulas in Writer tables.
+use super::{
+    CELL, FileFormat, flat_xml,
+    marks::{add, check, set},
+    one_cell, open, prop, reopen, text,
+};
+use litchi_ops::{
+    BatchMode, Code, ItemResult, Key, Props,
+    batch::{Options, Unsupported},
+    create, props,
+};
+
+const SECOND: &str = "/body/tbl[1]/tr[1]/tc[2]";
+const MODES: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
+
+#[test]
+fn values_round_trip_in_new_and_existing_writer_tables() {
+    let empty = create(FileFormat::Odt).unwrap();
+    let table = add("/body", "table", &[("rows", "2"), ("cols", "2")]);
+    let new = empty.batch([table.clone()], BatchMode::Atomic).unwrap();
+    for file in [new.file(), &open("corpus/writer-table.odt")] {
+        let other = text(file, SECOND);
+        for (wire, kind, display) in [
+            ("-3.25", "float", "-3.25"),
+            ("2024-02-29", "date", "2024-02-29"),
+            ("09:04:20", "time", "09:04:20"),
+            ("29%", "percentage", "29.00%"),
+            ("EUR 5.5", "currency", "EUR 5.50"),
+        ] {
+            let pairs = [("value", wire), ("fill", "#334455")];
+            let edited = reopen(&file.set(CELL, Props::from_wire(pairs)).unwrap());
+            check(
+                &edited,
+                CELL,
+                &[
+                    ("value", wire),
+                    ("valueType", kind),
+                    ("text", display),
+                    ("fill", "#334455"),
+                ],
+            );
+            assert_eq!(text(&edited, SECOND), other);
+            for key in ["value", "text"] {
+                let same = edited
+                    .set(
+                        CELL,
+                        Props::from_wire([(key, if key == "value" { wire } else { display })]),
+                    )
+                    .unwrap();
+                assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+            }
+            for mode in MODES {
+                let batch = file.batch([set(CELL, &pairs)], mode).unwrap();
+                assert_eq!(batch.file().to_bytes().unwrap(), edited.to_bytes().unwrap());
+                assert_eq!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(batch.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    file.to_bytes().unwrap()
+                );
+                let dump = edited.dump().unwrap();
+                let replay = empty.batch(dump.items(), mode).unwrap();
+                check(replay.file(), CELL, &[("value", wire), ("text", display)]);
+                assert_eq!(text(replay.file(), SECOND), other);
+            }
+        }
+    }
+}
+
+#[test]
+fn formula_cache_and_plain_text_do_not_leave_competing_values() {
+    let file = one_cell("", "<text:p>old</text:p>");
+    let formula = [("formula", "SUM <A2:B2>"), ("value", "3")];
+    let edited = reopen(&file.set(CELL, Props::from_wire(formula)).unwrap());
+    let xml = flat_xml(&edited);
+    assert!(xml.contains(r#"table:formula="ooow:SUM &lt;A2:B2&gt;""#));
+    assert!(xml.contains(r#"office:value="3""#));
+    assert!(xml.contains("style:data-style-name="));
+    check(&edited, CELL, &formula);
+    let reverse = Props::from_wire(formula.into_iter().rev());
+    assert_eq!(
+        edited.set(CELL, reverse).unwrap().to_bytes().unwrap(),
+        edited.to_bytes().unwrap()
+    );
+    for mode in MODES {
+        let dump = edited.dump().unwrap();
+        let blank = create(FileFormat::Odt).unwrap();
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        check(copy.file(), CELL, &formula);
+        let result = edited
+            .batch(
+                [
+                    set(CELL, &[("value", "1"), ("formula", "1")]),
+                    set(CELL, &formula),
+                ],
+                mode,
+            )
+            .unwrap();
+        check(result.file(), CELL, &formula);
+        let result = edited
+            .batch(
+                [
+                    set(CELL, &[("value", "12%")]),
+                    set(CELL, &[("text", "label")]),
+                ],
+                mode,
+            )
+            .unwrap();
+        check(
+            result.file(),
+            CELL,
+            &[("text", "label"), ("valueType", "string")],
+        );
+        for key in ["value", "formula"] {
+            assert!(prop(result.file(), CELL, key).is_none());
+        }
+    }
+}
+
+#[test]
+fn typed_value_never_replaces_an_unrelated_field() {
+    let file = one_cell(
+        "",
+        r#"<text:p><text:page-number>3</text:page-number></text:p>"#,
+    );
+    for mode in MODES {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        for (k, v) in [("VaLue", "20"), ("Formula", "1+1")] {
+            let result = file
+                .batch_with([set(CELL, &[(k, v), ("fill", "#336699")])], &opts)
+                .unwrap();
+            let ItemResult::Applied(a) = &result.value()[0] else {
+                panic!("expected the fill to apply")
+            };
+            assert_eq!(a.warnings[0].property_wire(), Some(k));
+            check(result.file(), CELL, &[("fill", "#336699")]);
+            assert!(flat_xml(result.file()).contains("text:page-number"));
+        }
+    }
+    for bad in ["NaN", "2023-02-29", "24:00:00", "invalid", "USD NaN"] {
+        let err = file
+            .set(CELL, props! {Key::wire("value")=>bad})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+    }
+    let pairs = [("value", "2"), ("text", "label")];
+    for p in [pairs, [pairs[1], pairs[0]], [pairs[0], pairs[0]]] {
+        assert!(file.set(CELL, Props::from_wire(p)).is_err());
+    }
+}

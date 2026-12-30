@@ -136,6 +136,10 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             // Only a trial can clear it, even in an otherwise tiny document.
             Some("comment") if payload > 64 * 1024 => return usize::MAX,
             Some("comment") => 160 + 48 * count,
+            // A typed value adds a cell style, a number style and escaped attributes.
+            None if props.iter().any(|(k, _)| k.as_str() == "value") => {
+                1024 + payload.saturating_mul(6)
+            },
             // A standalone break set creates a derived paragraph style.
             None if matches!(props, [(key, _)] if matches!(key.as_str(), "breakBefore" | "breakAfter")) => {
                 256

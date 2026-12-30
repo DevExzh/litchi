@@ -474,6 +474,8 @@ struct Out {
     #[cfg(feature = "odt")]
     marks: odt::marks::Marks,
     #[cfg(feature = "odt")]
+    values: odt::values::Values,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
@@ -573,6 +575,8 @@ impl Out {
             frames: Default::default(),
             #[cfg(feature = "odt")]
             marks: Default::default(),
+            #[cfg(feature = "odt")]
+            values: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             #[cfg(feature = "rtf")]
@@ -1272,6 +1276,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
         odt::marks::finish(out);
+        odt::values::finish(out);
     }
     Ok(())
 }
@@ -1595,6 +1600,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
         out.marks = Default::default();
+        out.values = Default::default();
         out.list_counts.0.clear();
         out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
@@ -2177,6 +2183,10 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                 c
             };
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
+            #[cfg(feature = "odt")]
+            if out.format == FileFormat::Odt {
+                odt::values::collect(out, cell, &cell_path, merged_odt)?;
+            }
             #[cfg(feature = "docx")]
             if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
