@@ -158,6 +158,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Use `/namedrange[Rate]` for a unique name or `/namedrange[2]` for the
+second definition when two sheets use the same name. Add a `namedrange`
+under `/` with `name=Rate` and a range such as `ref=Data!$B$2` or a formula
+such as `ref==1+2`. Set `scope` to a sheet name or `workbook`. For relative
+references, `baseCell` gives the address from which to measure the offset.
+New expressions default to A1 on their sheet or on the first sheet.
+In cell formulas intended for Excel and Calc, write `of:=$$Rate*2`.
+
+Set `freeze=B2`, `zoom=125` or `gridlines=false` on a sheet in ODS or
+FODS. Use `freeze=none` to unfreeze the panes. These are Calc view settings.
+
+You can format a range that contains several cell styles. Each cell keeps
+its other style properties. Examples of `numberformat` include `#,##0.000`,
+`0.0000%`, `mm/dd/yyyy`, `dd-mmm-yy`, `hh:mm` and `yyyy-mm-dd hh:mm`.
+Changing the code keeps the display text stored by the last application.
+
 In a packaged ODS workbook, set a sheet's `name` to update references in
 formulas, named ranges, validations and linked chart series, including
 charts on other sheets. Moving a sheet keeps these references. You can copy
@@ -174,10 +190,12 @@ If the last line contains data, clear or move that data first.
 Cell notes move with their cells. When a note has a saved position, litchi
 uses the visible row heights or column widths to shift its caption.
 Hidden and filtered lines take up no space when moved or removed.
+Showing or resizing a row also adjusts captions below it.
 If a size cannot be determined, set an explicit height or width first.
-Removing a row or column also removes pictures, shapes and groups anchored
-in it. The CLI and batch results identify the removed drawings by path or
-anchor cell in a warning.
+When a row or column is removed, its directly anchored pictures stay
+at the same cell address on the next line. Shapes and groups on the
+removed line are deleted with a warning. Charts keep their worksheet
+references through line edits as long as the anchor and data ranges survive.
 
 When a row or column removal deletes the entire input of a cell formula,
 litchi replaces that reference with `#REF!`. For example, deleting row 2
