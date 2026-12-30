@@ -45,6 +45,7 @@ pub(crate) struct Run {
     styles: Vec<bool>,
     added_styles: std::collections::HashSet<String>,
     definitions: usize,
+    outline: Option<(usize, usize)>,
     /// Number of children after sequential appends, by parent and kind.
     appended: [BTreeMap<NodeId, usize>; 7],
     frames: BTreeMap<NodeId, usize>,
@@ -85,6 +86,7 @@ impl Run {
             styles: Vec::new(),
             added_styles: Default::default(),
             definitions: 0,
+            outline: None,
             appended: Default::default(),
             frames: BTreeMap::new(),
             comments: BTreeMap::new(),
@@ -111,22 +113,27 @@ impl Run {
     }
 
     pub(crate) fn has_appends(&self) -> bool {
-        self.definitions > 0
+        self.outline.is_some()
+            || self.definitions > 0
             || !self.frames.is_empty()
             || self.has_children()
             || !self.added_styles.is_empty()
     }
 
-    /// Only end insertions preserve the source ordinals. A later operation
+    /// Appends and ordered heading insertions preserve ordinals. A later operation
     /// addressing newly inserted content must resolve after publication.
     pub(crate) fn append(
         &mut self,
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         index: usize,
+        replay: bool,
     ) -> Result<Option<Path<'static>>> {
-        if !matches!(node.placement(), None | Some(crate::Placement::End))
-            || self.operations >= MAX_RUN_OPERATIONS
+        let kind = super::add_kind(node.kind_name());
+        if self.operations >= MAX_RUN_OPERATIONS
+            || self.outline.is_some() && kind != Some(Kind::Heading)
+            || kind != Some(Kind::Heading)
+                && !matches!(node.placement(), None | Some(crate::Placement::End))
         {
             return Ok(None);
         }
@@ -140,7 +147,10 @@ impl Run {
         {
             return Ok(None);
         }
-        if super::add_kind(node.kind_name()) == Some(Kind::AbstractNum) {
+        if kind == Some(Kind::Heading) {
+            return self.outline_heading(parent, node, index, replay);
+        }
+        if kind == Some(Kind::AbstractNum) {
             let cost = node.props().iter().fold(16384usize, |n, (_, v)| {
                 n.saturating_add(v.as_text().map_or(0, str::len).saturating_mul(6))
             });
@@ -173,7 +183,7 @@ impl Run {
         if self.definitions > 0 {
             return Ok(None);
         }
-        if super::add_kind(node.kind_name()) == Some(Kind::Style) {
+        if kind == Some(Kind::Style) {
             return self.append_style(parent, node, index);
         }
         if !self.added_styles.is_empty() {
@@ -189,7 +199,7 @@ impl Run {
             | Kind::Bookmark
             | Kind::Footnote
             | Kind::Endnote),
-        ) = super::add_kind(node.kind_name())
+        ) = kind
         else {
             return Ok(None);
         };
@@ -317,7 +327,10 @@ impl Run {
             | LeafNew::FormattedNote { .. }
             | LeafNew::Bookmark { .. }
                 if !self.base.is_flat()
-                    && target.kind() == LeafKind::Paragraph
+                    && (target.kind() == LeafKind::Paragraph
+                        || (kind == Kind::Bookmark
+                            && target.kind() == LeafKind::Heading
+                            && (replay || body.contents_ranges().len() > 0)))
                     && target.admits(new.kind())
                     && !self.appends_to(NodeId::BODY) =>
             {
@@ -353,6 +366,84 @@ impl Run {
         let path = super::child_path(&parent, kind, *count);
         *count += 1;
         Ok(Some(path))
+    }
+
+    // A dump restores outline headings in order, using the next paragraph
+    // or table as anchor. Heading ordinals are stable once the preceding
+    // headings have all been staged. Other operations publish this run.
+    #[cold]
+    fn outline_heading(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+        index: usize,
+        replay: bool,
+    ) -> Result<Option<Path<'static>>> {
+        if self.operations > 0 && self.outline.is_none()
+            || node
+                .props()
+                .iter()
+                .any(|(k, _)| !matches!(k.as_str(), "level" | "text"))
+        {
+            return Ok(None);
+        }
+        let Ok(parent) = super::body_node(&self.base, parent) else {
+            return Ok(None);
+        };
+        if parent.kind != Kind::Body || self.base.is_flat() {
+            return Ok(None);
+        }
+        let body = self.base.body()?;
+        if !replay && body.contents_ranges().len() == 0 {
+            return Ok(None);
+        }
+        let (placement, at) = match node.placement() {
+            None | Some(crate::Placement::End) => (LeafPlacement::End, usize::MAX),
+            Some(crate::Placement::Before(path)) => {
+                let Ok(anchor) = super::body_node(&self.base, path) else {
+                    return Ok(None);
+                };
+                let Some(n) = anchor.leaf().filter(|n| {
+                    matches!(n.kind(), LeafKind::Paragraph | LeafKind::Table)
+                        && n.parent().is_some_and(|n| n.id() == NodeId::BODY)
+                }) else {
+                    return Ok(None);
+                };
+                (LeafPlacement::Before(n.id()), n.range().start)
+            },
+            _ => return Ok(None),
+        };
+        let (last, count) = match self.outline {
+            Some(pair) => pair,
+            None => self
+                .base
+                .last_child(&parent, Kind::Heading)?
+                .map_or((0, 0), |(id, i)| {
+                    (body.node(id).map_or(usize::MAX, |n| n.range().end), i + 1)
+                }),
+        };
+        if at < last {
+            return Ok(None);
+        }
+        let Ok(new) = super::new_node(Kind::Heading, node.props(), body) else {
+            return Ok(None);
+        };
+        let LeafNew::Heading { text, .. } = &new else {
+            return Ok(None);
+        };
+        let bytes =
+            authored_size(body, text, &Default::default(), &Default::default()).saturating_add(128);
+        if bytes > MAX_APPEND_AUTHORED || self.authored.saturating_add(bytes) > MAX_RUN_AUTHORED {
+            return Ok(None);
+        }
+        self.edit
+            .insert(Location::new(NodeId::BODY, placement), &new)
+            .map_err(super::staging_error)?;
+        self.outline = Some((at, count + 1));
+        self.operations += 1;
+        self.authored += bytes;
+        self.first_index.get_or_insert(index);
+        Ok(Some(super::child_path(&parent, Kind::Heading, count)))
     }
 
     #[cold]
@@ -435,7 +526,7 @@ impl Run {
     /// earlier set replaces, replaces content an earlier set edits, or
     /// would exceed the run's ceilings.
     pub(crate) fn requires_barrier(&self, plan: &Planned) -> bool {
-        if self.definitions > 0 {
+        if self.outline.is_some() || self.definitions > 0 {
             return true;
         }
         let plan = match plan {
@@ -634,4 +725,93 @@ pub(super) fn append_node(
         style,
         properties: Box::new((format.text_properties, format.paragraph_properties)),
     })
+}
+
+// The same small add commands share a publication on replay in either
+// mode. Bound each best-effort window well below the staging and XML
+// limits, including the markup of every escaped character.
+pub(crate) const REPLAY_WINDOW: usize = 128;
+
+// A contents dump packs plain text into the paragraph add and emits
+// internal links before its index. Ordinary paragraph/run dumps keep
+// their original single-command history, including after a picture.
+pub(crate) fn starts_outline(item: &crate::BatchItem<'_>) -> bool {
+    if item.command != "add" {
+        return false;
+    }
+    match item.kind.as_deref() {
+        Some("toc" | "heading") => true,
+        Some("paragraph") => {
+            item.parent.as_deref() == Some("/body")
+                && item.props.as_ref().is_some_and(|props| {
+                    props.get(crate::keys::TEXT).is_some()
+                        && props.get(crate::Key::wire("listStyle")).is_none()
+                })
+        },
+        Some("hyperlink") => item
+            .props
+            .as_ref()
+            .and_then(|props| props.get(crate::keys::URL))
+            .and_then(crate::PropValue::as_text)
+            .is_some_and(|url| url.starts_with("#_Toc") || url.starts_with("#__RefHeading__")),
+        _ => false,
+    }
+}
+
+// Direct formatting creates one automatic style. A named style may need
+// to be resolved after a preceding edit and is handled individually.
+fn inline_key(key: &str) -> bool {
+    super::spec::RUN_PROPS[2..].iter().any(|p| p.name == key)
+}
+
+pub(crate) fn replay_group(item: &crate::BatchItem<'_>) -> Option<Kind> {
+    if item.command != "add" || item.after.is_some() || item.index.is_some() {
+        return None;
+    }
+    let parent = item.parent.as_deref()?;
+    let kind = match item.kind.as_deref()? {
+        "paragraph" if parent == "/body" => Kind::Paragraph,
+        // Appends to existing cell paragraphs use the same native run as
+        // body inlines. A table add or a cell edit still ends the group.
+        "run" | "hyperlink" | "footnote" | "endnote"
+            if parent.starts_with("/body/p[")
+                || parent.starts_with("/body/tbl[") && parent.contains("]/p[") =>
+        {
+            Kind::Run
+        },
+        "heading" if parent == "/body" => Kind::Heading,
+        "bookmark" if parent.starts_with("/body/h[") => Kind::Bookmark,
+        _ => return None,
+    };
+    if item.before.is_some() && kind != Kind::Heading {
+        return None;
+    }
+    let mut bytes = 0;
+    if let Some(props) = &item.props {
+        for (key, value) in props {
+            let simple = match kind {
+                // Direct paragraph properties precede tabs, borders and lists.
+                Kind::Paragraph => {
+                    key.as_str() == "text"
+                        || super::spec::PARAGRAPH_PROPS[2..27]
+                            .iter()
+                            .any(|p| p.name == key.as_str())
+                        || inline_key(key.as_str())
+                },
+                Kind::Heading => matches!(key.as_str(), "text" | "level"),
+                Kind::Run => matches!(key.as_str(), "text" | "url") || inline_key(key.as_str()),
+                _ => key.as_str() == "name",
+            };
+            if !simple || matches!(value, crate::PropValue::List(_)) {
+                return None;
+            }
+            // Whitespace and references can expand to whole XML elements.
+            let text = value.as_text().unwrap_or_default();
+            bytes += text.len();
+            if bytes > 1024 || text.len() > 256 && text.contains(['\t', '\n', '\r', '\x0b']) {
+                return None;
+            }
+        }
+    }
+    Some(kind)
 }

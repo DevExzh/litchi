@@ -147,6 +147,7 @@ pub(super) fn apply_item(
         feature = "xls",
         feature = "xlsb",
         feature = "ods",
+        feature = "odt",
         feature = "rtf"
     ))]
     if result.changed
@@ -276,9 +277,18 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
     feature = "xls",
     feature = "xlsb",
     feature = "ods",
+    feature = "odt",
     feature = "rtf"
 ))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "odt")]
+    if edit.kept_index_entries() {
+        return Some(Error::new(
+            Code::UnsupportedProperty,
+            "The index settings changed. Update the table of contents in LibreOffice Writer to refresh the displayed entries.",
+        ));
+    }
+
     #[cfg(feature = "rtf")]
     if let Some(warning) = edit.bookmark_warning() {
         return Some(warning.clone());
