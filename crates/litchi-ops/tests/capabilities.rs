@@ -425,6 +425,13 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "hyperlink" && property.name() == "tooltip" {
                 // The screen tip is added and set.
                 assert!(property.get() && property.set() && property.add());
+            } else if matches!(element.name(), "row" | "cell")
+                && matches!(
+                    property.name(),
+                    "revision.author" | "revision.date" | "revision.id" | "revision.type"
+                )
+            {
+                assert!(property.add() && !property.set() && !property.get());
             } else if element.name() == "cell" {
                 let name = property.name();
                 assert_eq!(

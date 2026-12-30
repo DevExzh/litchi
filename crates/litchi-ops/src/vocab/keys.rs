@@ -3328,6 +3328,18 @@ pub mod cell {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
 
+    /// `revision.author` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
+    /// `revision.date` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("revision.id");
+
     /// `shading.val` (string, read only), scoped to the `cell` element.
     /// Declared by docx.
     pub const VAL: PropKey<Text> = PropKey::new("shading.val");
@@ -10480,16 +10492,16 @@ pub mod reply {
 pub mod revision {
     use super::*;
 
-    /// `revision.author` (string): paragraph, run in docx.
+    /// `revision.author` (string): cell, paragraph, row, run in docx.
     pub const REVISION_AUTHOR: PropKey<Text> = PropKey::new("revision.author");
 
     /// `revision.beforeLost` (bool, read only): revision in docx.
     pub const BEFORE_LOST: PropKey<bool> = PropKey::new("revision.beforeLost");
 
-    /// `revision.date` (string): paragraph, run in docx.
+    /// `revision.date` (string): cell, paragraph, row, run in docx.
     pub const REVISION_DATE: PropKey<Text> = PropKey::new("revision.date");
 
-    /// `revision.id` (int): paragraph, run in docx.
+    /// `revision.id` (int): cell, paragraph, row, run in docx.
     pub const REVISION_ID: PropKey<i64> = PropKey::new("revision.id");
 
     /// `action` (enum), scoped to the `revision` element.
@@ -10636,6 +10648,22 @@ pub mod row {
     /// `height.rule` (enum, read only), scoped to the `row` element.
     /// Declared by doc, docx, rtf.
     pub const RULE: PropKey<tokens::row::LineRule> = PropKey::new("height.rule");
+
+    /// `revision.author` (string), scoped to the `row` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("revision.author");
+
+    /// `revision.date` (string), scoped to the `row` element.
+    /// Declared by docx.
+    pub const DATE: PropKey<Text> = PropKey::new("revision.date");
+
+    /// `revision.id` (int), scoped to the `row` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("revision.id");
+
+    /// `revision.type` (enum), scoped to the `row` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::row::RevisionType> = PropKey::new("revision.type");
 }
 
 /// The `rowbreak.*` properties.

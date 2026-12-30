@@ -27,10 +27,13 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         table,
         sheet,
     };
-    let mut edits = grid.plan(Change::Line {
-        rows: false,
-        action,
-    })?;
+    let (mut edits, inserts) = grid.plan_with_rows(
+        Change::Line {
+            rows: false,
+            action,
+        },
+        &[],
+    )?;
     let refs = edits.len();
     let cols = sf::column_runs(xml, &spans, table)?;
     let before = spans
@@ -44,13 +47,26 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
                 )
         })
         .map_or(spans[table].close_start, |s| s.start);
-    grid.lines(&cols, action, Runs::Columns, before, refs, &mut edits)?;
+    let style = match action {
+        Action::Insert(at) => inserts.style(at),
+        _ => None,
+    };
+    grid.lines(
+        &cols,
+        action,
+        Runs::Columns(style),
+        before,
+        refs,
+        &mut edits,
+    )?;
     for row in sf::row_runs(xml, &spans, table)? {
         let cells = sf::cell_runs(xml, &spans, row.span)?;
         grid.lines(
             &cells,
             action,
-            Runs::Cells,
+            Runs::Cells {
+                covered: inserts.covered.column(&row)?,
+            },
             spans[row.span].close_start,
             refs,
             &mut edits,
@@ -71,10 +87,10 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
     )
 }
 
-pub(super) enum Runs {
+pub(super) enum Runs<'a> {
     Rows,
-    Columns,
-    Cells,
+    Columns(Option<&'a str>),
+    Cells { covered: bool },
 }
 
 impl Grid<'_> {
@@ -128,18 +144,19 @@ impl Grid<'_> {
         &self,
         runs: &[RowRun],
         action: Action,
-        kind: Runs,
+        kind: Runs<'_>,
         end: usize,
         refs: usize,
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let Self { xml, spans, .. } = *self;
         let rows = matches!(kind, Runs::Rows);
-        let columns = matches!(kind, Runs::Columns);
+        let columns = matches!(kind, Runs::Columns(_));
         let blank = match kind {
             Runs::Rows => "",
-            Runs::Columns => "<table:table-column/>",
-            Runs::Cells => "<table:table-cell/>",
+            Runs::Columns(_) => "<table:table-column/>",
+            Runs::Cells { covered: true } => "<table:covered-table-cell/>",
+            Runs::Cells { covered: false } => "<table:table-cell/>",
         };
         let repeat = if rows {
             "table:number-rows-repeated"
@@ -154,15 +171,21 @@ impl Grid<'_> {
                 (Some(from), Some(to.saturating_add(u32::from(to > from))))
             },
         };
-        if rows && (cut.is_some_and(|i| i >= total) || put.is_some_and(|i| i > total))
-            || !rows && matches!(action, Action::Insert(_)) && total >= MAX_COLUMNS
-        {
+        if rows && (cut.is_some_and(|i| i >= total) || put.is_some_and(|i| i > total)) {
             return invalid("ODS line edit exceeds the grid");
+        }
+        if let Action::Insert(at) = action
+            && total >= MAX_COLUMNS
+        {
+            self.reserve(runs, MAX_COLUMNS - 1, at, edits)?;
         }
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
         let fragment =
             |run: &RowRun, n: u32, refs: &[Splice], keep| self.fragment(run, n, repeat, refs, keep);
-        let mut data = blank.to_owned();
+        let mut data = match kind {
+            Runs::Columns(Some(name)) => set_attr(blank, "table:style-name", Some(name))?,
+            _ => blank.to_owned(),
+        };
         if let Some(r) = cut.and_then(find) {
             let s = &spans[r.span];
             let first = cut == Some(r.first);
@@ -221,9 +244,14 @@ impl Grid<'_> {
             } else {
                 let n = at - r.first;
                 let inner = nested(s, &mut edits[..refs]);
-                let text = fragment(r, n, inner, true)?
-                    + &data
-                    + &fragment(r, r.repeat - n, inner, false)?;
+                let mut text = fragment(r, n, inner, true)? + &data;
+                let mut end = r.first + r.repeat;
+                if matches!(action, Action::Insert(_)) {
+                    end = end.min(MAX_COLUMNS - 1);
+                }
+                if at < end {
+                    text.push_str(&fragment(r, end - at, inner, false)?);
+                }
                 consume(inner);
                 put_lines(edits, s.start..s.end, text)?;
             }

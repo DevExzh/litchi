@@ -72,7 +72,19 @@ impl Caches {
                 } if records.is_some() || !matches!(after, Some((Storage::Formula, ..))))
             })
         {
-            return Ok(Self::default());
+            let Some(kind) = tabs else {
+                return Ok(Self::default());
+            };
+            if !kind.affects_inputs(&source.inner.workbook_stream)?
+                || !source.inner.sheets.iter().any(|sheet| {
+                    sheet
+                        .entries
+                        .iter()
+                        .any(|entry| entry.cell.storage == Storage::Formula)
+                })
+            {
+                return Ok(Self::default());
+            }
         }
         let mut seeds = Vec::new();
         let mut renamed = Vec::new();
@@ -156,7 +168,7 @@ impl Caches {
         if let Some(kind) = tabs {
             let mut order: Vec<_> = (0..bounds.len()).collect();
             match kind {
-                TabChangeKind::Reorder { order: moved } => {
+                TabChangeKind::Reorder { order: moved, .. } => {
                     for (to, &from) in moved.iter().enumerate() {
                         order[from] = to;
                     }
@@ -172,6 +184,17 @@ impl Caches {
                     }
                     order[*position] = usize::MAX;
                 },
+            }
+            if !kind.legacy_reorder() {
+                for (i, &(book, first, last)) in xti.entries.iter().enumerate() {
+                    let changed = Some(book) == xti.self_book
+                        && first >= 0
+                        && last >= first
+                        && order
+                            .get(first as usize..=last as usize)
+                            .is_some_and(|slots| kind.changes_span(i, slots));
+                    scan.results.changed_spans.push(changed);
+                }
             }
             scan.results.tab_order = order;
             scan.results.count_changed = !matches!(kind, TabChangeKind::Reorder { .. });

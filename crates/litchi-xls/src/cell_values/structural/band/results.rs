@@ -73,6 +73,7 @@ pub(super) struct Results {
     pub(super) track_text: bool,
     pub(super) renamed: Vec<usize>,
     pub(super) tab_order: Vec<usize>,
+    pub(super) changed_spans: Vec<bool>,
     pub(super) count_changed: bool,
     sheet: usize,
     whole_lines: bool,
@@ -173,6 +174,13 @@ impl Results {
             LBL => {
                 self.name += 1;
                 self.owner = Some(Source::Name(self.name));
+                if !self.tab_order.is_empty()
+                    && let Some(tab) = binary::read_u16_le_at(p, 8)?.checked_sub(1)
+                    && self.tab_order.get(usize::from(tab)) == Some(&usize::MAX)
+                {
+                    self.pending.push(Source::Name(self.name));
+                    self.name_changed = true;
+                }
                 if (!self.tab_order.is_empty() || !self.renamed.is_empty())
                     && let Some(name) = crate::sheet_features::edit::defined_name(p)
                     && (name.eq_ignore_ascii_case("_xlfn.SHEET")
@@ -398,6 +406,18 @@ impl Results {
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
+                if let Some(&changed) = self.changed_spans.get(usize::from(i)) {
+                    let order =
+                        &self.tab_order[first.min(last) as usize..=first.max(last) as usize];
+                    // A reversal preserves a direct aggregate's inputs, but
+                    // other consumers can observe their order.
+                    if changed || (!matches!(how, Usage::Aggregate) && !order.is_sorted()) {
+                        self.pending.push(owner);
+                    }
+                    if changed || order.first() > order.last() {
+                        self.changed_text(owner);
+                    }
+                }
                 if self.renamed.contains(&(first as usize))
                     || self.renamed.contains(&(last as usize))
                 {
