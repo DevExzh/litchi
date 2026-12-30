@@ -362,9 +362,7 @@ impl<'a> Parser<'a> {
                             // they are outside the typed mathematics model.
                             self.skip_group()?;
                         },
-                        _ if *display && !saw_container && self.math_line_break() => {
-                            lines.push(content)?
-                        },
+                        _ if !saw_container && self.math_line_break() => lines.push(content)?,
                         _ if !saw_container => {
                             self.append_math_content_group(content, depth + 1)?
                         },

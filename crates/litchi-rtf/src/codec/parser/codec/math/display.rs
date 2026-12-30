@@ -41,11 +41,16 @@ impl Parser<'_> {
     pub(super) fn math_line_break(&mut self) -> bool {
         let mut i = self.pos + 1;
         while let Some(Token::Control(word)) = self.tokens.get(i) {
-            if *word == ControlWord::Line
-                && matches!(self.tokens.get(i + 1), Some(Token::CloseBrace))
-            {
-                self.pos = i + 2;
-                return true;
+            if *word == ControlWord::Line {
+                i += 1;
+                while matches!(self.tokens.get(i), Some(Token::Text(t)) if t.trim().is_empty()) {
+                    i += 1;
+                }
+                if matches!(self.tokens.get(i), Some(Token::CloseBrace)) {
+                    self.pos = i + 1;
+                    return true;
+                }
+                return false;
             }
             if !Self::math_character_control(word) {
                 break;

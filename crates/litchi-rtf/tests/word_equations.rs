@@ -158,6 +158,18 @@ fn word_display_justification_and_line_breaks() {
     let xml = file.equation_omml(0, 4096).unwrap();
     assert_eq!(xml.matches("<m:e>").count(), 2, "{xml}");
     assert!(xml.contains("<m:eqArr>") && xml.contains("<m:t>c</m:t>"));
+
+    // An inline break separates runs inside a single oMath container.
+    let inline = Package::parse(concat!(
+        r"{\rtf1 A{\mmath{\*\moMath{\mr a=b}{\rtlch\insrsid42\line ",
+        "\r\n",
+        r"}{\mr =c}}}B}"
+    ))
+    .unwrap();
+    let xml = inline.equation_omml(0, 4096).unwrap();
+    assert!(!xml.contains("oMathPara"));
+    assert_eq!(xml.matches("<m:e>").count(), 2, "{xml}");
+    assert!(xml.contains("<m:t>a=b</m:t>") && xml.contains("<m:t>=c</m:t>"));
 }
 
 #[test]
