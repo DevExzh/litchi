@@ -141,6 +141,31 @@ impl Lists {
     }
 }
 
+pub(in crate::batch) fn replay_append(item: &BatchItem<'_>) -> bool {
+    // A list reference must first pass through the dump's ID remapping.
+    Verb::of(item) == Verb::Add
+        && match (item.parent.as_deref(), item.kind.as_deref()) {
+            (Some("/body"), Some("paragraph")) => true,
+            (Some(path), Some("run")) => path.starts_with("/body/p["),
+            _ => false,
+        }
+        && item.before.is_none()
+        && item.props.as_ref().is_none_or(|p| {
+            !p.iter().any(|(k, _)| {
+                k.eq_ignore_ascii_case("numId") || k.eq_ignore_ascii_case("revision.author")
+            })
+        })
+}
+
+/// A dump consisting of a single bounded append run uses the same
+/// native writer in either mode.
+pub(in crate::batch) fn one_append_group(items: &[BatchItem<'_>]) -> bool {
+    let mut budget = crate::transaction::SemanticLimits::default().max_staged_bytes();
+    matches!(items, [meta, rest @ ..] if meta.dump_version == Some(2)
+        && rest.len() >= 2
+        && rest.iter().all(|i| replay_append(i) && super::buffer::fits(i, &mut budget)))
+}
+
 pub(super) fn independent(item: &BatchItem<'_>, verb: Verb) -> bool {
     let candidate = match verb {
         Verb::Set => item

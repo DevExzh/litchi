@@ -172,7 +172,7 @@ pub(super) fn room_for_tables(
 #[derive(Clone, Copy)]
 enum Kind {
     /// A paragraph that starts an append run or joins the open one.
-    Paragraph,
+    Paragraph { grouped: bool },
     /// A run that joins the open append run behind this paragraph.
     Run(Position),
     /// A paragraph or run from the ordinary writer or a cell run. After the
@@ -287,7 +287,9 @@ impl Step {
             };
             exact = match Item::parse(&parent, &node, true, last) {
                 Some(Item::Plain(paragraph) | Item::Formatted(paragraph)) => {
-                    step.kind = Kind::Paragraph;
+                    step.kind = Kind::Paragraph {
+                        grouped: crate::batch::execute::replay_append(item),
+                    };
                     AppendSize::of_paragraph(&paragraph)
                 },
                 Some(Item::Run(run)) => {
@@ -358,7 +360,7 @@ fn atomic(steps: &[Step]) -> usize {
         let added = step.most.bytes();
         main = main.saturating_add(added);
         let whole = match step.kind {
-            Kind::Paragraph => last.is_none(),
+            Kind::Paragraph { .. } => last.is_none(),
             Kind::Whole => true,
             Kind::Run(_) | Kind::Inserts => spent == 0,
         };
@@ -367,7 +369,7 @@ fn atomic(steps: &[Step]) -> usize {
         paragraphs = position.and_then(|n: usize| Some(n + step.paragraphs?));
         last = match step.kind {
             // Without the number, no later run counts as joining.
-            Kind::Paragraph => Some(Position::new(position.unwrap_or(usize::MAX))),
+            Kind::Paragraph { .. } => Some(Position::new(position.unwrap_or(usize::MAX))),
             Kind::Run(at) if last == Some(at) => last,
             _ => None,
         };
@@ -375,15 +377,15 @@ fn atomic(steps: &[Step]) -> usize {
     spent
 }
 
-/// At most the history of a replay that commits every item on its own: all
-/// the text before an item twice, where its step keeps the whole main part.
+/// Only independent steps necessarily keep all the text before them twice.
+/// A paragraph eligible for grouping can share an earlier snapshot.
 fn least_separate(steps: &[Step]) -> usize {
     let (mut main, mut spent) = (0_usize, 0_usize);
     for step in steps {
         let before = main;
         main += step.least;
         // A style or a list, which adds nothing here, counts as free.
-        let whole = matches!(step.kind, Kind::Paragraph | Kind::Whole);
+        let whole = matches!(step.kind, Kind::Paragraph { grouped: false } | Kind::Whole);
         if whole && step.most.bytes() != 0 {
             spent = spent.saturating_add(before + main);
         }
@@ -411,7 +413,10 @@ pub(super) fn fits(
     let extra = import(main, count - ordinary, stories);
     let near = trial::Uncertain {
         atomic: together.saturating_add(extra) > limit,
-        best_effort: alone.saturating_add(extra) > limit && least_separate(&steps) <= limit,
+        best_effort: alone.saturating_add(extra) > limit
+            && least_separate(&steps) <= limit
+            && (together.saturating_add(extra) > limit
+                || !crate::batch::execute::one_append_group(&items[..ordinary])),
     };
     if !near.atomic && !near.best_effort {
         return true;

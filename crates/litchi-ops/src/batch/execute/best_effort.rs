@@ -26,21 +26,7 @@ pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>, replay: bo
 pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
         #[cfg(feature = "docx")]
-        File::Docx(_) => {
-            // A list reference must first pass through the dump's ID remapping.
-            Verb::of(item) == Verb::Add
-                && match (item.parent.as_deref(), item.kind.as_deref()) {
-                    (Some("/body"), Some("paragraph")) => true,
-                    (Some(path), Some("run")) => path.starts_with("/body/p["),
-                    _ => false,
-                }
-                && item.before.is_none()
-                && item.props.as_ref().is_none_or(|p| {
-                    !p.iter().any(|(k, _)| {
-                        k.eq_ignore_ascii_case("numId") || k.eq_ignore_ascii_case("revision.author")
-                    })
-                })
-        },
+        File::Docx(_) => super::docx::replay_append(item),
         #[cfg(feature = "xls")]
         File::Xls(_) => Verb::of(item) == Verb::Set
             && item.props.as_ref().is_some_and(
