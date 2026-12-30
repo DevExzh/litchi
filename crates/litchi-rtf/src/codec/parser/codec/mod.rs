@@ -1277,6 +1277,7 @@ const MAX_LOGICAL_TABLE_ROWS: usize = 65_536;
 #[derive(Default)]
 struct DrawingStoryCapture<'a> {
     link_hidden: Option<bool>,
+    deleted: bool,
     link_deletion: Option<usize>,
     link_insertion: Option<usize>,
     pictures: Vec<crate::CellStoryReference>,
@@ -2887,6 +2888,7 @@ pub(crate) fn check_group_depth(observed: usize) -> crate::Result<()> {
 }
 mod content;
 mod controls;
+mod deletions;
 mod dispatch;
 mod document;
 mod fields;

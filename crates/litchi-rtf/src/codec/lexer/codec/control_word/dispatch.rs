@@ -2569,7 +2569,7 @@ pub(in crate::codec::lexer::codec) fn match_control_word<'a>(
         // Tracked revisions
         "revtbl" => ControlWord::RevisionTable,
         "revised" => ControlWord::Revised(param_bool),
-        "deleted" => ControlWord::Deleted(param_bool),
+        "deleted" | "mvf" => ControlWord::Deleted(param_bool),
         "revauth" => ControlWord::RevisionAuthor(param_value),
         "revauthdel" => ControlWord::DeletedRevisionAuthor(param_value),
         "revdttm" => ControlWord::RevisionDate(param_value),

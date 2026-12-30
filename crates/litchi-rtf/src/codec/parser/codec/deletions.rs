@@ -1,0 +1,157 @@
+//! Deletions captured in the local coordinates of a secondary story.
+//! A nested field has no field index until it closes, so its parent keeps
+//! its own pending runs until the parser knows the final owner.
+
+use super::{ControlWord as C, Parser, State, Token, control_symbol_text};
+use crate::review::{DeletedRun, DeletionStory};
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Deletion {
+    pub(super) active: bool,
+    author: Option<i32>,
+    date: Option<i32>,
+}
+
+impl Deletion {
+    pub(super) fn inherited(state: &State) -> Self {
+        Self {
+            active: state.revision_type == Some(crate::RevisionType::Deletion),
+            author: state.revision_author_id,
+            date: state.revision_date,
+        }
+    }
+
+    pub(super) fn control(&mut self, control: &C<'_>) {
+        match *control {
+            C::Deleted(active) if active != self.active => {
+                *self = Self {
+                    active,
+                    ..Self::default()
+                }
+            },
+            C::DeletedRevisionAuthor(value) | C::RevisionAuthor(value) => self.author = Some(value),
+            C::DeletedRevisionDate(value)
+            | C::RevisionDate(value)
+            | C::Unknown("deldttm", Some(value)) => self.date = Some(value),
+            _ => {},
+        }
+    }
+
+    pub(super) fn record(
+        self,
+        runs: &mut Vec<DeletedRun>,
+        position: usize,
+        preceding_events: usize,
+        text: &str,
+    ) {
+        if let Some(last) = runs.last_mut()
+            && last.position == position
+            && last.preceding_events == preceding_events
+            && last.author == self.author
+            && last.date == self.date
+        {
+            last.text.push_str(text);
+        } else {
+            runs.push(DeletedRun {
+                position,
+                preceding_events,
+                author: self.author,
+                date: self.date,
+                text: text.to_owned(),
+            });
+        }
+    }
+}
+
+impl Parser<'_> {
+    pub(super) fn store_deletions(&mut self, story: DeletionStory, runs: Vec<DeletedRun>) {
+        if !runs.is_empty() {
+            self.text_provenance.deletions.insert(story, runs);
+        }
+    }
+
+    // Consume Unicode and its fallback together. In particular a fallback
+    // byte can share a lexer token with the rest of the deleted word.
+    pub(super) fn deleted_story_text(
+        &mut self,
+        runs: &mut Vec<DeletedRun>,
+        pending_break: bool,
+    ) -> crate::Result<bool> {
+        let Some(state) = self
+            .states
+            .last()
+            .filter(|s| s.revision_type == Some(crate::RevisionType::Deletion))
+        else {
+            return Ok(false);
+        };
+        let deletion = Deletion::inherited(state);
+        let (position, events) = match state.destination {
+            super::Destination::Header | super::Destination::Footer => (
+                self.current_hf_story_offset + usize::from(pending_break),
+                self.current_hf_story_events.len(),
+            ),
+            _ => (
+                self.current_note_buffer.len(),
+                self.current_note_story_events.len(),
+            ),
+        };
+        let decoded;
+        let text = match self.tokens.get(self.pos) {
+            Some(Token::Text(_) | Token::Control(C::Unicode(_))) => {
+                decoded = self.parse_story_text_run()?;
+                decoded.as_str()
+            },
+            Some(Token::Control(c)) => {
+                let value = match c {
+                    C::Tab => "\t",
+                    C::Par | C::Line => "\n",
+                    _ => match control_symbol_text(c) {
+                        Some(s) => s,
+                        None => return Ok(false),
+                    },
+                };
+                self.pos += 1;
+                value
+            },
+            _ => return Ok(false),
+        };
+        deletion.record(runs, position, events, text);
+        Ok(true)
+    }
+}
+
+/// For readers that consume nested groups without pushing a parser State.
+/// Save the inherited flag only at depths where a control changes it.
+#[derive(Default)]
+pub(super) struct Scope {
+    pub(super) current: Deletion,
+    stack: Vec<(usize, Deletion)>,
+}
+
+impl Scope {
+    pub(super) fn new(current: Deletion) -> Self {
+        Self {
+            current,
+            stack: Vec::new(),
+        }
+    }
+
+    pub(super) fn observe(&mut self, token: Option<&Token<'_>>, depth: usize) {
+        match token {
+            Some(Token::CloseBrace) => {
+                if self.stack.last().is_some_and(|&(level, _)| level == depth)
+                    && let Some((_, saved)) = self.stack.pop()
+                {
+                    self.current = saved;
+                }
+            },
+            Some(Token::Control(c)) if self.current.active || matches!(c, C::Deleted(true)) => {
+                if self.stack.last().is_none_or(|&(level, _)| level != depth) {
+                    self.stack.push((depth, self.current));
+                }
+                self.current.control(c);
+            },
+            _ => {},
+        }
+    }
+}

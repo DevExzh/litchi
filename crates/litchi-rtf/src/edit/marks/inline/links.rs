@@ -55,7 +55,7 @@ impl Package {
             .filter_map(|r| Some((r.bytes.start as usize..r.bytes.end as usize, r.hidden?)))
     }
 
-    /// Displayed label, excluding hidden runs but retaining revision text.
+    /// Displayed label, excluding hidden and deleted runs.
     #[must_use]
     pub fn hyperlink_label(&self, index: usize) -> Option<Cow<'_, str>> {
         self.label(index, false)

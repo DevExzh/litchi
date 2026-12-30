@@ -118,8 +118,9 @@ pub(crate) struct TextProvenance {
     pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
-    pub(crate) deleted_result: bool,
-    pub(crate) deleted_story: bool,
+    pub(crate) deleted_drawing_text: bool,
+    pub(crate) deletions:
+        std::collections::BTreeMap<crate::review::DeletionStory, Vec<crate::review::DeletedRun>>,
 }
 
 /// A visibility or deletion run. Offsets are UTF-8 bytes in the complete
@@ -334,23 +335,11 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
-    /// Warn when the parsed text no longer distinguishes a tracked deletion
-    /// from current text. Ordinary body revisions retain their own ranges.
+    /// Whether retained text could still contain an unresolved deletion.
+    /// Deleted runs are now stored separately from the displayed text.
     #[must_use]
     pub fn deletion_warning(&self) -> Option<&'static str> {
-        let p = self.model().text_provenance();
-        match (p.deleted_result, p.deleted_story) {
-            (true, true) => Some(
-                "RTF links, field results, headers, footers or notes may show deleted text. Review the output before sharing.",
-            ),
-            (true, false) => Some(
-                "RTF links or field results may show deleted text. Review the output before sharing.",
-            ),
-            (false, true) => Some(
-                "RTF headers, footers or notes may show deleted text. Review the output before sharing.",
-            ),
-            _ => None,
-        }
+        None
     }
 
     /// Whether the deletion ends at the paragraph boundary before a body table.

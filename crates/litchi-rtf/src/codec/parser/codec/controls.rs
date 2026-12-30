@@ -2692,13 +2692,9 @@ impl Parser<'_> {
             },
             ControlWord::Deleted(value) => {
                 if *value {
-                    self.text_provenance.deleted_story |= matches!(
-                        state.destination,
-                        Destination::Header
-                            | Destination::Footer
-                            | Destination::Footnote
-                            | Destination::Endnote
-                    );
+                    if state.revision_type == Some(crate::RevisionType::Deletion) {
+                        return Ok(());
+                    }
                     if state.revision_type.is_some() {
                         return Err(crate::Error::MalformedDocument(
                             "conflicting or duplicate RTF revision marker".to_string(),

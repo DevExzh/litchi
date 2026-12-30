@@ -361,6 +361,12 @@ impl<'a> Parser<'a> {
                 if !text_buffer.is_empty() {
                     self.flush_text_buffer(text_buffer)?;
                 }
+                if matches!(control, ControlWord::Deleted(true))
+                    && self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
+                {
+                    self.pos += 1;
+                    return Ok(());
+                }
                 let starting = match control {
                     ControlWord::Revised(true) => {
                         Some(super::super::super::annotation::RevisionType::Insertion)

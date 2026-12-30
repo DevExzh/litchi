@@ -211,7 +211,10 @@ impl<'a> Parser<'a> {
         let mut depth = 0usize;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
         let mut text = String::new();
+        let mut deletion = super::deletions::Scope::default();
         loop {
+            deletion.observe(self.tokens.get(self.pos), depth);
+            let before = text.len();
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
                     self.pos += 1;
@@ -345,6 +348,11 @@ impl<'a> Parser<'a> {
                     ));
                 },
                 None => return Err(crate::Error::UnexpectedEof),
+            }
+            if deletion.current.active {
+                self.text_provenance.deleted_drawing_text |=
+                    deletion.current.active && text.len() > before;
+                text.truncate(before);
             }
             ceiling::LEGACY_TEXT_BOX_TEXT.check(text.len())?;
         }

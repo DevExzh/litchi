@@ -110,7 +110,8 @@ impl<'a> Parser<'a> {
             self.text_provenance.formatted_cell_text = true;
         }
         let level = if raw_level >= 2 { raw_level } else { 1 };
-        if level == 1 {
+        if level == 1 && self.current_state()?.revision_type != Some(crate::RevisionType::Deletion)
+        {
             self.observe_cell_text();
         }
         let frame = self.effective_cell_paragraph_frame()?;

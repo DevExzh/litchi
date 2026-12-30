@@ -505,7 +505,13 @@ impl<'a> Parser<'a> {
                 }
             };
         }
+        let mut deletion = super::deletions::Scope::default();
+        deletion.current.active = self
+            .field_drawing_captures
+            .last()
+            .is_some_and(|capture| capture.deleted);
         loop {
+            deletion.observe(self.tokens.get(self.pos), depth);
             let before = text.len();
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) if depth == 0 => {
@@ -694,7 +700,9 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if link_hidden == Some(true) {
+            if deletion.current.active || link_hidden == Some(true) {
+                self.text_provenance.deleted_drawing_text |=
+                    deletion.current.active && text.len() > before;
                 text.truncate(before);
             }
             ceiling::SHAPE_TEXT.check(text.len())?;

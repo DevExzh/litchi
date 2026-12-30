@@ -12,6 +12,13 @@ impl Parser<'_> {
     /// Fields in RTF have the format:
     /// {\field{\*\fldinst INSTRUCTION}{\fldrslt RESULT}}
     pub(super) fn parse_field(&mut self) -> crate::Result<()> {
+        self.parse_field_with_deletion(super::deletions::Deletion::inherited(self.current_state()?))
+    }
+
+    fn parse_field_with_deletion(
+        &mut self,
+        inherited: super::deletions::Deletion,
+    ) -> crate::Result<()> {
         ceiling::GROUP_NESTING_DEPTH.check(self.field_nesting_depth.saturating_add(1))?;
         self.field_nesting_depth += 1;
         let state = self.current_state()?;
@@ -67,6 +74,7 @@ impl Parser<'_> {
         let mut instruction = SmallVec::<[u8; 128]>::new();
         let mut result = SmallVec::<[u8; 128]>::new();
         let mut line_breaks = Vec::new();
+        let mut deletions = Vec::new();
         let mut link: Option<links::Capture> = None;
         let mut keyword = 0;
         self.field_drawing_captures
@@ -192,11 +200,15 @@ impl Parser<'_> {
                         // Collect text until the destination's closing brace. Producers often
                         // wrap or split field instructions in formatting groups; those groups
                         // do not change the field-code text and must not discard it.
+                        let mut scope = super::deletions::Scope::new(inherited);
                         let mut nested_depth = 0usize;
                         let mut inner_field = None;
                         let mut inner_code = None;
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
+                            if in_result {
+                                scope.observe(Some(token), nested_depth);
+                            }
                             let before = if in_result {
                                 result.len()
                             } else {
@@ -300,6 +312,7 @@ impl Parser<'_> {
                                     let capture = self.current_field_drawing_capture_mut()?;
                                     capture.story_offset = result.len();
                                     capture.link_hidden = link.as_ref().map(links::Capture::hidden);
+                                    capture.deleted = scope.current.active;
                                     self.parse_group()?;
                                     if let Some(link) = &mut link {
                                         link.drawing(self.current_field_drawing_capture_mut()?);
@@ -442,7 +455,7 @@ impl Parser<'_> {
                                         state.formatting.hidden = link.hidden();
                                         state.explicit_visibility = true;
                                     }
-                                    self.parse_field()?;
+                                    self.parse_field_with_deletion(scope.current)?;
                                     let state = self.current_state_mut()?;
                                     (state.formatting.hidden, state.explicit_visibility) = saved;
                                     self.skip_until_close_brace()?;
@@ -452,11 +465,6 @@ impl Parser<'_> {
                                         nested_depth.checked_add(1).ok_or_else(|| {
                                             ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX)
                                         })?;
-                                    self.pos += 1;
-                                },
-                                Token::Control(ControlWord::Deleted(true)) if in_result => {
-                                    self.text_provenance.deleted_result = true;
-                                    self.text_provenance.discarded_field_result_controls = true;
                                     self.pos += 1;
                                 },
                                 Token::Control(_) | Token::Binary(_) => {
@@ -471,6 +479,21 @@ impl Parser<'_> {
                                     &mut link,
                                     instruction.get(before..).unwrap_or_default(),
                                 );
+                            }
+                            if in_result && scope.current.active && result.len() > before {
+                                if !link.as_ref().is_some_and(links::Capture::object_metadata) {
+                                    let events = self
+                                        .current_field_drawing_capture_mut()?
+                                        .story_events
+                                        .len();
+                                    if let Ok(text) = std::str::from_utf8(&result[before..]) {
+                                        scope.current.record(&mut deletions, before, events, text);
+                                    }
+                                }
+                                result.truncate(before);
+                                if line_breaks.last() == Some(&before) {
+                                    line_breaks.pop();
+                                }
                             }
                             if let Some(link) = &mut link {
                                 let after = if in_result {
@@ -545,6 +568,7 @@ impl Parser<'_> {
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
+            self.store_deletions(crate::review::DeletionStory::Field(field_index), deletions);
             if let crate::field::ParsedFieldCode::Hyperlink(code) = &parsed
                 && let Some(mut link) = link
             {
