@@ -69,6 +69,14 @@ fn placements_at_body_edges_and_next_to_nested_rows() {
         r"{\nonesttables\par}\pard\intbl\itap1 Last\cell\row\pard Finish\par}",
     );
     let file = open_bytes(src.as_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("nested RTF tables"))
+            .count(),
+        1
+    );
     let first = file
         .add(
             "/body",
