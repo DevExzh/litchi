@@ -1,6 +1,7 @@
 //! Structural worksheet edits and workbook-wide A1 dependencies.
 
 use super::{guard, splice};
+use crate::ole_objects::{OleObjectAnchor, embedded};
 use crate::part_edit::{Staged, exclusively_owned};
 use crate::{EditOptions, Package, Result, raw};
 use litchi_sheet::{COLUMNS, ROWS, Rect};
@@ -106,6 +107,55 @@ impl Shift<'_> {
         }
         let (a, b) = self.interval(first, last)?;
         (b - a == last - first).then_some(i64::from(a) - i64::from(first))
+    }
+
+    fn move_attachment(self, anchor: &mut OleObjectAnchor) -> Result<()> {
+        let resizing = anchor.size_with_cells == Some(true);
+        let (first, last, offset) = if self.rows {
+            (
+                anchor.from.column,
+                anchor.to.column,
+                anchor.to.column_offset,
+            )
+        } else {
+            (anchor.from.row, anchor.to.row, anchor.to.row_offset)
+        };
+        if let Some((lo, hi)) = self.bounds()
+            && (first < lo
+                || first > hi
+                || resizing && (last > hi + 1 || last == hi + 1 && offset > 0))
+        {
+            return Ok(());
+        }
+        let count = if resizing { 2 } else { 1 };
+        for (i, marker) in [&mut anchor.from, &mut anchor.to]
+            .into_iter()
+            .take(count)
+            .enumerate()
+        {
+            let (at, offset) = if self.rows {
+                (&mut marker.row, &mut marker.row_offset)
+            } else {
+                (&mut marker.column, &mut marker.column_offset)
+            };
+            // A zero offset on the far edge belongs to the preceding cell.
+            if self.insert && i == 1 && *at == self.at && *offset == 0 {
+                continue;
+            }
+            match self.point(*at) {
+                Some(next) if next < self.limit() => *at = next,
+                None if !self.insert => {
+                    *at = self.boundary(*at);
+                    *offset = 0;
+                },
+                _ => {
+                    return Err(unsupported(
+                        "an embedded file would cross the worksheet edge. Move it first",
+                    ));
+                },
+            }
+        }
+        Ok(())
     }
 
     fn limit(self) -> u32 {
@@ -257,9 +307,18 @@ impl Package {
                 reason: "use Excel for this shift because Litchi cannot update chart references",
             });
         }
-        for rel in self.opc().get_part(owner)?.rels().iter() {
-            match rel.reltype().rsplit('/').next().unwrap_or_default() {
+        let rels = self.opc().get_part(owner)?.rels();
+        let objects = embedded::present(rels);
+        let drawing = if objects {
+            litchi_spreadsheet_drawing::objects::drawing_of(rels)?
+        } else {
+            None
+        };
+        for rel in rels.iter() {
+            let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
+            match kind {
                 "hyperlink" | "printerSettings" => {},
+                "oleObject" | "image" | "package" if objects => {},
                 "pivotTable" if band.is_some() => {
                     let part = self.opc().get_part(&rel.target_partname()?)?;
                     shift
@@ -267,7 +326,8 @@ impl Package {
                         .map_err(|e| shift.dependency(part.partname(), e))?;
                 },
                 "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp"
-                    if band.is_some() && live.is_empty() =>
+                    if band.is_some() && live.is_empty()
+                        || objects && matches!(kind, "drawing" | "comments" | "vmlDrawing") =>
                 {
                     let key = rel.target_partname()?.as_str().to_ascii_lowercase();
                     if parts.insert(key, false).is_some() {
@@ -292,9 +352,9 @@ impl Package {
                 },
             }
         }
-        markup::check_parts(self.opc(), sheets, sheet, shift, &parts)?;
-        let mut changed =
-            band.is_some() && shift.related(self, &mut staged, owner, name, &mut parts)?;
+        markup::check_parts(self.opc(), sheets, sheet, shift, &parts, drawing.as_ref())?;
+        let mut changed = (band.is_some() || objects)
+            && shift.related(self, &mut staged, owner, name, &mut parts)?;
         // Read formulas at their old coordinates. A pure translation does
         // not change a value, but a resized or partly erased input can.
         use crate::workbook::edit::arrays;
@@ -330,7 +390,7 @@ impl Package {
                 if let Some(bytes) = xml::rewrite(
                     expanded.as_deref().unwrap_or(source),
                     shift,
-                    selected.then_some(change),
+                    selected.then_some((change, objects)),
                     name,
                     sheet,
                     false,
@@ -340,6 +400,18 @@ impl Package {
                     changed |= staged.replace_blob(uri, bytes)?;
                 }
             }
+        }
+        if objects {
+            changed |= embedded::relocate(
+                &mut staged,
+                owner,
+                name,
+                self.opc().get_part(owner)?.blob(),
+                drawing.as_ref(),
+                &|anchor| shift.move_attachment(anchor),
+                &|bytes| shift.sibling_anchor(bytes, name),
+            )
+            .map_err(|e| shift.dependency(owner, e))?;
         }
         let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)
             .map_err(|e| shift.dependency(main.partname(), e))?;

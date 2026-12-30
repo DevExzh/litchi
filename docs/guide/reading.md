@@ -77,6 +77,56 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+### Document properties by name
+
+`get("/metadata")` returns a node whose `format` uses the property names
+accepted by `set`. Use `/metadata/title` to select just the title. A missing
+property gives no match in `find` or `query`. A file without any properties
+still has a metadata node.
+
+When a workbook has a sheet called `metadata`, `/metadata` selects the sheet.
+Use `query("metadata")` to read the document properties or `/metadata/title`
+to select one. Sheet assignments such as `name` affect the sheet and
+document properties such as `title` still affect the workbook.
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/documentProperties.docx")?;
+    let title = file.get("/metadata/title")?;
+    assert_eq!(title.get(litchi::keys::metadata::TITLE)?.as_deref(), Some("Hello World"));
+    assert!(file.query("metadata[title]")?.first()?.is_some());
+    Ok(())
+}
+```
+
+DOC, XLS, PPT and their Office XML counterparts, including XLSB, also
+expose custom text, Boolean and numeric values under `custom.<name>`.
+For example, `/metadata/custom.Reviewed` selects the value named
+`Reviewed`. Quote a path segment containing a slash, as in
+`/metadata/"custom.Q1/Q2"`. The JSON view includes custom fields in
+`format`. In Rust, the `Metadata` node's `custom_properties()` returns these
+file-defined keys separately from the static keys in `view().format()`.
+Numbers and Keynote expose their document properties for reading only.
+
+A replayable dump can contain **personal data**. Depending on the format,
+it includes title, subject, author, keywords, category, description, company,
+manager, language, status (`contentStatus`) and supported custom values.
+
+Existing root settings can also include the last editor (`lastModifiedBy`
+in DOC, XLS, RTF and ODT), revision number (DOC, XLS and RTF), creation
+and modification dates (DOC and RTF), application name (DOC and XLSX),
+editing time (XLSX) and a template name (DOC), which may be a local path.
+Dates keep the format's precision and time zone conventions. RTF stores
+times without a zone and Word reads them to the minute.
+
+Before sharing a dump, remove the `set` commands for `/metadata` to omit
+those properties. Also check every `set` on `/`. Remove the unwanted keys
+from `props`, including any `extended.company`, `extended.manager`,
+`extended.template`, `extended.application` and `extended.totalTime`.
+Delete any `set` left with no properties. A blank document used for replay
+may supply its own defaults for omitted fields.
+A dump warns when properties cannot be restored within the replay limits.
+
 ## Family views
 
 Family reads go through the view of the file's family: `document()`,
@@ -181,6 +231,47 @@ In a PPTX file, `query("tc")` returns table cells. Each cell's text keeps
 leading and trailing spaces and uses a line feed for each paragraph boundary
 and explicit line break. To read just the first paragraph, append
 `/paragraph[1]` to the cell path, as in `/slide[3]/table[1]/tr[4]/tc[3]/paragraph[1]`.
+
+## Saving pictures and embedded files
+
+`File::extract` writes a `picture` or `ole` node to a file or an existing
+directory. A selector writes each match to a directory, creating it if
+needed. An empty selection returns `zero_matches` without creating a directory.
+The report lists saved and skipped nodes in document order. A write or size
+error after earlier results appears in `stopped`. A single-node error or
+an output failure before the first result returns an error directly.
+
+```rust,no_run
+use litchi::Overwrite;
+use std::path::Path;
+
+let doc = litchi::open("report.docx")?;
+let images = doc.extract("picture", Path::new("images"), Overwrite::Refuse)?;
+for saved in &images.saved {
+    println!("{} {}", saved.node, saved.path.display());
+}
+for issue in images.skipped.iter().chain(&images.stopped) {
+    eprintln!("{} {}", issue.node, issue.reason);
+}
+# Ok::<(), litchi::Error>(())
+```
+
+- Pictures are available in DOCX, PPTX, XLSX, XLSB, DOC, PPT, XLS, RTF,
+  ODT, ODS and ODP, including inline pictures in flat OpenDocument files.
+  Office XML pictures with SVG content yield the original SVG. Packed
+  bitmaps receive a BMP file header.
+- DOCX, PPTX, XLSX, PPT and ODP can expose embedded files as `ole` nodes. Office
+  files keep their bytes. Windows Package objects yield the enclosed file.
+  Other compound files use `.cfb` when their type is unknown. Links and
+  OpenDocument objects stored as directories have no single file to save.
+
+Use a private directory. Litchi strips folders from stored names and
+generates a name from the node path and detected type when needed.
+Repeated names get a numeric prefix. With `Overwrite::Replace`, files
+already in the directory can be replaced. Each file is saved separately,
+so earlier files remain if a later one fails. By default the sum of all
+saved files may reach 512 MiB, including repeated copies. Use
+`File::extract_with_limit` with a final byte count to change that limit.
 
 ## Views
 

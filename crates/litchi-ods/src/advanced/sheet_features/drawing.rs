@@ -442,6 +442,29 @@ pub fn read_with_roles_and_maps(
     sheet: &str,
     import_maps: bool,
 ) -> Result<(Features, Vec<(Role, Format)>)> {
+    let (features, frames) = read_frames(xml, sheet, import_maps)?;
+    Ok((
+        features,
+        frames.into_iter().map(|f| (f.role, f.format)).collect(),
+    ))
+}
+
+/// A drawing's formatting and the source of its first image representation.
+#[derive(Debug)]
+pub struct Frame {
+    /// Whether the drawing is direct, nested or a replacement image.
+    pub role: Role,
+    /// Explicit formatting of the frame.
+    pub format: Format,
+    /// Encoded contents of the image's office:binary-data in the input XML.
+    pub inline: Option<std::ops::Range<usize>>,
+}
+
+/// Read styles and retain inline image locations without decoding pictures.
+///
+/// # Errors
+/// Returns an error for malformed content or a missing sheet.
+pub fn read_frames(xml: &str, sheet: &str, import_maps: bool) -> Result<(Features, Vec<Frame>)> {
     let spans = scan(xml)?;
     let mut positions = Vec::new();
     let features = read_spans(xml, &spans, sheet, &mut positions, import_maps)?;
@@ -480,7 +503,19 @@ pub fn read_with_roles_and_maps(
                     }
                 }
             }
-            formats.push((role, format));
+            let inline = descendants(&spans, i)
+                .find(|(_, s)| s.parent == Some(i) && is_element(s, DRAW, "image"))
+                .and_then(|(image, _)| {
+                    descendants(&spans, image).find(|(_, s)| {
+                        s.parent == Some(image) && is_element(s, OFFICE, "binary-data")
+                    })
+                })
+                .map(|(_, s)| s.tag_end..s.close_start);
+            formats.push(Frame {
+                role,
+                format,
+                inline,
+            });
         }
     }
     Ok((features, formats))

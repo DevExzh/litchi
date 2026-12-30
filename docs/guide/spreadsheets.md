@@ -18,6 +18,16 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
+In XLS, you can change or remove any cell in a shared formula. The other
+cells keep their formulas. To replace an array or a what-if data table
+with ordinary values or formulas, select its entire output range, such as
+`/Sheet1/C4:C7`. Use the same range to clear or remove the results.
+Selecting only part of the group reports the range to use.
+
+Removing a formula without shifting cells leaves references to that address
+in place. Excel recalculates dependent formulas when it opens the workbook.
+Litchi keeps unrelated stored results.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
@@ -983,9 +993,10 @@ file or base64 data URI as `src` (alias `path`). Litchi stores unprotected
 Office files directly. Older formats such as `.xls` and `.doc` also keep
 their original bytes when password-protected.
 Password-protected Office Open XML files, ZIP archives and OpenDocument
-files go inside a named OLE Package. Set `progId` to override
-the program inferred from the file. Use `preview` on add to supply an
-image. Replacing the file keeps the existing image.
+files go inside a named OLE Package. Set `progId` to override the program
+recorded in the worksheet. Excel still identifies a packaged workbook
+as `Package`. Use `preview` on add to supply an image. Replacing the file
+keeps the existing image.
 
 Use an inclusive cell range for `anchor` (alias `ref`), or give zero-based
 `x` and `y` and positive `width` and `height` in cells. The default is four
@@ -994,10 +1005,18 @@ partial cells. A dump carries the file and preview as data URIs with
 `oleKind` and `embedExt`. When several objects share an image, replay uses
 that preview once and the default icon for the other files. The dump warns
 about omitted previews, settings such as icon display or alternative text,
-and parts beyond the replay budget.
+and parts beyond the replay budget. Dumps omit native macro-enabled
+attachments, including `.xlsb` files. Extract them with `raw` before replay.
+
+When you insert or delete rows or columns, or shift cells up or left,
+new attachments follow their top-left cell and keep their physical size.
+An existing object set to move and size with cells grows or shrinks with
+its range. To shift a resizable object up, select its full width. To
+shift it left, select its full height. If the edit would erase the object,
+move or remove it first. Objects set to a fixed position stay in place.
 
 Remove each `ole` node before deleting its worksheet to remove the stored
-files as well. Shifting cells on a sheet with attachments is unsupported.
+files as well.
 
 ## XLS, XLSX and XLSB pictures
 
