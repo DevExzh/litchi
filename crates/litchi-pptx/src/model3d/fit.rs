@@ -260,11 +260,8 @@ impl Fit {
                     .checked_sub(parts.len())
                     .ok_or_else(|| invalid("too many GLB primitive instances"))?;
                 for part in parts {
-                    match part.get("mode").map(index).transpose()?.unwrap_or(4) {
-                        0..=3 => continue,
-                        4..=6 => {},
-                        _ => return Err(invalid("invalid GLB primitive mode")),
-                    }
+                    // PowerPoint loads materials even on points and lines
+                    // that do not contribute to the camera bounds.
                     if let Some(id) = part.get("material") {
                         let i = index(id)?;
                         let material = materials
@@ -273,6 +270,11 @@ impl Fit {
                         if !std::mem::replace(&mut checked[i], true) {
                             super::glb::textures(&doc, material)?;
                         }
+                    }
+                    match part.get("mode").map(index).transpose()?.unwrap_or(4) {
+                        0..=3 => continue,
+                        4..=6 => {},
+                        _ => return Err(invalid("invalid GLB primitive mode")),
                     }
                     let position = &part["attributes"]["POSITION"];
                     let accessor = position

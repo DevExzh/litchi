@@ -641,3 +641,32 @@ fn skinned_bounds_use_joint_world_and_inverse_bind_transforms() {
     let err = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap_err();
     assert!(err.message().contains("skin"), "{err}");
 }
+
+#[test]
+fn a_point_material_can_break_export_beside_a_surface() {
+    let (mut doc, b) = triangle();
+    doc["materials"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"normalTexture":{"index":0}}));
+    doc["textures"] = json!([{"extensions":{"EXT_texture_webp":{"source":0}}}]);
+    doc["images"] = json!([{"uri":PNG}]);
+    let points = json!({"attributes":{"POSITION":0},"mode":0,"material":1});
+    doc["meshes"][0]["primitives"]
+        .as_array_mut()
+        .unwrap()
+        .push(points.clone());
+    let err = add_glb(&new(), &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap_err();
+    assert!(err.message().contains("PNG or JPEG"));
+    doc["meshes"][0]["primitives"].as_array_mut().unwrap().pop();
+    doc["meshes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"primitives":[points]}));
+    doc["nodes"].as_array_mut().unwrap().push(json!({"mesh":1}));
+    doc["scenes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"nodes":[1]}));
+    add_glb(&new(), &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+}
