@@ -1,5 +1,6 @@
 //! Stream commands through format-specific grouping and shared admission.
 #[cfg(any(
+    feature = "odt",
     feature = "doc",
     feature = "docx",
     feature = "xls",
@@ -60,11 +61,19 @@ impl File {
             let mut groups = xlsb::Groups::default();
             #[cfg(feature = "doc")]
             let mut compact_doc = false;
+            #[cfg(feature = "odt")]
+            let mut odt_outline = false;
             #[cfg(feature = "pptx")]
             let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
-            #[cfg(any(feature = "doc", feature = "docx", feature = "xls", feature = "pptx"))]
+            #[cfg(any(
+                feature = "odt",
+                feature = "doc",
+                feature = "docx",
+                feature = "xls",
+                feature = "pptx"
+            ))]
             let mut replay = false;
             loop {
                 #[cfg(any(feature = "xlsb", feature = "pptx"))]
@@ -307,9 +316,22 @@ impl File {
                     group.apply(edit, options, index, results)?;
                     continue;
                 }
-                #[cfg(any(feature = "doc", feature = "docx", feature = "xls", feature = "pptx"))]
+                #[cfg(any(
+                    feature = "odt",
+                    feature = "doc",
+                    feature = "docx",
+                    feature = "xls",
+                    feature = "pptx"
+                ))]
                 if mode == BatchMode::BestEffort
-                    && best_effort::starts(self, edit, &item, replay)
+                    && best_effort::starts(
+                        self,
+                        edit,
+                        &item,
+                        replay,
+                        #[cfg(feature = "odt")]
+                        &mut odt_outline,
+                    )
                     && {
                         #[cfg(feature = "pptx")]
                         {
@@ -542,6 +564,7 @@ impl File {
                 {
                     Ok(applied) => {
                         #[cfg(any(
+                            feature = "odt",
                             feature = "doc",
                             feature = "docx",
                             feature = "xls",

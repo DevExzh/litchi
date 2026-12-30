@@ -1226,7 +1226,7 @@ fn revision(run: &DocRun) -> Option<crate::word::model::Revision> {
 }
 
 /// Joins adjacent text items of one formatting.
-fn merge_text(inlines: &mut Vec<Inline>) {
+pub(in crate::word) fn merge_text(inlines: &mut Vec<Inline>) {
     if inlines.len() == inlines.capacity() && inlines.len() <= 1 {
         return;
     }

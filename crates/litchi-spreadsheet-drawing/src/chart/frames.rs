@@ -660,38 +660,21 @@ pub fn detach(
     chart: PackURI,
     removed: &mut Vec<PackURI>,
 ) -> Result<()> {
-    let part = package.get_part_mut(drawing)?;
-    let (span, shared) = removal(part.blob(), frame)?;
-    let mut bytes = part.blob().to_vec();
+    let xml = package.get_part(drawing)?.blob();
+    let (span, shared) = removal(xml, frame)?;
+    let mut bytes = xml.to_vec();
     bytes.drain(span);
-    part.set_blob(bytes);
     if shared {
+        package.get_part_mut(drawing)?.set_blob(bytes);
         return Ok(());
     }
+    package.get_part(&chart)?;
+    let before = package.reachable_parts(litchi_opc::BrokenTarget::Skip)?;
+    let part = package.get_part_mut(drawing)?;
+    part.set_blob(bytes);
     part.rels_mut().remove(&frame.relationship_id);
-    let mut names = vec![chart];
-    let mut position = 0;
-    while let Some(name) = names.get(position).cloned() {
-        position += 1;
-        if package
-            .inbound(&name)
-            .excluding(litchi_opc::Exclude::Owners(&[&name]))
-            .any()
-        {
-            continue;
-        }
-        let part = package.get_part(&name)?;
-        let stored = part.partname().clone();
-        let targets: Vec<PackURI> = part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-            .filter_map(|relationship| relationship.target_partname().ok())
-            .collect();
-        package.remove_part(&stored);
-        removed.push(stored);
-        names.extend(targets);
-    }
+    let (_, parts) = package.remove_detached_parts(before, litchi_opc::BrokenTarget::Skip)?;
+    removed.extend(parts);
     Ok(())
 }
 

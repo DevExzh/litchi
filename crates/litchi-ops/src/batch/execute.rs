@@ -1,5 +1,6 @@
 //! Strict command admission over the shared immutable coordinator.
 #[cfg(any(
+    feature = "odt",
     feature = "doc",
     feature = "docx",
     feature = "xls",
@@ -8,6 +9,7 @@
 ))]
 mod best_effort;
 #[cfg(any(
+    feature = "odt",
     feature = "doc",
     feature = "docx",
     feature = "xls",
