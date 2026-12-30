@@ -103,7 +103,8 @@ impl Docx {
         let mut raw = Position::new(0);
         let mut control = None;
         let commit = self.change_main(editor, budget, 1, |xml, _, snapshot, _| {
-            let (span, at, inserted) = snapshot.copy_slot(&path, &container, anchor)?;
+            let (span, at, inserted, [left, right]) =
+                snapshot.copy_slot(&path, &container, anchor)?;
             raw = inserted;
             let scope = |offset| {
                 InScopeNamespaces::at_offset(xml, offset, &Default::default())
@@ -114,8 +115,18 @@ impl Docx {
                     "choose a copy destination with the same namespace bindings",
                 ));
             }
-            let fragment =
+            let mut fragment =
                 self.duplicate(xml, span, snapshot.word_namespace(), kind, &mut control)?;
+            // Word joins consecutive tables into one on open.
+            if left || right {
+                let separator = format!(r#"<w:p xmlns:w="{}"/>"#, snapshot.word_namespace());
+                if left {
+                    fragment.splice(0..0, separator.bytes());
+                }
+                if right {
+                    fragment.extend_from_slice(separator.as_bytes());
+                }
+            }
             splice(xml, vec![(at..at, fragment)], budget)
         })?;
         let position = match ordinal {

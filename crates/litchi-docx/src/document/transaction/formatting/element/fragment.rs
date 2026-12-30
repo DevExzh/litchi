@@ -13,6 +13,7 @@ use std::ops::Range;
 impl Snapshot {
     /// Resolve both ends of a copy in the original main story. The returned
     /// position counts direct children of the copied kind before insertion.
+    /// The flags indicate adjacent tables to the left and right of the slot.
     ///
     /// # Errors
     /// Refuses a missing element, incompatible parent or split field.
@@ -21,7 +22,7 @@ impl Snapshot {
         path: &ElementPath,
         parent: &ElementPath,
         anchor: super::ElementAnchor,
-    ) -> Result<(Range<usize>, usize, Position)> {
+    ) -> Result<(Range<usize>, usize, Position, [bool; 2])> {
         let (_, step) = path.split_last().ok_or_else(not_found)?;
         let range = self.element_range(path)?;
         let (children, local) = container_children(self, parent)?;
@@ -32,10 +33,19 @@ impl Snapshot {
         let offset = children.insertion_offset(child).ok_or_else(not_found)?;
         self.check_field_boundary(step.position(), range.start)?;
         self.check_field_boundary(step.position(), offset)?;
+        let mut adjacent = [false; 2];
+        if matches!(step, ElementStep::Table(_)) {
+            let (before, after) = children.children.split_at(child);
+            adjacent = [
+                before.iter().rev().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
+                after.iter().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
+            ];
+        }
         Ok((
             range,
             offset,
             Position::new(children.count_before(step.local(), child)),
+            adjacent,
         ))
     }
 

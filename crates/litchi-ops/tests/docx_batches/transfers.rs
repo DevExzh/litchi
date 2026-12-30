@@ -275,3 +275,24 @@ fn copy_history_charges_the_final_text_and_allocates_each_nested_control() {
         );
     }
 }
+
+#[test]
+fn adjacent_table_copies_keep_a_paragraph_between_tables() {
+    let file = open(false);
+    let input = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":2}},
+        {"command":"add","parent":"/body","from":"/body/tbl[1]"},
+        {"command":"add","parent":"/body","from":"/body/tbl[2]","before":"/body/tbl[1]"}
+    ]"#,
+    );
+    let result = file.batch(input, BatchMode::Atomic).unwrap();
+    let xml = super::main_document_xml(result.file());
+    let between = xml
+        .split("</w:tbl>")
+        .skip(1)
+        .take(2)
+        .filter(|s| s.starts_with("<w:p "))
+        .count();
+    assert_eq!(between, 2);
+}
