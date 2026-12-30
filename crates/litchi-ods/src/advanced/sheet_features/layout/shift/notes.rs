@@ -31,19 +31,29 @@ impl Offsets {
         } else {
             Target::Column(0)
         };
-        let dimension = |at: u32| -> Result<Option<(String, f64)>> {
+        let line = |at: u32| {
             let i = runs.partition_point(|r| r.first.saturating_add(r.repeat) <= at);
-            let Some(run) = runs.get(i) else {
-                return Ok(None);
-            };
-            let Some(name) = sf::attribute(grid.xml, &grid.spans[run.span], b"table:style-name")?
-            else {
+            runs.get(i).map(|run| &grid.spans[run.span])
+        };
+        let dimension = |span: &sf::Span| -> Result<Option<(String, f64)>> {
+            let Some(name) = sf::attribute(grid.xml, span, b"table:style-name")? else {
                 return Ok(None);
             };
             Ok(styles
                 .get(target, &name)
                 .and_then(|s| s.size_cm)
                 .map(|size| (name, size)))
+        };
+        // A hidden line still has a style to copy on insertion, but
+        // contributes no distance when it moves or disappears.
+        let extent = |span: &sf::Span| -> Result<Option<f64>> {
+            if matches!(
+                sf::attribute(grid.xml, span, b"table:visibility")?.as_deref(),
+                Some("collapse" | "filter")
+            ) {
+                return Ok(Some(0.));
+            }
+            Ok(dimension(span)?.map(|(_, size)| size))
         };
         let mut plan = Self::default();
         let cuts = match change {
@@ -68,7 +78,7 @@ impl Offsets {
                             if end <= cursor {
                                 continue;
                             }
-                            let Some((_, size)) = dimension(cursor)? else {
+                            let Some(size) = extent(&grid.spans[run.span])? else {
                                 break;
                             };
                             delta += sign * f64::from(end - cursor) * size;
@@ -84,7 +94,7 @@ impl Offsets {
                     },
                     _ => return Ok(plan),
                 };
-                plan.removed = dimension(from)?.map(|(_, v)| v);
+                plan.removed = line(from).map(extent).transpose()?.flatten();
                 return Ok(plan);
             },
             _ => return Ok(plan),
@@ -94,7 +104,14 @@ impl Offsets {
             let at = group[0];
             // Calc uses the preceding height and the following width.
             let source = if rows { at.saturating_sub(1) } else { at };
-            let (name, size) = dimension(source)?.unzip();
+            let (name, mut size) = line(source).map(dimension).transpose()?.flatten().unzip();
+            // Blank rows inserted before a filtered row share its visibility.
+            if rows
+                && let Some(next) = line(at)
+                && super::filtered(grid.xml, next)?
+            {
+                size = Some(0.);
+            }
             sum = sum.zip(size).map(|(old, n)| old + n * group.len() as f64);
             plan.inserts.push((at, name, sum));
         }
@@ -139,6 +156,9 @@ pub(super) fn shift(
             .and_then(|p| p.2),
     }
     .ok_or_else(unknown)?;
+    if delta == 0. {
+        return Ok(value.into());
+    }
     let new = sf::length_cm(value).ok_or_else(unknown)? + delta;
     if !new.is_finite() {
         return Err(unknown());

@@ -291,3 +291,56 @@ fn moving_a_line_repositions_both_its_note_and_the_displaced_note() {
         2
     );
 }
+
+#[test]
+fn hidden_lines_have_zero_extent_for_note_removals_and_moves() {
+    use super::{
+        part,
+        structure::{input, packed},
+    };
+    use litchi_ops::Placement;
+    let pos = |n| Placement::Position(litchi_core::Position::new(n));
+    let styles = r#"<style:style style:family="table-row" style:name="r"><style:table-row-properties style:row-height="1cm"/></style:style><style:style style:family="table-column" style:name="c"><style:table-column-properties style:column-width="2cm"/></style:style>"#;
+    let note = r#"<table:table-cell><office:annotation xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:x="3cm" svg:y="2cm"/></table:table-cell>"#;
+    let original = |visibility: &str| {
+        let rows = format!(
+            r#"<table:table-row table:style-name="r">{note}</table:table-row><table:table-row table:style-name="r" table:visibility="{visibility}" table:number-rows-repeated="2"><table:table-cell/></table:table-row><table:table-row table:style-name="r"><table:table-cell table:number-columns-repeated="3"/>{note}</table:table-row>"#
+        );
+        let xml = part(&input(styles, "", &rows,"",""), "content.xml").replace(
+            r#"<table:table-column table:number-columns-repeated="4"/>"#,
+            r#"<table:table-column table:style-name="c"/><table:table-column table:style-name="c" table:visibility="collapse" table:number-columns-repeated="2"/><table:table-column table:style-name="c"/>"#);
+        packed(&xml).must()
+    };
+    let count = |f: &File, xy: &str| part(f, "content.xml").matches(xy).count();
+    for visibility in ["collapse", "filter"] {
+        let file = original(visibility);
+        let unchanged = r#"svg:x="3cm" svg:y="2cm""#;
+        for path in ["/S/row[2]", "/S/col[B]"] {
+            assert_eq!(count(&file.remove(path).must(), unchanged), 2, "{path}");
+            assert_eq!(
+                count(&file.move_to(path, pos(3)).must(), unchanged),
+                2,
+                "{path}"
+            );
+        }
+        // Only one visible line is crossed in either direction.
+        for (path, to, expected) in [
+            ("/S/row[1]", 3, r#"svg:y="3cm""#),
+            ("/S/row[4]", 0, r#"svg:y="1cm""#),
+            ("/S/col[A]", 3, r#"svg:x="5cm""#),
+            ("/S/col[D]", 0, r#"svg:x="1cm""#),
+        ] {
+            assert_eq!(
+                count(&file.move_to(path, pos(to)).must(), expected),
+                1,
+                "{path}"
+            );
+        }
+        let added = file.add("/S", NewNode::wire("row").at(pos(3))).must().file;
+        assert_eq!(count(&added, r#"svg:y="3cm""#), 1);
+        if visibility == "filter" {
+            let added = file.add("/S", NewNode::wire("row").at(pos(2))).must().file;
+            assert_eq!(count(&added, unchanged), 2);
+        }
+    }
+}
