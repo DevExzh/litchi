@@ -967,7 +967,7 @@ impl<'a> Props<'a> {
             Self::Level(level) => match index {
                 0 => Some(Value::Int(i64::from(level.level))),
                 1 => Some(Value::Token(number_format(level.level_type))),
-                2 => Some(Value::Text(Cow::Borrowed(level.number_text.as_ref()))),
+                2 => Some(Value::Text(super::level_text(&level.number_text))),
                 3 => Some(Value::Int(i64::from(level.start_at))),
                 4 => Some(Value::Int(i64::from(level.left_indent?))),
                 _ => None,

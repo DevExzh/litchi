@@ -162,7 +162,7 @@ pub(in crate::batch::dump) fn lists(out: &mut Out, file: &Rtf) {
                 );
                 props.push(
                     Key::wire(if initial { "text" } else { "lvlText" }),
-                    text.to_owned(),
+                    crate::format::rtf::level_text(text).into_owned(),
                 );
                 props.push(Key::wire("start"), l.start_at.to_string());
                 props.push(Key::wire("indent"), indent.to_string());

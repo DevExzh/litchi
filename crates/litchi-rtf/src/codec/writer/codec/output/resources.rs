@@ -560,7 +560,10 @@ impl<W: Write + ?Sized> Writer<W> {
                 }
             }
         } else {
-            for byte in positions.bytes() {
+            for position in positions.chars() {
+                let byte = u8::try_from(position).map_err(|_err| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid RTF list placeholder")
+                })?;
                 self.write_hex_byte(byte)?;
             }
         }

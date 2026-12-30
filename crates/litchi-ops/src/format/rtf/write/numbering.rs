@@ -116,6 +116,10 @@ fn update(level: &mut ListLevel<'_>, fields: &Fields<'_>) -> Result<()> {
         level.level_type = f;
     }
     if let Some(text) = fields.text {
+        // An imported literal "%1" and a placeholder have the same display.
+        if old == level.level_type && super::super::level_text(&level.number_text) == text {
+            return Ok(());
+        }
         let invalid = || {
             Error::new(
                 Code::InvalidValue,

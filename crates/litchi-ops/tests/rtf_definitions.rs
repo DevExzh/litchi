@@ -420,3 +420,54 @@ fn list_text_uses_utf16_offsets_and_no_word_text_controls() {
         assert_eq!(changed.text().unwrap(), f.text().unwrap());
     }
 }
+
+#[test]
+fn level_placeholders_use_the_same_spelling_on_read_write_and_dump() {
+    let f = create(FileFormat::Rtf)
+        .unwrap()
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("text"), "%1)"),
+        )
+        .unwrap()
+        .file;
+    let path = "/numbering/abstractNum[1]/level[2]";
+    let f = f
+        .set(path, Props::from_wire([("lvlText", "%1.%2)")]))
+        .unwrap();
+    assert_eq!(value(&f, path, "lvlText"), "%1.%2)");
+    assert_eq!(
+        value(&f, "/numbering/abstractNum[1]/level[1]", "lvlText"),
+        "%1)"
+    );
+    let dump = serde_json::to_string(&f.dump().unwrap()).unwrap();
+    assert!(!dump.contains(r"\u000"), "{dump}");
+    assert_eq!(value(&replay(&f), path, "lvlText"), "%1.%2)");
+}
+
+#[test]
+fn level_length_is_a_byte_even_on_a_cyrillic_code_page() {
+    let f = open_bytes(br"{\rtf1\ansi\ansicpg1251\pard Test}".as_slice()).unwrap();
+    let label = format!("{}%1", "a".repeat(127));
+    let f = f
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("text"), label.clone()),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        value(&f, "/numbering/abstractNum[1]/level[1]", "lvlText"),
+        label
+    );
+}
+
+#[test]
+fn setting_the_displayed_label_preserves_literal_percent_digits() {
+    let source=br"{\rtf1{\*\listtable{\list{\listlevel\levelnfc0{\leveltext\'02%1;}{\levelnumbers;}}\listid1}}\pard Body}";
+    let f = open_bytes(source.as_slice()).unwrap();
+    let path = "/numbering/abstractNum[1]/level[1]";
+    let text = value(&f, path, "lvlText");
+    let g = f.set(path, Props::from_wire([("lvlText", text)])).unwrap();
+    assert_eq!(g.to_bytes().unwrap(), source);
+}

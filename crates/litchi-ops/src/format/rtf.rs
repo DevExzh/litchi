@@ -27,6 +27,7 @@ pub(crate) use spec::{ADDABLE, NOTE_PROPS, REMOVABLE, SECTION_PROPS, SETTABLE, S
 pub(crate) use spec::{alignment_name, underline_name};
 pub(crate) use stories::{is_header, slot, story_type};
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -476,6 +477,22 @@ fn metadata(document: &Tree<'_>) -> Metadata {
         security: None,
         codepage: None,
     }
+}
+
+pub(crate) fn level_text(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|b| b <= 8) {
+        return Cow::Borrowed(text);
+    }
+    let mut label = String::with_capacity(text.len() + 2);
+    for ch in text.chars() {
+        if ch <= '\x08' {
+            label.push('%');
+            label.push(char::from(b'1' + ch as u8));
+        } else {
+            label.push(ch);
+        }
+    }
+    Cow::Owned(label)
 }
 
 #[cfg(test)]

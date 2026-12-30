@@ -151,3 +151,15 @@ fn canonical_bullet_spelling_survives_a_rewrite() {
     }
     assert!(String::from_utf8_lossy(&output).contains(r"\leveltext\'01\uc0\u8226 "));
 }
+
+#[test]
+fn list_offsets_are_bytes_in_the_source_code_page() {
+    let input = format!(
+        r"{{\rtf1\ansi\ansicpg1251{{\*\listtable{{\list\listtemplateid1{{\listlevel\levelnfc0{{\leveltext\'80{}\'00;}}{{\levelnumbers\'80;}}}}\listid1}}}}\pard Body}}",
+        "x".repeat(127)
+    );
+    let doc = litchi_rtf::Package::from_bytes(input.as_bytes()).unwrap();
+    let mut output = Vec::new();
+    Writer::new(&mut output).write_document(doc.raw()).unwrap();
+    assert!(String::from_utf8_lossy(&output).contains(r"{\levelnumbers\'80;}"));
+}
