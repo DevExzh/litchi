@@ -119,30 +119,16 @@ impl Parser<'_> {
         {
             return Ok(false);
         }
-        let level = self.current_state()?.table_nesting_level;
-        self.text_origin = self.pos;
-        let text = match self.tokens.get(self.pos) {
+        // The isolated story document owns the editable cells. Feeding the
+        // same bytes to the outer grid would expose them as body table text.
+        match self.tokens.get(self.pos) {
             Some(Token::Text(_) | Token::Control(C::Unicode(_))) => {
-                let text = self.parse_story_text_run()?;
-                self.append_table_text(text.as_bytes(), level)?;
-                return Ok(true);
+                self.parse_story_text_run()?;
             },
-            Some(Token::Control(C::Par)) => {
-                self.record_table_paragraph_break(level)?;
-                "\n"
-            },
-            Some(Token::Control(C::Line)) => "\n",
-            Some(Token::Control(C::Tab)) => "\t",
-            Some(Token::Control(c)) => {
-                let Some(text) = control_symbol_text(c) else {
-                    return Ok(false);
-                };
-                text
-            },
+            Some(Token::Control(C::Par | C::Line | C::Tab)) => self.pos += 1,
+            Some(Token::Control(c)) if control_symbol_text(c).is_some() => self.pos += 1,
             _ => return Ok(false),
-        };
-        self.pos += 1;
-        self.append_table_text(text.as_bytes(), level)?;
+        }
         Ok(true)
     }
 }

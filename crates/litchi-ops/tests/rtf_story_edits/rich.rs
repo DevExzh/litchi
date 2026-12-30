@@ -101,6 +101,7 @@ fn table_cells_are_independent_of_paragraph_text() {
         let path = format!("/{kind}[1]");
         let cell = format!("{path}/tbl[1]/tr[1]/tc[2]");
         assert_eq!(text(&file, &cell), "Two");
+        assert!(!text(&file, "/body").contains("Two"));
         assert_eq!(text(&file, &path), "Top\nAfter");
         let collapsed = file
             .set(path.as_str(), wire_props! {"text"=>"Only"})
