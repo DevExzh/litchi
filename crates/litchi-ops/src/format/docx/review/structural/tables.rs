@@ -214,7 +214,8 @@ impl Grid<'_> {
                 .index
                 .parent(self.index.parent(i, props, kind)?, owner, kind)?;
             let range = self.index.elements[ancestor].range();
-            let first = targets.partition_point(|p| *p < range.start);
+            // An insertion at the start stands before the deleted member.
+            let first = targets.partition_point(|p| *p <= range.start);
             if targets.get(first).is_some_and(|p| range.contains(p)) {
                 return Err(unsupported(
                     "review the pending row or cell deletion before editing its contents",

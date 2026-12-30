@@ -399,6 +399,44 @@ fn pending_deletions_cannot_receive_nested_changes() {
 }
 
 #[test]
+fn a_tracked_row_can_stand_before_a_row_marked_for_deletion() {
+    let file = open(TABLE);
+    let commands = items(
+        r#"[
+        {"command":"remove","path":"/body/tbl[1]/tr[1]","props":{"revision.author":"Ada"}},
+        {"command":"add","parent":"/body/tbl[1]","type":"row","index":0,"props":{"revision.author":"Ada"}}
+    ]"#,
+    );
+    let deleted = file.apply(&commands[0]).unwrap().into_file();
+    let single = deleted.apply(&commands[1]).unwrap().into_file();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(&commands, mode).unwrap();
+        for item in result.value() {
+            applied(item);
+        }
+        assert_eq!(xml(result.file()), xml(&single));
+        let undone = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+    assert_eq!(
+        reject(&single, "/revision").text().unwrap(),
+        file.text().unwrap()
+    );
+    let accepted = review(&single, "accept");
+    assert_eq!(accepted.query("tr").unwrap().count(), 2);
+    assert_eq!(
+        accepted
+            .text()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        ["C", "D"]
+    );
+    // The deleted row itself stays closed to a second deletion.
+    assert!(deleted.apply(&commands[0]).is_err());
+}
+
+#[test]
 fn accepting_a_cell_deletion_gives_the_vacated_columns_to_the_surviving_neighbor() {
     let file = open(TABLE);
     for n in [1, 2] {
