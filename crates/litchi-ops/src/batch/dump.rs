@@ -359,7 +359,7 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        {
+        let stories = {
             let stories = out.docx_stories.as_ref().map(|s| s.bytes());
             if let Some(keep_anchors) = docx::publish(&mut out) {
                 return self.dump_with(doc_styles, keep_anchors.then_some(0));
@@ -367,7 +367,8 @@ impl File {
             if let File::Docx(doc) = self {
                 docx::locale(&mut out, doc, stories)?;
             }
-        }
+            stories.unwrap_or(0)
+        };
         #[cfg(any(
             feature = "doc",
             feature = "docx",
@@ -380,7 +381,9 @@ impl File {
             feature = "odp"
         ))]
         if format != FileFormat::Ppt {
-            metadata::emit(&mut out, self, 0);
+            #[cfg(not(feature = "docx"))]
+            let stories = 0;
+            metadata::emit(&mut out, self, stories);
         }
         Ok(Dump {
             items: out.items,

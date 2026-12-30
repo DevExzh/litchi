@@ -147,7 +147,7 @@ impl Lists {
     }
 }
 
-pub(in crate::batch) fn replay_append(item: &BatchItem<'_>) -> bool {
+pub(super) fn replay_append(item: &BatchItem<'_>) -> bool {
     // A list reference must first pass through the dump's ID remapping.
     Verb::of(item) == Verb::Add
         && match (item.parent.as_deref(), item.kind.as_deref()) {
@@ -161,6 +161,23 @@ pub(in crate::batch) fn replay_append(item: &BatchItem<'_>) -> bool {
                 k.eq_ignore_ascii_case("numId") || k.eq_ignore_ascii_case("revision.author")
             })
         })
+}
+
+/// Whether this item shares the preceding best-effort staging window.
+/// An item too large even on its own leaves the next window empty.
+pub(in crate::batch) fn continues_append(item: &BatchItem<'_>, room: &mut usize) -> bool {
+    if !replay_append(item) {
+        *room = 0;
+        return false;
+    }
+    if super::buffer::fits(item, room) {
+        return true;
+    }
+    *room = crate::transaction::SemanticLimits::default().max_staged_bytes();
+    if !super::buffer::fits(item, room) {
+        *room = 0;
+    }
+    false
 }
 
 /// Whether both modes can use the same append groups. Tables and styles

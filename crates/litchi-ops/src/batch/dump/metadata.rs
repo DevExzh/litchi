@@ -17,7 +17,7 @@ fn skipped(out: &mut Out, props: &crate::Props<'_>) {
     );
 }
 
-pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
+pub(super) fn emit(out: &mut Out, file: &File, _bytes: usize) {
     let format = out.format;
     if matches!(format, FileFormat::Odt | FileFormat::Rtf) {
         return;
@@ -143,13 +143,15 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         },
         #[cfg(feature = "ppt")]
         FileFormat::Ppt => {
-            _presentation.saturating_mul(2).saturating_add(reserve) > limits.max_snapshot_bytes()
+            _bytes.saturating_mul(2).saturating_add(reserve) > limits.max_snapshot_bytes()
         },
         #[cfg(feature = "xlsb")]
         FileFormat::Xlsb => xlsb_near(&out.items, reserve, limits.max_snapshot_bytes()),
 
         #[cfg(feature = "docx")]
-        FileFormat::Docx => super::docx::metadata_near(&out.items, reserve),
+        FileFormat::Docx => {
+            super::docx::metadata_near(&out.items[..position], reserve, before - position, _bytes)
+        },
         #[cfg(feature = "xlsx")]
         FileFormat::Xlsx => super::xlsx::metadata_near(&out.items, reserve),
         #[cfg(feature = "pptx")]

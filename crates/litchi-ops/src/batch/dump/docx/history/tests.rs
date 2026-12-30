@@ -132,13 +132,12 @@ fn check(items: &[BatchItem<'_>], what: &str) -> [usize; 6] {
         spent(items, BatchMode::BestEffort),
     );
     let steps = steps(items);
-    let (_, each) = separate(&steps);
-    let (upper, least) = (atomic(&steps), least_separate(&steps));
+    let (_, each) = ungrouped(&steps);
+    let (upper, least) = (grouped(&steps, BatchMode::Atomic), least_best(&steps));
     let ceiling = ceiling(items, items.len(), 0) - import(0, 0, 0);
     assert!(together <= upper, "{what}: atomic {together} > {upper}");
-    if shared_appends(items) {
-        assert!(alone <= upper, "{what}: grouped {alone} > {upper}");
-    }
+    let best = grouped(&steps, BatchMode::BestEffort);
+    assert!(alone <= best, "{what}: grouped {alone} > {best}");
     assert!(together <= alone, "{what}: {together} > {alone}");
     assert!(alone <= each, "{what}: separate {alone} > {each}");
     assert!(each <= ceiling, "{what}: ceiling {each} > {ceiling}");
@@ -188,7 +187,20 @@ fn a_new_document_is_not_larger_than_assumed() {
     let paragraph = json!({"command": "add", "parent": "/body", "type": "paragraph"});
     let items = parse(&[json!({"command": "meta", "dumpVersion": 2}), paragraph]);
     let [spent, ..] = check(&items, "one paragraph");
-    assert!((spent - EMPTY.len()) / 2 <= BLANK, "{spent}");
+    let blank = (spent - EMPTY.len()) / 2;
+    assert!(blank <= APPEND_BLANK, "{spent}");
+    for cols in [1, 5, 9, 10] {
+        let items = parse(&[
+            json!({"command":"meta","dumpVersion":2}),
+            json!({"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":cols}}),
+        ]);
+        let [spent, ..] = check(&items, "plain table");
+        let (least, most) = table_markup(&items[1]).unwrap();
+        assert!((least..=most).contains(&(spent - 2 * blank)));
+        if cols <= 9 {
+            assert_eq!(least, most);
+        }
+    }
 }
 
 #[test]
@@ -266,10 +278,10 @@ fn formatted_cells_and_list_paragraphs_keep_their_story_without_a_trial() {
 }
 
 #[test]
-fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
+fn mixed_stories_after_grouped_paragraphs_need_no_replay() {
     // Repeated tab stops keep the actual edits small while the upper
     // bound reserves a full stop list for each. The final paragraphs
-    // share one atomic step but push the separate bound over the limit.
+    // share one step in both modes despite the preceding settings.
     let paragraph = json!({"command":"add","parent":"/body","type":"paragraph"});
     let mut commands = vec![json!({"command":"meta","dumpVersion":2}), paragraph.clone()];
     let tabs = json!({"command":"set","path":"/body/p[1]","props":{"tabs":"720:left"}});
@@ -284,7 +296,7 @@ fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
     let bytes = link.len() + tag.len() + "block/10block/11".len();
     REPLAYS.set(0);
     assert!(fits(&mut out, ordinary, bytes, Selection::All));
-    assert_eq!(REPLAYS.get(), 1);
+    assert_eq!(REPLAYS.get(), 0);
     assert_eq!(out.items.last().unwrap().command, "import");
 }
 
@@ -375,7 +387,7 @@ fn tables_between_paragraph_groups_leave_room_for_a_header_and_title() {
         let [atomic, _, _, best, ..] = check(ordinary, "report");
         assert_eq!(atomic, best);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-            assert!(spent(items, mode) <= super::atomic(&steps(items)));
+            assert!(spent(items, mode) <= grouped(&steps(items), mode));
         }
     }
 }
@@ -412,4 +424,125 @@ fn a_title_does_not_retry_a_body_that_exhausted_history() {
             .any(|e| e.property_wire() == Some("metadata"))
     );
     assert_eq!(REPLAYS.get(), 0);
+}
+
+#[test]
+fn interruptions_only_split_their_own_append_group() {
+    let mut items = vec![
+        json!({"command":"meta","dumpVersion":2}),
+        json!({"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":100,"format":"decimal"}}),
+        json!({"command":"add","parent":"/numbering","type":"num","props":{"id":100,"abstractNumId":100,"continue":true}}),
+    ];
+    let paragraph = json!({"command":"add","parent":"/body","type":"paragraph",
+        "props":{"text":"word ".repeat(1000)}});
+    items.extend(std::iter::repeat_n(paragraph.clone(), 120));
+    items.push(json!({"command":"add","parent":"/body","type":"paragraph",
+        "props":{"numId":100,"numLevel":"0","text":"List"}}));
+    items
+        .push(json!({"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}}));
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    for style in ["bold", "italic"] {
+        items.push(
+            json!({"command":"add","parent":format!("{cell}/p[1]"),"type":"run",
+            "props":{"text":style,(style):true}}),
+        );
+    }
+    items.push(json!({"command":"add","parent":cell,"type":"paragraph","props":{"text":"Second"}}));
+    items.extend(std::iter::repeat_n(paragraph, 120));
+    items.push(json!({"command":"add","parent":"/","type":"header","props":{"text":"Report"}}));
+    let file = crate::create(FileFormat::Docx)
+        .unwrap()
+        .batch(&parse(&items), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let titled = file
+        .set("/", crate::Props::from_wire([("title", "Report")]))
+        .unwrap();
+    for (source, title) in [(&file, false), (&titled, true)] {
+        REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        let commands = dump.items();
+        assert_eq!(
+            commands.last().unwrap().kind.as_deref(),
+            Some("wordStories")
+        );
+        assert!(commands.iter().any(|i| {
+            i.props
+                .as_ref()
+                .is_some_and(|p| p.get(crate::Key::wire("numId")).is_some())
+        }));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|i| i.parent.as_deref() == Some("/body/tbl[1]/tr[1]/tc[1]/p[1]"))
+                .count(),
+            2
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|i| i.parent.as_deref() == Some(cell) && is(i, &["paragraph"]))
+        );
+        assert_eq!(
+            commands
+                .iter()
+                .any(|i| i.path.as_deref() == Some("/metadata")),
+            title
+        );
+        assert_eq!(REPLAYS.get(), 0);
+        check(
+            &commands[..commands.len() - 1 - usize::from(title)],
+            "interrupted report",
+        );
+    }
+}
+
+#[test]
+fn staging_restarts_after_a_full_window_or_a_list_item() {
+    let p = json!({"command":"add","parent":"/body","type":"paragraph"});
+    let list = json!({"command":"add","parent":"/body","type":"paragraph","props":{"numId":1}});
+    let items = parse(&[p.clone(), p, list]);
+    let mut room = 0;
+    assert!(!continues_append(&items[0], &mut room));
+    let remaining = room;
+    assert!(continues_append(&items[1], &mut room));
+    assert!(room < remaining);
+    room = 1;
+    assert!(!continues_append(&items[1], &mut room));
+    assert_eq!(room, remaining);
+    assert!(!continues_append(&items[2], &mut room));
+    assert!(!continues_append(&items[0], &mut room));
+    assert_eq!(room, remaining);
+}
+
+#[test]
+fn run_at_a_window_boundary_only_retains_its_inserted_bytes() {
+    let items = parse(&[
+        json!({"command":"meta","dumpVersion":2}),
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"x".repeat(32000)}}),
+        json!({"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"continued"}}),
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"next"}}),
+    ]);
+    let limits = SemanticLimits::builder()
+        .max_staged_bytes(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let mode = BatchMode::BestEffort;
+    let options = crate::batch::Options::new()
+        .mode(mode)
+        .edit_options(crate::EditOptions::new().semantic_limits(limits));
+    let blank = crate::create(FileFormat::Docx).unwrap();
+    let mut steps = steps(&items);
+    steps[2] = Step::read(&items[2], false);
+    steps[3] = Step::read(&items[3], false);
+    let charge = |n| {
+        blank
+            .batch_with(&items[..n], &options)
+            .unwrap()
+            .diagnostics()
+            .snapshot_bytes()
+    };
+    assert_eq!(charge(3) - charge(2), steps[2].most.bytes());
+    assert!(charge(4) <= grouped(&steps, mode));
 }
