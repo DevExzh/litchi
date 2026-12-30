@@ -676,3 +676,18 @@ fn opaque_use_of_a_shared_jump_prevents_a_partial_deletion() {
     assert!(e.message().contains("shares a slide jump"), "{e}");
     assert!(file.to_bytes().unwrap() == bytes);
 }
+
+#[test]
+fn animated_zoom_refusal_identifies_its_source() {
+    let f = zoomed();
+    let id = get(&f, "/slide[1]/picture[1]", "id");
+    let f = rewrite_slide(&f, 1, |xml| {
+        xml.replace("</p:sld>", &format!(r#"<p:timing><p:bldLst><p:bldP spid="{id}" grpId="0"/></p:bldLst></p:timing></p:sld>"#))
+    });
+    let e = f.remove("/slide[2]").unwrap_err();
+    assert!(
+        e.message().contains("A & B") && e.message().contains("slide 1"),
+        "{e:?} {}",
+        e.message()
+    );
+}
