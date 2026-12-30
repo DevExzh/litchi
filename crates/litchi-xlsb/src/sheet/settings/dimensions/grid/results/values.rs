@@ -17,6 +17,7 @@ struct Inputs<'a> {
     dates: bool,
     tabs: bool,
     tables: &'a [u32],
+    links: &'a [u16],
 }
 
 impl crate::Workbook {
@@ -63,6 +64,7 @@ impl crate::Workbook {
         &mut self,
         tabs: bool,
         definitions: &[(Option<usize>, &str)],
+        links: &[u16],
     ) -> Result<()> {
         let mut effects = Effects::default();
         effects
@@ -81,6 +83,7 @@ impl crate::Workbook {
         }
         let inputs = Inputs {
             tabs,
+            links,
             ..Inputs::default()
         };
         let results = self.readers(effects, &inputs, &BTreeSet::new())?;
@@ -256,6 +259,15 @@ impl Inputs<'_> {
             return;
         };
         for (i, (token, _)) in tokens.iter().enumerate() {
+            if let Token::CellRef3d { sheet_index, .. }
+            | Token::AreaRef3d { sheet_index, .. }
+            | Token::ReferenceError {
+                sheet_index: Some(sheet_index),
+                ..
+            } = token
+            {
+                all |= self.links.binary_search(sheet_index).is_ok();
+            }
             if let Some(function) = future(context, token) {
                 all |= self.tabs && matches!(function, "SHEET" | "SHEETS" | "FORMULATEXT");
                 text |= matches!(function, "FORMULATEXT" | "ISFORMULA");
@@ -383,6 +395,7 @@ impl Edit {
             tabs: false,
             hidden: &self.hidden,
             tables: &self.changed_tables,
+            links: &[],
         };
         let affected = book.readers(Effects::default(), &inputs, &BTreeSet::new())?;
         if !affected.is_empty() {

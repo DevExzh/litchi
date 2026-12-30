@@ -141,3 +141,51 @@ pub(super) fn endpoints(
         (b, a)
     }
 }
+
+/// The tabs behind each external-sheet entry, by name. Structural tab edits
+/// keep the entry numbers and the names. Store the names once even
+/// when many entries cover the entire workbook.
+pub(super) struct LinkedTabs {
+    names: Vec<String>,
+    spans: Vec<std::ops::Range<usize>>,
+}
+
+pub(super) fn linked_tabs(workbook: &Workbook) -> LinkedTabs {
+    let context = &workbook.formula_context;
+    let names = workbook
+        .sheets()
+        .map(|tab| tab.name().to_owned())
+        .collect::<Vec<_>>();
+    let spans = context
+        .external_sheets
+        .iter()
+        .map(|xti| {
+            let internal = matches!(
+                context.supporting_links.get(xti.external_link as usize),
+                Some(crate::package::formula::SupportingLink::SelfWorkbook)
+            );
+            match (
+                usize::try_from(xti.first_sheet),
+                usize::try_from(xti.last_sheet),
+            ) {
+                (Ok(a), Ok(b)) if internal && a.max(b) < names.len() => a.min(b)..a.max(b) + 1,
+                _ => 0..0,
+            }
+        })
+        .collect();
+    LinkedTabs { names, spans }
+}
+
+/// Entries that name other tabs than before.
+pub(super) fn changed_links(before: &LinkedTabs, after: &LinkedTabs) -> Vec<u16> {
+    let mut changed = Vec::new();
+    for (index, old) in before.spans.iter().enumerate() {
+        let new = after.spans.get(index).cloned().unwrap_or_default();
+        if before.names[old.clone()] != after.names[new]
+            && let Ok(index) = u16::try_from(index)
+        {
+            changed.push(index);
+        }
+    }
+    changed
+}

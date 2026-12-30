@@ -2423,6 +2423,17 @@ fn replay_workbook(
     let mut state_changed = false;
     let mut tabs = false;
     let mut definitions = Vec::new();
+    let links = operations
+        .iter()
+        .any(|op| {
+            matches!(
+                op,
+                Operation::ReorderSheets { .. }
+                    | Operation::InsertSheet { .. }
+                    | Operation::RemoveSheets { .. }
+            )
+        })
+        .then(|| catalog::linked_tabs(&workbook));
     let mut index = 0usize;
     while index < operations.len() {
         if matches!(
@@ -2564,7 +2575,10 @@ fn replay_workbook(
         validate_sheet_state_invariants(&workbook)?;
     }
     if tabs || !definitions.is_empty() {
-        workbook.invalidate_catalog(tabs, &definitions)?;
+        let links = links.map_or_else(Vec::new, |before| {
+            catalog::changed_links(&before, &catalog::linked_tabs(&workbook))
+        });
+        workbook.invalidate_catalog(tabs, &definitions, &links)?;
     }
     validate_all_worksheets(&workbook)?;
     let bytes = if changed {
