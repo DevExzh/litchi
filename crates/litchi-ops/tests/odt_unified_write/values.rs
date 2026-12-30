@@ -583,3 +583,14 @@ fn fractional_precision_underflow_and_negative_currency_follow_writer() {
         );
     }
 }
+
+#[test]
+fn writer_preserves_the_only_styled_run_of_an_edited_value() {
+    let file = one_cell(
+        r#"<style:style style:name="T" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        r#"<text:p><text:span text:style-name="T">1</text:span></text:p>"#,
+    );
+    let file = file.set(CELL, cli([("value", "25.5")])).unwrap();
+    assert!(flat_xml(&file).contains(r#"<text:span text:style-name="T">25.5</text:span>"#));
+    check(&file, CELL, &[("bold", "true"), ("value", "25.5")]);
+}

@@ -2525,7 +2525,15 @@ fn node_splices(
     // A whole replacement: start tag, new content, end tag.
     let mut bytes = open_form(&tag);
     if let Some(text) = &edit.text {
-        if kind == Kind::Cell
+        if (edit.cell_value.is_some() || edit.stale)
+            && edit.cell_paragraph.is_none()
+            && edit.kept.is_empty()
+            && let Some(inner) = target.value_span()
+        {
+            bytes.push_str(&content[target.content_range().start..inner.start]);
+            xml::encode_text(&mut bytes, prefixes, text);
+            bytes.push_str(&content[inner.end..target.content_range().end]);
+        } else if kind == Kind::Cell
             && let Some(style) = &edit.cell_paragraph
         {
             render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
