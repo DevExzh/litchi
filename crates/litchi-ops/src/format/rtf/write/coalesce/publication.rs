@@ -185,6 +185,8 @@ pub(super) fn locate_failure(
         let failed = items.iter().find(|item| item.plan.changed).unwrap_or(first);
         let key = if matches!(failed.plan.family, Family::RunText)
             && super::super::refused_run_text(&error)
+            || matches!(failed.plan.family, Family::Destination)
+                && base.package().has_story_deletions()
         {
             std::str::from_utf8(&failed.run_text_key).ok()
         } else if matches!(failed.plan.family, Family::Paragraph) && failed.plan.text.is_some() {

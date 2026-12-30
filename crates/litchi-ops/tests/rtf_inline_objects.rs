@@ -342,3 +342,16 @@ fn a_refused_story_rewrite_names_the_text_key_and_keeps_the_author_edit() {
         }
     }
 }
+
+#[test]
+fn a_queued_note_edit_names_the_original_text_key_when_history_would_be_lost() {
+    let source = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\footnote A\qc B}}";
+    let file = open_bytes(source).unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/footnote[1]".into());
+    item.props = Some(wire_props! {"tExT"=>"Changed"}.into_iter().collect());
+    let error = file.apply(&item).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("tExT"));
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
