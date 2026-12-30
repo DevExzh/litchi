@@ -757,6 +757,8 @@ pub(super) fn append_note_definition(output: &mut String, key: NoteKey, body: &s
 #[cfg(any(feature = "doc", feature = "rtf"))]
 #[derive(Debug)]
 pub(super) enum Piece {
+    #[cfg(all(feature = "rtf", feature = "markdown-equations"))]
+    Math(String, bool),
     /// Shown text of the run, written with the run's formatting.
     Text(String),
     /// Text written without the run's formatting: a field result the

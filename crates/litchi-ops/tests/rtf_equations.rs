@@ -136,6 +136,48 @@ fn equation_warnings_report_the_count_and_first_place() {
         "{:?}",
         dump.warnings()
     );
+    #[cfg(feature = "markdown")]
+    {
+        let (output, warnings) = file
+            .export_markdown_with_warnings(&Default::default(), &Default::default())
+            .unwrap();
+        #[cfg(feature = "markdown-equations")]
+        {
+            assert!(output.text.contains(r"A\(x\)BC"), "{}", output.text);
+            assert!(
+                warnings
+                    .iter()
+                    .any(|e| e.to_string().contains("1 native RTF equation")
+                        && e.to_string().contains("/equation[2]"))
+            );
+        }
+        #[cfg(not(feature = "markdown-equations"))]
+        {
+            assert!(output.text.contains("ABC"));
+            assert!(
+                warnings
+                    .iter()
+                    .any(|e| e.to_string().contains("2 native RTF equations"))
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "markdown")]
+fn field_math_is_counted_once_and_never_flattened_into_the_label() {
+    let file = open_bytes(br#"{\rtf1 A{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt lead {\mmath{\mr h^2}} trail}}B}"#.as_slice()).unwrap();
+    assert_eq!(file.query("equation").unwrap().count(), 1);
+    let (out, warnings) = file
+        .export_markdown_with_warnings(&Default::default(), &Default::default())
+        .unwrap();
+    assert!(!out.text.contains("h^2"), "{}", out.text);
+    assert!(
+        warnings
+            .iter()
+            .any(|e| e.to_string().contains("field result")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -164,4 +206,21 @@ fn math_losses_name_the_enclosing_story_even_for_an_opaque_first_equation() {
             "{input}"
         );
     }
+}
+
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+#[test]
+fn markdown_keeps_inline_and_display_math_in_body_order() {
+    let (out, warnings) = open_bytes(FORMS)
+        .unwrap()
+        .export_markdown_with_warnings(&Default::default(), &Default::default())
+        .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(out.text.matches(r"\[").count(), 8, "{}", out.text);
+    assert!(
+        out.text.starts_with(r"Inline  \(") && out.text.contains(r"\)  end"),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains(r"\frac") && out.text.contains(r"\sqrt"));
 }

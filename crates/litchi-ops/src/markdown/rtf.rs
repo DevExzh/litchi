@@ -56,6 +56,8 @@ enum Segment {
 
 /// Something the projection places between the characters of a paragraph.
 enum Insert {
+    #[cfg(feature = "markdown-equations")]
+    Math(String, bool),
     /// What a field shows.
     Result(Vec<Segment>),
     /// A note reference.
@@ -294,6 +296,25 @@ impl RtfContext {
                 }
             }
         }
+        // Other stories use their own offsets. Never guess a body
+        // position for their equations, even when the offsets coincide.
+        let package = rtf.package();
+        for i in 0..package.equation_count() {
+            #[cfg(feature = "markdown-equations")]
+            if let Some(at) = package.equation_body_offset(i)
+                && let Some((index, offset)) = locate(&ranges, at)
+                && let Some(latex) = crate::format::rtf::equation::latex(package, i)
+                && let Some(zone) = package.equation(i)
+            {
+                inserts.entry(index).or_default().push((
+                    offset,
+                    Insert::Math(latex, zone.kind == litchi_rtf::MathZoneKind::Inline),
+                ));
+                continue;
+            }
+            let (n, first) = images.warnings.omitted_math.get().unwrap_or((0, i));
+            images.warnings.omitted_math.set(Some((n + 1, first)));
+        }
         for paragraph in inserts.values_mut() {
             paragraph.sort_by_key(|(offset, _)| *offset);
         }
@@ -335,10 +356,9 @@ impl RtfContext {
         let Some(inserts) = self.inserts.get(&index) else {
             return Ok(None);
         };
-        if inserts
-            .iter()
-            .any(|(offset, item)| *offset < skip && !matches!(item, Insert::Image(_)))
-        {
+        if inserts.iter().any(|(offset, item)| {
+            *offset < skip && matches!(item, Insert::Note(_) | Insert::Result(_))
+        }) {
             return Err(unrepresentable(
                 "Markdown export cannot keep an RTF hyperlink or note reference inside a list marker",
             ));
@@ -810,6 +830,8 @@ fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
                 }
             }
         },
+        #[cfg(feature = "markdown-equations")]
+        Insert::Math(text, inline) => pieces.push((run, Piece::Math(text.clone(), *inline))),
         Insert::Note(key) => pieces.push((run, Piece::Note(*key))),
         Insert::Image(image) => pieces.push((run, Piece::Image(image.clone()))),
     }

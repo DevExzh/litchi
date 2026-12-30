@@ -26,12 +26,7 @@ pub(super) fn get(file: &Package, index: usize, property: usize) -> Option<Value
             .is_none()
             .then(|| Value::Text("unrecognized RTF math destination".into())),
         #[cfg(feature = "markdown-equations")]
-        2 => {
-            let limits = &litchi_equation::Limits::DEFAULT;
-            let omml = file.equation_omml(index, limits.max_input_bytes())?;
-            let latex = litchi_equation::omml_to_latex(&omml, limits).ok()?;
-            Some(Value::Text(latex.into()))
-        },
+        2 => latex(file, index).map(|text| Value::Text(text.into())),
         _ => None,
     }
 }
@@ -51,4 +46,13 @@ pub(crate) fn omitted(count: usize, first: String) -> crate::Error {
         crate::Code::UnsupportedElement,
         format!("omitted {count} native RTF equation{suffix}, first at {first}"),
     )
+}
+
+#[cfg(feature = "markdown-equations")]
+pub(crate) fn latex(file: &Package, index: usize) -> Option<String> {
+    let limits = &litchi_equation::Limits::DEFAULT;
+    let omml = file.equation_omml(index, limits.max_input_bytes())?;
+    litchi_equation::omml_to_latex(&omml, limits)
+        .ok()
+        .filter(|s| !s.is_empty())
 }
