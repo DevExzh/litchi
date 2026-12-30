@@ -38,7 +38,7 @@ fn tracking_sort_keys_preserves_snapshot_size_and_limits() {
     let limited = plain.with_semantic_limits(limits);
     for source in [plain, limited] {
         let batch = source.clone().track_sort_keys(true);
-        assert!(std::mem::size_of_val(batch.workbook_ref()) <= 2 * std::mem::size_of::<usize>());
+        assert!(size_of_val(batch.workbook_ref()) <= 2 * size_of::<usize>());
         assert_eq!(batch.retained_bytes(), source.retained_bytes());
         let done = batch.track_sort_keys(false);
         assert_eq!(done.semantic_limits(), source.semantic_limits());
