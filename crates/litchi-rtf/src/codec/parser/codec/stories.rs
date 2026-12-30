@@ -697,7 +697,7 @@ impl<'a> Parser<'a> {
             }
             if self.current_note_buffer.len() != before {
                 self.observe_note_text(origin);
-                self.note_run(origin, before);
+                self.note_run(origin, before)?;
             }
             ceiling::NOTE_TEXT_BYTES.check(self.current_note_buffer.len())?;
         }
@@ -707,14 +707,20 @@ impl<'a> Parser<'a> {
         }
         // A mark before a terminal table ends the preceding paragraph.
         // There is no empty text paragraph after it.
-        if self.current_note_buffer.ends_with(b"\n")
-            && self
-                .text_provenance
-                .story_runs
-                .last()
-                .is_some_and(|run| run.before_table)
+        if self
+            .text_provenance
+            .story_runs
+            .last()
+            .is_some_and(|run| run.before_table)
         {
-            self.current_note_buffer.pop();
+            if let Some((i, paragraphs)) = self.text_provenance.note_paragraphs.last_mut()
+                && *i == self.notes.len()
+                && paragraphs.ends_with('\n')
+            {
+                paragraphs.pop();
+            } else if self.current_note_buffer.ends_with(b"\n") {
+                self.current_note_buffer.pop();
+            }
         }
         let content = std::str::from_utf8(&self.current_note_buffer).map_err(|error| {
             crate::Error::InvalidUnicode(format!("invalid note Unicode: {error}"))
@@ -881,7 +887,7 @@ impl<'a> Parser<'a> {
                     return Err(crate::Error::UnexpectedEof);
                 },
             }
-            self.note_run(origin, before);
+            self.note_run(origin, before)?;
             if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
                 self.states.pop();
                 return Err(ceiling::NOTE_TEXT_BYTES.exceeded(self.current_note_buffer.len()));

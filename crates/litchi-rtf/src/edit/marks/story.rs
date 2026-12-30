@@ -116,8 +116,12 @@ fn stories(package: &Package) -> Vec<Option<Story>> {
             stories.push(Some((index, Some(story.header_type), text)));
         }
     }
-    for note in package.notes().iter() {
-        stories.push(Some((usize::MAX, None, note.content.to_string())));
+    for index in 0..package.notes().len() {
+        stories.push(
+            package
+                .note_paragraph_text(index)
+                .map(|text| (usize::MAX, None, text.to_owned())),
+        );
     }
     stories
 }
@@ -350,7 +354,11 @@ impl StoryPlaces {
             StoryId::Note(index) => {
                 let note = self.package.notes().get(index).ok_or_else(refused)?;
                 (
-                    std::borrow::Cow::from(note.content.as_ref()),
+                    std::borrow::Cow::from(
+                        self.package
+                            .note_paragraph_text(index)
+                            .ok_or_else(refused)?,
+                    ),
                     Some(&note.formatting),
                 )
             },

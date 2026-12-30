@@ -4166,7 +4166,11 @@ impl Edit {
             candidate.content = Cow::Owned(after.clone());
             candidate.validate()?;
         }
-        let before = note.content.to_string();
+        let before = self
+            .source
+            .note_paragraph_text(index)
+            .ok_or(Error::DestinationOutOfRange("note"))?
+            .to_owned();
         let effect = note_effect(index);
         self.ensure_unique_destination(&effect)?;
         self.charge_replacement(after.len())?;
@@ -16206,7 +16210,7 @@ where
                     .ok_or_else(|| {
                         Error::DurablePatch("missing note text precondition".to_string())
                     })?;
-                if note(source, index)?.content != expected {
+                if source.note_paragraph_text(index) != Some(expected) {
                     return Err(Error::StalePrecondition("note text differs"));
                 }
                 let replacement = operation.value.as_str().ok_or_else(|| {

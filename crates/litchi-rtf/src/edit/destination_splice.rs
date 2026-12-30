@@ -128,6 +128,18 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         let story = story.ok_or(Error::unsupported_source(
             "destination text has no exact source provenance",
         ))?;
+        if let Operation::NoteText { index, .. } = operation
+            && let Some(range) = &story.text
+            && provenance
+                .note_paragraphs
+                .binary_search_by_key(index, |(i, _)| *i)
+                .is_ok()
+        {
+            // The last mark can be the only boundary before a terminal row.
+            let end = story.terminator.unwrap_or(range.end);
+            story::replace(provenance, range.start..end, after, &mut splices)?;
+            continue;
+        }
         let located = locate(
             input.as_bytes(),
             &tokens,
@@ -710,8 +722,8 @@ fn verify(source: &Package, candidate: &Package, operations: &[Operation]) -> Re
             .notes
             .get(&index)
             .copied()
-            .unwrap_or_else(|| left.content.as_ref());
-        if right.content != expected
+            .or_else(|| source.note_paragraph_text(index));
+        if candidate.note_paragraph_text(index) != expected
             || left.is_footnote != right.is_footnote
             || left.reference != right.reference
             || left.position != right.position

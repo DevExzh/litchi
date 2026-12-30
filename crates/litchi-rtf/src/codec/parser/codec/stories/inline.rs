@@ -49,23 +49,27 @@ impl Parser<'_> {
         }
     }
 
-    pub(super) fn note_run(&mut self, origin: usize, before: usize) {
+    pub(super) fn note_run(&mut self, origin: usize, before: usize) -> crate::Result<()> {
         // A nested group records its own tokens, including any nested pictures.
         if self.current_note_buffer.len() == before
             || matches!(self.tokens.get(origin), Some(Token::OpenBrace))
         {
-            return;
+            return Ok(());
         }
         let line = matches!(
             self.tokens.get(origin),
             Some(Token::Control(C::Par | C::Line))
         );
         let text = self.current_note_buffer.get(before..).unwrap_or_default();
-        self.story_run(
-            origin,
-            std::str::from_utf8(text).map_or(0, |s| s.chars().count()),
-            line,
-        );
+        let text =
+            std::str::from_utf8(text).map_err(|e| crate::Error::InvalidUnicode(e.to_string()))?;
+        if let Some((i, paragraphs)) = self.text_provenance.note_paragraphs.last_mut()
+            && *i == self.notes.len()
+        {
+            paragraphs.push_str(text);
+        }
+        self.story_run(origin, text.chars().count(), line);
+        Ok(())
     }
 
     pub(super) fn story_picture(&mut self) -> crate::Result<bool> {
@@ -119,15 +123,41 @@ impl Parser<'_> {
         {
             return Ok(false);
         }
-        // The isolated story document owns the editable cells. Feeding the
-        // same bytes to the outer grid would expose them as body table text.
-        match self.tokens.get(self.pos) {
+        // Cell text remains in the flattened note used by text export. The
+        // isolated story owns the editable cells and the outer grid does not.
+        let decoded;
+        let text = match self.tokens.get(self.pos) {
             Some(Token::Text(_) | Token::Control(C::Unicode(_))) => {
-                self.parse_story_text_run()?;
+                decoded = self.parse_story_text_run()?;
+                decoded.as_str()
             },
-            Some(Token::Control(C::Par | C::Line | C::Tab)) => self.pos += 1,
-            Some(Token::Control(c)) if control_symbol_text(c).is_some() => self.pos += 1,
+            Some(Token::Control(c)) => {
+                let value = match c {
+                    C::Par | C::Line => "\n",
+                    C::Tab => "\t",
+                    _ => {
+                        let Some(value) = control_symbol_text(c) else {
+                            return Ok(false);
+                        };
+                        value
+                    },
+                };
+                self.pos += 1;
+                value
+            },
             _ => return Ok(false),
+        };
+        if self.current_hf_type.is_none() {
+            let index = self.notes.len();
+            let notes = &mut self.text_provenance.note_paragraphs;
+            if notes.last().is_none_or(|(i, _)| *i != index) {
+                let prefix = std::str::from_utf8(&self.current_note_buffer)
+                    .map_err(|e| crate::Error::InvalidUnicode(e.to_string()))?;
+                notes.push((index, prefix.to_owned()));
+            }
+            super::ceiling::NOTE_TEXT_BYTES
+                .check(self.current_note_buffer.len().saturating_add(text.len()))?;
+            self.current_note_buffer.extend_from_slice(text.as_bytes());
         }
         Ok(true)
     }

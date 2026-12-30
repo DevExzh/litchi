@@ -117,6 +117,20 @@ fn table_cells_are_independent_of_paragraph_text() {
         );
         assert_eq!(text(&edited, &path), "New\nLast");
         assert_eq!(text(&edited, &cell), "Other");
+        if kind.ends_with("note") {
+            let raw = litchi_rtf::Package::from_bytes(&bytes(&edited)).unwrap();
+            assert_eq!(raw.notes()[0].content, "New\nCellOtherLast");
+            let export = serde_json::to_string(&edited.dump().unwrap()).unwrap();
+            assert!(export.contains("CellOtherLast"), "{export}");
+            let again = collapsed
+                .set(path.as_str(), wire_props! {"text"=>"More"})
+                .unwrap();
+            assert!(source(&again).contains(r"More\par \trowd"));
+            let expanded = again
+                .set(path.as_str(), wire_props! {"text"=>"More\nLater"})
+                .unwrap();
+            assert!(source(&expanded).contains(r"\row\pard {Later}"));
+        }
         assert!(source(&edited).contains(&ROW.replace("Two", "Other")));
         assert_eq!(text(&edited, "/body/p[1]"), "Body");
     }

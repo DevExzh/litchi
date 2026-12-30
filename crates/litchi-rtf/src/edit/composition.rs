@@ -2167,7 +2167,9 @@ fn durable_destination_text<'a>(
         },
         "note-text.replace" => {
             let index = super::parse_note_target(&operation.target)?;
-            Ok(super::note(source, index)?.content.as_ref())
+            source
+                .note_paragraph_text(index)
+                .ok_or(Error::DestinationOutOfRange("note"))
         },
         "shape-text.replace" => {
             let index = super::parse_shape_target(&operation.target)?;

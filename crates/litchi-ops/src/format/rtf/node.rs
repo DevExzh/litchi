@@ -366,7 +366,11 @@ impl<'f> Node<'f> {
                 [paragraph] => Cow::Borrowed(paragraph.text.as_ref()),
                 _ => Cow::Owned(value.text()),
             }),
-            Item::Note { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
+            Item::Note { index, .. } => self
+                .doc
+                .package()
+                .note_paragraph_text(index)
+                .map(Cow::Borrowed),
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
             Item::Hyperlink(index) => self.doc.package().hyperlink_label(index),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),

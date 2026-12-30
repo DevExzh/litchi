@@ -37,3 +37,21 @@ fn a_header_for_reading_borrows_the_tables_of_its_document() {
         assert_eq!(saved.styles().len(), package.styles().len());
     }
 }
+
+#[test]
+fn story_tables_retain_cell_paragraphs_without_adding_them_to_the_body() {
+    let table = r"\trowd\cellx1600\pard\intbl First\par\pard\intbl\qc Second\cell\row\pard ";
+    let input = format!(
+        r"{{\rtf1\ansi\sectd{{\header Top\par{table}Last\par}}\pard Body{{\super\chftn{{\footnote\pard\plain{{\super\chftn}}Top\par{table}Last}}}}\par}}"
+    );
+    let package = Package::parse(&input).unwrap();
+    let places = StoryPlaces::new(&package).unwrap();
+    for id in [StoryId::HeaderFooter(0, 0), StoryId::Note(0)] {
+        let story = places.document(id, None).unwrap();
+        let cell = &story.tables()[0].rows()[0].cells()[0];
+        assert_eq!(cell.text(), "First\nSecond");
+        assert_eq!(cell.paragraphs().len(), 2);
+    }
+    assert_eq!(package.note_paragraph_text(0), Some("Top\nLast"));
+    assert_eq!(package.notes()[0].content, "Top\nFirst\nSecondLast");
+}

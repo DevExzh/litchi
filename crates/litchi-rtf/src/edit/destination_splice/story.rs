@@ -21,7 +21,6 @@ pub(super) fn replace(
 ) -> Result<bool, Error> {
     let mut terminal_table = false;
     let runs = between(provenance, range.clone());
-    let mut at = range.start;
     // Match paragraph marks before distributing each line among text slots.
     // Additional lines belong to the last paragraph.
     let mut rest = runs;
@@ -63,6 +62,9 @@ pub(super) fn replace(
             });
         }
         if !line.is_empty() {
+            // Empty paragraphs take their text immediately before their
+            // own terminator, after any preceding table.
+            let at = mark.map_or(range.end, |r| r.range.start);
             let mut bytes = vec![b'{'];
             encode_text(line, true, &mut bytes)?;
             bytes.push(b'}');
@@ -82,10 +84,22 @@ pub(super) fn replace(
                 bytes: Vec::new(),
             });
         }
-        at = mark.range.end;
         rest = after;
     }
     Ok(terminal_table)
+}
+
+impl crate::Package {
+    /// Editable note text excluding table cells, which have their own paths.
+    /// The note's full content also includes its cells for text export.
+    #[must_use]
+    pub fn note_paragraph_text(&self, index: usize) -> Option<&str> {
+        let notes = &self.model().text_provenance().note_paragraphs;
+        if let Ok(i) = notes.binary_search_by_key(&index, |(i, _)| *i) {
+            return notes.get(i).map(|(_, text)| text.as_str());
+        }
+        self.notes().get(index).map(|note| note.content.as_ref())
+    }
 }
 
 impl StoryPlaces {
@@ -126,11 +140,7 @@ impl StoryPlaces {
                 (find(0)?, find(header.paragraphs.len().saturating_sub(1))?)
             },
             StoryId::Note(index) => {
-                if package
-                    .notes()
-                    .get(index)
-                    .is_some_and(|note| note.content == text)
-                {
+                if package.note_paragraph_text(index) == Some(text) {
                     return Ok(None);
                 }
                 let note = p.note(index).ok_or_else(missing)?;
@@ -144,10 +154,8 @@ impl StoryPlaces {
             .or(first.terminator)
             .ok_or_else(missing)?;
         let end = last
-            .text
-            .as_ref()
-            .map(|r| r.end)
-            .or(last.terminator)
+            .terminator
+            .or_else(|| last.text.as_ref().map(|r| r.end))
             .ok_or_else(missing)?;
         let mut edits = Vec::new();
         let terminal_table = replace(p, start..end, text, &mut edits)?;

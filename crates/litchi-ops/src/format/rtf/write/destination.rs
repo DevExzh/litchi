@@ -320,10 +320,7 @@ pub(super) fn current_text(file: &Rtf, target: Target) -> &str {
             .and_then(|value| value.headers_footers.get(story))
             .and_then(|value| value.paragraphs.first())
             .map_or("", |value| value.text.as_ref()),
-        Target::Note(index) => package
-            .notes()
-            .get(index)
-            .map_or("", |value| value.content.as_ref()),
+        Target::Note(index) => package.note_paragraph_text(index).unwrap_or_default(),
         Target::Comment(index) => package
             .annotations()
             .get(index)
