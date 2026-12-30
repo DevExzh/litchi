@@ -154,10 +154,10 @@ fn syntax(bytes: &[u8]) -> Cow<'_, str> {
 }
 
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
-    cut_source(source, Cut::Paragraph)
+    cut_source(source, Cut::Paragraph).map(|(bytes, cut, _)| (bytes, cut))
 }
 
-fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments), Error> {
+fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, Package), Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -171,16 +171,23 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments), 
     // A formatting group that holds several paragraphs is first rewritten
     // as one group per paragraph (the result is then value-exact, not
     // byte-exact); the readback below proves the rewrite kept every run.
-    let (source_bytes, cut) = match segments_with(source, input, mode) {
-        Ok(cut) => (Cow::Borrowed(source_bytes), cut),
+    let (source_bytes, cut, anchors) = match segments_with(source, input, mode) {
+        Ok(cut) => (Cow::Borrowed(source_bytes), cut, source.clone()),
         Err(error @ Error::Refused(refusal))
             if refusal.kind() == super::RefusalKind::UnsupportedContent
                 && refusal.reason() == GROUP_CONTINUES
                 && matches!(view, Cow::Borrowed(_)) =>
         {
             let normalized = split_paragraph_groups(source, input)?.ok_or(error)?;
-            let cut = segments(source, &normalized)?;
-            (Cow::Owned(normalized.into_bytes()), cut)
+            // Splitting a group shifts the token indices of later hidden
+            // and deleted marks as well as the byte offsets of cells.
+            let anchors = if source.tables().is_empty() {
+                source.clone()
+            } else {
+                Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
+            };
+            let cut = segments_with(&anchors, &normalized, mode)?;
+            (Cow::Owned(normalized.into_bytes()), cut, anchors)
         },
         Err(error) => return Err(error),
     };
@@ -189,7 +196,7 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments), 
             "the body's paragraphs are not delimited by root-level \\par controls",
         ));
     }
-    Ok((source_bytes, cut))
+    Ok((source_bytes, cut, anchors))
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
@@ -257,7 +264,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             ));
         },
     };
-    let (input, cut) = paragraph_segments(&source)?;
+    let (input, cut, anchors) = cut_source(&source, Cut::Paragraph)?;
     let source_bytes = input.as_ref();
     let last = count.saturating_sub(1);
     if cut.unterminated_last
@@ -284,7 +291,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
         _ => None,
     };
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
-        let bytes = splice(source_bytes, &cut, operation, &order, replay, &source)?;
+        let bytes = splice(source_bytes, &cut, operation, &order, replay, &anchors)?;
         let snapshot =
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
@@ -2482,7 +2489,9 @@ fn segment_tokens(
                 // Word writes the direction of the following row at the end
                 // of the group that holds the preceding paragraph or row.
                 Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
-                    if (ends_row && mode != Cut::Inline) || mode == Cut::Body =>
+                    if mode == Cut::Body
+                        || (mode == Cut::Paragraph
+                            && (ends_row || !provenance.deleted_table_marks.is_empty())) =>
                 {
                     continue;
                 },
@@ -2785,6 +2794,13 @@ fn split_paragraph_groups(source: &Package, input: &str) -> Result<Option<String
                 after_par = true;
                 continued = false;
             },
+            Token::Control(ControlWord::LeftToRightRow(_) | ControlWord::RightToLeftRow(_))
+                if after_par
+                    && !source
+                        .model()
+                        .text_provenance()
+                        .deleted_table_marks
+                        .is_empty() => {},
             Token::Control(_) if depth == 2 && !in_destination => {
                 if let Some(group) = &mut open {
                     if after_par {
@@ -3143,7 +3159,13 @@ fn splice(
                     .ok_or(Error::unsupported_source("paragraph segment is missing"))?;
                 let range = &current.range;
                 if (replay_state || !current.paragraph) && previous != block.checked_sub(1) {
-                    replay(source, cut, range.start, &mut output)?;
+                    if matches!(operation, Operation::RemoveParagraph { .. })
+                        && previous.is_some_and(|prev| cut.joins_tables(package, prev, *block))
+                    {
+                        output.extend_from_slice(br"{\pard\v\par }");
+                    } else {
+                        replay(source, cut, range.start, &mut output)?;
+                    }
                 }
                 output.extend_from_slice(part(source, range.clone())?);
                 previous = Some(*block);

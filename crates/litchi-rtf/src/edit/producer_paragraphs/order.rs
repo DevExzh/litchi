@@ -29,12 +29,7 @@ pub(super) fn boundary() -> Error {
 pub(super) fn body_segments(
     source: &Package,
 ) -> Result<(std::borrow::Cow<'_, [u8]>, Segments, Package), Error> {
-    let (bytes, cut) = super::cut_source(source, super::Cut::Body)?;
-    let anchors = match bytes {
-        std::borrow::Cow::Borrowed(_) => source.clone(),
-        std::borrow::Cow::Owned(_) => Package::from_bytes_with_options(&bytes, source.options())?,
-    };
-    Ok((bytes, cut, anchors))
+    super::cut_source(source, super::Cut::Body)
 }
 
 impl Segments {
@@ -51,6 +46,22 @@ impl Segments {
             .filter(|b| !b.paragraph && b.range.contains(&at))
             .map(|_| i)
             .ok_or_else(boundary)
+    }
+
+    // Removing the only intervening paragraph must not turn the outer
+    // rows of two tables into one grid. A deleted or hidden mark between
+    // the rows already separates them and needs no additional mark.
+    pub(super) fn joins_tables(&self, source: &Package, left: usize, right: usize) -> bool {
+        source.tables().windows(2).enumerate().any(|(i, pair)| {
+            self.row(
+                source,
+                i,
+                pair.first().map_or(0, |t| t.row_count().saturating_sub(1)),
+            )
+            .ok()
+                == Some(left)
+                && self.row(source, i + 1, 0).ok() == Some(right)
+        })
     }
 
     pub(super) fn before_table(&self, source: &Package, table: usize) -> Result<usize, Error> {

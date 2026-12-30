@@ -348,3 +348,49 @@ fn moving_to_the_far_side_of_a_grid_can_use_the_paragraph_splice() {
         assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn word_row_direction_after_a_paragraph_mark_keeps_the_tracked_break() {
+    for direction in [r"\ltrrow", r"\rtlrow"] {
+        let mark = format!(
+            r"{{\rtlch\fcs1 \af31507 \ltrch\fcs0 \deleted\revauthdel1\revdttmdel666961920 \par {direction}}}"
+        );
+        let input = format!(
+            r"{{\rtf1\ansi\pard Alpha{{\par {direction}}}\trowd\cellx2200\pard\intbl One\cell\row\pard{mark}\trowd\cellx2200\pard\intbl Two\cell\row\pard Beta\par\pard Gamma\par}}"
+        );
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        add.kind = Some("p".into());
+        add.props = Some(Props::new().with(Key::wire("text"), "End"));
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/body/p[2]".into());
+        for (item, expected) in [
+            (add, "Alpha\nOne\nTwo\nBeta\nGamma\nEnd\n"),
+            (remove, "Alpha\nOne\nTwo\nGamma\n"),
+        ] {
+            check(&file, item.clone(), expected);
+            let bytes = file.apply(item).unwrap().file().to_bytes().unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains(&mark));
+            let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+            assert_eq!(package.revisions().len(), 1);
+            assert_eq!(package.revisions()[0].content, "\n");
+        }
+    }
+}
+
+#[test]
+fn removal_between_word_grids_preserves_each_grid_and_the_deleted_mark() {
+    let src = concat!(
+        r"{\rtf1\ansi\pard Start{\par \ltrrow}\trowd\cellx1000\pard\intbl One\cell\row",
+        r"\pard Between{\par \ltrrow}\trowd\cellx1000\pard\intbl Two\cell\row",
+        r"\pard{\deleted\revauthdel1\par}End\par}",
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let next = file.remove("/body/p[2]").unwrap();
+    assert_eq!(next.query("tbl").unwrap().count(), 2);
+    assert_eq!(next.view(Mode::Text).unwrap(), "Start\nOne\nTwo\nEnd\n");
+    assert!(
+        String::from_utf8_lossy(&next.to_bytes().unwrap()).contains(r"{\deleted\revauthdel1\par}")
+    );
+}
