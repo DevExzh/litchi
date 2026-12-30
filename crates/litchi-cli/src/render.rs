@@ -480,7 +480,11 @@ pub(crate) struct Report<'a> {
 }
 
 fn warning_summary(line: &mut String, warnings: &[ErrorJson<'_>], label: &str) {
-    let mut skipped = warnings.iter().filter_map(|warning| warning.property);
+    let advisory = |warning: &ErrorJson<'_>| warning.code == Code::RefreshFailed.as_str();
+    let mut skipped = warnings
+        .iter()
+        .filter(|warning| !advisory(warning))
+        .filter_map(|warning| warning.property);
     if let Some(first) = skipped.next() {
         line.push_str(" (");
         line.push_str(label);
@@ -492,7 +496,10 @@ fn warning_summary(line: &mut String, warnings: &[ErrorJson<'_>], label: &str) {
         }
         line.push(')');
     }
-    for warning in warnings.iter().filter(|warning| warning.property.is_none()) {
+    for warning in warnings
+        .iter()
+        .filter(|warning| warning.property.is_none() || advisory(warning))
+    {
         line.push_str(" (");
         line.push_str(if warning.code == Code::StalePreview.as_str() {
             "slide preview is out of date"

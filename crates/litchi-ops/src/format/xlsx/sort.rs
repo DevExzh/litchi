@@ -192,11 +192,15 @@ pub(super) fn set(
     let changed = !source.same_content(&after)?;
     let mut commit = file.publish_with_limit(source, after, changed, proof, max)?;
     if let (Some(at), Some((_, (warnings, index)))) = (saved, prior) {
-        warnings.push(Error::new(Code::UnsupportedElement,
-            format!("Sort used a saved result from before this batch for {at}. Recalculate and sort again to use updated values."))
-            .with_format(FileFormat::Xlsx)
-            .with_property_wire(names[0].as_deref().unwrap_or("sort"))
-            .with_item(index));
+        let message = format!(
+            "Sort used the saved result for {at} from before this batch. Recalculate and sort again to use updated values."
+        );
+        warnings.push(
+            Error::new(Code::RefreshFailed, message)
+                .with_format(FileFormat::Xlsx)
+                .with_property_wire(names[0].as_deref().unwrap_or("sort"))
+                .with_item(index),
+        );
     }
     commit.skipped_anchors = skipped;
     Ok(commit)
