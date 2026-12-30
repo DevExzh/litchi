@@ -151,6 +151,24 @@ impl PartChange {
         self.check_with(source, |before, part| before.matches(source, part))
     }
 
+    /// Replay independent changes with one source revocation for the parts
+    /// that disappear. Each stored name must occur only once.
+    ///
+    /// # Errors
+    /// As for [`Self::apply_to`], discard the candidate on failure.
+    pub fn apply_all_to(changes: &[Self], target: &mut OpcPackage) -> Result<()> {
+        let mut removed = Vec::new();
+        for change in changes {
+            if change.before.is_some() && change.after.is_none() {
+                removed.push(change.name.clone());
+            } else {
+                change.apply_to(target)?;
+            }
+        }
+        target.remove_parts(&removed);
+        Ok(())
+    }
+
     /// Apply to a detached candidate after checking all before states.
     ///
     /// # Errors

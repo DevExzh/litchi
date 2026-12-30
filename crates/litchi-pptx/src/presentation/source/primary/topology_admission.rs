@@ -536,9 +536,7 @@ pub(crate) fn release_mixed(
             let types = package.source_content_types(limits)?;
             let reduced = types.without_parts(owned.parts(), limits.max_content_types_bytes())?;
             package.try_replace_content_types(types.bytes(), &reduced, limits)?;
-            for part in owned.parts() {
-                package.remove_part(part);
-            }
+            package.remove_parts(owned.parts());
         }
     }
     package.try_replace_relationships(&rels, &reduced, limits)?;
