@@ -1,5 +1,7 @@
 //! Reuse the shift dependency graph and cache history for writes. A plain
 //! value edit has no moving band and every changed coordinate is a seed.
+mod independent;
+
 use super::*;
 use crate::cell_values::{
     Edit, ResourceChange, change_is_effective, tabs::TabChangeKind, values_equal,
@@ -298,6 +300,17 @@ impl Caches {
             return Ok(Self::default());
         }
         let bytes = &source.inner.workbook_stream;
+        if let [(sheet, cell, false, false)] = seeds.as_slice()
+            && tabs.is_none()
+            && renamed.is_empty()
+            && visibility.is_empty()
+            && shifts.is_empty()
+            && edit.restore_results.is_none()
+            && independent::single(bytes, source.inner.sheets[*sheet].workbook_index, *cell)
+                .is_some()
+        {
+            return Ok(Self::default());
+        }
         let records = raw_records(bytes)?;
         let bounds = bound_sheets_in(bytes, &records)?;
         let mut scan = Scan::for_writes(&bounds, renamed);
@@ -451,6 +464,48 @@ mod tests {
             "/../../test-data/poi/test-data/spreadsheet/15228.xls"
         );
         crate::Package::from_bytes(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn unrelated_value_skips_result_graph() {
+        let book = workbook();
+        let mut edit = book.edit().unwrap();
+        edit.set_value(0, Reference::new(2, 0).unwrap(), Value::Number(5.))
+            .unwrap();
+        FULL_SCANS.set(0);
+        edit.commit().unwrap();
+        assert_eq!(FULL_SCANS.get(), 0);
+    }
+
+    #[test]
+    fn a_named_input_reaches_the_saved_empty_text_of_a_volatile_formula() {
+        let book = workbook();
+        let pending = |book: &crate::Package| {
+            let reader =
+                crate::raw::Reader::new(std::io::Cursor::new(book.to_bytes().unwrap())).unwrap();
+            reader
+                .xls_worksheet(8)
+                .unwrap()
+                .get_cell(93, 5)
+                .unwrap()
+                .formula_metadata()
+                .unwrap()
+                .pending_result
+        };
+        assert!(!pending(&book));
+        let mut edit = book.edit().unwrap();
+        // ValDat, a named input to RepLag!F94.
+        edit.set_value(0, Reference::new(11, 4).unwrap(), Value::Number(30000.))
+            .unwrap();
+        let (changed, patch) = edit.commit().unwrap().into_parts();
+        assert!(pending(&changed));
+        let restored = changed
+            .apply_semantic(patch.inverse().semantic())
+            .unwrap()
+            .into_package();
+        assert!(!pending(&restored));
+        let exact = changed.apply(&patch.inverse()).unwrap().into_package();
+        assert!(exact.to_bytes().unwrap() == book.to_bytes().unwrap());
     }
 
     #[test]
