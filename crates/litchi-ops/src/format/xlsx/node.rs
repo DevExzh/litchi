@@ -2001,7 +2001,9 @@ fn row_value(row: xlsx::Row<'_>, key: RowKey) -> Option<Value<'static>> {
 
 fn column_value(column: xlsx::Column<'_>, key: ColumnKey) -> Option<Value<'static>> {
     match key {
-        ColumnKey::Width => column.width().and_then(|width| Value::number(width.get())),
+        ColumnKey::Width => column
+            .own_width()
+            .and_then(|width| Value::number(width.get())),
         ColumnKey::Hidden => column.hidden().then_some(Value::Bool(true)),
         ColumnKey::CustomWidth => column.custom_width().then_some(Value::Bool(true)),
         ColumnKey::OutlineLevel => {
