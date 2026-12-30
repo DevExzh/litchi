@@ -374,6 +374,8 @@ struct Node {
 /// Every formula with what it reads: first and last tab with rows and columns.
 #[derive(Default)]
 struct Graph {
+    // A name with one fixed area can be an endpoint or an OFFSET base.
+    bounds: Vec<Option<(usize, usize, [u32; 4])>>,
     // Name, table, date or visibility changes need not edit a stored cell.
     other_inputs: bool,
     nodes: Vec<Node>,

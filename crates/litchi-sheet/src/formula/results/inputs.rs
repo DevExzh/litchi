@@ -288,6 +288,29 @@ impl Scan<'_> {
                             .offset(args, named)
                             .is_none_or(|(s, r)| self.reference(s, r, usage));
                     },
+                    "SUMIF" | "AVERAGEIF"
+                        if args.len() == 3
+                            && matches!(
+                                self.event,
+                                Event::Values | Event::Sheets { rewrites: false }
+                            )
+                            && let Some(((_, criteria), (tab, result))) =
+                                self.fixed(&args[0], named).zip(self.fixed(&args[2], named)) =>
+                    {
+                        // Excel sizes the sum range from the criteria range,
+                        // even if only its upper-left cell is written.
+                        let row = result.start().row().get();
+                        let col = result.start().column().get();
+                        let Ok(target) =
+                            Rect::at(row, col, row + criteria.rows(), col + criteria.columns())
+                        else {
+                            return true;
+                        };
+                        return self.reference(tab, target, Usage::Value)
+                            || args[..2]
+                                .iter()
+                                .any(|a| self.visit(a, scope, Usage::Value, depth, named));
+                    },
                     "SUMIF" | "AVERAGEIF" | "LOOKUP"
                         if args.len() == 3 && implied_range(&args[0], &args[2]) =>
                     {
@@ -315,6 +338,21 @@ impl Scan<'_> {
                 };
                 args.iter()
                     .any(|a| self.visit(a, scope, use_args, depth, named))
+            },
+            Expr::Binary(BinaryOp::Intersect, a, b)
+                if matches!(
+                    self.event,
+                    Event::Values | Event::Sheets { rewrites: false }
+                ) && let Some(((lhs, a), (rhs, b))) =
+                    self.fixed(a, named).zip(self.fixed(b, named)) =>
+            {
+                let overlap = Rect::at(
+                    a.start().row().get().max(b.start().row().get()),
+                    a.start().column().get().max(b.start().column().get()),
+                    a.end().0.min(b.end().0),
+                    a.end().1.min(b.end().1),
+                );
+                lhs == rhs && overlap.is_ok_and(|area| self.reference(lhs, area, usage))
             },
             Expr::Binary(BinaryOp::Range, a, b) => {
                 let Some(((first, lo), (last, hi))) =

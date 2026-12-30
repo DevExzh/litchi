@@ -498,6 +498,48 @@ fn inserting_a_sheet_changes_the_binary_sheet_count() {
 }
 
 #[test]
+fn binary_reference_expressions_follow_static_names_and_extended_sum_ranges() {
+    let f = open_bytes(
+        include_bytes!("../../../test-data/ooxml/xlsb/line-edit-formulas.xlsb").to_vec(),
+    )
+    .unwrap();
+    let far = set(&f, "/Data/AZX900");
+    for name in ["B7", "B13", "B14", "B44", "B47", "B122"] {
+        assert!(cached(&far, &format!("/Calc/{name}")).is_some(), "{name}");
+    }
+    let values = set(&f, "/Data/A6");
+    for name in ["B7", "B13"] {
+        assert!(
+            cached(&values, &format!("/Calc/{name}")).is_none(),
+            "{name}"
+        );
+    }
+    let sums = set(&f, "/Data/B6");
+    for name in ["B44", "B47"] {
+        assert!(cached(&sums, &format!("/Calc/{name}")).is_none(), "{name}");
+    }
+    assert!(cached(&set(&f, "/Data/A5"), "/Calc/B122").is_none());
+}
+
+#[test]
+fn simple_intersections_and_implicit_sum_ranges_use_the_cells_excel_reads() {
+    let f = book(
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="C1"><f>SUM(A1:B2 B2:B3)</f><v>5</v></c>
+        <c r="D1"><f>SUMIF(A1:A2,"&gt;0",B2)</f><v>5</v></c></row>
+        <row r="2"><c r="B2"><v>5</v></c></row>"#,
+        "",
+        "",
+    );
+    let far = set(&f, "/Sheet1/A3");
+    assert!(cached(&far, "/Sheet1/C1").is_some());
+    assert!(cached(&far, "/Sheet1/D1").is_some());
+    let apart = set(&f, "/Sheet1/B3");
+    assert!(cached(&apart, "/Sheet1/C1").is_some());
+    assert!(cached(&apart, "/Sheet1/D1").is_none());
+    assert!(cached(&set(&f, "/Sheet1/B2"), "/Sheet1/C1").is_none());
+}
+
+#[test]
 fn adding_a_sheet_keeps_unmodified_formula_text() {
     let f = book(
         r#"<row r="1"><c r="A1"><f>2+1</f><v>3</v></c>

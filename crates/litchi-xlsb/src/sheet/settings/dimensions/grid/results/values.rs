@@ -3,8 +3,8 @@
 //! actual shared or array expression rather than their PtgExp pointer.
 
 use super::{
-    Edit, Effects, Graph, Name, Node, OutdatedResult, Parser, Records, Result, Shift, Target,
-    Token, formulas, future, kind, pack,
+    BinaryOperator, Edit, Effects, Graph, Name, Node, OutdatedResult, Parser, Records, Result,
+    Shift, Target, Token, formulas, future, kind, pack,
 };
 use crate::cell_values::worksheet::Change;
 use crate::formula::TableRowType;
@@ -113,6 +113,7 @@ impl crate::Workbook {
             .names
             .resize(self.defined_names().len(), Name::default());
         if !effects.names.is_empty() {
+            graph.bounds.resize(effects.names.len(), None);
             let mut n = 0;
             for item in Records::new(self.package.main_document_part()?.blob(), limits) {
                 let rec = item?;
@@ -234,6 +235,24 @@ impl Inputs<'_> {
                 all |= matches!(function, "RANDARRAY" | "ANCHORARRAY");
                 continue;
             }
+            if matches!(token, Token::BinaryOp(BinaryOperator::Range))
+                && let [.., (a, _), (b, _)] = &tokens[..i]
+                && let Some((first, last, lo)) = graph.bound(a)
+                && let Some((x, y, hi)) = graph.bound(b)
+                && (first, last) == (x, y)
+            {
+                graph.areas.push((
+                    first,
+                    last,
+                    [
+                        lo[0].min(hi[0]),
+                        lo[1].max(hi[1]),
+                        lo[2].min(hi[2]),
+                        lo[3].max(hi[3]),
+                    ],
+                ));
+                continue;
+            }
             if let Token::Function {
                 index, arg_count, ..
             } = *token
@@ -242,14 +261,25 @@ impl Inputs<'_> {
                     all |= !offset(graph, &tokens[..i], arg_count);
                     continue;
                 }
+                if index == 148
+                    && arg_count == 1
+                    && let Some((Token::String(literal), _)) = tokens[..i].last()
+                    && !self.tabs
+                    && let Some((sheet, area)) = address(book, home, literal)
+                {
+                    graph.areas.push((sheet, sheet, area));
+                    continue;
+                }
                 visible |= index == 344;
                 all |= matches!(index, 63 | 74 | 125 | 148 | 221 | 244 | 464)
                     || self.dates && litchi_sheet::formula::results::date_sensitive(index)
-                    || Shift::stretches(&tokens[..=i]);
+                    || Shift::stretches(&tokens[..=i])
+                        && !stretch(&tokens[..i], &mut graph.areas[areas..]);
                 continue;
             }
             let start = graph.areas.len();
-            all |= Shift::reads(context, token, home, row, k, graph);
+            all |= matches!(token, Token::ExternalName { .. })
+                || Shift::reads(context, token, home, row, k, graph);
             if let Token::TableReference(t) = token
                 && let Some(id) = t.list_index
             {
@@ -275,6 +305,14 @@ impl Inputs<'_> {
                     }
                 }
             }
+        }
+        if !all
+            && let Target::Name(index) = target
+            && tokens.len() == 1
+            && let [area] = &graph.areas[areas..]
+            && let Some(slot) = graph.bounds.get_mut(index)
+        {
+            *slot = Some(*area);
         }
         if visible {
             all |= graph.areas[areas..].iter().any(|&(a, b, r)| {
@@ -329,6 +367,64 @@ impl Edit {
     }
 }
 
+impl Graph {
+    fn bound(&self, token: &Token) -> Option<(usize, usize, [u32; 4])> {
+        *self.bounds.get(token.name_ordinal()?)?
+    }
+}
+
+// An INDIRECT literal is the address itself, not a formula to render.
+fn address(book: &crate::Workbook, home: usize, text: &str) -> Option<(usize, [u32; 4])> {
+    let (sheet, target) = match text.rsplit_once('!') {
+        Some((name, target)) => {
+            let name = name
+                .strip_prefix('\'')
+                .and_then(|n| n.strip_suffix('\''))
+                .unwrap_or(name);
+            let tab = book
+                .formula_context
+                .worksheet_names
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(name))?;
+            (tab, target)
+        },
+        None if home < book.formula_context.worksheet_names.len() => (home, text),
+        None => return None,
+    };
+    let r = litchi_sheet::Rect::from_a1(target).ok()?;
+    Some((
+        sheet,
+        [
+            r.start().row().get(),
+            r.end().0 - 1,
+            r.start().column().get(),
+            r.end().1 - 1,
+        ],
+    ))
+}
+
+// SUMIF and AVERAGEIF can give only the first cell of the result area.
+// A compound operand still needs the conservative fallback.
+fn stretch(
+    prior: &[(Token, std::ops::Range<usize>)],
+    areas: &mut [(usize, usize, [u32; 4])],
+) -> bool {
+    let [(_, _, source), (_, _, target)] = areas else {
+        return false;
+    };
+    let [
+        (_, _),
+        (Token::String(_) | Token::Int(_) | Token::Number(_), _),
+        (_, _),
+    ] = prior
+    else {
+        return false;
+    };
+    target[1] = target[0].saturating_add(source[1].saturating_sub(source[0]));
+    target[3] = target[2].saturating_add(source[3].saturating_sub(source[2]));
+    target[1] < litchi_sheet::ROWS && target[3] < litchi_sheet::COLUMNS
+}
+
 // The reference and all literal arguments of an OFFSET call occur
 // consecutively in the token stream. Other expressions remain dynamic.
 fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u8) -> bool {
@@ -338,7 +434,9 @@ fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u
     let Some(start) = prior.len().checked_sub(usize::from(count)) else {
         return false;
     };
-    if !matches!(
+    if let Some(area) = graph.bound(&prior[start].0) {
+        graph.areas.push(area);
+    } else if !matches!(
         prior[start].0,
         Token::CellRef { .. }
             | Token::AreaRef { .. }
