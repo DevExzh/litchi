@@ -135,10 +135,15 @@ pub(in crate::batch::dump) fn budget(out: &mut Out, blank: &crate::File) -> Resu
     Ok(())
 }
 
+/// Whether the batch has frames or marks, which a lack of room removes.
+pub(super) fn gives_way(out: &Out) -> bool {
+    out.frames.emitted || out.marks.emitted
+}
+
 /// Whether the batch stays within the replay limits. Without frames and marks
 /// it is the plain text, which has its own checks.
 fn fits(out: &mut Out, blank: &crate::File) -> Result<bool> {
-    if !out.frames.emitted && !out.marks.emitted {
+    if !gives_way(out) {
         return Ok(true);
     }
     let limits = crate::transaction::SemanticLimits::default();
