@@ -132,6 +132,16 @@ fn case_equivalent_jump_and_presentation_targets() {
         ("slide2.xml", "Slides/Slide2.xml"),
         ("SLIDE2.xml", "Slides/Slide2.xml"),
     ] {
+        let source = with_paths(linked(), jump, root);
+        let bytes = source.to_bytes().unwrap();
+        for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
+            let file = litchi_ops::open_bytes_with(
+                bytes.clone(),
+                &litchi_ops::OpenOptions::new().source_mode(mode),
+            )
+            .unwrap();
+            assert_eq!(file.query("shape[link='slide[2]']").unwrap().count(), 1);
+        }
         check_paths(jump, root);
     }
 }
