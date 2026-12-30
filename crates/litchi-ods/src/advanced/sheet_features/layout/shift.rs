@@ -339,6 +339,14 @@ impl Grid<'_> {
                 && !conditional
                 && !note
             {
+                if sf::is_element(s, OFFICE, "annotation")
+                    && s.parent
+                        .is_some_and(|p| sf::is_element(&spans[p], TABLE, "covered-table-cell"))
+                {
+                    return invalid(
+                        "a merged cell covers an ODS note. Unmerge the cells before editing",
+                    );
+                }
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
@@ -620,7 +628,9 @@ pub(in crate::advanced) fn shift(
     // A database may extend far beyond the last materialized row.
     if at >= total && (at > total || insert.is_none()) {
         if edits.is_empty() || at >= MAX_ROWS {
-            return invalid("invalid row position");
+            return invalid(
+                "the position is beyond the last stored row. Choose an existing row or append a row first",
+            );
         }
         if insert.is_none() {
             return grid.publish(source, Change::Line { rows: true, action }, edits, max);

@@ -25,7 +25,7 @@ impl Grid<'_> {
             let row = is_element(s, TABLE, "table-row");
             if !self.blank_tail(run.span, row)? {
                 return invalid(
-                    "the ODS insertion would push content off the sheet. Clear the last line first",
+                    "the ODS insertion needs blank space at the sheet edge. Clear data or show hidden rows and columns there",
                 );
             }
             if run.first < at {

@@ -296,3 +296,31 @@ fn deleting_the_only_input_identifies_the_range_owner() {
         }
     }
 }
+
+#[test]
+fn shift_refusals_offer_a_way_to_resolve_the_problem() {
+    let detail = |err: litchi_ops::Error| std::error::Error::source(&err).unwrap().to_string();
+    let rows = r#"<table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell><office:annotation/></table:covered-table-cell></table:table-row>"#;
+    let file = input("", "", rows, "", "");
+    let err = file
+        .add("/S", NewNode::wire("row").at(pos(0)))
+        .err()
+        .unwrap();
+    assert!(detail(err).contains("Unmerge"));
+    let file = input("", "", ROWS, "", "");
+    let err = file
+        .add("/S", NewNode::wire("row").at(pos(9)))
+        .err()
+        .unwrap();
+    assert!(detail(err).contains("last stored row"));
+    let hidden = packed(&xml(&file).replace(
+        r#"table:number-columns-repeated="4""#,
+        r#"table:number-columns-repeated="16384" table:visibility="collapse""#,
+    ))
+    .must();
+    let err = hidden
+        .add("/S", NewNode::wire("col").at(pos(0)))
+        .err()
+        .unwrap();
+    assert!(detail(err).contains("hidden"));
+}
