@@ -51,6 +51,7 @@ mod legacy;
 mod merges;
 mod order;
 
+use super::names::Target as NameTarget;
 use order::Order;
 
 pub use super::LimitKind;
@@ -197,12 +198,11 @@ enum Operation {
         catalog_position: usize,
         ranges: Arc<[crate::merged_cells::MergedCell]>,
     },
-    /// Set (`target` present) or remove a defined name of one scope (a
-    /// complete-catalog position, or the workbook). Durable tag 12.
+    /// Set or remove a name of one scope (a catalog position or the workbook).
     SetDefinedName {
         name: String,
         scope: Option<usize>,
-        target: Option<(usize, crate::formula::Range)>,
+        target: NameTarget,
     },
 }
 
@@ -1113,7 +1113,7 @@ impl Edit {
         self.stage_defined_name(Operation::SetDefinedName {
             name: name.to_owned(),
             scope,
-            target: Some((sheet, range)),
+            target: NameTarget::Set(sheet, range),
         })?;
         Ok(Some(()))
     }
@@ -1140,7 +1140,7 @@ impl Edit {
         self.stage_defined_name(Operation::SetDefinedName {
             name: name.to_owned(),
             scope,
-            target: None,
+            target: NameTarget::Remove,
         })?;
         Ok(Some(()))
     }
@@ -6911,12 +6911,16 @@ fn encode_operation(
             scope,
             target,
         } => {
-            output.push(12);
+            output.push(if *target == NameTarget::Remove {
+                17
+            } else {
+                12
+            });
             push_usize(output, name.len())?;
             output.extend_from_slice(name.as_bytes());
             output.extend_from_slice(&scope.map_or(u64::MAX, |scope| scope as u64).to_le_bytes());
             match target {
-                Some((sheet, range)) => {
+                NameTarget::Set(sheet, range) => {
                     output.push(1);
                     push_usize(output, *sheet)?;
                     for value in [
@@ -6928,7 +6932,7 @@ fn encode_operation(
                         output.extend_from_slice(&value.to_le_bytes());
                     }
                 },
-                None => output.push(0),
+                NameTarget::Remove | NameTarget::OriginalRemove => output.push(0),
             }
         },
         Operation::SetMergedRanges {
@@ -7132,7 +7136,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 target_sheet,
             })
         },
-        12 => {
+        12 | 17 => {
             let length = read_next_usize(data, offset)?;
             let name = std::str::from_utf8(read_slice(data, offset, length)?)
                 .map_err(|_error| Error::InvalidFormat("defined name is not UTF-8"))?
@@ -7145,17 +7149,18 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 ),
             };
             let target = match read_slice(data, offset, 1)?[0] {
-                0 => None,
-                1 => {
+                0 if tag == 12 => NameTarget::OriginalRemove,
+                0 => NameTarget::Remove,
+                1 if tag == 12 => {
                     let sheet = read_next_usize(data, offset)?;
                     let row_first = read_next_u32(data, offset)?;
                     let row_last = read_next_u32(data, offset)?;
                     let col_first = read_next_u32(data, offset)?;
                     let col_last = read_next_u32(data, offset)?;
-                    Some((
+                    NameTarget::Set(
                         sheet,
                         crate::formula::Range::new(row_first, row_last, col_first, col_last)?,
-                    ))
+                    )
                 },
                 _flag => {
                     return Err(Error::InvalidFormat("defined-name target flag is invalid"));

@@ -26,8 +26,39 @@ fn may_contain_name(bytes: &[u8], removed: u32, count: u32) -> bool {
     false
 }
 
+/// A saved deletion can only rewrite the operands its writer understood.
+#[derive(Clone, Copy)]
+pub(super) enum Grammar {
+    Current,
+    Original,
+}
+
+impl Grammar {
+    fn parser<'a>(self, tokens: &'a [u8], extra: &'a [u8], limits: Limits) -> Parser<'a> {
+        match self {
+            // The base only helps parse relative operands. We keep their coordinates.
+            Self::Current => Parser::with_base_cell_and_extra(tokens, extra, 0, 0, limits),
+            Self::Original => Parser::with_extra(tokens, extra, limits),
+        }
+    }
+
+    fn rules(
+        self,
+        removal: &Removal<'_>,
+        kind: Kind,
+        payload: &[u8],
+    ) -> Result<Vec<[super::Span<usize>; 2]>> {
+        match self {
+            Self::Current => crate::sheet::settings::formulas(kind, payload, removal.limits)
+                .map_err(|_error| removal.opaque(kind)),
+            Self::Original => Err(removal.opaque(kind)),
+        }
+    }
+}
+
 pub(super) struct Removal<'a> {
     removed: u32,
+    pub(super) grammar: Grammar,
     count: u32,
     limits: Limits,
     part: &'a PackURI,
@@ -80,9 +111,9 @@ impl Removal<'_> {
         if !may_contain_name(tokens, self.removed, self.count) {
             return Ok(());
         }
-        // Relative references in rules need a base for parsing. Their
-        // coordinates are immaterial to a name operand's byte span.
-        let tokens = Parser::with_base_cell_and_extra(tokens, extra, 0, 0, self.limits)
+        let tokens = self
+            .grammar
+            .parser(tokens, extra, self.limits)
             .parse_spanned()
             .map_err(|error| match error {
                 crate::formula::Error::Wire(source) => Error::Wire(source),
@@ -182,10 +213,7 @@ impl Removal<'_> {
                 | kind::D_VAL14
                 | kind::BEGIN_CF_RULE14
                 | kind::CFVO14 => {
-                    for [tokens, extra] in
-                        crate::sheet::settings::formulas(kind, payload, self.limits)
-                            .map_err(|_error| self.opaque(kind))?
-                    {
+                    for [tokens, extra] in self.grammar.rules(self, kind, payload)? {
                         let at = base + tokens.start;
                         self.operands(
                             &payload[tokens],
@@ -237,6 +265,7 @@ impl<'a> Removal<'a> {
             part,
             removed,
             remap: None,
+            grammar: Grammar::Current,
             count,
             limits,
         }

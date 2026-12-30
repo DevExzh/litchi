@@ -136,3 +136,48 @@ fn old_tags_cannot_authorize_new_edits_even_with_recalculation_already_set() {
     edit.remove_sheet(0usize).unwrap();
     rejects_old_tag(edit.commit().unwrap().patch(), 10);
 }
+
+#[test]
+fn old_name_deletions_cannot_rebase_operands_in_worksheet_rules() {
+    use litchi_xlsb::{Builder, Validation, builder::Worksheet, named_ranges::Definition};
+
+    let mut sheet = Worksheet::new("Data");
+    let mut validation = Validation::new(7, "C1".into());
+    validation.formula1 = Some("Later".into());
+    sheet.add_data_validation(validation);
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    for name in ["First", "Later"] {
+        builder.add_named_range(
+            Definition::new(name.to_owned(), None)
+                .with_formula(Definition::area3d_formula(0, 0, 1, 0, 1).unwrap()),
+        );
+    }
+    let mut edit = builder.build().unwrap().edit().unwrap();
+    edit.remove_defined_name("First", None).unwrap();
+    rejects_old_tag(edit.commit().unwrap().patch(), 12);
+}
+
+#[test]
+fn a_saved_plain_name_deletion_keeps_its_original_encoding() {
+    let mut edit = Package::new().unwrap().edit().unwrap();
+    edit.set_defined_name(
+        "Example",
+        None,
+        0,
+        litchi_xlsb::formula::Range::new(0, 0, 1, 1).unwrap(),
+    )
+    .unwrap();
+    let named = edit.commit().unwrap();
+    let mut edit = named.package().edit().unwrap();
+    edit.remove_defined_name("Example", None).unwrap();
+    let deleted = edit.commit().unwrap();
+    let patch = deleted.patch();
+    let mut bytes = patch.to_bytes(TransferLimits::DEFAULT).unwrap();
+    let index = 32 + patch.before().len() + patch.after().len();
+    assert_eq!(bytes[index], 17);
+    bytes[index] = 12;
+    let original = decode(&bytes);
+    assert_eq!(original.to_bytes(TransferLimits::DEFAULT).unwrap(), bytes);
+    round_trip(&original);
+}
