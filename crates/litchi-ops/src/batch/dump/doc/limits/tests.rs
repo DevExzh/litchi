@@ -504,3 +504,24 @@ fn a_picture_shares_the_replay_trial_for_paragraph_formatting() {
     assert!(baseline > 0);
     assert_eq!(trial::REPLAYS.get(), baseline);
 }
+
+#[test]
+fn one_comment_among_plain_paragraphs_needs_no_trial() {
+    let mut builder = litchi_doc::Builder::new();
+    for _ in 0..700 {
+        builder.add_paragraph("Text").unwrap();
+    }
+    let file = open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let new = crate::NewNode::wire("comment").prop(crate::Key::wire("author"), "Ann");
+    let added = file.add("/body/p[350]", new).unwrap();
+    trial::REPLAYS.set(0);
+    let dump = added.file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(dump.items().iter().filter(|i| comment(i)).count(), 1);
+    let h = history(&mut dump.items().iter());
+    let blank = create(FileFormat::Doc).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = blank.batch(dump.items(), mode).unwrap();
+        assert!(h.atomic + h.file * 4 * 3 >= done.diagnostics().snapshot_bytes());
+    }
+}
