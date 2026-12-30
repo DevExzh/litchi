@@ -379,6 +379,7 @@ pub struct Format<'a> {
 pub(crate) enum Source<'a> {
     /// A node without readable properties.
     Empty(PhantomData<&'a ()>),
+    Metadata(&'a [Option<Value<'static>>]),
     /// The fake format: values aligned with the property table.
     #[cfg(any(test, feature = "test-support"))]
     Fake(&'a [Option<Value<'static>>]),
@@ -432,6 +433,7 @@ impl<'a> Source<'a> {
     /// them out.
     fn get(&mut self, index: usize, _cache: &mut PropertyCache<'a>) -> Option<Value<'a>> {
         match *self {
+            Self::Metadata(values) => values.get(index)?.as_ref().map(Value::borrowed),
             Self::Empty(_) => {
                 // Nothing is set; the index only matters to a format's source.
                 let _ = index;
@@ -676,7 +678,7 @@ impl fmt::Debug for Format<'_> {
 /// ```
 #[derive(Clone, PartialEq)]
 pub struct Prop<'a> {
-    spec: &'static PropSpec,
+    pub(super) spec: &'static PropSpec,
     value: Value<'a>,
 }
 

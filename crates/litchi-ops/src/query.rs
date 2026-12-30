@@ -104,6 +104,7 @@ pub(crate) mod compile;
 mod fake;
 pub(crate) mod inspect;
 mod matches;
+mod metadata;
 pub(crate) mod plan;
 #[cfg(test)]
 mod tests;

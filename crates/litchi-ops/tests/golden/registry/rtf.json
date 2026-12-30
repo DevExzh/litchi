@@ -963,8 +963,8 @@
         },
         "rStyle": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "superscript": {
@@ -2576,11 +2576,11 @@
       "element": "style",
       "parent": "styles",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2590,8 +2590,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2602,7 +2602,7 @@
             "section",
             "table"
           ],
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -2632,76 +2632,76 @@
             "center",
             "justify"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "twip",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "twip",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "keepLines": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "keepNext": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "pageBreakBefore": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "widowControl": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "outlineLvl": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2728,37 +2728,37 @@
             "heavyWave",
             "doubleWave"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "dstrike": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "caps": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "smallCaps": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2773,94 +2773,94 @@
             "sub": "subscript",
             "super": "superscript"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "charSpacing": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.ascii": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.hAnsi": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size.cs": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "kern": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lang.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lang.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lang.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2876,7 +2876,7 @@
             "minorEastAsia",
             "minorBidi"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2892,7 +2892,7 @@
             "minorEastAsia",
             "minorBidi"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2908,7 +2908,7 @@
             "minorEastAsia",
             "minorBidi"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2924,7 +2924,224 @@
             "minorEastAsia",
             "minorBidi"
           ],
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "indent": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rightIndent": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "firstLineIndent": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hangingIndent": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceBeforeAuto": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "spaceAfterAuto": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "contextualSpacing": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.between": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bar": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineSpacing": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineRule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
+          "valueAliases": {
+            "multiple": "auto"
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "outline": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "highlight": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "emboss": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "imprint": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "noproof": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "numId": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numLevel": {
+          "type": "int",
+          "add": true,
           "set": true,
           "get": true
         }
@@ -2977,11 +3194,11 @@
       "element": "abstractNum",
       "parent": "numbering",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3006,6 +3223,43 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "format": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "bullet",
+            "none",
+            "other"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "indent": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3021,11 +3275,11 @@
       "element": "num",
       "parent": "numbering",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3035,8 +3289,14 @@
       "properties": {
         "abstractNumId": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3057,7 +3317,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3084,19 +3344,25 @@
             "other"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lvlText": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "start": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "indent": {
+          "type": "int",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -3756,6 +4022,117 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "rtf",
+      "element": "metadata",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/metadata",
+          "/metadata/<property>"
+        ]
+      },
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "category": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "created": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "modified": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastPrinted": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "revisionNumber": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "version": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -3781,10 +4158,10 @@
       "subject": "operation",
       "verb": "create",
       "element": "document",
-      "context": "initial-metadata",
+      "context": "unrepresentable-initial-metadata",
       "code": "unsupported_capability",
-      "followUp": "RTF typed metadata creation",
-      "reason": "Metadata cannot be supplied at creation, so set the document properties after creating the file."
+      "followUp": "CreateOptions::metadata (RTF information group)",
+      "reason": "Supply only fields stored in the RTF information group and use whole seconds."
     },
     {
       "subject": "element",
@@ -3900,15 +4277,6 @@
     },
     {
       "subject": "operation",
-      "verb": "get",
-      "element": "metadata",
-      "context": "path-read",
-      "code": "invalid_path",
-      "followUp": "File::metadata()",
-      "reason": "Read document properties with File::metadata() because /metadata is a write-only path."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "run",
       "context": "native-source-closure",
@@ -3982,15 +4350,6 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "run",
-      "context": "style-application",
-      "code": "unsupported_property",
-      "followUp": "follow-up: native RTF style application",
-      "reason": "Character styles cannot be applied by name, so set formatting directly on the run."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "header",
       "context": "native-source-closure",
       "code": "unsupported_capability",
@@ -4014,42 +4373,6 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
       "reason": "If tracked changes prevent picture removal, accept or reject them in Word first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "style",
-      "context": "native-stylesheet-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF style application",
-      "reason": "Styles cannot be renamed, so change the character formatting of an existing unlocked style."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "style",
-      "context": "native-stylesheet-editor",
-      "code": "unsupported_type",
-      "followUp": "follow-up: native RTF style application",
-      "reason": "New styles cannot be added, so reuse an existing style or set formatting directly."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "abstractNum",
-      "context": "native-list-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF list editor",
-      "reason": "List definitions are read-only, so change list formatting in Word."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "abstractNum",
-      "context": "native-list-editor",
-      "code": "unsupported_type",
-      "followUp": "follow-up: native RTF list editor",
-      "reason": "New list definitions cannot be added, so use a list already defined in the file."
     },
     {
       "subject": "operation",

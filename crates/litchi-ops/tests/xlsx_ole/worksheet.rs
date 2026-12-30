@@ -4,7 +4,7 @@ use std::io::{Cursor, Read as _, Write as _};
 
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 
-fn change_part(file: &File, name: &str, change: impl Fn(&str) -> String) -> File {
+pub(super) fn change_part(file: &File, name: &str, change: impl Fn(&str) -> String) -> File {
     let mut src = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..src.len() {

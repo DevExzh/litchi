@@ -254,7 +254,7 @@ pub(super) fn separate_limit(
 }
 
 /// Estimated history and resulting workbook size.
-fn estimate(items: &[BatchItem<'_>], source: usize, grouped: bool) -> (usize, usize) {
+pub(super) fn estimate(items: &[BatchItem<'_>], source: usize, grouped: bool) -> (usize, usize) {
     let mut size = EMPTY_BOOK;
     // The sizes of the workbook at each edit, and all patches.
     let mut sizes = 0_usize;

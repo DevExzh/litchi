@@ -23,11 +23,7 @@ pub(super) fn style_path<'p>(target: &crate::target::TargetArg<'p>) -> Result<Op
     let Some(text) = target.query().and_then(|query| query.text()) else {
         return Ok(None);
     };
-    if let Some((parent, name)) = text.rsplit_once('/')
-        && parent.eq_ignore_ascii_case("/styles")
-        && name.contains(' ')
-        && !name.contains(['[', ']', ',', '>', '*', ':', '(', ')'])
-    {
+    if crate::target::is_named_style(text) {
         return PathArg::parse(text).map(Some);
     }
     Ok(None)

@@ -125,6 +125,7 @@ pub(crate) fn stage<P: Owner>(
         }
         .into());
     }
+    crate::node::metadata::check_keys(props, format)?;
     for (key, value) in props.iter() {
         let name = key.as_str();
         let field = field(name, format)?;
