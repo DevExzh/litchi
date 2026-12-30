@@ -312,3 +312,57 @@ impl Edit {
         })
     }
 }
+
+pub(crate) enum ObjectFrame {
+    Append(crate::Anchor),
+    Replace(Position),
+}
+
+impl Edit {
+    /// Append an embedded OLE object with a bitmap preview to a slide.
+    /// Supply the program's compound file storage and a compact anchor.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous drawings, invalid bitmaps and unavailable identifiers.
+    pub fn append_ole(
+        &mut self,
+        slide: Position,
+        anchor: crate::Anchor,
+        program: &str,
+        storage: &[u8],
+        preview: &[u8],
+    ) -> Result<super::Target> {
+        self.stage(1, |tx| {
+            tx.write_ole(
+                slide,
+                ObjectFrame::Append(anchor),
+                Some((program, storage)),
+                preview,
+            )
+        })
+    }
+
+    /// Replace an embedded object's preview and optionally its program and
+    /// compound storage. Earlier incremental saves can retain the old bytes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses linked objects, ambiguous frames and invalid bitmaps.
+    pub fn replace_ole(
+        &mut self,
+        target: super::Target,
+        file: Option<(&str, &[u8])>,
+        preview: &[u8],
+    ) -> Result<()> {
+        self.stage(1, |tx| {
+            tx.write_ole(
+                target.slide(),
+                ObjectFrame::Replace(target.shape()),
+                file,
+                preview,
+            )
+            .map(drop)
+        })
+    }
+}

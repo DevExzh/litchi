@@ -1,0 +1,224 @@
+//! Bind the selected frame to a fresh storage. Copied slides can share both
+//! the original definition and the preview. The ordinary removal pass releases
+//! each old definition only after the last frame stops using it.
+use super::{
+    DrawingChange, Error, FillStore, Owner, Refusal, Result, Rewrite, Target, Transaction,
+    retarget, wire,
+};
+use crate::embedded::object::{ColorFollow, ContainerKind, ExternalObject, ObjectSubtype, editor};
+use crate::package::edit::slides::ObjectFrame;
+use crate::slide_order::{
+    Position,
+    add_shape::{Host, next_id},
+    blank, next_persist_id,
+    objects::filter,
+    read_payload_u32,
+};
+use crate::writer::{
+    PictureId,
+    chart::{self, ChartFrame, OlePlan},
+};
+use crate::{RecordType as T, shapes::PictureFrameKind};
+use litchi_core::unit::ppt_master_i64_to_emu_i32 as emu;
+
+fn unsupported() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "src",
+        reason: "select a direct embedded OLE frame with a stored preview, or insert a new object",
+    })
+}
+
+impl Transaction {
+    pub(crate) fn write_ole(
+        &mut self,
+        slide: Position,
+        frame: ObjectFrame,
+        file: Option<(&str, &[u8])>,
+        preview: &[u8],
+    ) -> Result<Target> {
+        let (reader, index) = self.located(slide)?;
+        let page = reader.slide_at(index)?.ok_or_else(unsupported)?;
+        let shapes = page.shapes()?;
+        let persist = self.working.document.slides()[index].persist_id();
+        let before = reader.record_bytes_in_snapshot(persist)?;
+        let existing = reader.ole_objects()?;
+        let next_object = existing.as_ref().map_or(1, |list| list.id_seed + 1);
+        let mut list = existing.unwrap_or_else(crate::embedded::object::Collection::empty);
+        let old = match frame {
+            ObjectFrame::Replace(at) => {
+                let shape = shapes.get(at.get()).ok_or_else(unsupported)?;
+                let picture = shape
+                    .as_picture()
+                    .filter(|p| p.frame_kind() == PictureFrameKind::OleObject)
+                    .ok_or_else(unsupported)?;
+                let id = picture.external_object_id().ok_or_else(unsupported)?;
+                let Some(ExternalObject::Object(object)) = list.get(id) else {
+                    return Err(unsupported());
+                };
+                if !matches!(object.kind, ContainerKind::Embedded(_)) {
+                    return Err(unsupported());
+                }
+                let blip = picture.blip_id().ok_or_else(unsupported)?;
+                let unchanged = if let Some((program, data)) = file {
+                    let storage = reader
+                        .ole_storage(object.object.persist_id)?
+                        .ok_or_else(unsupported)?;
+                    object.program_id.as_deref() == Some(program)
+                        && match storage.declared_uncompressed_len() {
+                            None => storage.stored_bytes() == data,
+                            Some(n) => {
+                                n as usize == data.len()
+                                    && storage.decompressed_bytes(data.len())? == data
+                            },
+                        }
+                } else {
+                    true
+                };
+                Some((at, shape.id(), id, u32::from(blip), unchanged))
+            },
+            ObjectFrame::Append(_) => None,
+        };
+        let image = DrawingChange::image_fill(preview, false).map_err(Error::Refused)?;
+        let store = FillStore::register(&reader, &[&image])?;
+        let slot = store.slot(0).0;
+        let mut doc = self.working.document.bytes().to_vec();
+        let mut changes = Vec::new();
+        let object_id = if let Some((_, _, id, _, true)) = old {
+            id
+        } else {
+            let (program, bytes) = file.ok_or_else(unsupported)?;
+            let persist_id =
+                next_persist_id(&self.allocation_base, &self.working, &self.inserted_records)?;
+            list.id_seed = next_object;
+            let subtype = if program.starts_with("Excel.Sheet") {
+                ObjectSubtype::Excel
+            } else if program.starts_with("Word.Document") {
+                ObjectSubtype::WordTable
+            } else {
+                ObjectSubtype::Default
+            };
+            let mut object =
+                OlePlan::definition(list.id_seed, persist_id, subtype, program, program);
+            object.menu_name = Some(program.to_owned());
+            if let ContainerKind::Embedded(prefs) = &mut object.kind {
+                prefs.color_follow = ColorFollow::None;
+                prefs.cannot_lock_server = true;
+            }
+            list.objects.push(ExternalObject::Object(object));
+            doc = editor::replace_or_insert_object_list(
+                &doc,
+                &list.to_record_bytes(&self.working.limits)?,
+            )?;
+            changes.push(Rewrite {
+                owner: Owner::Persist(persist_id),
+                before: [].into(),
+                after: chart::ole_storage_record(bytes)
+                    .map_err(|_| unsupported())?
+                    .into(),
+            });
+            list.id_seed
+        };
+        let (after, at) = if let Some((at, shape, previous, blip, _)) = old {
+            if previous == object_id && blip == slot {
+                return Ok(Target::new(slide, at));
+            }
+            let after = crate::hyperlink::edit::rewrite_slide_shape(before, shape, &mut |bytes| {
+                let mut out = Vec::new();
+                retarget(bytes, blip, slot, &mut out)?;
+                if previous != object_id {
+                    out = rebind(&out, previous, object_id)?;
+                }
+                Ok(out)
+            })?;
+            (after, at)
+        } else {
+            let ObjectFrame::Append(anchor) = frame else {
+                return Err(unsupported());
+            };
+            if anchor.width() <= 0
+                || anchor.height() <= 0
+                || [anchor.top(), anchor.left(), anchor.right(), anchor.bottom()]
+                    .into_iter()
+                    .any(|n| i16::try_from(n).is_err())
+            {
+                return Err(super::invalid(
+                    "use a positive object size within the compact PPT anchor",
+                ));
+            }
+            let host = Host::read(before, self.working.limits)?;
+            blank::validate_shape(&self.working, persist, host.drawing)?;
+            let next;
+            (doc, next) = next_id(&doc, host.drawing)?;
+            let mut frame = ChartFrame::new(
+                emu(anchor.left().into()),
+                emu(anchor.top().into()),
+                emu(anchor.width()),
+                emu(anchor.height()),
+                object_id,
+            )
+            .map_err(|_| unsupported())?;
+            frame.ole = true;
+            frame.preview = Some(PictureId::new(slot).map_err(|_| unsupported())?);
+            let bytes = chart::build_chart_sp_container(&frame, next).map_err(|_| unsupported())?;
+            (
+                host.append(before, &bytes, 1, next)?,
+                Position::new(shapes.len()),
+            )
+        };
+        if !changes.is_empty() {
+            changes.push(Rewrite {
+                owner: Owner::Document,
+                before: self.working.document.bytes().into(),
+                after: doc.into(),
+            });
+            self.publish_pages(changes)?;
+            self.live_document_changed = true;
+        }
+        store.publish(
+            self,
+            &reader,
+            Rewrite {
+                owner: Owner::Slide(Position::new(index)),
+                before: before.into(),
+                after: after.into(),
+            },
+        )?;
+        if old.is_none() {
+            self.set_slide_non_outline_data(slide, true)?;
+        }
+        Ok(Target::new(slide, at))
+    }
+}
+
+/// PowerPoint keeps the object number in both pictureId and ExObjRefAtom.
+fn rebind(shape: &[u8], old: u32, new: u32) -> Result<Vec<u8>> {
+    let mut found = false;
+    let changed = filter(shape, &mut |r| match wire::record_type(r)? {
+        0xf00b | 0xf121 | 0xf122 => {
+            let mut opt = r.to_vec();
+            for prop in opt[8..]
+                .chunks_exact_mut(6)
+                .take(usize::from(wire::record_instance(r)?))
+            {
+                if u16::from_le_bytes([prop[0], prop[1]]) == 0x10b
+                    && read_payload_u32(prop, 2)? == old
+                {
+                    prop[2..].copy_from_slice(&new.to_le_bytes());
+                }
+            }
+            Ok(Some(opt))
+        },
+        0xf011 => filter(r, &mut |atom| {
+            if wire::record_type(atom)? != T::ExternalObjectRefAtom.as_u16() {
+                return Ok(None);
+            }
+            if found || read_payload_u32(atom, 8)? != old || atom.len() != 12 {
+                return Err(unsupported());
+            }
+            found = true;
+            Ok(Some(wire::rebuild(atom, &new.to_le_bytes())?))
+        }),
+        _ => Ok(None),
+    })?;
+    changed.filter(|_| found).ok_or_else(unsupported)
+}

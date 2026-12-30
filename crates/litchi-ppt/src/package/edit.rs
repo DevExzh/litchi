@@ -10,7 +10,7 @@
 //! call succeeds keeps the canonical transaction failure-atomic.
 
 mod connector;
-mod slides;
+pub(crate) mod slides;
 
 #[doc(hidden)]
 pub use crate::slide_order::navigation::SlideRemovals;
