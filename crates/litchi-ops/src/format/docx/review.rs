@@ -155,10 +155,7 @@ impl Docx {
             &HashSet::new(),
             accept,
             Vec::new(),
-            &mut bulk::Trial {
-                budget,
-                chain: Vec::new(),
-            },
+            &mut bulk::Trial::new(budget),
         )
     }
 

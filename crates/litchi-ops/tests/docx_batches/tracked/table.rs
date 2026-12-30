@@ -227,3 +227,50 @@ fn undo_restores_absent_and_empty_property_sets_exactly() {
         }
     }
 }
+
+fn review(file: &litchi_ops::File, action: &str) -> litchi_ops::File {
+    file.set("/revision", Props::from_wire([("action", action)]))
+        .unwrap()
+}
+
+fn remove(path: &str) -> litchi_ops::BatchItem<'_> {
+    let mut cmd = litchi_ops::BatchItem::new("remove");
+    cmd.path = Some(path.into());
+    cmd.props = Some(Props::from_wire([("revision.author", "Mira")]));
+    cmd
+}
+
+#[test]
+fn review_keeps_rows_and_cells_inside_sibling_wrappers() {
+    for (begin, end) in [
+        (
+            r#"<w:sdt><w:sdtPr><w:id w:val="7"/></w:sdtPr><w:sdtContent>"#,
+            "</w:sdtContent></w:sdt>",
+        ),
+        (r#"<w:customXml w:element="data">"#, "</w:customXml>"),
+    ] {
+        for (tag, path, keep) in [
+            ("tr", "/body/tbl[1]/tr[1]", "C"),
+            ("tc", "/body/tbl[1]/tr[1]/tc[1]", "B"),
+        ] {
+            let (before, tail) = TABLE.split_once(&format!("</w:{tag}>")).unwrap();
+            let (other, after) = tail.split_once(&format!("</w:{tag}>")).unwrap();
+            let body = format!("{before}</w:{tag}>{begin}{other}</w:{tag}>{end}{after}");
+            let file = open(&body);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file.batch([remove(path)], mode).unwrap();
+                applied(&result.value()[0]);
+                let accepted = xml(&review(result.file(), "accept"));
+                assert!(
+                    accepted.contains(begin) && accepted.contains(end),
+                    "{accepted}"
+                );
+                assert!(accepted.contains(&format!(">{keep}<")) && !accepted.contains(">A<"));
+                assert_eq!(
+                    review(result.file(), "reject").text().unwrap(),
+                    file.text().unwrap()
+                );
+            }
+        }
+    }
+}

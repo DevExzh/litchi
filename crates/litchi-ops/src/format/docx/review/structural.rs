@@ -13,6 +13,7 @@ use std::{
 };
 
 mod paragraphs;
+pub(super) mod tables;
 use paragraphs::{merge_paragraphs, surviving_paragraphs};
 
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
@@ -79,6 +80,8 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"pPrChange" => "pPrChange",
         b"tcPrChange" => "tcPrChange",
         b"sdtContent" => "sdtContent",
+        b"sdt" => "sdt",
+        b"customXml" => "customXml",
         b"hMerge" => "hMerge",
         b"gridSpan" => "gridSpan",
         b"tcW" => "tcW",
@@ -455,25 +458,7 @@ pub(super) fn apply(
         accept,
         &historical_merges,
     )?);
-    for &cell in &removed_cells {
-        let row = index.parent(cell, "tr", R::CellDelete)?;
-        if index
-            .children(row)
-            .filter(|c| index.elements[*c].kind == "tc")
-            .all(|c| removed_cells.contains(&c))
-        {
-            removed_rows.insert(row);
-        }
-        drops.push(index.elements[cell].range());
-    }
-    for &row in &removed_rows {
-        let tbl = index.parent(row, "tbl", R::RowDelete)?;
-        let all = index
-            .children(tbl)
-            .filter(|c| index.elements[*c].kind == "tr")
-            .all(|c| removed_rows.contains(&c));
-        drops.push(index.elements[if all { tbl } else { row }].range());
-    }
+    index.drop_members(&removed_cells, &mut removed_rows, &mut drops)?;
     // Content, cell and paragraph property changes can overlap a discarded
     // row, cell, numbering override, or inline wrapper.
     let mut remaining = Vec::new();

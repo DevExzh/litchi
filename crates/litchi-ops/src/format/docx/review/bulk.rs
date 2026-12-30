@@ -12,6 +12,15 @@ pub(super) struct Trial {
     pub chain: Vec<usize>,
 }
 
+impl Trial {
+    pub(super) fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            chain: Vec::new(),
+        }
+    }
+}
+
 pub(super) struct Review<'a> {
     doc: &'a Docx,
     key: &'a str,
@@ -45,10 +54,7 @@ impl<'a> Review<'a> {
             return Ok(before.clone());
         }
         let doc = self.doc;
-        let mut trial = Trial {
-            budget,
-            chain: Vec::new(),
-        };
+        let mut trial = Trial::new(budget);
         let plan = |selection: &HashMap<usize, R>, trial: &mut Trial| {
             trial.chain.clear();
             doc.review_xml(before, limits, selection, accept, trial)
