@@ -215,27 +215,27 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
             _ => {},
         }
     }
+    Ok((inherited_row(defaults), stream.len(), gap_end))
+}
+
+pub(super) fn inherited_row(defaults: Option<u32>) -> RowState {
     // DefaultRowHeight uses bits 0 and 1 for fUnsynced and fDyZero.
     // A materialized ROW needs both flags even if it also gains cells.
     let defaults = defaults.unwrap_or(u32::from(FALLBACK_ROW_HEIGHT) << 16);
     // Excel hides shorter rows even with fDyZero clear. Use the normal
     // height so a visibility override can show an inherited row.
     let height = (defaults >> 16) as u16 & 0x7fff;
-    Ok((
-        RowState {
-            present: false,
-            height: if height < MIN_VISIBLE_ROW_TWIPS {
-                FALLBACK_ROW_HEIGHT
-            } else {
-                height
-            },
-            custom: defaults & 1 != 0,
-            hidden: defaults & 2 != 0,
-            outline: Outline::default(),
+    RowState {
+        present: false,
+        height: if height < MIN_VISIBLE_ROW_TWIPS {
+            FALLBACK_ROW_HEIGHT
+        } else {
+            height
         },
-        stream.len(),
-        gap_end,
-    ))
+        custom: defaults & 1 != 0,
+        hidden: defaults & 2 != 0,
+        outline: Outline::default(),
+    }
 }
 
 pub(super) fn row_state(stream: &[u8], row: u16) -> Result<RowState> {

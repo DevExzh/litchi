@@ -129,6 +129,9 @@ To see where DOCX text gets its formatting, use `get` or `find` on the
 paragraph or run at the default depth. Child listings and depth-zero views
 show local formatting only. For example, `effective.size` might be `14pt`
 and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
+When the document supplies no size, both keys are absent. Word can still
+display a fallback size. Word ignores run formatting on the built-in
+Normal Table style and honors it on custom table styles.
 A paragraph uses its first run or, if empty, its mark. Direct formatting
 appears under the ordinary key on the run. Only `effective.rtl` also
 reports a direct value and its path.
@@ -720,6 +723,20 @@ or a fixed length such as `14pt`.
 `defaultTabStop` accepts a positive interval in twips or a length such as
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation.
+
+## ODT and FODT table rows
+
+Add a `row` to `/body/tbl[1]` or remove a row such as
+`/body/tbl[1]/tr[2]`. A vertical merge grows when you insert a row
+inside it and shrinks when you remove one of its rows. If you remove
+its first row, the merged cell keeps its contents in the first surviving
+row. Unmerge the cells first if a covered cell has its own content
+or formatting that this would replace.
+
+A row path refers to one stored row. Removing a repeated row removes
+all its copies. Rows with horizontal merges can move within their table.
+Unmerge vertical cells before moving a row through them. Dump replays the table as a rectangular grid and warns
+when it omits merges.
 
 ## ODT list definitions
 
