@@ -131,12 +131,13 @@ print(commit.value)                 # the new paragraph's Path
 batch = commit.file.batch(
     [
         {"command": "set", "path": "/body/p[1]", "props": {"align": "right"}},
+        {"command": "get", "path": "/body/p[1]", "depth": 0},
         {"command": "add", "parent": "/body", "type": "paragraph", "props": {"text": "End"}},
     ],
     mode=BatchMode.BestEffort,
 )
 for result in batch.results or []:
-    print(result.index, result.success, result.path, result.code)
+    print(result.index, result.success, result.output, result.path, result.code)
 doc = batch.file
 doc.save_as("copy.docx")            # atomic; save() writes back to the opened path
 data = doc.to_bytes()               # or the bytes
@@ -153,8 +154,23 @@ work on .docx, .xlsx, .pptx, .xlsb and .rtf, and on the subsets of .doc, .xls
 and .ppt that `capabilities()` lists; a verb or element a format does not
 support raises `UnsupportedError` with the code the report gives. A signed
 file refuses edits (`ProtectedError`) until `unsign()` returns a `File` whose
-first write drops the signature; an encrypted file opens locked and refuses
-every read and write.
+first write drops the signature. An encrypted file opens locked.
+Call `file.unlock(password)` to get a readable snapshot. The original
+handle stays locked.
+
+For DOCX, XLSX, XLSB and PPTX, edits, `save()`, `save_as()` and `to_bytes()`
+keep the original password and encryption settings. Pass `new_password=`
+or `remove_password=True` to either save method to change or remove the
+password on that output. Dumps contain readable content and omit the password.
+
+```python
+import os
+import litchi_py as L
+
+book = L.open("budget.xlsx").unlock(os.environ["INPUT_KEY"])
+edited = book.set("/Sheet1/A1", {"value": "Updated"})
+edited.save_as("revised.xlsx", new_password=os.environ["OUTPUT_KEY"])
+```
 
 An unedited, source-backed `File` can raise `IoError` with code `io_error` if
 it detects a change to its input. Edited DOCX, PPTX and XLSX files can
@@ -413,7 +429,12 @@ with open("presentation.pptx", "rb") as f:
 - **`schema(format)`**: The property registry of a `FileFormat`, as a typed dict
 - **`File.replace(target, find, replacement, *, match_case=True, whole_word=False)`**
   returns a new file with literal matches replaced in the target.
-- **`File.set(target, props)`**: Set properties; returns the new `File`
+- **`File.set(target, props)`** returns the new `File`. For DOCX,
+  `doc.set("/revision", {"action": "accept"})` and the corresponding
+  `"reject"` call require the main story to succeed. Each header, footer,
+  notes or comments part is reviewed in full or left unchanged. Use
+  `doc.query("revision")` on the returned file to list pending main-story
+  changes. Use `File.apply` or `File.batch` for warnings about all stories.
 - **`File.add(parent, type, props=None, index=, after=, before=)`**: Add an element of an `ElementKind`; returns `(File, Path)`
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`
@@ -427,7 +448,12 @@ with open("presentation.pptx", "rb") as f:
   drawing path with a slide as the parent. In a batch dictionary use
   `"from"` in place of `"type"`. See [PPTX copies](cli.md#copy-slides-and-drawings-in-a-pptx-presentation).
 - **`File.batch(items, mode=BatchMode.Atomic)`** and **`File.apply(item)`** return
-  a `Commit` with one `ItemResult` per command. Its `warnings` list contains
+  a `Commit` with one `ItemResult` per command. A successful `get`, `query`,
+  `view`, `raw`, `validate` or `dump` has the [standalone JSON value](cli.md#output)
+  in `output` and sees earlier successful edits. Other items have `output=None`.
+  In atomic mode a failed read raises and discards the edits. Best effort
+  reports the failure and continues, subject to the same limits as writes.
+  The `warnings` list contains
   an `ItemWarning` for each notice, with `code`, `message`, `property`,
   `suggestion` and `item`. Changing an embedded PPT chart keeps its old
   preview. `File.set`, `File.apply` and committing an `Edit` also emit a

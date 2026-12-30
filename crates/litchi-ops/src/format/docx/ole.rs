@@ -199,7 +199,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
                                 "a ProgID has at most 39 letters, digits, `.`, `_` and `-`, and starts with no digit",
                             ));
                         }
-                        request.prog_id = Some(id.to_owned());
+                        hints.word_program = Some(id.to_owned());
                     },
                     (Field::Preview, Some(Scalar::Text(source))) => {
                         request.preview = Some(super::picture::image("preview", source)?);
@@ -229,6 +229,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
         FileFormat::Docx,
     )
     .map_err(|e| e.with_format(FileFormat::Docx))?;
+    request.prog_id = hints.word_program;
     Ok(request)
 }
 

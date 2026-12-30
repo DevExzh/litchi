@@ -17,6 +17,8 @@ use std::sync::Arc;
 
 use litchi_core::FileFormat;
 
+#[cfg(encrypted_ooxml)]
+use super::encrypted::Protection;
 use crate::error::Error;
 #[cfg(any(feature = "doc", feature = "ppt", feature = "xls", feature = "xlsb"))]
 use crate::error::Result;
@@ -74,6 +76,7 @@ impl Signature {
     /// the signature.
     #[cfg(any(
         feature = "docx",
+        feature = "pptx",
         feature = "ppt",
         feature = "xls",
         feature = "xlsx",
@@ -101,6 +104,8 @@ pub(crate) struct Opened<S> {
     #[cfg(feature = "docx")]
     pub(crate) grouped: bool,
     state: Arc<S>,
+    #[cfg(encrypted_ooxml)]
+    pub(super) protection: Option<Protection>,
     /// Exact archive passed to the byte opener. Its source-backed path holds
     /// a `ReadAt` and has no eager `OpcPackage` to supply `exact_source_shared`.
     /// A new edit state clears this slot so conversion uses the edited contents.
@@ -117,7 +122,13 @@ impl<S> Opened<S> {
     /// The handle of a fresh open, which found no signature yet: the opener
     /// re-marks it when the container turns out to be signed.
     pub(crate) fn new(state: S) -> Arc<Self> {
-        Self::from_parts_with_origin(Signature::Unsigned, Arc::new(state), None)
+        Self::from_parts_with_origin(
+            Signature::Unsigned,
+            Arc::new(state),
+            None,
+            #[cfg(encrypted_ooxml)]
+            None,
+        )
     }
 
     /// The handle of the `state` a write of this handle committed, with this
@@ -126,6 +137,7 @@ impl<S> Opened<S> {
     /// handle is allocated only to be dropped.
     #[cfg(any(
         feature = "docx",
+        feature = "pptx",
         feature = "ppt",
         feature = "xls",
         feature = "xlsx",
@@ -134,6 +146,8 @@ impl<S> Opened<S> {
     pub(crate) fn committed(&self, state: S) -> Arc<Self> {
         Arc::new(Self {
             signature: self.signature.after_commit(),
+            #[cfg(encrypted_ooxml)]
+            protection: self.protection.as_ref().map(Protection::edited),
             state: Arc::new(state),
             origin: self.origin.clone(),
             #[cfg(feature = "docx")]
@@ -147,16 +161,30 @@ impl<S> Opened<S> {
     /// write of its own: it keeps this handle's disposition and path origin.
     #[cfg(any(feature = "pptx", feature = "xlsb"))]
     pub(crate) fn revised(&self, state: S) -> Arc<Self> {
-        Self::from_parts_with_origin(self.signature, Arc::new(state), self.origin.clone())
+        Self::from_parts_with_origin(
+            self.signature,
+            Arc::new(state),
+            self.origin.clone(),
+            #[cfg(encrypted_ooxml)]
+            self.protection.as_ref().map(Protection::edited),
+        )
+    }
+
+    #[cfg(encrypted_ooxml)]
+    pub(super) fn protected(&self, protection: Protection) -> Arc<Self> {
+        Self::from_parts_with_origin(self.signature, self.state.clone(), None, Some(protection))
     }
 
     fn from_parts_with_origin(
         signature: Signature,
         state: Arc<S>,
         origin: Option<Arc<Path>>,
+        #[cfg(encrypted_ooxml)] protection: Option<Protection>,
     ) -> Arc<Self> {
         Arc::new(Self {
             signature,
+            #[cfg(encrypted_ooxml)]
+            protection,
             #[cfg(feature = "docx")]
             grouped: false,
             state,
@@ -170,6 +198,8 @@ impl<S> Opened<S> {
     pub(crate) fn with_group(&self, grouped: bool) -> Arc<Self> {
         Arc::new(Self {
             signature: self.signature,
+            #[cfg(encrypted_ooxml)]
+            protection: self.protection.clone(),
             grouped,
             state: Arc::clone(&self.state),
             #[cfg(feature = "conversion")]
@@ -226,7 +256,17 @@ impl<S> Opened<S> {
         feature = "xlsb"
     ))]
     fn with_signature(&self, signature: Signature) -> Arc<Self> {
-        Self::from_parts_with_origin(signature, Arc::clone(&self.state), self.origin.clone())
+        Self::from_parts_with_origin(
+            signature,
+            Arc::clone(&self.state),
+            self.origin.clone(),
+            #[cfg(encrypted_ooxml)]
+            if signature == Signature::RemovalAuthorized {
+                self.protection.as_ref().map(Protection::edited)
+            } else {
+                self.protection.clone()
+            },
+        )
     }
 
     /// A handle over the same state with a stable path origin. The origin is
@@ -244,6 +284,8 @@ impl<S> Opened<S> {
     pub(crate) fn with_origin(&self, origin: Option<Arc<Path>>) -> Arc<Self> {
         Arc::new(Self {
             signature: self.signature,
+            #[cfg(encrypted_ooxml)]
+            protection: self.protection.clone(),
             #[cfg(feature = "docx")]
             grouped: self.grouped,
             state: Arc::clone(&self.state),
