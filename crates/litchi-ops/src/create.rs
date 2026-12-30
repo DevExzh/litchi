@@ -165,6 +165,8 @@ pub fn create(format: FileFormat) -> Result<File> {
 /// and OOXML files. DOCX, XLSX and PPTX also accept [`Flavor::MacroTemplate`].
 /// OOXML creation uses Transitional conformance. Initial metadata is
 /// validated against the selected format's property fields.
+/// RTF accepts information-group fields. DOCX accepts core properties
+/// and the application, template, company and manager fields.
 ///
 /// # Errors
 ///
@@ -395,7 +397,7 @@ pub(crate) fn unsupported_docx_option(message: &'static str, suggestion: &'stati
 #[cfg(feature = "docx")]
 pub(crate) fn invalid_created_metadata() -> Error {
     unsupported_docx_option(
-        "the requested initial metadata is not representable by DOCX core properties",
-        "supply only metadata fields supported by the DOCX core-properties part",
+        "the requested initial metadata is not representable by the DOCX creator",
+        "supply core properties, application, template, company or manager",
     )
 }

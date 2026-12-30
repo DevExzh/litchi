@@ -608,7 +608,10 @@ pub(super) fn lower(
         .or(doc.defaults.paragraph.alignment)
         .is_some_and(|alignment| alignment != Alignment::Left);
     for (i, t) in source.tables().iter().enumerate() {
-        let at = source.table_body_offset(i).unwrap_or(source.body().len());
+        let Some(at) = source.table_body_offset(i) else {
+            // A secondary story retains its own cell text.
+            continue;
+        };
         push_event(
             &mut events,
             (
@@ -1096,13 +1099,8 @@ pub(super) fn lower(
     let mut revision = None;
     let mut sections = Vec::new();
     let mut current_section = Some(0);
-    // The RTF iterator yields all body paragraphs before the tables.
-    // Tables already have positioned events. Stop before cloning any of
-    // them, and release each paragraph's formatted runs after lowering it.
-    for (index, element) in raw.iter_elements().take(raw.paragraph_count()).enumerate() {
-        let litchi_rtf::DocumentElement::Paragraph(para) = element else {
-            break;
-        };
+    // Table events already carry their source positions.
+    for (index, para) in raw.iter_paragraphs().enumerate() {
         // Raw blocks include a separate paragraph terminator with the final
         // run's formatting. Audit only the text spans that are projected.
         let location = Location::Paragraph {
@@ -1179,7 +1177,7 @@ pub(super) fn lower(
                         }
                         budget.reserve(&mut doc.body, 1)?;
                         doc.body.push(Block::Table(t));
-                        separated = true;
+                        separated = !para.runs.is_empty();
                     },
                     Event::Section(next) => {
                         if matches!(

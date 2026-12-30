@@ -159,6 +159,7 @@ pub struct Writer<W: Write + ?Sized> {
 
 #[derive(Clone, Copy)]
 enum BodyEventKind<'b, 'a> {
+    Table(&'b Tree<'a>, usize),
     Shape(&'b Shape<'a>),
     ShapeGroup(&'b ShapeGroup<'a>),
     Object(&'b EmbeddedObject<'a>, &'b [Picture<'a>]),
@@ -487,6 +488,10 @@ impl Writer<dyn Write + '_> {
             self.write_section_with_fields(section, doc.fields())?;
         }
 
+        let mut logical_tables = 0usize;
+        for table in doc.tables() {
+            Self::validate_table_tree(table, 1, &mut logical_tables)?;
+        }
         // Write document content and reinsert positional bookmark/comment markers.
         self.write_blocks_with_markup(
             doc.blocks(),
@@ -517,26 +522,8 @@ impl Writer<dyn Write + '_> {
             doc.sections(),
             doc.body_story_events(),
             doc.opaque_nodes(),
+            Some(doc),
         )?;
-
-        // Write tables
-        let mut logical_tables = 0usize;
-        for table in doc.tables() {
-            Self::validate_table_tree(table, 1, &mut logical_tables)?;
-        }
-        for (index, table) in doc.tables().iter().enumerate() {
-            if index > 0 {
-                self.write_control_word("pard", None)?;
-                self.write_control_word("par", None)?;
-                self.write_str("\n")?;
-            }
-            self.write_table(
-                table,
-                doc.fields(),
-                doc.navigation_entries(),
-                doc.revisions(),
-            )?;
-        }
 
         // Close document
         self.write_str("}")?;
