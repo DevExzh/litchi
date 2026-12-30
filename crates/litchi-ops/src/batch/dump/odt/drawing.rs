@@ -1,17 +1,26 @@
 //! Emit at most one primary image per frame. Subsequent uses reference the
 //! package member allocated by the first replayed add.
-use super::super::{Command, ElementKind, Node, Out, Result};
+use super::super::{BatchItem, Command, ElementKind, Node, Out, Result};
 use crate::format::odt::write::drawing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
 use std::collections::HashMap;
 
+const MAX_PAYLOAD: usize = 8 * 1024 * 1024;
+
+enum Picture {
+    Unsupported,
+    Member(String),
+    Pending(Format, usize, String),
+}
+
 #[derive(Default)]
 pub(in crate::batch::dump) struct Frames {
-    seen: HashMap<String, String>,
+    seen: HashMap<String, Picture>,
     pub(super) nested: bool,
     next: [usize; 3],
-    added: Vec<String>,
+    added: Vec<(String, Format, usize, usize)>,
+    cached: usize,
     emitted: bool,
     warned: bool,
     partial: bool,
@@ -23,53 +32,90 @@ impl Frames {
         (self.added.len(), self.next, self.payload)
     }
 
-    pub(super) fn rollback(&mut self, (added, next, payload): (usize, [usize; 3], usize)) {
-        for key in self.added.drain(added..) {
+    pub(super) fn rollback(
+        &mut self,
+        (added, next, payload): (usize, [usize; 3], usize),
+        items: &mut [BatchItem<'static>],
+    ) {
+        for (key, format, len, at) in self.added.drain(added..) {
             self.seen.remove(&key);
+            // Move the encoded payload out of the discarded command. Bound
+            // the cache independently of the pictures retained in the dump.
+            if self.cached + len <= MAX_PAYLOAD
+                && let Some(props) = items[at].props.take()
+            {
+                for (name, value) in props {
+                    if name.as_str() == "src"
+                        && let crate::PropValue::Text(text) = value
+                    {
+                        self.cached += len;
+                        self.seen
+                            .insert(key, Picture::Pending(format, len, text.into_owned()));
+                        break;
+                    }
+                }
+            }
         }
         self.next = next;
         self.payload = payload;
     }
 
     #[inline(never)]
-    fn source(&mut self, node: &Node<'_>, deferred: bool) -> Option<String> {
+    fn source(&mut self, node: &Node<'_>, deferred: Option<usize>) -> Option<String> {
         let native = node.as_odt()?;
         let child = native.leaf()?;
         let path = child
             .attribute(litchi_odt::body::Attribute::Href)
             .and_then(|s| litchi_odf_common::package::resolve_package_path(&s).ok());
-        if let Some(src) = path.as_ref().and_then(|p| self.seen.get(p)) {
-            return (!src.is_empty()).then(|| src.clone());
-        }
-        // Avoid inflating the same unusable image for each occurrence.
-        if let Some(path) = &path {
-            self.seen.insert(path.clone(), String::new());
-        }
-        let bytes = drawing::picture_data(native)?;
-        let format = Format::sniff(&bytes)?;
-        if bytes.len() > 2 * 1024 * 1024
-            || self.payload + bytes.len() > 8 * 1024 * 1024
-            || crate::format::odf_picture::dimensions(&bytes).is_err()
-        {
-            return None;
-        }
-        self.payload += bytes.len();
+        let (format, len, src) = match path.as_ref().and_then(|p| self.seen.get_mut(p)) {
+            Some(Picture::Unsupported) => return None,
+            Some(Picture::Member(src)) => return Some(src.clone()),
+            Some(Picture::Pending(format, len, src)) => {
+                if self.payload + *len > MAX_PAYLOAD {
+                    return None;
+                }
+                self.cached -= *len;
+                (*format, *len, std::mem::take(src))
+            },
+            None => {
+                // Avoid inflating the same unusable image for each occurrence.
+                if let Some(path) = &path {
+                    self.seen.insert(path.clone(), Picture::Unsupported);
+                }
+                #[cfg(test)]
+                READS.set(READS.get() + 1);
+                let bytes = drawing::picture_data(native)?;
+                let format = Format::sniff(&bytes)?;
+                if bytes.len() > 2 * 1024 * 1024
+                    || self.payload + bytes.len() > MAX_PAYLOAD
+                    || crate::format::odf_picture::dimensions(&bytes).is_err()
+                {
+                    return None;
+                }
+                (
+                    format,
+                    bytes.len(),
+                    format!(
+                        "data:{};base64,{}",
+                        format.media_type(),
+                        STANDARD.encode(bytes)
+                    ),
+                )
+            },
+        };
+        self.payload += len;
         let n = &mut self.next[format as usize];
         *n += 1;
         if let Some(path) = path {
-            if deferred {
-                self.added.push(path.clone());
+            if let Some(at) = deferred {
+                self.added.push((path.clone(), format, len, at));
             }
             self.seen.insert(
                 path,
-                format!("odf:Pictures/image{n}.{}", format.extension()),
+                Picture::Member(format!("odf:Pictures/image{n}.{}", format.extension())),
             );
         }
-        Some(format!(
-            "data:{};base64,{}",
-            format.media_type(),
-            STANDARD.encode(bytes)
-        ))
+        Some(src)
     }
 }
 
@@ -113,7 +159,10 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             continue;
         }
         if kind == ElementKind::Picture {
-            let Some(src) = out.frames.source(&child, out.marks.blocks.writing) else {
+            let Some(src) = out
+                .frames
+                .source(&child, out.marks.blocks.writing.then_some(out.items.len()))
+            else {
                 warn(out);
                 continue;
             };
@@ -168,4 +217,73 @@ fn fits(out: &mut Out, blank: &crate::File) -> Result<bool> {
     let limits = crate::transaction::SemanticLimits::default();
     Ok(out.items.len() < limits.max_operations()
         && super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
+}
+
+#[cfg(test)]
+thread_local! {
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[test]
+fn a_shared_picture_is_read_once_even_if_its_first_section_gives_way() {
+    use crate::{Key, NewNode, create};
+    use litchi_core::FileFormat;
+    let blank = create(FileFormat::Odt).unwrap();
+    let section = |file: &crate::File, name: &str| {
+        file.add(
+            "/body",
+            NewNode::wire("section").prop(Key::wire("name"), name.to_owned()),
+        )
+        .unwrap()
+        .file
+    };
+    let first = section(&blank, "first");
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+    let pic = NewNode::wire("picture").prop(Key::wire("src"), png);
+    let first = first.add("/body/section[1]/p[1]", pic).unwrap().file;
+    let member = first
+        .get("/body/section[1]/p[1]/frame[1]/picture[1]")
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "src")
+        .unwrap()
+        .to_string();
+    let second = section(&first, "second")
+        .add(
+            "/body/section[2]/p[1]",
+            NewNode::wire("picture").prop(Key::wire("src"), format!("odf:{member}")),
+        )
+        .unwrap()
+        .file;
+    let mut out = Out::new(FileFormat::Odt);
+    out.marks.blocks.writing = true;
+    let before = out.frames.checkpoint();
+    READS.set(0);
+    for i in 1..=2 {
+        let path = format!("/body/section[{i}]/p[1]");
+        emit(
+            &mut out,
+            &second.get(&format!("{path}/frame[1]")).unwrap(),
+            &path,
+        )
+        .unwrap();
+        if i == 1 {
+            out.frames.rollback(before, &mut out.items);
+            out.items.clear();
+        }
+    }
+    assert_eq!(READS.get(), 1);
+    assert_eq!(
+        out.items[0]
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("src"))
+            .unwrap()
+            .as_text(),
+        Some(png)
+    );
 }

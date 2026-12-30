@@ -240,7 +240,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             budget = next;
         } else {
             out.marks.rollback(marks);
-            out.frames.rollback(frames);
+            out.frames.rollback(frames, &mut out.items);
             if !safe
                 || !section.is_some_and(|path| simplify(out, start, &path))
                 || out.items.len() > limit
