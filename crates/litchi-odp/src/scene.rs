@@ -59,7 +59,7 @@ pub(crate) use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
-    Scope, ShapeAction, SlideContent, StoryRef,
+    Scope, ShapeAction, SlideContent, StoryRef, TextAction, TextPosition,
 };
 pub(crate) use publication::{apply_changes, apply_reporting};
 pub use styles::{

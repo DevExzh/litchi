@@ -31,6 +31,8 @@ mod placement;
 mod reporting;
 #[path = "odp_slide/sequence.rs"]
 mod sequence;
+#[path = "odp_slide/structure.rs"]
+mod structure;
 #[path = "odp_slide/warnings.rs"]
 mod warnings;
 

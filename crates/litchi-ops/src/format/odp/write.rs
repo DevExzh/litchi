@@ -25,6 +25,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
 mod stack;
+mod story;
 pub(crate) use stack::{effective, move_to_with_limits};
 mod text;
 use text::format_story;
@@ -508,6 +509,7 @@ fn commit_reporting(
                 && matches!(
                     c,
                     Change::InsertParagraph { .. }
+                        | Change::InsertParagraphBefore { .. }
                         | Change::SetStoryText { .. }
                         | Change::SetParagraphText { .. }
                 )
@@ -866,6 +868,9 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     let left = crate::path::resolve::get(&nav, &left)?;
     let right = crate::path::resolve::get(&nav, &right)?;
     let change = match (left.item(), right.item()) {
+        (Item::Paragraph(..), Item::Paragraph(..)) | (Item::Run(..), Item::Run(..)) => {
+            story::swap(&left, &right)?
+        },
         (Item::Slide(first), Item::Slide(second)) => Change::SwapPages {
             first: *first,
             second: *second,

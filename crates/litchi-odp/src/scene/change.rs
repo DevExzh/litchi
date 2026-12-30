@@ -10,6 +10,7 @@ mod group;
 mod request;
 mod stack;
 mod story;
+pub use story::{TextAction, TextPosition};
 pub use request::Change;
 mod fragment;
 pub(crate) use fragment::{Fragment, Plan};

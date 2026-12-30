@@ -207,6 +207,7 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     let node = crate::path::resolve::get(&nav, &path)?;
     let scene = file.scene()?;
     let change = match node.item() {
+        Item::Paragraph(..) | Item::Run(..) => super::story::move_text(&node, &placement)?,
         Item::Slide(page) => {
             let count = scene.pages().len();
             let to = destination(file, *page, count, &placement, None, &[])?;

@@ -18,6 +18,9 @@ pub(crate) fn add_with_limits(
     file.package()?;
     let nav = Nav::new(file);
     let parent = crate::path::resolve::get(&nav, &parent)?;
+    if let Some(path) = node.copy_source() {
+        return super::story::copy(&parent,path,&node,limits);
+    }
     let kind = node.kind_name().to_ascii_lowercase();
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
@@ -85,7 +88,11 @@ pub(crate) fn add_with_limits(
                 .story(&story)
                 .map_or(0, |story| story.paragraphs().len());
             let index = insertion_index(file, count, node.placement(), Kind::Paragraph)?;
-            let mut changes = vec![Change::InsertParagraph { story: story.clone(), index, text }];
+            let mut changes = vec![if matches!(node.placement(),Some(Placement::Before(_))) {
+                Change::InsertParagraphBefore { story: story.clone(), index, text }
+            } else {
+                Change::InsertParagraph { story: story.clone(), index, text }
+            }];
             if !values.format.is_empty() {
                 changes.push(Change::SetTextProperties {
                     story,
