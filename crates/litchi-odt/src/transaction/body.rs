@@ -8,6 +8,60 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Insert an outline index and return its zero-based position. An explicit
+    /// cache count wraps that many consecutive paragraphs at the insertion point.
+    ///
+    /// # Errors
+    /// Fails on invalid settings, namespace conflicts or placement inside an index.
+    pub fn insert_contents(
+        &mut self,
+        placement: crate::body::Placement,
+        update: &crate::body::ContentsUpdate,
+        cache: Option<usize>,
+    ) -> FamilyResult<usize> {
+        let mut index = 0;
+        self.stage_body(|edits, body| {
+            index = edits.add_contents(body, placement, update, cache)?;
+            Ok(())
+        })?;
+        Ok(index)
+    }
+
+    /// Update an outline index, or remove it when no settings are supplied.
+    /// Returns whether the cached result or its settings changed.
+    ///
+    /// # Errors
+    /// Fails for an unknown index, invalid settings or uneditable content.
+    pub fn edit_contents(
+        &mut self,
+        index: usize,
+        update: Option<&crate::body::ContentsUpdate>,
+        refresh: bool,
+    ) -> FamilyResult<bool> {
+        let mut changed = false;
+        self.stage_body(|edits, body| {
+            changed = edits.edit_contents(body, index, update, refresh)?;
+            Ok(())
+        })?;
+        Ok(changed)
+    }
+
+    /// Entries awaiting layout in the most recent outline index edit.
+    #[doc(hidden)]
+    pub fn missing_index_pages(&self) -> usize {
+        self.body
+            .as_ref()
+            .map_or(0, |body| body.missing_index_pages)
+    }
+
+    /// Whether an edited source needs its cached entries updated by Writer.
+    #[doc(hidden)]
+    pub fn kept_index_entries(&self) -> bool {
+        self.body
+            .as_ref()
+            .is_some_and(|body| body.kept_index_entries)
+    }
+
     /// Changes the author, date, initials or state of a comment.
     ///
     /// # Errors
