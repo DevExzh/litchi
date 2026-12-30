@@ -969,6 +969,12 @@ impl Workbook {
             .transpose()
     }
 
+    /// Whether the workbook requests a full calculation when opened.
+    #[must_use]
+    pub fn full_calculation_on_load(&self) -> bool {
+        self.inner.settings.full_calc_on_load
+    }
+
     /// The explicit calculation mode from the workbook's calculation properties.
     pub fn calculation_mode(&self) -> Result<Option<crate::calculation_properties::Mode>> {
         self.inner

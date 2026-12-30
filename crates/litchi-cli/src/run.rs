@@ -817,6 +817,7 @@ fn write(
     out: &mut impl Write,
 ) -> Result<u8> {
     let file = crate::limits::open(path)?;
+    let review = render::review_action(&item);
     let commit = file.apply_with(item, &options(policy))?;
     let warned = partial(policy, &commit.value().warnings);
     if !json {
@@ -825,7 +826,7 @@ fn write(
     let changed = commit.diagnostics().changed();
     let saved = publish(commit.file(), changed, output)?;
     let report = Report {
-        results: vec![ItemJson::applied(0, commit.value())],
+        results: vec![ItemJson::applied(0, commit.value(), review)],
         summary: Summary {
             total: 1,
             executed: 1,

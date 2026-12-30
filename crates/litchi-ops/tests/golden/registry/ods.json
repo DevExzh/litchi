@@ -4086,7 +4086,7 @@
       "context": "logical-row-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Row shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift."
+      "reason": "Row shifts can stop if they would split a merge, push data off the sheet or leave a note, drawing or reference in the wrong place."
     },
     {
       "subject": "operation",
@@ -4095,7 +4095,7 @@
       "context": "logical-column-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Column shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift."
+      "reason": "Column shifts can stop if they would split a merge, push data off the sheet or leave a note, drawing or reference in the wrong place."
     },
     {
       "subject": "operation",

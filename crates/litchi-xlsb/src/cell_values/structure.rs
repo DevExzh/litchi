@@ -3172,9 +3172,10 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         }
     }
     package.replace_part_payloads(replacements)?;
-    catalog::publish(workbook, package, &|first, last| {
+    let recalculate = catalog::any_internal_range(workbook, &|first, last| {
         first < position && position <= last
-    })?;
+    });
+    catalog::publish(workbook, package, recalculate)?;
     Ok(())
 }
 
@@ -3818,16 +3819,21 @@ fn rewrite_volatile_dependencies_insert(
 /// Apply one source-catalog sheet removal. All physical graph work is done on
 /// a package clone and adopted only after a strict workbook reparse succeeds.
 fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<bool> {
-    let package = removal_candidate(workbook, positions)?;
-    catalog::publish(workbook, package, &|first, last| {
-        positions
-            .get(positions.partition_point(|&p| p < first))
-            .is_some_and(|&p| p <= last)
-    })?;
+    let (package, redirected) = removal_candidate(workbook, positions)?;
+    let recalculate = redirected
+        || catalog::any_internal_range(workbook, &|first, last| {
+            positions
+                .get(positions.partition_point(|&p| p < first))
+                .is_some_and(|&p| p <= last)
+        });
+    catalog::publish(workbook, package, recalculate)?;
     Ok(true)
 }
 
-fn removal_candidate(workbook: &Workbook, positions: &[usize]) -> Result<litchi_opc::OpcPackage> {
+fn removal_candidate(
+    workbook: &Workbook,
+    positions: &[usize],
+) -> Result<(litchi_opc::OpcPackage, bool)> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
     let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
@@ -3851,17 +3857,22 @@ fn removal_candidate(workbook: &Workbook, positions: &[usize]) -> Result<litchi_
         .collect::<Vec<_>>();
     let (roots, modeled_parts) =
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
-    reject_unmodeled_binary_sheet_name_dependencies(&workbook.package)?;
+    let dropped_tables = children::check_sources(workbook, &modeled_parts, &removed)?;
     let mut names = super::names::Scoped::new(workbook, &removed);
     reject_surviving_binary_sheet_dependencies(
         &workbook.package,
         &modeled_parts,
-        &bundle_records,
-        &removed,
+        &dropped_tables,
         workbook.raw_limits_value(),
         &mut names,
     )?;
-    reject_sheet_xml_dependencies(&workbook.package, &modeled_parts, &bundle_records, &removed)?;
+    reject_sheet_xml_dependencies(
+        workbook,
+        &modeled_parts,
+        &bundle_records,
+        &removed,
+        &dropped_tables,
+    )?;
 
     for (position, tab) in workbook.sheets().enumerate() {
         if removed[position] {
@@ -3957,8 +3968,8 @@ fn removal_candidate(workbook: &Workbook, positions: &[usize]) -> Result<litchi_
         &roots,
         &modeled_parts,
     )?;
-    names.prune(workbook, &mut package)?;
-    Ok(package)
+    let redirected = names.prune(workbook, &mut package)?;
+    Ok((package, redirected))
 }
 
 fn validate_sheet_removal_positions(
@@ -4147,14 +4158,15 @@ fn modeled_sheet_removal_parts(
         }
     }
 
-    // Catalog entries may reach the roots. Every other incoming edge
-    // must itself belong to the validated removal set.
+    // A remaining drawing can still own a picture on the deleted tab.
+    // Keep shared leaves, except for the sheet-specific binary index.
+    let mut shared = HashSet::new();
     for relationship in package.rels().iter() {
         if relationship.target_mode() != litchi_opc::TargetMode::Internal {
             continue;
         }
         let target = canonical_sheet_removal_target(package, relationship)?;
-        if modeled.iter().any(|part| part.is_equivalent_to(&target)) {
+        if modeled.contains(&target) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
@@ -4169,8 +4181,7 @@ fn modeled_sheet_removal_parts(
                 continue;
             }
             let target = canonical_sheet_removal_target(package, relationship)?;
-            let Some(selected_target) = modeled.iter().find(|part| part.is_equivalent_to(&target))
-            else {
+            let Some(selected_target) = modeled.get(&target) else {
                 continue;
             };
             let target_is_root = roots
@@ -4182,6 +4193,13 @@ fn modeled_sheet_removal_parts(
                 modeled.contains(source.partname())
             };
             if !allowed {
+                if !target_is_root
+                    && !index_owners.contains(selected_target)
+                    && package.get_part(selected_target)?.rels().is_empty()
+                {
+                    shared.insert(target);
+                    continue;
+                }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
@@ -4191,33 +4209,14 @@ fn modeled_sheet_removal_parts(
         }
     }
 
+    modeled.retain(|part| !shared.contains(part));
     Ok((roots, modeled))
-}
-
-fn reject_unmodeled_binary_sheet_name_dependencies(package: &litchi_opc::OpcPackage) -> Result<()> {
-    const XLSB_PIVOT_CACHE_DEFINITION_CONTENT_TYPE: &str =
-        "application/vnd.ms-excel.pivotCacheDefinition";
-    if package.iter_parts().any(|part| {
-        part.content_type()
-            .eq_ignore_ascii_case(XLSB_PIVOT_CACHE_DEFINITION_CONTENT_TYPE)
-            || part
-                .content_type()
-                .eq_ignore_ascii_case("application/vnd.ms-excel.table")
-    }) {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit",
-            "sheet removal requires a disposition for XLSB pivot-cache or table formula dependencies",
-        ));
-    }
-    Ok(())
 }
 
 fn reject_surviving_binary_sheet_dependencies(
     package: &litchi_opc::OpcPackage,
     removed_parts: &HashSet<PackURI>,
-    records: &[crate::package::records::BundleSheetRecord],
-    removed: &[bool],
+    dropped_tables: &HashSet<u32>,
     raw_limits: crate::raw::Limits,
     names: &mut super::names::Scoped,
 ) -> Result<()> {
@@ -4225,9 +4224,7 @@ fn reject_surviving_binary_sheet_dependencies(
         if !part
             .content_type()
             .eq_ignore_ascii_case(WORKSHEET_CONTENT_TYPE)
-            || removed_parts
-                .iter()
-                .any(|removed| removed.is_equivalent_to(part.partname()))
+            || removed_parts.contains(part.partname())
         {
             continue;
         }
@@ -4250,7 +4247,12 @@ fn reject_surviving_binary_sheet_dependencies(
                 | kind::D_VAL14
                 | kind::BEGIN_CF_RULE14
                 | kind::CFVO14 => {
-                    names.retain_rule(record.kind(), record.payload(), raw_limits)?;
+                    names.retain_rule(
+                        record.kind(),
+                        record.payload(),
+                        raw_limits,
+                        dropped_tables,
+                    )?;
                 },
                 kind::H_LINK => {
                     let hyperlink =
@@ -4276,87 +4278,15 @@ fn reject_surviving_binary_sheet_dependencies(
                                 "sheet removal requires a disposition for a non-external surviving BrtHLink relationship",
                             ));
                         }
-                        continue;
                     }
-                    let Some(location) = hyperlink.location.as_deref() else {
-                        continue;
-                    };
-                    if internal_hyperlink_targets_removed_sheet(location, records, removed) {
-                        return Err(Error::refused(
-                            litchi_core::edit::RefusalKind::UnsupportedContent,
-                            "edit",
-                            "sheet removal requires a disposition for a surviving BrtHLink internal location",
-                        ));
-                    }
+                    // Excel leaves a hyperlink's textual subaddress intact
+                    // when its target tab is deleted, even for internal links.
                 },
                 _ => {},
             }
         }
     }
     Ok(())
-}
-
-fn internal_hyperlink_targets_removed_sheet(
-    location: &str,
-    records: &[crate::package::records::BundleSheetRecord],
-    removed: &[bool],
-) -> bool {
-    let mut location = location.trim();
-    if let Some(stripped) = location.strip_prefix('#') {
-        location = stripped;
-    }
-    let (sheet, quoted) = if location.starts_with('\'') {
-        let bytes = location.as_bytes();
-        let mut index = 1usize;
-        let mut close = None;
-        while index < bytes.len() {
-            if bytes[index] != b'\'' {
-                index = index.saturating_add(1);
-                continue;
-            }
-            if bytes.get(index.saturating_add(1)) == Some(&b'\'') {
-                index = index.saturating_add(2);
-                continue;
-            }
-            close = Some(index);
-            break;
-        }
-        let Some(close) = close else {
-            return true;
-        };
-        if bytes.get(close.saturating_add(1)) != Some(&b'!') {
-            return true;
-        }
-        (&location[1..close], true)
-    } else {
-        let Some(separator) = location.find('!') else {
-            return true;
-        };
-        (&location[..separator], false)
-    };
-    let mut unquoted = sheet.trim();
-    if unquoted.starts_with('[') {
-        return false;
-    }
-    if quoted && unquoted.contains("''") {
-        let mut decoded = String::with_capacity(unquoted.len());
-        let mut chars = unquoted.chars();
-        while let Some(character) = chars.next() {
-            if character == '\'' && chars.as_str().starts_with('\'') {
-                decoded.push('\'');
-                chars.next();
-            } else {
-                decoded.push(character);
-            }
-        }
-        unquoted = decoded.as_str();
-        return records.iter().enumerate().any(|(position, record)| {
-            removed.get(position).copied().unwrap_or(false) && excel_name_eq(unquoted, &record.name)
-        });
-    }
-    records.iter().enumerate().any(|(position, record)| {
-        removed.get(position).copied().unwrap_or(false) && excel_name_eq(unquoted, &record.name)
-    })
 }
 
 fn canonical_sheet_removal_target(
@@ -4387,18 +4317,12 @@ fn remove_modeled_sheet_parts(
             source,
         })?;
     for part in package.iter_parts() {
-        if modeled
-            .iter()
-            .any(|removed| removed.is_equivalent_to(part.partname()))
-        {
+        if modeled.contains(part.partname()) {
             to_remove.push(part.partname().clone());
         }
     }
     for part in package.iter_parts() {
-        if to_remove
-            .iter()
-            .any(|partname| partname.is_equivalent_to(part.partname()))
-        {
+        if modeled.contains(part.partname()) {
             continue;
         }
         for relationship in part.rels().iter() {
@@ -4438,11 +4362,13 @@ fn remove_modeled_sheet_parts(
 }
 
 fn reject_sheet_xml_dependencies(
-    package: &litchi_opc::OpcPackage,
+    workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     records: &[crate::package::records::BundleSheetRecord],
     removed: &[bool],
+    dropped_tables: &HashSet<u32>,
 ) -> Result<()> {
+    let package = &workbook.package;
     let mut replacement_name = "__litchi_removed_sheet__".to_string();
     let mut suffix = 0usize;
     while records
@@ -4467,9 +4393,7 @@ fn reject_sheet_xml_dependencies(
         return Ok(());
     }
     for part in package.iter_parts() {
-        if removed_parts
-            .iter()
-            .any(|removed| removed.is_equivalent_to(part.partname()))
+        if removed_parts.contains(part.partname())
             || part
                 .content_type()
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
@@ -4487,13 +4411,14 @@ fn reject_sheet_xml_dependencies(
         if !(content_type.contains("xml") || part_name.ends_with(".vml")) {
             continue;
         }
-        if litchi_ooxml_common::xml::sheet_name::rewrite(
+        let xml = children::check_xml(
+            workbook,
+            dropped_tables,
+            &content_type,
             package.get_part(part.partname())?.blob(),
-            &renames,
-            &[],
-            excel_name_eq,
-        )?
-        .is_some()
+        )?;
+        if litchi_ooxml_common::xml::sheet_name::rewrite(&xml, &renames, &[], excel_name_eq)?
+            .is_some()
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -4822,8 +4747,8 @@ fn check_formula_targets(
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal requires a disposition for a formula referencing a removed tab",
+                "remove_sheet",
+                "a formula refers to a table or name on this sheet. Redirect it in Excel before deleting the sheet",
             ));
         }
     }
@@ -5287,7 +5212,8 @@ fn apply_sheet_order(
     let package = order_candidate(workbook, order, &inverse, &|first, last| {
         Ok(catalog::endpoints(&inverse, moved, first, last))
     })?;
-    catalog::publish(workbook, package, &|first, last| first != last)?;
+    let recalculate = catalog::any_internal_range(workbook, &|first, last| first != last);
+    catalog::publish(workbook, package, recalculate)?;
     Ok(true)
 }
 
@@ -5450,14 +5376,11 @@ fn check_catalog_dependencies(
             || content_type == "application/vnd.ms-excel.timelinecache+xml"
             || content_type == "application/vnd.ms-excel.timeline+xml"
             || content_type.eq_ignore_ascii_case(crate::data_model::DATA_MODEL_CONTENT_TYPE)
-            || content_type.eq_ignore_ascii_case(
-                crate::package::connections::package::CONNECTIONS_CONTENT_TYPE,
-            )
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
-                "remove the sheet in Excel to update its slicer, timeline, data model or connection dependencies",
+                "remove the sheet in Excel to update its slicer, timeline or data model dependencies",
             ));
         }
     }

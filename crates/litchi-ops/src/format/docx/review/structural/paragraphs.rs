@@ -87,14 +87,19 @@ pub(super) fn merge_paragraphs(
                 ));
             }
             empty_chain = empty_chain && index.blank(index.paragraph_content(last));
-            let mut blocked = |error| {
+            let mut blocked = |error: crate::Error| -> Result<()> {
+                let before = trial.blocked.len();
                 for p in preceding.iter().map(|entry| entry.0).chain([last]) {
                     let (kind, at) = merge[&index.elements[p].start];
                     if matches!(kind, R::ParagraphMarkInsert | R::ParagraphMarkDelete) {
-                        trial.chain.push(at);
+                        trial.blocked.push((at, error.clone()));
                     }
                 }
-                error
+                if trial.collect && trial.blocked.len() > before {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
             };
             let following = match index.following_paragraph(last, revision, empty_chain) {
                 // Only the mark is selected. If the following block cannot
@@ -107,7 +112,11 @@ pub(super) fn merge_paragraphs(
                 {
                     break;
                 },
-                result => result.map_err(&mut blocked)?,
+                Err(error) => {
+                    blocked(error)?;
+                    continue 'paragraphs;
+                },
+                Ok(result) => result,
             };
             let Some(boundary) = following else {
                 // The final mark belongs to its story. There is no paragraph
@@ -137,10 +146,11 @@ pub(super) fn merge_paragraphs(
                     edits.push((index.elements[last].range(), Vec::new()));
                     continue 'paragraphs;
                 }
-                return Err(blocked(unsupported_kind(
+                blocked(unsupported_kind(
                     revision,
                     "cannot join this paragraph to a following paragraph in the same story",
-                )));
+                ))?;
+                continue 'paragraphs;
             };
             consumed.insert(boundary.next);
             target = boundary.next_block;
@@ -191,6 +201,9 @@ pub(super) fn merge_paragraphs(
             let at = index.paragraph_content(last).start;
             edits.push((at..at, prefix));
         }
+    }
+    if let Some((_, error)) = trial.blocked.first() {
+        return Err(error.clone());
     }
     if edits.is_empty() {
         Ok(xml.clone())

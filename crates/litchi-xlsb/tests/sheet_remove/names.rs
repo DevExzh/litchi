@@ -160,3 +160,62 @@ fn promotion_preserves_the_same_sheet_link_across_later_deletions() {
         (1, -2, -2)
     );
 }
+
+#[test]
+fn a_live_local_name_rebinds_to_the_workbook_declaration_in_either_order() {
+    for local_first in [true, false] {
+        let mut builder = Builder::new();
+        builder.add_worksheet(builder::Worksheet::new("Old"));
+        let mut keep = builder::Worksheet::new("Keep");
+        let local = if local_first { 1 } else { 3 };
+        keep.set_cell_formula_binary(
+            0,
+            0,
+            CellValue::Float(42.0),
+            litchi_xlsb::ParsedFormula {
+                rgce: vec![0x43, local, 0, 0, 0],
+                rgcb: Vec::new(),
+            },
+            false,
+            0,
+        );
+        builder.add_worksheet(keep);
+        let mut declarations = [
+            ("SALES", Some(0), vec![0x43, 2, 0, 0, 0]),
+            ("OnlyLocal", Some(0), vec![0x1e, 42, 0]),
+            ("Sales", None, vec![0x1e, 7, 0]),
+        ];
+        if !local_first {
+            declarations.swap(0, 2);
+        }
+        for (name, scope, formula) in declarations {
+            builder.add_named_range(NamedRange::new(name.into(), scope).with_formula(formula));
+        }
+        let (source, app) = with_titles(builder.build().unwrap(), &["Old!SALES", "Sales"]);
+        let mut edit = source.edit().unwrap();
+        edit.remove_sheet("Old").unwrap();
+        let commit = edit.commit().unwrap();
+        let after = commit.package();
+        assert_eq!(named_range_scopes(after), [("Sales".to_owned(), u32::MAX)]);
+        let book = after.workbook().unwrap();
+        assert!(book.calc().has(litchi_xlsb::calc::Opts::FULL_ON_LOAD));
+        assert_eq!(
+            book.defined_name_entries().unwrap()[0].formula.as_deref(),
+            Some("7")
+        );
+        let CellValue::Formula { formula, .. } = super::cell_by_name(after, "Keep") else {
+            panic!("expected the surviving formula");
+        };
+        assert_eq!(formula, "Sales");
+        let xml = std::str::from_utf8(after.opc_package().get_part(&app).unwrap().blob()).unwrap();
+        assert!(
+            !xml.contains("Old!") && xml.matches("Sales").count() == 1,
+            "{xml}"
+        );
+        let undo = after.apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}

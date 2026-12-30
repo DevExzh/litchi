@@ -335,7 +335,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         Default::default()
     };
     let (reachable, sheet_parts) = package.remove_detached_parts(previous, BrokenTarget::Report)?;
-    scan_removal_dependencies(&base, &parts, &removed, reachable)?;
+    scan_removal_dependencies(&base, &mut parts, &removed, reachable)?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
     let mut sort_keys = base.sort_keys();
@@ -466,7 +466,7 @@ fn ensure_exclusive_sheet_incoming(
 
 fn scan_removal_dependencies(
     workbook: &Workbook,
-    parts: &[PartChange],
+    parts: &mut Vec<PartChange>,
     removed: &BTreeSet<usize>,
     live: std::collections::HashSet<PackURI>,
 ) -> Result<()> {
@@ -491,6 +491,11 @@ fn scan_removal_dependencies(
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let positions = (0..catalog.len())
+        .map(|i| if removed.contains(&i) { usize::MAX } else { i })
+        .collect::<Vec<_>>();
+    let order = raw::reference_edit::SheetOrder::new(&catalog, &positions, None)
+        .map_err(Error::SheetNameDependency)?;
     let mut reachable: Vec<_> = live.into_iter().collect();
     reachable.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     for uri in &reachable {
@@ -502,7 +507,11 @@ fn scan_removal_dependencies(
             .iter()
             .find(|change| &change.uri == uri)
             .map_or(part.blob(), |change| change.after.as_slice());
-        let Some(hit) = raw::reference_scan::scan(content, &targets)? else {
+        let mut edits = raw::reference_scan::Rewrites::new(content, order.as_ref());
+        let Some(hit) = raw::reference_scan::scan(&mut edits, &targets)? else {
+            if let Some(after) = edits.finish() {
+                compose_part(parts, workbook, uri, |_| Ok(after))?;
+            }
             continue;
         };
         let sheet = targets
@@ -614,12 +623,12 @@ pub(super) fn ensure_reorder_supported(
 }
 
 pub(super) fn verify_defined_name_scopes(
-    source: &raw::Catalog,
+    source: &[raw::DefinedName],
     catalog: &raw::Catalog,
     base_len: usize,
     order: &[Target],
 ) -> Result<()> {
-    if catalog.defined_names.len() != source.defined_names.len() {
+    if catalog.defined_names.len() != source.len() {
         return Err(invalid(
             "workbook reorder changed the effective defined-name count",
         ));
@@ -644,7 +653,7 @@ pub(super) fn verify_defined_name_scopes(
     if old_to_new.contains(&usize::MAX) {
         return Err(invalid("defined-name scope map omits a sheet identity"));
     }
-    for (before, after) in source.defined_names.iter().zip(&catalog.defined_names) {
+    for (before, after) in source.iter().zip(&catalog.defined_names) {
         let expected_scope =
             match before.local_sheet_id {
                 None => None,

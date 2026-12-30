@@ -199,10 +199,23 @@ impl Edit {
                 "inserted lines exceed the worksheet or history limit",
             ));
         }
-        if action == Action::Delete {
-            shift.blank = shift.is_blank(self.staged.blob(&self.staged.worksheet(sheet)?)?)?;
-        }
         let mut candidate = self.clone();
+        if action == Action::Delete {
+            let uri = self.staged.worksheet(sheet)?;
+            let (blank, expand) = shift.deletion(self.staged.blob(&uri)?)?;
+            shift.blank = blank;
+            if !expand.is_empty() {
+                let cells = crate::cell_values::workbook::read_with_limits_and_leniency(
+                    self.staged.opc(),
+                    &uri,
+                    book.semantic_limits().cell_values_value(),
+                    book.leniency(),
+                )?;
+                candidate
+                    .staged
+                    .replace_worksheet(&uri, cells.into_draft().expand_shared(&expand)?)?;
+            }
+        }
         let changed = shift.apply(&mut candidate, lines)?;
         if changed {
             *self = candidate;
@@ -232,8 +245,13 @@ impl Shift<'_> {
         self.action == Action::Delete && (self.at..self.at + self.count).contains(&n)
     }
 
-    fn is_blank(&self, data: &[u8]) -> Result<bool> {
+    // Check the requested band before a formula on any sheet can mask
+    // the range that the caller must include.
+    fn deletion(&self, data: &[u8]) -> Result<(bool, Vec<usize>)> {
         let mut row = 0;
+        let mut blank = true;
+        let mut expand = Vec::new();
+        let mut touches_group = false;
         for record in Records::new(data, self.limits) {
             let r = record?;
             match r.kind() {
@@ -242,12 +260,49 @@ impl Shift<'_> {
                 k if is_cell_kind(k)
                     && self.removed(if self.rows { row } else { get(r.payload(), 0)? }) =>
                 {
-                    return Ok(false);
+                    blank = false;
+                },
+                k @ (kind::ARR_FMLA | kind::TABLE | kind::SHR_FMLA) => {
+                    let area = crate::formula::Range::parse_binary(r.payload(), self.limits)?;
+                    let (a, b) = if self.rows {
+                        (area.row_first, area.row_last)
+                    } else {
+                        (area.col_first, area.col_last)
+                    };
+                    let overlaps = a < self.at + self.count && b >= self.at;
+                    // Keep unrelated templates verbatim. The ordinary grid
+                    // shifter cannot translate offsets relative to each member.
+                    if k == kind::SHR_FMLA
+                        && (overlaps
+                            || self
+                                .formulas(
+                                    k,
+                                    &mut r.payload().to_vec(),
+                                    true,
+                                    b < self.at,
+                                    &Effects::default(),
+                                )
+                                .map_or(true, |impact| impact.changed))
+                    {
+                        expand.push(r.offset());
+                    }
+                    if overlaps {
+                        if k != kind::SHR_FMLA && !(self.removed(a) && self.removed(b)) {
+                            return Err(crate::cell_values::worksheet::partial_result_group(
+                                area,
+                                k == kind::TABLE,
+                            ));
+                        }
+                        touches_group = true;
+                    }
                 },
                 _ => {},
             }
         }
-        Ok(true)
+        if !touches_group {
+            expand.clear();
+        }
+        Ok((blank, expand))
     }
 
     #[inline(never)]

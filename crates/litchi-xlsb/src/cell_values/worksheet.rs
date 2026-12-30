@@ -6,6 +6,8 @@
 //! Source-bound worksheet-cell snapshots and structural edits.
 
 mod defaults;
+mod groups;
+pub(crate) use groups::{Assignment, partial_result_group};
 
 use crate::formula::Range;
 use crate::leniency::{
@@ -827,7 +829,11 @@ enum FormulaGroupKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FormulaGroupRange {
+pub(super) struct FormulaGroupRange {
+    offset: usize,
+    // The cell stored before a shared definition. It need not be the
+    // top left cell when the group is not a rectangle.
+    anchor: Reference,
     kind: FormulaGroupKind,
     range: Range,
 }
@@ -840,6 +846,9 @@ impl FormulaGroupRange {
 
 #[derive(Debug, Clone)]
 struct SourceMetadata {
+    // A replacement payload at a definition's original offset, or empty to drop it.
+    definitions: BTreeMap<usize, Vec<u8>>,
+    expanded_bytes: usize,
     defaults: defaults::Defaults,
     source_cells: BTreeSet<Reference>,
     formula_groups: Vec<FormulaGroupRange>,
@@ -953,11 +962,11 @@ impl Draft {
         Ok(())
     }
 
-    fn source_metadata(&mut self) -> Result<&SourceMetadata> {
+    fn source_metadata(&mut self) -> Result<&mut SourceMetadata> {
         if self.metadata.is_none() {
             self.metadata = Some(scan_source_metadata(&self.source, self.limits)?);
         }
-        self.metadata.as_ref().ok_or(Error::InvalidFormat(
+        self.metadata.as_mut().ok_or(Error::InvalidFormat(
             "worksheet source metadata was not initialized",
         ))
     }
@@ -1407,7 +1416,8 @@ impl Draft {
                 maximum: self.limits.cells,
             });
         }
-        let changed = self.entries.iter().any(Entry::changed)
+        let changed = self.groups_changed()
+            || self.entries.iter().any(Entry::changed)
             || !self.inserted.is_empty()
             || !self.removed.is_empty();
         let after = if changed {
@@ -1416,13 +1426,7 @@ impl Draft {
             Arc::clone(&self.source)
         };
         let snapshot = read_shared(Arc::clone(&after), self.limits, self.leniency)?;
-        let changes = semantic_changes(
-            &self.entries,
-            &self.inserted,
-            &self.removed,
-            &snapshot,
-            maximum,
-        )?;
+        let changes = semantic_changes(&self, &snapshot, maximum)?;
         Ok(Commit {
             snapshot,
             patch: Patch {
@@ -2087,6 +2091,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     let mut formula_group_metadata_invalid = false;
     let mut in_sheet_data = false;
     let mut current_row = None;
+    let mut last_cell = None;
     let mut frt_depth = 0usize;
 
     for item in Records::new(source, limits.raw) {
@@ -2137,6 +2142,7 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
             cell_kind if in_sheet_data && frt_depth == 0 && is_any_cell(cell_kind) => {
                 let row = current_row.ok_or(Error::InvalidFormat("appears before a BrtRowHdr"))?;
                 let reference = Reference::new(row, binary::read_u32_le_at(record.payload(), 0)?)?;
+                last_cell = Some(reference);
                 if source_cells.insert(reference) && source_cells.len() > limits.cells {
                     return Err(Error::Limit {
                         kind: LimitKind::Cells.into(),
@@ -2191,7 +2197,16 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
                                 source: allocation_error,
                             }
                         })?;
-                        formula_groups.push(FormulaGroupRange { kind, range });
+                        let mut anchor = Reference::new(range.row_first, range.col_first)?;
+                        if kind == FormulaGroupKind::Shared {
+                            anchor = last_cell.unwrap_or(anchor);
+                        }
+                        formula_groups.push(FormulaGroupRange {
+                            anchor,
+                            kind,
+                            range,
+                            offset: record.offset(),
+                        });
                     },
                     _ => formula_group_metadata_invalid = true,
                 }
@@ -2205,6 +2220,8 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
         ));
     }
     Ok(SourceMetadata {
+        definitions: BTreeMap::new(),
+        expanded_bytes: 0,
         defaults,
         source_cells,
         formula_groups,
@@ -2812,6 +2829,18 @@ fn rebuild_stream(edit: &Draft) -> Result<Vec<u8>> {
                 metadata_start = None;
                 metadata_flags = 0;
             },
+            kind::SHR_FMLA | kind::ARR_FMLA | kind::TABLE => {
+                match edit
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.definitions.get(&record.offset()))
+                {
+                    None => copy_record(&edit.source, &record, edit.limits.raw, &mut output)?,
+                    Some(payload) if payload.is_empty() => {},
+                    Some(payload) => Encoder::new(&mut output, edit.limits.raw)
+                        .write_record(record.kind(), payload)?,
+                }
+            },
             kind::WS_DIM if !edit.inserted.is_empty() => {
                 let payload = expanded_dimensions(
                     record.payload(),
@@ -3167,15 +3196,9 @@ fn is_any_cell(kind_value: crate::raw::Kind) -> bool {
     is_supported_cell(kind_value)
 }
 
-fn semantic_changes(
-    entries: &[Entry],
-    _inserted: &BTreeMap<Reference, StoredCell>,
-    _removed: &BTreeSet<Reference>,
-    after: &Snapshot,
-    maximum: usize,
-) -> Result<Vec<Change>> {
+fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<Vec<Change>> {
     let mut before_by_reference = BTreeMap::<Reference, StoredCell>::new();
-    for entry in entries {
+    for entry in &draft.entries {
         if before_by_reference
             .insert(entry.original.reference, entry.original.clone())
             .is_some()
@@ -3212,10 +3235,11 @@ fn semantic_changes(
             resource: "semantic cell patch changes",
             source,
         })?;
+    let anchors = draft.changed_array_anchors()?;
     for reference in references {
         let before = before_by_reference.get(&reference);
         let destination = after_by_reference.get(&reference);
-        if before != destination {
+        if before != destination || anchors.contains(&reference) {
             if changes.len() == maximum {
                 return Err(Error::Limit {
                     kind: LimitKind::Changes.into(),

@@ -1909,7 +1909,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 16] = [
+static XLSB_WRITE_GAPS: [GapSpec; 17] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1960,7 +1960,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Use Excel to remove a sheet if shared parts, tables, connections, VBA or a conflicting local name block removal.",
+        reason: "Use Excel to remove a sheet if a table reference, query, connection parameter, VBA project or shared dependency blocks removal.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1970,7 +1970,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
-        reason: "A chart formula, XML reference or hyperlink still points to this sheet, so update it first.",
+        reason: "A chart formula or other XML reference still points to this sheet, so update it first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1978,9 +1978,19 @@ static XLSB_WRITE_GAPS: [GapSpec; 16] = [
             element: ElementKind::Cell,
             context: "formula-groups",
         },
-        code: Code::UnsupportedType,
-        follow_up: "XLSB dependency-aware formula-group removal",
-        reason: "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel.",
+        code: Code::UnsupportedCapability,
+        follow_up: "Select the entire range named in the error.",
+        reason: "Excel requires the entire output range when removing an array or a what-if data table.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Cell,
+            context: "existing-formula-cells",
+        },
+        code: Code::UnsupportedProperty,
+        follow_up: "Select the entire range named in the error.",
+        reason: "Excel requires the entire output range when changing an array or a what-if data table.",
     },
     GapSpec {
         subject: Subject::Operation {

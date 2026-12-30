@@ -84,6 +84,13 @@ pub(crate) fn import(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        edit.clear_result_groups(
+            &mut table
+                .fields()
+                .iter()
+                .map(|f| Reference::new(row + f.row, column + f.column)),
+        )
+        .map_err(native_error)?;
         let mut headers = Headers::read(file, sheet)?;
         let mut summary = Summary::at(origin, table);
         for field in table.fields() {

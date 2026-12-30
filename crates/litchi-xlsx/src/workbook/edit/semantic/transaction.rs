@@ -6,6 +6,7 @@ mod guard;
 mod order;
 mod scalar;
 mod snapshot;
+mod style_order;
 pub(crate) mod table_heading;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
@@ -4099,10 +4100,14 @@ impl Edit {
     /// included; a changed edit of a signed workbook is refused
     /// with [`Error::Signed`].
     pub fn commit(self) -> Result<Commit> {
-        self.finish(None)
+        self.finish(None, None)
     }
 
-    fn finish(mut self, columns: Option<column_format::Formats<'_>>) -> Result<Commit> {
+    fn finish(
+        mut self,
+        columns: Option<column_format::Formats<'_>>,
+        order: Option<&HashMap<Address, usize>>,
+    ) -> Result<Commit> {
         self.normalize_effects()?;
         if columns.is_none() && self.is_empty() {
             let budget = self.capture_budget.clone();
@@ -4187,7 +4192,7 @@ impl Edit {
             requested_defined_names.as_deref(),
         )?;
         let (styles_part_changed, projected_style_count) =
-            lower_style_requests(&base, &mut sheets, &mut added, &mut parts, columns)?;
+            lower_style_requests(&base, &mut sheets, &mut added, &mut parts, columns, order)?;
 
         // Commit reads only the ledger's maximum from here on (`check_patch`
         // measures the published patch), so the style lowering above needs no
@@ -5308,32 +5313,54 @@ impl Edit {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let sheet_titles = if effective_renames.is_empty() {
-            Vec::new()
+        let sheet_titles =
+            if effective_renames.is_empty() && effective_order.is_none() && created.is_empty() {
+                Vec::new()
+            } else {
+                base.inner
+                    .sheets
+                    .iter()
+                    .map(|sheet| sheet.name.as_str())
+                    .collect::<Vec<_>>()
+            };
+        let moved = effective_order
+            .as_ref()
+            .and_then(|order| match order.moves.as_slice() {
+                [step] if !order.swap => Some(step.sheet),
+                _ => None,
+            });
+        let order = if effective_order.is_some() || !created.is_empty() {
+            raw::reference_edit::SheetOrder::new(&sheet_titles, &final_order.base_positions, moved)
+                .map_err(Error::SheetNameDependency)?
         } else {
-            base.inner
-                .sheets
-                .iter()
-                .map(|sheet| sheet.name.as_str())
-                .collect::<Vec<_>>()
+            None
         };
-        if let Some((position, _)) = effective_renames.first() {
+        let mut referenced_workbook = None;
+        if let Some(position) = effective_renames
+            .first()
+            .map(|&(index, _)| index)
+            .or_else(|| order.as_ref().map(|_| moved.unwrap_or(0)))
+        {
             let sheet = base
                 .inner
                 .sheets
-                .get(*position)
-                .ok_or_else(|| invalid("rename context sheet disappeared"))?;
+                .get(position)
+                .ok_or_else(|| invalid("sheet reference context disappeared"))?;
             let mut reference_parts = base
                 .inner
                 .package
                 .iter_parts()
                 .filter(|part| {
                     part.partname() != &base.inner.workbook_uri
-                        && codec::reference_part_named(part.partname(), part.content_type())
+                        && if reference_renames.is_empty() {
+                            codec::sheet_range_part(part.partname(), part.content_type())
+                        } else {
+                            codec::reference_part_named(part.partname(), part.content_type())
+                        }
                 })
                 .map(|part| {
                     (
-                        part.partname().clone(),
+                        part.partname(),
                         part.content_type()
                             == litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES,
                     )
@@ -5341,25 +5368,45 @@ impl Edit {
                 .collect::<Vec<_>>();
             reference_parts.sort_unstable_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
             for (uri, extended_properties) in reference_parts {
-                let part_name = uri.to_string();
-                let part_titles = if extended_properties {
+                let part_titles = if extended_properties && !reference_renames.is_empty() {
                     sheet_titles.as_slice()
                 } else {
                     &[]
                 };
-                codec::compose_part_optional(&mut parts, &base, &uri, |content| {
+                codec::compose_part_optional(&mut parts, &base, uri, |content| {
                     raw::reference_edit::rewrite(
                         content,
                         &reference_renames,
                         raw::reference_edit::Context {
                             sheet: &sheet.name,
-                            position: *position,
-                            part: &part_name,
+                            position,
+                            order: order.as_ref(),
+                            part: uri.as_str(),
                             sheet_titles: part_titles,
                         },
                     )
                 })?;
             }
+            referenced_workbook = raw::reference_edit::rewrite(
+                base.inner
+                    .package
+                    .get_part(&base.inner.workbook_uri)?
+                    .blob(),
+                &reference_renames,
+                raw::reference_edit::Context {
+                    sheet: &sheet.name,
+                    position,
+                    order: order.as_ref(),
+                    part: base.inner.workbook_uri.as_str(),
+                    sheet_titles: &[],
+                },
+            )?;
+            needs_recalculation |= order
+                .as_ref()
+                .is_some_and(raw::reference_edit::SheetOrder::affected);
+        }
+        if let Some((position, _)) = effective_renames.first() {
+            let sheet = &base.inner.sheets[*position];
             for created_sheet in &mut created {
                 let part_name = created_sheet.graph.part.partname().to_string();
                 if let Some(after) = raw::reference_edit::rewrite(
@@ -5368,6 +5415,7 @@ impl Edit {
                     raw::reference_edit::Context {
                         sheet: &sheet.name,
                         position: *position,
+                        order: None,
                         part: &part_name,
                         sheet_titles: &[],
                     },
@@ -5511,29 +5559,19 @@ impl Edit {
         {
             let workbook_part = base.inner.package.get_part(&base.inner.workbook_uri)?;
             let before = workbook_part.blob_arc();
-            let referenced_workbook = if let Some((position, _)) = effective_renames.first() {
-                let sheet = base
-                    .inner
-                    .sheets
-                    .get(*position)
-                    .ok_or_else(|| invalid("rename workbook context disappeared"))?;
-                raw::reference_edit::rewrite(
-                    &before,
-                    &reference_renames,
-                    raw::reference_edit::Context {
-                        sheet: &sheet.name,
-                        position: *position,
-                        part: base.inner.workbook_uri.as_str(),
-                        sheet_titles: &[],
-                    },
-                )?
+            let workbook_input = referenced_workbook.as_deref().unwrap_or(&before);
+            // The source catalog already owns the checked name definitions.
+            // Only rewritten prefixes can change them before scope remapping.
+            let rewritten_names = if referenced_workbook.is_some()
+                && (effective_order.is_some() || !created.is_empty())
+            {
+                Some(
+                    raw::parse_catalog(workbook_input, &base.inner.package.read_limits())?
+                        .defined_names,
+                )
             } else {
                 None
             };
-            let workbook_input = referenced_workbook.as_deref().unwrap_or(&before);
-            let scope_source = (effective_order.is_some() || !created.is_empty())
-                .then(|| raw::parse_catalog(workbook_input, &base.inner.package.read_limits()))
-                .transpose()?;
             let raw_order = effective_order
                 .as_ref()
                 .map(|order| {
@@ -5801,11 +5839,10 @@ impl Edit {
                     }
                 }
                 if effective_order.is_some() || !created.is_empty() {
-                    let source = scope_source.as_ref().ok_or_else(|| {
-                        invalid("defined-name scope source disappeared during verification")
-                    })?;
                     package::verify_defined_name_scopes(
-                        source,
+                        rewritten_names
+                            .as_deref()
+                            .unwrap_or(&base.inner.defined_names),
                         &catalog,
                         base.inner.sheets.len(),
                         &final_order.targets,
@@ -7575,6 +7612,7 @@ impl StyleRequestPlan {
         target: StyleTarget,
         actions: &SheetActions,
         store: Option<&crate::cell::Store>,
+        order: Option<&HashMap<Address, usize>>,
     ) -> Result<()> {
         let request_count = actions
             .fonts
@@ -7599,6 +7637,9 @@ impl StyleRequestPlan {
         addresses.extend(actions.number_formats.keys().copied());
         addresses.sort_unstable();
         addresses.dedup();
+        if let Some(order) = order {
+            litchi_core::private::sort_by_key(&mut addresses, |at| order.get(at).copied());
+        }
         self.requests
             .try_reserve(addresses.len())
             .map_err(|source| allocation("style edit requests", source))?;
@@ -7783,6 +7824,7 @@ fn lower_style_requests(
     added: &mut [Added],
     parts: &mut Vec<PartChange>,
     columns: Option<column_format::Formats<'_>>,
+    order: Option<&HashMap<Address, usize>>,
 ) -> Result<(bool, Option<u32>)> {
     for added in added.iter_mut() {
         normalize_added_style_requests(base, &mut added.actions)?;
@@ -7832,11 +7874,16 @@ fn lower_style_requests(
             data: Arc::clone(data),
             policy: None,
         };
-        plan.add_sheet(StyleTarget::Base(*position), actions, Some(sheet.store()?))?;
+        plan.add_sheet(
+            StyleTarget::Base(*position),
+            actions,
+            Some(sheet.store()?),
+            order,
+        )?;
     }
     for (index, added) in added.iter().enumerate() {
         if has_typed_style_requests(&added.actions) {
-            plan.add_sheet(StyleTarget::Added(index), &added.actions, None)?;
+            plan.add_sheet(StyleTarget::Added(index), &added.actions, None, None)?;
         }
     }
     let defaults = column_format::queue(columns, base, sheets, &mut plan)?;

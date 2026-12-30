@@ -9,13 +9,14 @@ use litchi_ooxml_common::xml::sheet_name::{self, BlockReason, Error as SheetName
 use crate::error::{Error, RenameBlock, Result};
 
 /// One simultaneous source-to-final sheet spelling.
-pub(crate) use litchi_ooxml_common::xml::sheet_name::Rename;
+pub(crate) use litchi_ooxml_common::xml::sheet_name::{Rename, SheetOrder};
 
 /// Semantic error context retained across the physical part boundary.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Context<'a> {
     pub(crate) sheet: &'a str,
     pub(crate) position: usize,
+    pub(crate) order: Option<&'a SheetOrder<'a>>,
     pub(crate) part: &'a str,
     pub(crate) sheet_titles: &'a [&'a str],
 }
@@ -26,11 +27,12 @@ pub(crate) fn rewrite(
     renames: &[Rename<'_>],
     context: Context<'_>,
 ) -> Result<Option<Vec<u8>>> {
-    sheet_name::rewrite(
+    sheet_name::rewrite_with_order(
         content,
         renames,
         context.sheet_titles,
-        crate::sheet::equivalent,
+        &crate::sheet::equivalent,
+        context.order,
     )
     .map_err(|error| map_error(error, context))
 }
@@ -68,6 +70,7 @@ mod tests {
     fn context<'a>(part: &'a str) -> Context<'a> {
         Context {
             sheet: "Data",
+            order: None,
             position: 0,
             part,
             sheet_titles: &["Data"],

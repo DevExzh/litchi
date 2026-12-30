@@ -59,6 +59,13 @@ pub(super) struct Results<'a> {
 }
 
 impl Results<'_> {
+    /// A repeated formula may stand for different relative references.
+    pub(super) fn single_cell(&self, index: usize) -> bool {
+        self.formulas
+            .last()
+            .is_some_and(|f| f.span == index && !f.named && !f.repeated && !f.matrix)
+    }
+
     pub(super) fn database(
         &mut self,
         span: usize,
