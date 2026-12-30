@@ -277,6 +277,16 @@ fn vacant(body: &crate::OutlineTextBody) -> Result<bool> {
     Ok(true)
 }
 
+// Some writers leave all hints empty on a slide with no outline.
+// Use the layout's default slots for placement without changing its SlideAtom.
+fn title_layout(slide: &crate::Slide<'_>) -> Result<super::SlideLayout> {
+    let mut layout = slide.layout().ok_or_else(ambiguous)?;
+    if layout.placeholders == [0; 8] && slide.outline_text_bodies().is_empty() {
+        layout.placeholders = super::hints(layout.geometry, &[0; 8])?;
+    }
+    Ok(layout)
+}
+
 fn check_owner(
     snapshot: &Snapshot,
     slide: &crate::Slide<'_>,
@@ -284,7 +294,7 @@ fn check_owner(
     declared: u32,
     unchanged: bool,
 ) -> Result<()> {
-    let layout = slide.layout().ok_or_else(ambiguous)?;
+    let layout = title_layout(slide)?;
     // Some producers pair a normal title with a subtitle.
     let title_and_subtitle = layout.geometry == Geometry::TitleSlide
         && layout.placeholders == [P::Title as u8, P::SubTitle as u8, 0, 0, 0, 0, 0, 0];
@@ -397,7 +407,7 @@ impl Transaction {
             if self.dual_text_only {
                 return Err(Error::Refused(Refusal::DualFormatSource));
             }
-            let layout = slide.layout().ok_or_else(ambiguous)?;
+            let layout = title_layout(&slide)?;
             let inline = match slide.outline_text_bodies().first() {
                 Some(body) => {
                     let kind = P::try_from(layout.placeholders[0]).map_err(|_| ambiguous())?;

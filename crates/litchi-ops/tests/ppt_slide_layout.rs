@@ -354,6 +354,10 @@ fn titles_keep_their_spaces_paragraphs_and_owner_across_edits_and_replay() {
     for (source, local) in [
         (&blank[..], true),
         (&missing[..], false),
+        (
+            &include_bytes!("../../../test-data/ole/ppt/graph-freeform.ppt")[..],
+            true,
+        ),
         (&inline[..], true),
         (MASTERS, false),
     ] {
