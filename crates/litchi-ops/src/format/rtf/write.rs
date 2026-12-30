@@ -1263,6 +1263,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     let right_bytes = right
         .body_paragraph()
         .map_or(0, |paragraph| paragraph.len());
+    let nodes = (left, right);
     let left = paragraph_position(left)?;
     let right = paragraph_position(right)?;
 
@@ -1294,9 +1295,12 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     let mut edit = native_edit(file, limits)?;
     edit.swap_paragraphs(Position::new(left), Position::new(right))
         .map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
-
-    publish_format(file, native, limits)
+    match edit.commit() {
+        Err(litchi_rtf::edit::Error::Refused(_)) if !file.package().tables().is_empty() => {
+            body::swap(file, nodes.0, nodes.1, limits)
+        },
+        result => publish_format(file, result?, limits),
+    }
 }
 
 fn paragraph_position(node: Node<'_>) -> Result<usize> {

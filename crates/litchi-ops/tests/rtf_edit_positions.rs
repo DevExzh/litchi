@@ -251,3 +251,18 @@ fn moving_the_only_paragraph_between_tables_keeps_two_grids() {
         "Between\nFirst\nMiddle\nA\nB\nSecond\nThird\n",
     );
 }
+
+#[test]
+fn a_preceding_literal_belongs_to_its_original_row() {
+    let src = concat!(
+        r"{\rtf1\ansi\pard Lead \trowd\cellx1200\pard\intbl A\cell\row",
+        r"\trowd\cellx1200\pard\intbl B\cell\row\pard End\par}",
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let added = file
+        .add("/body/tbl[1]", NewNode::wire("tr").at(Placement::Start))
+        .unwrap();
+    assert_eq!(added.file.view(Mode::Text).unwrap(), "\nLead A\nB\nEnd\n");
+    let removed = file.remove("/body/tbl[1]/tr[1]").unwrap();
+    assert_eq!(removed.view(Mode::Text).unwrap(), "B\nEnd\n");
+}

@@ -139,6 +139,18 @@ impl Edit {
         }
         self.ensure_lifecycle_room_for(1)?;
         let source = &self.source;
+        if matches!(change, BodyChange::Move(from) | BodyChange::Swap(from) if *from == at)
+            && at.get()
+                < source.paragraph_count()
+                    + source
+                        .tables()
+                        .iter()
+                        .enumerate()
+                        .filter(|(t, _)| source.table_body_offset(*t).is_some())
+                        .count()
+        {
+            return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
+        }
         edit::ensure_changed_publication_allowed(source)?;
         let (bytes, cut) = paragraph_segments(source)?;
         let mut items = pieces(source, &cut)?;

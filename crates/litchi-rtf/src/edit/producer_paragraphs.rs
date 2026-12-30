@@ -2401,7 +2401,15 @@ fn segment_tokens(
         let structural = marks.next_if_eq(&index).is_some() || deleted.next_if_eq(&index).is_some();
         if state == RootState::Section {
             match token {
-                Token::Control(control) if depth == 1 && !matches!(control, ControlWord::Pard) => {
+                Token::Control(control)
+                    if depth == 1
+                        && !matches!(
+                            control,
+                            ControlWord::Pard
+                                | ControlWord::TableRowDefaults
+                                | ControlWord::InTable
+                        ) =>
+                {
                     continue;
                 },
                 _ => {
@@ -2502,7 +2510,13 @@ fn segment_tokens(
                 }
             },
             Token::Control(ControlWord::TableRowDefaults | ControlWord::InTable)
-                if depth == 1 && !in_destination && state != RootState::Row =>
+                if !in_destination
+                    && state != RootState::Row
+                    && (depth == 1
+                        || (depth == 2
+                            && root_end.is_none()
+                            && matches!(tokens.get(index - 1), Some(Token::OpenBrace))
+                            && matches!(token, Token::Control(ControlWord::TableRowDefaults)))) =>
             {
                 state = RootState::Row;
                 if boundaries.is_empty() && first_start.is_none() {
@@ -2576,6 +2590,12 @@ fn segment_tokens(
                 return Err(Error::unsupported_source(
                     "producer paragraph splicing refuses table rows that do not open and close at the body's root",
                 ));
+            },
+            Token::Control(ControlWord::Section)
+                if depth == 1 && rows.last() == Some(&true) && state == RootState::Normal =>
+            {
+                // Keep the section boundary between grids at its original place.
+                state = RootState::Section;
             },
             Token::Control(ControlWord::SectionBreak)
                 if depth == 1 && !in_destination && state == RootState::Normal =>
