@@ -867,3 +867,39 @@ fn copied_rows_follow_destination_position_and_direction() {
         }
     }
 }
+
+#[test]
+fn transferred_cell_paragraphs_match_word_table_frames() {
+    let bytes = include_bytes!("../../../test-data/word/tables/position-and-width.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    for saved in [
+        file.move_to(FIRST, Placement::inside(OTHER).unwrap())
+            .unwrap(),
+        file.move_to(DRINK, Placement::inside(TABLE).unwrap())
+            .unwrap(),
+        file.swap(FIRST, DRINK).unwrap(),
+        file.add(OTHER, NewNode::copy_from(FIRST)).unwrap().file,
+        file.add(TABLE, NewNode::copy_from(DRINK)).unwrap().file,
+    ] {
+        let package = litchi_doc::Package::from_bytes(&saved.to_bytes().unwrap()).unwrap();
+        for table in package.document().tables().unwrap() {
+            for row in table.iter_rows() {
+                let floating = row.properties().unwrap().positioning.is_some();
+                for cell in row.cells().unwrap() {
+                    for p in cell.paragraphs().unwrap() {
+                        let format = p.properties();
+                        assert_eq!(
+                            format.frame_anchor.is_some(),
+                            floating,
+                            "{}",
+                            cell.text().unwrap()
+                        );
+                        assert_eq!(format.frame_horizontal_position.is_some(), floating);
+                        assert_eq!(format.frame_vertical_position.is_some(), floating);
+                        assert_eq!(format.text_wrap.is_some(), floating);
+                    }
+                }
+            }
+        }
+    }
+}

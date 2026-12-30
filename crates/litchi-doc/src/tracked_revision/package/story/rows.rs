@@ -4,6 +4,14 @@ use super::{PLCFFLD_MOM, Result, RevisionEditor, StoryText};
 use crate::CpRange;
 
 impl StoryText {
+    /// The paragraphs before the final outer row mark, including nested cells.
+    pub(crate) fn cell_layouts_mut(&mut self) -> impl Iterator<Item = &mut Vec<u8>> {
+        let cells = self.paragraphs.len().saturating_sub(1);
+        self.paragraphs[..cells]
+            .iter_mut()
+            .map(|(_, layout)| layout)
+    }
+
     /// Both cell and row terminators are paragraphs ending in a bell.
     pub(crate) fn table_mark(&mut self, editor: &RevisionEditor, cp: u32) -> Result<()> {
         self.text("\u{7}", &editor.character_grpprl_at(cp)?);
