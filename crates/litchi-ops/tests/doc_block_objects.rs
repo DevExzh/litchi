@@ -3,7 +3,7 @@
 
 use base64::Engine as _;
 use litchi_doc::writer::{FloatingPosition, Picture};
-use litchi_ops::{NewNode, Placement, Props, open_bytes};
+use litchi_ops::{File, NewNode, Placement, Props, open_bytes};
 
 #[test]
 fn copied_floating_images_are_independently_replaceable() {
@@ -66,4 +66,74 @@ fn incompatible_floating_picture_names_the_requested_source() {
         .unwrap_err();
     assert_eq!(error.property_wire(), Some("sRc"));
     assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+}
+fn workbook(file: &File) -> Option<Vec<u8>> {
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(file.to_bytes().unwrap()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    ole.open_stream(&["ObjectPool", "_1853584064", "Package"])
+        .ok()
+}
+
+#[test]
+fn removing_the_last_owner_erases_the_embedded_workbook() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.doc").to_vec(),
+    )
+    .unwrap();
+    let path = "/body/p[7]";
+    let original = workbook(&file).unwrap();
+    assert_eq!(original.len(), 18372);
+    let copy = file.add("/body", NewNode::copy_from(path)).unwrap();
+    let one = copy.file.remove(path).unwrap();
+    assert!(workbook(&one).unwrap() == original);
+    let gone = one.remove("/body/p[9]").unwrap();
+    assert!(workbook(&gone).is_none());
+    let commit = file
+        .edit(|tx| {
+            tx.remove(path)?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(workbook(commit.file()).is_none());
+    assert!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == file.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn an_unresolved_object_owner_warns_on_the_removal_item() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult};
+    let mut bytes =
+        include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.doc").to_vec();
+    // Redirect only the workbook's field separator to an absent storage.
+    let mut id = vec![3, 0x6a];
+    id.extend_from_slice(&1853584064u32.to_le_bytes());
+    let at = bytes.windows(id.len()).position(|s| s == id).unwrap();
+    bytes[at + 2] ^= 1;
+    let file = open_bytes(bytes).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[7]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let applied = file.batch(std::slice::from_ref(&remove), mode).unwrap();
+        let ItemResult::Applied(item) = &applied.value()[0] else {
+            panic!("missing removal")
+        };
+        assert!(item.changed);
+        assert!(
+            item.warnings
+                .iter()
+                .any(|w| w.message().contains("ObjectPool"))
+        );
+        assert!(workbook(applied.file()).is_some());
+    }
 }

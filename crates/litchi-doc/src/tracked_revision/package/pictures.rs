@@ -140,7 +140,7 @@ fn replace_block(
 
 /// `flt` values of fields whose result shows an object's cached preview
 /// ([MS-DOC] 2.9.90): `LINK` and `EMBED`.
-const OBJECT_FIELD_TYPES: [u8; 2] = [0x38, 0x3A];
+pub(super) const OBJECT_FIELD_TYPES: [u8; 2] = [0x38, 0x3A];
 
 // DggInfo contains the drawing group followed by story-labelled drawings.
 // An FBSE claiming one reference can serve both the body and a header.

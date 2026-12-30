@@ -2034,6 +2034,7 @@ pub(crate) struct Edit {
     replacement_units: usize,
     auxiliary_changed: bool,
     auxiliary_operations: usize,
+    retained_object: bool,
 }
 
 impl Edit {
@@ -2062,6 +2063,7 @@ impl Edit {
             replacement_units: 0,
             auxiliary_changed: false,
             auxiliary_operations: 0,
+            retained_object: false,
         }
     }
 
@@ -3528,6 +3530,7 @@ impl Edit {
             self.changes,
             self.auxiliary_changed,
             self.editor.advisory_adjustments,
+            self.retained_object,
         );
         let diagnostics = Diagnostics::new(!patch.is_noop());
         Ok(Commit::new(snapshot, patch, diagnostics))
@@ -3603,6 +3606,7 @@ impl Edit {
             self.changes,
             self.auxiliary_changed,
             self.editor.advisory_adjustments,
+            self.retained_object,
         );
         Ok(PackageCommit {
             snapshot,
@@ -3680,6 +3684,7 @@ impl Edit {
                 self.changes,
                 self.auxiliary_changed,
                 self.editor.advisory_adjustments,
+                self.retained_object,
             ))
         })?;
         let diagnostics = Diagnostics::new(!patch.is_noop());
@@ -3783,6 +3788,7 @@ pub(crate) struct Patch {
     changes: Vec<Change>,
     auxiliary_changed: bool,
     pub(crate) advisory_adjustments: Vec<AdvisoryAdjustment>,
+    pub(crate) retained_object: bool,
 }
 
 impl std::fmt::Debug for Patch {
@@ -3804,6 +3810,7 @@ impl Patch {
         changes: Vec<Change>,
         auxiliary_changed: bool,
         advisory_adjustments: Vec<AdvisoryAdjustment>,
+        retained_object: bool,
     ) -> Self {
         Self {
             before,
@@ -3811,6 +3818,7 @@ impl Patch {
             changes,
             auxiliary_changed,
             advisory_adjustments,
+            retained_object,
         }
     }
 
@@ -3940,6 +3948,7 @@ impl Patch {
             changes: self.changes.iter().rev().map(Change::inverse).collect(),
             auxiliary_changed: self.auxiliary_changed,
             advisory_adjustments: self.advisory_adjustments.clone(),
+            retained_object: false,
         }
     }
 

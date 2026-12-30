@@ -145,7 +145,12 @@ impl Edit {
             )
             .map_err(stories::anchored)?;
         self.ensure_replacement_capacity(added + carried)?;
-        self.adopt_stories(editor, work, added + carried)
+        let unresolved = editor
+            .release_block_objects(&self.editor, range)
+            .map_err(Error::Invalid)?;
+        self.adopt_stories(editor, work, added + carried)?;
+        self.retained_object |= unresolved;
+        Ok(())
     }
 
     pub(crate) fn remove_table_rows(&mut self, rows: &[Row]) -> Result<()> {

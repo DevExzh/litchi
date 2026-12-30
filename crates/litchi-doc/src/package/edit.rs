@@ -354,6 +354,12 @@ impl fmt::Debug for Patch {
 }
 
 impl Patch {
+    /// Whether a removal left object data whose owner could not be verified.
+    #[must_use]
+    pub fn retained_object(&self) -> bool {
+        self.inner.retained_object
+    }
+
     /// Advisory proofing and smart-tag tables the edit adjusted, each once.
     /// These are facts about the edit; the document's read report lists
     /// only read repairs.
