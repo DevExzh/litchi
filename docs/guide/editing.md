@@ -453,8 +453,14 @@ litchi set sales.xlsx '/Sheet1/chart[1]' --prop refline=120:007744:Goal:solid
 litchi set sales.xlsx '/Sheet1/chart[1]' --prop referenceline=none
 ```
 
-A number alone draws a dashed red line named `Target`. The optional fields
-are color, label and dash pattern. A label can also precede the color.
+A number alone draws a dashed red line. For example, `50` gives the legend
+entry `Ref (50)`. Use `value:color:label` with an optional dash pattern, or
+`value:color:width:dash:label` for a width in points above 0 and up to 100.
+With four fields, a number before the dash pattern sets the width.
+For example, `50:FF0000:2.5:dash` sets a 2.5 pt stroke. To use a numeric
+label or a label containing a colon, supply the fifth field as in
+`50:FF0000::dash:Budget : 2026`. An empty width selects 1.5 pt.
+
 Use `none` to remove the line. The chart reports the line separately from
 its data series, so their numbers stay the same when you add or remove it.
 When you replace the data and categories, the line spans the new categories.

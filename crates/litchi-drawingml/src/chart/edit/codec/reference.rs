@@ -18,6 +18,8 @@ pub struct ReferenceLine {
     pub label: String,
     /// Stroke color, including optional opacity.
     pub color: Argb,
+    /// Stroke width in English metric units.
+    pub width: u32,
     /// Stroke pattern.
     pub dash: PresetDash,
 }
@@ -105,7 +107,8 @@ impl ReferenceLine {
         validation::validate_text(&self.label, "reference label")?;
         let groups = &chart.plot_area.type_groups;
         let first = groups.first().ok_or_else(unsupported)?;
-        if !self.value.is_finite()
+        if !(1..=1_270_000).contains(&self.width)
+            || !self.value.is_finite()
             || !groups.iter().all(|g| match g {
                 TypeGroup::Area(_) | TypeGroup::Line(_) => true,
                 TypeGroup::Bar(b) => b.direction == BarDirection::Column,
@@ -164,7 +167,7 @@ impl ReferenceLine {
         let rgb = crate::chart::authoring::srgb(&self.color);
         let dash = self.dash.as_str();
         target.shape_properties = Some(ShapeProperties::from_xml(format!(
-            r#"<c:spPr xmlns:c="{chart_ns}" xmlns:a="{drawing_ns}"><a:ln w="19050"><a:solidFill>{rgb}</a:solidFill><a:prstDash val="{dash}"/></a:ln></c:spPr>"#
+            r#"<c:spPr xmlns:c="{chart_ns}" xmlns:a="{drawing_ns}"><a:ln w="{}"><a:solidFill>{rgb}</a:solidFill><a:prstDash val="{dash}"/></a:ln></c:spPr>"#, self.width
         ).into_bytes())?);
         target.extension_list = Some(ExtensionList::from_xml(format!(
             r#"<c:extLst xmlns:c="{chart_ns}"><c:ext uri="{{C3380CC4-5D6E-409C-BE32-E72D297353CC}}"><c16:uniqueId xmlns:c16="http://schemas.microsoft.com/office/drawing/2014/chart" val="{}"/></c:ext></c:extLst>"#, Self::ID
@@ -304,6 +307,7 @@ mod tests {
                 value: 5.,
                 label: "Goal".into(),
                 color: Argb::parse("FF8800").unwrap(),
+                width: 19_050,
                 dash: PresetDash::Dash,
             });
         let xml = spec.to_xml(None).unwrap();

@@ -376,3 +376,78 @@ fn uncached_chart_uses_its_cell_range() {
         .unwrap();
     assert_eq!(xml(edited.file()).matches("<c:v>20</c:v>").count(), 5);
 }
+
+fn read_line(file: &File, path: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "referenceline")
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+#[test]
+fn numeric_labels_and_widths_are_unambiguous() {
+    for format in HOSTS {
+        let (file, path) = column(format);
+        let line = |v: &str| set(&path, &[("referenceLine", v)]);
+        let mut current = file;
+        for (v, width, label) in [
+            ("50:114477:2.5:dash", 31750, "Ref (50)"),
+            ("50:114477:2:dash:Target", 25400, "Target"),
+            ("50:114477::dash:Name : Q1 : Q2", 19050, "Name : Q1 : Q2"),
+            ("50:114477:12", 19050, "12"),
+            ("50:114477:2:solid:5", 25400, "5"),
+            ("50:114477:Actual", 19050, "Actual"),
+        ] {
+            let change = current.apply(line(v)).unwrap();
+            let chart = xml(change.file());
+            let group = chart.split_once("<c:lineChart").unwrap().1;
+            assert!(
+                group.contains(&format!("w=\"{width}\""))
+                    && group.contains(&format!("<c:v>{label}</c:v>")),
+                "{v}: {group}"
+            );
+            let key = read_line(change.file(), &path);
+            let bytes = change.file().to_bytes().unwrap();
+            assert!(
+                change
+                    .file()
+                    .apply(line(&key))
+                    .unwrap()
+                    .file()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+            if matches!(format, FileFormat::Xlsx | FileFormat::Xlsb) {
+                let dump = change.file().dump().unwrap();
+                assert!(dump.warnings().is_empty(), "{v} {:?}", dump.warnings());
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    assert_eq!(
+                        xml(create(format)
+                            .unwrap()
+                            .batch(dump.items(), mode)
+                            .unwrap()
+                            .file()),
+                        chart
+                    );
+                }
+            }
+            current = open_bytes(bytes).unwrap();
+        }
+        for bad in [
+            "50:FF0000:-3:dash",
+            "50:FF0000:0:dash:T",
+            "50:FF0000:101:dot",
+            "50:FF0000:NaN:solid",
+        ] {
+            let err = current.apply(line(bad)).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert!(err.message().contains("width"), "{err}");
+        }
+    }
+}

@@ -16,7 +16,7 @@ pub(super) fn parse(
 ) -> Result<Option<Box<ReferenceLine>>> {
     let bad = || {
         invalid(
-            "use value[:color[:label[:dash]]] or none for a reference line",
+            "expected a finite reference value, for example 50:FF0000:Goal",
             KEY,
         )
     };
@@ -26,33 +26,67 @@ pub(super) fn parse(
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(None);
     }
-    let mut parts = text.split(':').map(str::trim);
+    let mut parts = text.splitn(5, ':').map(str::trim);
     let value = parts
         .next()
-        .and_then(|s| s.parse::<f64>().ok())
+        .and_then(|v| v.parse::<f64>().ok())
         .filter(|n| n.is_finite())
         .ok_or_else(bad)?;
-    let first = parts.next().unwrap_or_default();
-    let second = parts.next().unwrap_or_default();
-    let (color, label) = if !first.is_empty()
-        && argb(first, KEY).is_err()
-        && (second.is_empty() || argb(second, KEY).is_ok())
-    {
-        (second, first)
+    let mut color = parts.next().unwrap_or_default();
+    let third = parts.next().unwrap_or_default();
+    let pattern = parts.next().unwrap_or_default();
+    let tail = parts.next();
+    let dash = if pattern.is_empty() {
+        PresetDash::Dash
     } else {
-        (first, second)
+        series::dash(pattern).map_err(|_| {
+            invalid(
+                "expected a reference line dash such as solid, dash or dot",
+                KEY,
+            )
+        })?
     };
-    let color = argb(if color.is_empty() { "FF0000" } else { color }, KEY)?;
-    let label = if label.is_empty() { "Target" } else { label }.to_owned();
-    let dash = parts
-        .next()
-        .map(series::dash)
-        .transpose()
-        .map_err(|_| bad())?
-        .unwrap_or(PresetDash::Dash);
-    if parts.next().is_some() || label.chars().any(char::is_control) {
-        return Err(bad());
+    // A numeric third field is a width only before a known dash or in
+    // the long form. The last field may itself contain colons.
+    let (width, mut label) = match tail {
+        Some(label) => (third, label),
+        None if !pattern.is_empty() && third.parse::<f64>().is_ok() => (third, ""),
+        None => ("", third),
+    };
+    let bad_width = || {
+        invalid(
+            "expected a line width above 0 and at most 100 pt, for example 50:FF0000:2.5:dash:Goal",
+            KEY,
+        )
+    };
+    let width = if width.is_empty() {
+        19_050
+    } else {
+        let points = width.parse::<f64>().map_err(|_| bad_width())?;
+        if !(points > 0. && points <= 100.) {
+            return Err(bad_width());
+        }
+        (points * 12_700.).round().max(1.) as u32
+    };
+    if tail.is_none()
+        && !color.is_empty()
+        && argb(color, KEY).is_err()
+        && (label.is_empty() || argb(label, KEY).is_ok())
+    {
+        (color, label) = (label, color);
     }
+    let color = argb(if color.is_empty() { "FF0000" } else { color }, KEY)?;
+    if label.chars().any(char::is_control) {
+        return Err(invalid(
+            "a reference label cannot contain control characters",
+            KEY,
+        ));
+    }
+    let label = if label.is_empty() {
+        format!("Ref ({value})")
+    } else {
+        label.to_owned()
+    };
     if !variant.is_some_and(|v| {
         !v.three_d && matches!(v.kind, Kind::Column | Kind::Line | Kind::Area | Kind::Combo)
     }) {
@@ -65,6 +99,7 @@ pub(super) fn parse(
         value,
         color,
         label,
+        width,
         dash,
     })))
 }
@@ -126,6 +161,10 @@ pub(super) fn take(chart: &mut Chart) -> Option<Box<Target>> {
         value,
         label: title_text(line.title.as_ref())?,
         color: points::color(shape, true)?,
+        width: match get(shape, "ln", b"w") {
+            Some(w) => w.parse().ok()?,
+            None => 19_050,
+        },
         dash: match get(shape, "ln prstDash", b"val") {
             Some(v) => series::dash(&v).ok()?,
             None if !shape.windows(8).any(|w| w == b"custDash") => PresetDash::Solid,
@@ -150,13 +189,18 @@ pub(super) fn take(chart: &mut Chart) -> Option<Box<Target>> {
 
 pub(super) fn display(target: &Target) -> crate::node::Value<'static> {
     let line = &target.line;
-    super::text_value(format!(
-        "{}:{}:{}:{}",
-        line.value,
-        line.color,
-        line.label,
-        line.dash.as_str()
-    ))
+    let dash = line.dash.as_str();
+    super::text_value(
+        if line.width == 19_050 && !line.label.contains(':') && line.label.parse::<f64>().is_err() {
+            format!("{}:{}:{}:{dash}", line.value, line.color, line.label)
+        } else {
+            let width = f64::from(line.width) / 12_700.;
+            format!(
+                "{}:{}:{width}:{dash}:{}",
+                line.value, line.color, line.label
+            )
+        },
+    )
 }
 
 impl ChartEdit {
@@ -258,6 +302,10 @@ impl ChartEdit {
             }
             if target.line.color != next.color {
                 self.series_colors.push((id, Some(next.color)));
+            }
+            if target.line.width != next.width {
+                self.formats
+                    .push((Some(id), KEY, super::SeriesFormat::Width(next.width)));
             }
             if target.line.dash != next.dash {
                 self.formats
