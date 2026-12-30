@@ -424,6 +424,39 @@ fn crossing_a_neighbouring_endpoint_is_not_a_swap() {
 }
 
 #[test]
+fn swapping_endpoints_invalidates_order_sensitive_consumers() {
+    let mut bytes = fixture("FormulaSheetRange.xls");
+    // Change the first formula's optimized SUM to CONCATENATE, preserving
+    // the original 3-D operand and the size of the Formula record.
+    let formula = [0x3a, 0, 0, 10, 0, 0, 0xc0, 0x19, 0x10, 0, 0];
+    let at = bytes
+        .windows(formula.len())
+        .position(|w| w == formula)
+        .unwrap();
+    bytes[at + 7..at + 11].copy_from_slice(&[0x42, 1, 0x50, 1]);
+    let source = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.reorder_sheets(&[0.into(), 4.into(), 2.into(), 3.into(), 1.into()])
+        .unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    let cells = &contents(target.bytes())[0].1;
+    assert!(
+        cells
+            .iter()
+            .any(|s| s.contains("CONCATENATE") && !s.contains("Float("))
+    );
+    assert!(
+        cells
+            .iter()
+            .any(|s| s.contains("SUM(") && s.contains("Float(60.0)"))
+    );
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
+}
+
+#[test]
 fn removing_chart_hosts_and_sources_keeps_the_other_drawings() {
     for (file, tab) in [
         ("WithChart.xls", "Sheet1"),

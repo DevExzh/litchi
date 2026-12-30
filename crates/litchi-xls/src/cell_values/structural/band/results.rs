@@ -399,12 +399,20 @@ impl Results {
             {
                 // A reference spanning unedited sheets can still read
                 // a result invalidated by the shift on another sheet.
-                if self.changed_spans.get(usize::from(i)) == Some(&true) {
-                    self.pending.push(owner);
-                    self.changed_text(owner);
-                }
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
+                if let Some(&changed) = self.changed_spans.get(usize::from(i)) {
+                    let order =
+                        &self.tab_order[first.min(last) as usize..=first.max(last) as usize];
+                    // A reversal preserves a direct aggregate's inputs, but
+                    // other consumers can observe their order.
+                    if changed || (!matches!(how, Usage::Aggregate) && !order.is_sorted()) {
+                        self.pending.push(owner);
+                    }
+                    if changed || order.first() > order.last() {
+                        self.changed_text(owner);
+                    }
+                }
                 if self.renamed.contains(&(first as usize))
                     || self.renamed.contains(&(last as usize))
                 {
