@@ -1,6 +1,6 @@
 //! Attached connectors with a rotation follow their shapes and never prevent
 //! an edit of them.
-use super::{Code, props, set, wire_entries};
+use super::{Code, props, set};
 use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{BatchItem, BatchMode, File, Props};
 
