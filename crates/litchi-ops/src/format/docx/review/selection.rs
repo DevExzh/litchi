@@ -59,6 +59,12 @@ impl Docx {
     }
 }
 
+pub(in crate::format::docx) fn all(target: &TargetArg<'_>) -> bool {
+    target.path().is_some_and(|path| {
+        matches!(path.path().steps(), [step] if step.name().eq_ignore_ascii_case("revision") && step.predicates().is_empty())
+    })
+}
+
 pub(in crate::format::docx) fn select<'f>(
     docx: &'f Docx,
     target: &TargetArg<'_>,
