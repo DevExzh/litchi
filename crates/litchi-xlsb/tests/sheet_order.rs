@@ -362,7 +362,7 @@ fn reorder_rejects_incomplete_or_duplicate_source_selectors_without_staging() {
 }
 
 #[test]
-fn durable_tag8_replay_and_inverse_preserve_the_complete_catalog() {
+fn durable_tag14_replay_and_inverse_preserve_the_complete_catalog() {
     let source = chart_first_package();
     let before = source.to_bytes().expect("source bytes");
     let mut edit = source.edit().expect("edit");
@@ -373,17 +373,17 @@ fn durable_tag8_replay_and_inverse_preserve_the_complete_catalog() {
         .patch()
         .to_bytes(TransferLimits::DEFAULT)
         .expect("durable patch");
-    assert_eq!(wire[operation_offset(&wire)], 8, "reorder operation tag");
+    assert_eq!(wire[operation_offset(&wire)], 14, "reorder operation tag");
     let patch = Patch::from_bytes(
         &wire,
         TransferLimits::DEFAULT,
         litchi_xlsb::raw::Limits::DEFAULT,
     )
-    .expect("decode tag8");
+    .expect("decode tag14");
     let replay = source
         .apply(&patch)
         .map(litchi_xlsb::cell_values::structure::Commit::into_package)
-        .expect("replay tag8");
+        .expect("replay tag14");
     assert_eq!(
         catalog(&replay),
         vec![
@@ -404,7 +404,7 @@ fn durable_tag8_replay_and_inverse_preserve_the_complete_catalog() {
 }
 
 #[test]
-fn malformed_tag8_count_is_rejected_before_allocation_or_replay() {
+fn malformed_tag14_count_is_rejected_before_allocation_or_replay() {
     let source = worksheets(&["A", "B", "C"]);
     let mut edit = source.edit().expect("edit");
     edit.reorder_sheets(&order_by_names(&["C", "A", "B"]))
@@ -439,7 +439,7 @@ fn malformed_tag8_count_is_rejected_before_allocation_or_replay() {
 }
 
 #[test]
-fn duplicate_tag8_operations_are_rejected_as_source_relative_history() {
+fn duplicate_tag14_operations_are_rejected_as_source_relative_history() {
     let source = worksheets(&["A", "B", "C"]);
     let mut edit = source.edit().expect("edit");
     edit.reorder_sheets(&order_by_names(&["C", "A", "B"]))
@@ -582,15 +582,34 @@ fn extern_sheet_xti_order_and_sentinels_are_stable_while_internal_ranges_remap()
 }
 
 #[test]
-fn noncontiguous_internal_three_d_range_refuses_atomically() {
-    let source = with_extern_sheet_fixture(0, 1);
-    let before = source.to_bytes().expect("source bytes");
-    let mut edit = source.edit().expect("edit");
-    edit.reorder_sheets(&order_by_names(&["B", "C", "A"]))
-        .expect("stage reorder");
-    let error = edit.commit().expect_err("noncontiguous range must refuse");
-    assert!(matches!(error, PackageError::Refused(_)));
-    assert_eq!(source.to_bytes().expect("source remains"), before);
+fn three_d_ranges_follow_endpoints_when_a_sheet_moves_in_or_out() {
+    for (last, order, start, end) in [
+        (1, ["A", "C", "B"], 0, 2),
+        (2, ["A", "C", "B"], 0, 1),
+        (1, ["B", "C", "A"], 0, 0),
+        (2, ["B", "C", "A"], 0, 1),
+        (2, ["C", "A", "B"], 1, 2),
+        (2, ["C", "B", "A"], 0, 2),
+    ] {
+        let source = with_extern_sheet_fixture(0, last);
+        let mut edit = source.edit().unwrap();
+        edit.reorder_sheets(&order_by_names(&order)).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(extern_sheet_entries(commit.package())[2], (0, start, end));
+        assert!(
+            commit
+                .package()
+                .workbook()
+                .unwrap()
+                .calc()
+                .has(litchi_xlsb::calc::Opts::FULL_ON_LOAD)
+        );
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -649,4 +668,82 @@ fn unresolved_xti_supporting_link_refuses_changed_order() {
         Err(PackageError::InvalidFormula(_))
     ));
     assert_eq!(source.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn durable_moves_remember_which_end_crossed_and_check_both_positions() {
+    use litchi_core::Position;
+    for (last, from, to, expected) in [
+        (1, 0, 1, (0, 0, 0)),
+        (1, 1, 0, (0, 1, 1)),
+        (1, 0, 2, (0, 0, 0)),
+        (2, 0, 2, (0, 0, 1)),
+        (2, 2, 0, (0, 1, 2)),
+    ] {
+        let source = with_extern_sheet_fixture(0, last);
+        let before = source.to_bytes().unwrap();
+        let mut edit = source.edit().unwrap();
+        assert!(
+            edit.move_sheet(Position::new(from), Position::new(to))
+                .unwrap()
+        );
+        let commit = edit.commit().unwrap();
+        assert_eq!(extern_sheet_entries(commit.package())[2], expected);
+        let wire = commit.patch().to_bytes(TransferLimits::DEFAULT).unwrap();
+        assert_eq!(commit.patch().retained_bytes().unwrap(), wire.len());
+        let decode = |data: &[u8]| {
+            Patch::from_bytes(
+                data,
+                TransferLimits::DEFAULT,
+                litchi_xlsb::raw::Limits::DEFAULT,
+            )
+        };
+        let patch = decode(&wire).unwrap();
+        let replay = source.apply(&patch).unwrap();
+        assert_eq!(
+            replay.package().to_bytes().unwrap(),
+            commit.package().to_bytes().unwrap()
+        );
+        let undo = replay.package().apply(&patch.inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), before);
+        let op = operation_offset(&wire);
+        for at in [op + 1, op + 9] {
+            let mut invalid = wire.clone();
+            invalid[at..at + 8].fill(0xff);
+            assert!(decode(&invalid).is_err());
+        }
+        if last == 1 && to == 1 {
+            // This produces the same permutation, but the wrong surviving sheet.
+            let mut reversed = wire.clone();
+            reversed[op + 1..].rotate_left(8);
+            assert!(decode(&reversed).is_err());
+        }
+    }
+}
+
+#[test]
+fn an_exchange_and_opposite_moves_replace_each_other_in_a_staged_order() {
+    use litchi_core::Position;
+    let source = with_extern_sheet_fixture(0, 1);
+    let mut edit = source.edit().unwrap();
+    let a = Position::new(0);
+    let b = Position::new(1);
+    assert!(edit.move_sheet(a, b).unwrap());
+    assert!(!edit.move_sheet(a, b).unwrap());
+    assert!(edit.move_sheet(b, a).unwrap());
+    assert!(
+        edit.reorder_sheets(&order_by_names(&["B", "A", "C"]))
+            .unwrap()
+    );
+    let commit = edit.commit().unwrap();
+    let wire = commit.patch().to_bytes(TransferLimits::DEFAULT).unwrap();
+    assert_eq!(wire[operation_offset(&wire)], 14);
+    let decoded = Patch::from_bytes(
+        &wire,
+        TransferLimits::DEFAULT,
+        litchi_xlsb::raw::Limits::DEFAULT,
+    )
+    .unwrap();
+    let replay = source.apply(&decoded).unwrap();
+    assert_eq!(extern_sheet_entries(replay.package())[2], (0, 0, 1));
 }

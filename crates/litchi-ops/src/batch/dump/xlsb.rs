@@ -32,6 +32,29 @@ pub(super) static THEME: [&str; 16] = [
     "",
 ];
 
+#[derive(Default)]
+pub(super) struct Formulas {
+    pub(super) has_names: bool,
+    warned: Option<usize>,
+}
+
+/// A fresh XLSB cell edit has no name table or sheet links. Test only
+/// candidate formulas, so a literal such as "Done!" still round trips.
+pub(super) fn replayable(out: &mut Out, sheet: usize, formula: &str) -> bool {
+    if (!out.xlsb_formulas.has_names && !formula.contains('!'))
+        || litchi_xlsb::package::formula::text::Compiler::compile(formula).is_ok()
+    {
+        return true;
+    }
+    if out.xlsb_formulas.warned != Some(sheet) {
+        out.xlsb_formulas.warned = Some(sheet);
+        out.warnings.push(Error::new(Code::UnsupportedProperty, format!(
+            "dump skipped XLSB formulas on /sheet[{sheet}] that cannot be replayed independently, keeping available cached values"
+        )).with_property_wire("formula"));
+    }
+    false
+}
+
 /// Where one cell of a mixed format goes if the format loses its range slot.
 enum Slot {
     /// The item that writes the cell's value.

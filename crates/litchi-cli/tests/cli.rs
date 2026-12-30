@@ -28,6 +28,10 @@ mod odp;
 mod ppt_chart;
 #[path = "cli/ppt_navigation.rs"]
 mod ppt_navigation;
+#[path = "cli/ppt_titles.rs"]
+mod ppt_titles;
+#[path = "cli/property_reset.rs"]
+mod property_reset;
 #[path = "cli/templates.rs"]
 mod templates;
 #[path = "cli/xls_cell_runs.rs"]
@@ -1058,7 +1062,7 @@ fn schema_json_is_the_registry_export() {
     let xlsx = expect(0, ["schema", "xlsx"]);
     assert!(
         xlsx.stdout
-            .contains("  outline int -s- aliases=group,outlinelevel\n"),
+            .contains("  outline int -s- clearable aliases=group,outlinelevel\n"),
         "{}",
         xlsx.stdout
     );
@@ -2182,13 +2186,23 @@ fn officecli_option_spellings_reach_the_command_channel() {
         ],
     );
     let before = std::fs::read(&path).expect("read");
-
+    let copy = dir.path().join("copy.docx");
     let run = expect(
-        5,
-        ["add", arg(&path), "/body", "--from", "/body/p[1]", "--json"],
+        0,
+        [
+            "add",
+            arg(&path),
+            "/body",
+            "--from",
+            "/body/p[1]",
+            "--out",
+            arg(&copy),
+            "--json",
+        ],
     );
-    let error: Value = serde_json::from_str(&run.stderr).expect("JSON error");
-    assert_eq!(error["code"], "unsupported_capability");
+    assert_eq!(applied(&run)["results"][0]["path"], "/body/p[2]");
+    assert_eq!(text_of(&copy, "/body/p[2]"), "fox");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     // Exactly one of --type and --from.
     expect(2, ["add", arg(&path), "/body"]);
     expect(
@@ -2305,62 +2319,6 @@ fn find_and_replace_report_the_match_count() {
     );
     assert_eq!(applied(&run)["results"][0]["matched"], 0);
     assert_eq!(std::fs::read(&path).expect("read"), before);
-}
-
-#[test]
-fn inline_ppt_titles_preserve_the_unknown_property_policy() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = scratch(
-        dir.path(),
-        "inline.ppt",
-        Some("microsoft-office/powerpoint/powerpoint-text-table.ppt"),
-    );
-    let original = std::fs::read(&source).unwrap();
-    let diagnostic = json!({
-        "error": "the element has no such property",
-        "code": "unsupported_property",
-        "property": "title",
-        "item": 0,
-    });
-    let replacement = "title=Reviewer replacement";
-    for (i, (title, warn, hide)) in [
-        (replacement, false, false),
-        (replacement, true, false),
-        (replacement, true, true),
-        ("title=Native PowerPoint feature fixture", false, false),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let out = dir.path().join(format!("out-{i}.ppt"));
-        let mut args = vec!["set", arg(&source), "/slide[1]", "--prop", title];
-        if hide {
-            args.extend(["--prop", "hidden=true"]);
-        }
-        if warn {
-            args.extend(["--unsupported", "warn"]);
-        }
-        args.extend(["--out", arg(&out), "--json"]);
-        let run = expect(if warn { 9 } else { 4 }, args);
-        if warn {
-            let result = run.json();
-            assert_eq!(result["results"][0]["warnings"], json!([diagnostic]));
-            assert_eq!(result["summary"]["changed"], hide);
-            if hide {
-                let slide = expect(0, ["get", arg(&out), "/slide[1]", "--json"]).json();
-                assert_eq!(slide["format"]["hidden"], true);
-                assert_eq!(slide["preview"], "Native PowerPoint feature fixture");
-            } else {
-                assert!(std::fs::read(&out).unwrap() == original);
-            }
-        } else {
-            assert!(run.stdout.is_empty());
-            let error: Value = serde_json::from_str(&run.stderr).expect("JSON error");
-            assert_eq!(error, diagnostic);
-            assert!(!out.exists());
-        }
-        assert!(std::fs::read(&source).unwrap() == original);
-    }
 }
 
 #[path = "cli/equation_inputs.rs"]

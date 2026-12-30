@@ -47,7 +47,12 @@
 
 mod catalog;
 mod children;
+mod legacy;
 mod merges;
+mod order;
+
+use super::names::Target as NameTarget;
+use order::Order;
 
 pub use super::LimitKind;
 use super::{CellFormula, Reference, TransferLimits, Value};
@@ -126,6 +131,8 @@ impl Default for AuthoredStyle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Operation {
+    /// Decode-only sheet operations with the original dependency rules.
+    LegacySheet(legacy::Sheet),
     /// Legacy durable operation: `sheet` is a worksheet-only ordinal.
     ///
     /// Tag 1 is retained so patches written before the complete tab catalog
@@ -144,14 +151,9 @@ enum Operation {
         /// metadata-only behavior; newly staged edits use tag 7.
         dependencies: bool,
     },
-    /// Replace the complete workbook-tab order by source-catalog positions.
-    ///
-    /// The vector is a permutation in final-position order.  Keeping source
-    /// positions rather than names makes the operation stable when names are
-    /// duplicated in a lenient source image and keeps chart/dialog/macro tabs
-    /// in the same complete catalog as worksheets.
+    /// Replace the complete tab order using immutable source positions.
     ReorderSheets {
-        order: Arc<[usize]>,
+        order: Order,
     },
     /// Author one blank worksheet at a position in the currently staged
     /// complete tab catalog.  The position is replayed sequentially, so a
@@ -196,12 +198,11 @@ enum Operation {
         catalog_position: usize,
         ranges: Arc<[crate::merged_cells::MergedCell]>,
     },
-    /// Set (`target` present) or remove a defined name of one scope (a
-    /// complete-catalog position, or the workbook). Durable tag 12.
+    /// Set or remove a name of one scope (a catalog position or the workbook).
     SetDefinedName {
         name: String,
         scope: Option<usize>,
-        target: Option<(usize, crate::formula::Range)>,
+        target: NameTarget,
     },
 }
 
@@ -294,6 +295,7 @@ impl Operation {
             Self::SetSheetName {
                 catalog_position, ..
             } => Selection::SheetRename(*catalog_position),
+            Self::LegacySheet(sheet) => sheet.selection(),
             Self::ReorderSheets { .. } => Selection::SheetOrder,
             Self::InsertSheet {
                 catalog_position, ..
@@ -320,7 +322,9 @@ impl Operation {
 
     fn conflicts_with(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::ReorderSheets { .. }, _)
+            (Self::LegacySheet(_), _)
+            | (_, Self::LegacySheet(_))
+            | (Self::ReorderSheets { .. }, _)
             | (_, Self::ReorderSheets { .. })
             | (Self::InsertSheet { .. }, _)
             | (_, Self::InsertSheet { .. })
@@ -454,6 +458,7 @@ impl Edit {
                 Operation::SetSheetName { name, .. } => name.as_str(),
                 Operation::RenameSheet { .. }
                 | Operation::SetSheetState { .. }
+                | Operation::LegacySheet(_)
                 | Operation::ReorderSheets { .. }
                 | Operation::InsertSheet { .. }
                 | Operation::RemoveSheets { .. }
@@ -523,17 +528,6 @@ impl Edit {
     /// ```
     pub fn reorder_sheets(&mut self, selectors: &[Selector<'_>]) -> Result<bool> {
         self.ensure_prepared()?;
-        if self
-            .operations
-            .iter()
-            .any(|operation| !matches!(operation, Operation::ReorderSheets { .. }))
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reordering cannot be combined with other workbook operations",
-            ));
-        }
         if selectors.len() != self.catalog()?.len() {
             return Err(Error::InvalidFormat(
                 "sheet order must select every catalog tab exactly once",
@@ -569,48 +563,7 @@ impl Edit {
                 "sheet order selectors must cover the complete catalog",
             ));
         }
-        let order: Arc<[usize]> = order.into();
-        let existing = self
-            .operation_indexes
-            .get(&Selection::SheetOrder)
-            .and_then(|indexes| {
-                indexes
-                    .iter()
-                    .rev()
-                    .find_map(|index| match &self.operations[*index] {
-                        Operation::ReorderSheets { order } => Some(order),
-                        Operation::RenameSheet { .. }
-                        | Operation::SetSheetName { .. }
-                        | Operation::InsertSheet { .. }
-                        | Operation::RemoveSheets { .. }
-                        | Operation::SetSheetState { .. }
-                        | Operation::TransferCell { .. }
-                        | Operation::AddImage { .. }
-                        | Operation::TransferDrawing { .. }
-                        | Operation::SetMergedRanges { .. }
-                        | Operation::SetDefinedName { .. } => None,
-                    })
-            });
-        let identity = order
-            .iter()
-            .enumerate()
-            .all(|(position, source)| position == *source);
-        let changed = existing.map_or(!identity, |current| current.as_ref() != order.as_ref());
-        let operation = Operation::ReorderSheets { order };
-        if let Some(index) =
-            self.operation_indexes
-                .get(&Selection::SheetOrder)
-                .and_then(|indexes| {
-                    indexes.iter().rev().copied().find(|index| {
-                        matches!(self.operations[*index], Operation::ReorderSheets { .. })
-                    })
-                })
-        {
-            self.operations[index] = operation;
-        } else {
-            self.stage(operation)?;
-        }
-        Ok(changed)
+        self.stage_order(Order::Permutation(order.into()))
     }
 
     /// Author one blank worksheet at a checked complete-catalog position.
@@ -624,7 +577,7 @@ impl Edit {
     /// Existing workbook operations cannot be mixed with insertion because
     /// their sheet ordinals have no shared remapping contract.
     ///
-    /// The durable operation is tag 9.  Its payload is the one-byte tag,
+    /// The durable operation is tag 15.  Its payload is the one-byte tag,
     /// followed by an eight-byte little-endian catalog position, one state
     /// byte, an eight-byte little-endian UTF-8 name length, and the name
     /// bytes.  The operation is source-checked and replayed in order, so a
@@ -814,6 +767,7 @@ impl Edit {
             Operation::RemoveSheets { positions } => Some(positions.as_ref()),
             Operation::RenameSheet { .. }
             | Operation::SetSheetName { .. }
+            | Operation::LegacySheet(_)
             | Operation::ReorderSheets { .. }
             | Operation::InsertSheet { .. }
             | Operation::SetSheetState { .. }
@@ -980,6 +934,7 @@ impl Edit {
             Operation::SetSheetState { state, .. } => *state,
             Operation::RenameSheet { .. }
             | Operation::SetSheetName { .. }
+            | Operation::LegacySheet(_)
             | Operation::ReorderSheets { .. }
             | Operation::InsertSheet { .. }
             | Operation::RemoveSheets { .. }
@@ -1158,7 +1113,7 @@ impl Edit {
         self.stage_defined_name(Operation::SetDefinedName {
             name: name.to_owned(),
             scope,
-            target: Some((sheet, range)),
+            target: NameTarget::Set(sheet, range),
         })?;
         Ok(Some(()))
     }
@@ -1185,7 +1140,7 @@ impl Edit {
         self.stage_defined_name(Operation::SetDefinedName {
             name: name.to_owned(),
             scope,
-            target: None,
+            target: NameTarget::Remove,
         })?;
         Ok(Some(()))
     }
@@ -1999,13 +1954,8 @@ impl Patch {
                 Operation::RenameSheet { name, .. } | Operation::SetSheetName { name, .. } => {
                     17usize.checked_add(name.len())
                 },
-                Operation::ReorderSheets { order } => {
-                    9usize.checked_add(order.len().checked_mul(size_of::<u64>()).ok_or(
-                        Error::CapacityOverflow {
-                            resource: "workbook history reorder operation bytes",
-                        },
-                    )?)
-                },
+                Operation::LegacySheet(sheet) => sheet.wire_len(),
+                Operation::ReorderSheets { order } => order.wire_len(),
                 Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
                 Operation::RemoveSheets { positions } => {
                     9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
@@ -2365,6 +2315,7 @@ fn canonicalize_legacy_operations(
                 }
             },
             operation @ (Operation::SetSheetName { .. }
+            | Operation::LegacySheet(_)
             | Operation::ReorderSheets { .. }
             | Operation::InsertSheet { .. }
             | Operation::RemoveSheets { .. }
@@ -2381,6 +2332,12 @@ fn canonicalize_legacy_operations(
 }
 
 fn validate_reorder_operations(operations: &[Operation]) -> Result<()> {
+    if operations
+        .iter()
+        .any(|op| matches!(op, Operation::LegacySheet(_)))
+    {
+        return legacy::validate(operations);
+    }
     let reorder_count = operations
         .iter()
         .filter(|operation| matches!(operation, Operation::ReorderSheets { .. }))
@@ -2517,8 +2474,12 @@ fn replay_workbook(
                 )?;
                 changed = true;
             },
+            Operation::LegacySheet(sheet) => {
+                changed |= sheet.apply(&mut workbook)?;
+                state_changed |= !matches!(sheet, legacy::Sheet::Order(_));
+            },
             Operation::ReorderSheets { order } => {
-                let moved = apply_sheet_order(&mut workbook, order)?;
+                let moved = order.apply(&mut workbook)?;
                 tabs |= moved;
                 changed |= moved;
             },
@@ -3175,8 +3136,9 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         }
     }
     package.replace_part_payloads(replacements)?;
-    let validated = workbook.reparse_candidate(package)?;
-    *workbook = validated;
+    catalog::publish(workbook, package, &|first, last| {
+        first < position && position <= last
+    })?;
     Ok(())
 }
 
@@ -3726,13 +3688,6 @@ fn rewrite_extern_sheet_payload_insert(
                 "internal BrtExternSheet range exceeds the sheet catalog",
             ));
         }
-        if first < position && position <= last {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet insertion would broaden an internal BrtExternSheet 3-D range",
-            ));
-        }
         let first = if first >= position {
             first.checked_add(1).ok_or(Error::CapacityOverflow {
                 resource: "inserted BrtExternSheet first endpoint",
@@ -3827,11 +3782,18 @@ fn rewrite_volatile_dependencies_insert(
 /// Apply one source-catalog sheet removal. All physical graph work is done on
 /// a package clone and adopted only after a strict workbook reparse succeeds.
 fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<bool> {
+    let package = removal_candidate(workbook, positions)?;
+    catalog::publish(workbook, package, &|first, last| {
+        positions
+            .get(positions.partition_point(|&p| p < first))
+            .is_some_and(|&p| p <= last)
+    })?;
+    Ok(true)
+}
+
+fn removal_candidate(workbook: &Workbook, positions: &[usize]) -> Result<litchi_opc::OpcPackage> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
-    if removed.iter().all(|value| !*value) {
-        return Ok(false);
-    }
     let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
     reject_shared_workbook_headers(&workbook.package)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
@@ -3854,12 +3816,14 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
     let (roots, modeled_parts) =
         modeled_sheet_removal_parts(&workbook.package, &workbook_uri, &selected_rel_ids)?;
     reject_unmodeled_binary_sheet_name_dependencies(&workbook.package)?;
+    let mut names = super::names::Scoped::new(workbook, &removed);
     reject_surviving_binary_sheet_dependencies(
         &workbook.package,
         &modeled_parts,
         &bundle_records,
         &removed,
         workbook.raw_limits_value(),
+        &mut names,
     )?;
     reject_sheet_xml_dependencies(&workbook.package, &modeled_parts, &bundle_records, &removed)?;
 
@@ -3880,12 +3844,8 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
                 )
                 .parse()
                 .map_err(map_formula_error)?;
-                reject_removed_formula_targets(
-                    tokens,
-                    &removed,
-                    &workbook.formula_context,
-                    Some(position),
-                )?;
+                names.retain_references(&tokens);
+                check_formula_targets(tokens, &removed, &workbook.formula_context, Some(position))?;
             }
         }
     }
@@ -3895,11 +3855,12 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
         positions,
         &removed,
         &remaining,
-        catalog_len,
+        &mut names,
         &workbook.formula_context,
         &bundle_records,
         workbook.raw_limits_value(),
     )?;
+    names.resolve(workbook)?;
     let tabs = workbook.sheets().collect::<Vec<_>>();
     let titles = tabs
         .iter()
@@ -3920,11 +3881,12 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
-            if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles(
+            if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles_with_names(
                 workbook.package.get_part(part.partname())?.blob(),
                 &title_refs,
                 positions,
-                excel_name_eq,
+                &excel_name_eq,
+                &|title| names.title(title),
             )? {
                 replacements.push((part.partname().clone(), output));
             }
@@ -3959,9 +3921,8 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
         &roots,
         &modeled_parts,
     )?;
-    let validated = workbook.reparse_candidate(package)?;
-    *workbook = validated;
-    Ok(true)
+    names.prune(workbook, &mut package)?;
+    Ok(package)
 }
 
 fn validate_sheet_removal_positions(
@@ -4222,6 +4183,7 @@ fn reject_surviving_binary_sheet_dependencies(
     records: &[crate::package::records::BundleSheetRecord],
     removed: &[bool],
     raw_limits: crate::raw::Limits,
+    names: &mut super::names::Scoped,
 ) -> Result<()> {
     for part in package.iter_parts() {
         if !part
@@ -4245,6 +4207,14 @@ fn reject_surviving_binary_sheet_dependencies(
                         "edit",
                         "sheet removal requires a disposition for a surviving worksheet extension or formula-group record",
                     ));
+                },
+                kind::D_VAL
+                | kind::BEGIN_CF_RULE
+                | kind::CFVO
+                | kind::D_VAL14
+                | kind::BEGIN_CF_RULE14
+                | kind::CFVO14 => {
+                    names.retain_rule(record.kind(), record.payload(), raw_limits)?;
                 },
                 kind::H_LINK => {
                     let hyperlink =
@@ -4504,11 +4474,12 @@ fn rewrite_workbook_remove(
     positions: &[usize],
     removed: &[bool],
     remaining: &[usize],
-    catalog_len: usize,
+    names: &mut super::names::Scoped,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
+    let catalog_len = removed.len();
     let mut bundle_count = 0usize;
     let mut bundle = BundleBlockState::Before;
     for item in Records::new(source, raw_limits) {
@@ -4546,6 +4517,9 @@ fn rewrite_workbook_remove(
                     "edit",
                     "sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
+            },
+            kind::NAME => {
+                check_name_formula(record.payload(), removed, context, raw_limits, names)?
             },
             k if catalog::supported(k) => {},
             _other => {
@@ -4677,7 +4651,6 @@ fn rewrite_workbook_record_remove(
             }
         },
         kind::NAME => {
-            reject_name_formula_dependencies(payload, removed, context, raw_limits)?;
             if payload.len() < 9 {
                 return Err(Error::InvalidLength {
                     expected: 9,
@@ -4700,11 +4673,9 @@ fn rewrite_workbook_record_remove(
                     ));
                 }
                 if removed[old] {
-                    return Err(Error::refused(
-                        litchi_core::edit::RefusalKind::UnsupportedContent,
-                        "edit",
-                        "sheet removal cannot safely delete a sheet-scoped BrtName",
-                    ));
+                    // Scoped names are pruned together after the deleted
+                    // parts and their formula operands are out of the way.
+                    return Ok(output);
                 }
                 output[header_len + 5..header_len + 9].copy_from_slice(
                     &u32::try_from(remaining[old])
@@ -4732,17 +4703,16 @@ fn rewrite_workbook_record_remove(
     Ok(output)
 }
 
-fn reject_name_formula_dependencies(
+fn check_name_formula(
     payload: &[u8],
     removed: &[bool],
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
+    names: &mut super::names::Scoped,
 ) -> Result<()> {
     let definition =
         crate::named_ranges::parse(payload, raw_limits).map_err(map_named_range_error)?;
-    let Some(formula) = definition.formula.as_deref() else {
-        return Ok(());
-    };
+    let formula = definition.formula.as_deref().unwrap_or_default();
     let scope = definition
         .sheet_id
         .map(|sheet| {
@@ -4754,52 +4724,66 @@ fn reject_name_formula_dependencies(
     let tokens = Parser::new(formula, raw_limits)
         .parse()
         .map_err(map_formula_error)?;
-    reject_removed_formula_targets(tokens, removed, context, scope)
+    let deleted = match tokens.as_slice() {
+        [Token::CellRef3d { sheet_index, .. } | Token::AreaRef3d { sheet_index, .. }] => {
+            name_formula_xti_removed(context, *sheet_index, removed, scope)?
+        },
+        _ => false,
+    };
+    names.declaration(&tokens, deleted);
+    check_formula_targets(tokens, removed, context, scope)
 }
 
-fn reject_removed_formula_targets(
+fn formula_xti(token: &Token) -> Result<Option<u16>> {
+    Ok(match token {
+        Token::CellRef3d { sheet_index, .. }
+        | Token::AreaRef3d { sheet_index, .. }
+        | Token::ExternalName { sheet_index, .. } => Some(*sheet_index),
+        Token::TableReference(reference) if !reference.invalid => Some(reference.sheet_index),
+        Token::Unknown(_kind) => {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "edit",
+                "sheet removal requires a disposition for unknown formula token",
+            ));
+        },
+        Token::Number(_)
+        | Token::String(_)
+        | Token::Bool(_)
+        | Token::Error(_)
+        | Token::Int(_)
+        | Token::MissingArg
+        | Token::Parenthesis
+        | Token::Attribute(_)
+        | Token::Array { .. }
+        | Token::Memory { .. }
+        | Token::CellRef { .. }
+        | Token::AreaRef { .. }
+        | Token::ReferenceError { .. }
+        | Token::BinaryOp(_)
+        | Token::UnaryOp(_)
+        | Token::Function { .. }
+        | Token::Name(_)
+        | Token::TableReference(_)
+        | Token::PivotName(_) => None,
+    })
+}
+
+fn check_formula_targets(
     tokens: Vec<Token>,
     removed: &[bool],
     context: &crate::package::formula::Context,
     scope: Option<usize>,
 ) -> Result<()> {
     for token in tokens {
-        let xti = match token {
-            Token::CellRef3d { sheet_index, .. }
-            | Token::AreaRef3d { sheet_index, .. }
-            | Token::ExternalName { sheet_index, .. } => Some(sheet_index),
-            Token::TableReference(reference) if !reference.invalid => Some(reference.sheet_index),
-            Token::Unknown(_kind) => {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal requires a disposition for unknown formula token",
-                ));
-            },
-            Token::Number(_)
-            | Token::String(_)
-            | Token::Bool(_)
-            | Token::Error(_)
-            | Token::Int(_)
-            | Token::MissingArg
-            | Token::Parenthesis
-            | Token::Attribute(_)
-            | Token::Array { .. }
-            | Token::Memory { .. }
-            | Token::CellRef { .. }
-            | Token::AreaRef { .. }
-            | Token::ReferenceError { .. }
-            | Token::BinaryOp(_)
-            | Token::UnaryOp(_)
-            | Token::Function { .. }
-            | Token::Name(_)
-            | Token::TableReference(_)
-            | Token::PivotName(_) => None,
-        };
-        let Some(xti) = xti else {
+        let Some(xti) = formula_xti(&token)? else {
             continue;
         };
-        if name_formula_xti_removed(context, xti, removed, scope)? {
+        // PtgRef3d and PtgArea3d keep their coordinates. The shared XTI
+        // becomes a deleted sheet, or shrinks to the surviving endpoints.
+        if name_formula_xti_removed(context, xti, removed, scope)?
+            && !matches!(token, Token::CellRef3d { .. } | Token::AreaRef3d { .. })
+        {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
@@ -4856,14 +4840,9 @@ fn name_formula_xti_removed(
                     "defined-name same-sheet XTI index has invalid endpoints",
                 ));
             }
-            let Some(scope) = scope else {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal requires a disposition for a workbook-scoped same-sheet defined-name formula",
-                ));
-            };
-            Ok(removed.get(scope).copied().unwrap_or(false))
+            // Excel retains BrtSupSame and its -2 endpoints when a referenced
+            // local name becomes a workbook name. It has no fixed tab then.
+            Ok(scope.is_some_and(|tab| removed[tab]))
         },
         crate::package::formula::SupportingLink::ExternalWorkbook(_)
         | crate::package::formula::SupportingLink::AddIn => Ok(false),
@@ -5254,7 +5233,11 @@ fn rewrite_volatile_dependencies_remove(
 /// Apply one complete-catalog permutation to the workbook and every modeled
 /// sheet-index dependency.  The package is edited through a replacement
 /// batch, so a refusal from any dependency leaves the source image untouched.
-fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
+fn apply_sheet_order(
+    workbook: &mut Workbook,
+    order: &[usize],
+    moved: Option<usize>,
+) -> Result<bool> {
     let catalog_len = workbook.sheets().len();
     let inverse = validate_sheet_order(order, catalog_len)?;
     if order
@@ -5264,6 +5247,23 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
     {
         return Ok(false);
     }
+    let moved = moved.or_else(|| catalog::moved_tab(&inverse));
+    let package = order_candidate(workbook, order, &inverse, &|first, last| {
+        Ok(catalog::endpoints(&inverse, moved, first, last))
+    })?;
+    catalog::publish(workbook, package, &|first, last| first != last)?;
+    Ok(true)
+}
+
+type Endpoints<'a> = dyn Fn(usize, usize) -> Result<(usize, usize)> + 'a;
+
+fn order_candidate(
+    workbook: &Workbook,
+    order: &[usize],
+    inverse: &[usize],
+    endpoints: &Endpoints<'_>,
+) -> Result<litchi_opc::OpcPackage> {
+    let catalog_len = inverse.len();
     let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Reorder)?;
     crate::signature_policy::ensure_unsigned(&workbook.package)?;
 
@@ -5274,8 +5274,8 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
     let workbook_output = rewrite_workbook_order(
         &workbook_source,
         order,
-        &inverse,
-        catalog_len,
+        inverse,
+        endpoints,
         &workbook.formula_context,
         raw_limits,
     )?;
@@ -5312,7 +5312,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
         if volatile.as_ref().is_some_and(|uri| uri == part.partname()) {
             if let Some(output) = rewrite_volatile_dependencies(
                 workbook.package.get_part(part.partname())?.blob(),
-                &inverse,
+                inverse,
                 catalog_len,
                 raw_limits,
             )? {
@@ -5333,9 +5333,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
 
     let mut package = catalog::candidate(workbook, chain)?;
     package.replace_part_payloads(replacements)?;
-    let validated = workbook.reparse_candidate(package)?;
-    *workbook = validated;
-    Ok(true)
+    Ok(package)
 }
 
 fn validate_sheet_order(order: &[usize], catalog_len: usize) -> Result<Vec<usize>> {
@@ -5448,10 +5446,11 @@ fn rewrite_workbook_order(
     source: &[u8],
     order: &[usize],
     inverse: &[usize],
-    catalog_len: usize,
+    endpoints: &Endpoints<'_>,
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
+    let catalog_len = inverse.len();
     let mut bundle_records = Vec::new();
     bundle_records
         .try_reserve_exact(catalog_len)
@@ -5554,7 +5553,7 @@ fn rewrite_workbook_order(
             }
             continue;
         }
-        let raw = rewrite_workbook_record(raw, inverse, catalog_len, context, raw_limits)?;
+        let raw = rewrite_workbook_record(raw, inverse, endpoints, context, raw_limits)?;
         output.extend_from_slice(&raw);
     }
     if !inserted_bundles {
@@ -5568,7 +5567,7 @@ fn rewrite_workbook_order(
 fn rewrite_workbook_record(
     raw: &[u8],
     inverse: &[usize],
-    catalog_len: usize,
+    endpoints: &Endpoints<'_>,
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
@@ -5649,7 +5648,7 @@ fn rewrite_workbook_record(
             }
         },
         kind::EXTERN_SHEET => {
-            let rewritten = rewrite_extern_sheet_payload(payload, inverse, catalog_len, context)?;
+            let rewritten = rewrite_extern_sheet_payload(payload, inverse, endpoints, context)?;
             if rewritten != payload {
                 output = replace_record_payload(&output, header_len, header.len(), &rewritten)?;
             }
@@ -5662,9 +5661,10 @@ fn rewrite_workbook_record(
 fn rewrite_extern_sheet_payload(
     payload: &[u8],
     inverse: &[usize],
-    catalog_len: usize,
+    endpoints: &Endpoints<'_>,
     context: &crate::package::formula::Context,
 ) -> Result<Vec<u8>> {
+    let catalog_len = inverse.len();
     if payload.len() < 4 {
         return Err(Error::InvalidLength {
             expected: 4,
@@ -5753,28 +5753,7 @@ fn rewrite_extern_sheet_payload(
                 "internal BrtExternSheet range exceeds the sheet catalog",
             ));
         }
-        let span = last
-            .checked_sub(first)
-            .and_then(|value| value.checked_add(1))
-            .ok_or(Error::CapacityOverflow {
-                resource: "internal BrtExternSheet range",
-            })?;
-        let mut minimum = usize::MAX;
-        let mut maximum = 0usize;
-        for old_position in first..=last {
-            let new_position = *inverse.get(old_position).ok_or(Error::InvalidFormula(
-                "internal BrtExternSheet endpoint is unmapped",
-            ))?;
-            minimum = minimum.min(new_position);
-            maximum = maximum.max(new_position);
-        }
-        if maximum.saturating_sub(minimum).saturating_add(1) != span {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reorder would make an internal BrtExternSheet 3-D range non-contiguous",
-            ));
-        }
+        let (minimum, maximum) = endpoints(first, last)?;
         output[offset + 4..offset + 8].copy_from_slice(
             &i32::try_from(minimum)
                 .map_err(|_error| Error::CapacityOverflow {
@@ -5963,6 +5942,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
                 }
             },
             Operation::TransferCell { .. }
+            | Operation::LegacySheet(_)
             | Operation::ReorderSheets { .. }
             | Operation::InsertSheet { .. }
             | Operation::RemoveSheets { .. }
@@ -6800,13 +6780,8 @@ fn encoded_operation_length(operation: &Operation) -> Result<usize> {
         Operation::RenameSheet { name, .. } | Operation::SetSheetName { name, .. } => {
             17usize.checked_add(name.len())
         },
-        Operation::ReorderSheets { order } => {
-            9usize.checked_add(order.len().checked_mul(size_of::<u64>()).ok_or(
-                Error::CapacityOverflow {
-                    resource: "durable workbook patch sheet order bytes",
-                },
-            )?)
-        },
+        Operation::LegacySheet(sheet) => sheet.wire_len(),
+        Operation::ReorderSheets { order } => order.wire_len(),
         Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
         Operation::RemoveSheets { positions } => {
             9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
@@ -6827,6 +6802,30 @@ fn encoded_operation_length(operation: &Operation) -> Result<usize> {
     length.ok_or(Error::CapacityOverflow {
         resource: "durable workbook patch operation bytes",
     })
+}
+
+fn encode_positions(output: &mut Vec<u8>, tag: u8, positions: &[usize]) -> Result<()> {
+    output.push(tag);
+    push_usize(output, positions.len())?;
+    for &position in positions {
+        push_usize(output, position)?;
+    }
+    Ok(())
+}
+
+fn encode_insert(
+    output: &mut Vec<u8>,
+    tag: u8,
+    position: usize,
+    name: &str,
+    state: State,
+) -> Result<()> {
+    output.push(tag);
+    push_usize(output, position)?;
+    output.push(state_to_wire(state));
+    push_usize(output, name.len())?;
+    output.extend_from_slice(name.as_bytes());
+    Ok(())
 }
 
 fn encode_operation(
@@ -6857,31 +6856,16 @@ fn encode_operation(
             push_usize(output, name.len())?;
             output.extend_from_slice(name.as_bytes());
         },
-        Operation::ReorderSheets { order } => {
-            output.push(8);
-            push_usize(output, order.len())?;
-            for position in order.iter().copied() {
-                push_usize(output, position)?;
-            }
-        },
+        Operation::LegacySheet(sheet) => sheet.encode(output)?,
+        Operation::ReorderSheets { order } => order.encode(output)?,
         Operation::InsertSheet {
             catalog_position,
             name,
             state,
         } => {
-            output.push(9);
-            push_usize(output, *catalog_position)?;
-            output.push(state_to_wire(*state));
-            push_usize(output, name.len())?;
-            output.extend_from_slice(name.as_bytes());
+            encode_insert(output, 15, *catalog_position, name, *state)?;
         },
-        Operation::RemoveSheets { positions } => {
-            output.push(10);
-            push_usize(output, positions.len())?;
-            for position in positions.iter().copied() {
-                push_usize(output, position)?;
-            }
-        },
+        Operation::RemoveSheets { positions } => encode_positions(output, 16, positions)?,
         Operation::SetSheetState {
             catalog_position,
             state,
@@ -6947,12 +6931,16 @@ fn encode_operation(
             scope,
             target,
         } => {
-            output.push(12);
+            output.push(if *target == NameTarget::Remove {
+                17
+            } else {
+                12
+            });
             push_usize(output, name.len())?;
             output.extend_from_slice(name.as_bytes());
             output.extend_from_slice(&scope.map_or(u64::MAX, |scope| scope as u64).to_le_bytes());
             match target {
-                Some((sheet, range)) => {
+                NameTarget::Set(sheet, range) => {
                     output.push(1);
                     push_usize(output, *sheet)?;
                     for value in [
@@ -6964,7 +6952,7 @@ fn encode_operation(
                         output.extend_from_slice(&value.to_le_bytes());
                     }
                 },
-                None => output.push(0),
+                NameTarget::Remove | NameTarget::OriginalRemove => output.push(0),
             }
         },
         Operation::SetMergedRanges {
@@ -7017,7 +7005,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 dependencies: true,
             })
         },
-        8 => {
+        8 | 10 | 14 | 16 => {
             let count = read_next_usize(data, offset)?;
             let available = data
                 .len()
@@ -7029,54 +7017,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
             let required = count
                 .checked_mul(size_of::<u64>())
                 .ok_or(Error::CapacityOverflow {
-                    resource: "workbook patch sheet order",
-                })?;
-            if required > available {
-                return Err(Error::InvalidLength {
-                    expected: offset.saturating_add(required),
-                    found: data.len(),
-                });
-            }
-            let mut order = Vec::new();
-            order
-                .try_reserve_exact(count)
-                .map_err(|source| Error::Allocation {
-                    resource: "workbook patch sheet order",
-                    source,
-                })?;
-            for _ in 0..count {
-                order.push(read_next_usize(data, offset)?);
-            }
-            Ok(Operation::ReorderSheets {
-                order: order.into(),
-            })
-        },
-        9 => {
-            let catalog_position = read_next_usize(data, offset)?;
-            let state = state_from_wire(read_slice(data, offset, 1)?[0])?;
-            let length = read_next_usize(data, offset)?;
-            let name = std::str::from_utf8(read_slice(data, offset, length)?)
-                .map_err(|_error| Error::InvalidFormat("sheet name is not UTF-8"))?
-                .to_string();
-            Ok(Operation::InsertSheet {
-                catalog_position,
-                name,
-                state,
-            })
-        },
-        10 => {
-            let count = read_next_usize(data, offset)?;
-            let available = data
-                .len()
-                .checked_sub(*offset)
-                .ok_or(Error::InvalidLength {
-                    expected: *offset,
-                    found: data.len(),
-                })?;
-            let required = count
-                .checked_mul(size_of::<u64>())
-                .ok_or(Error::CapacityOverflow {
-                    resource: "workbook patch sheet removal",
+                    resource: "workbook patch sheet positions",
                 })?;
             if required > available {
                 return Err(Error::InvalidLength {
@@ -7088,14 +7029,46 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
             positions
                 .try_reserve_exact(count)
                 .map_err(|source| Error::Allocation {
-                    resource: "workbook patch sheet removal",
+                    resource: "workbook patch sheet positions",
                     source,
                 })?;
             for _ in 0..count {
                 positions.push(read_next_usize(data, offset)?);
             }
-            Ok(Operation::RemoveSheets {
-                positions: positions.into(),
+            let positions = positions.into();
+            Ok(match tag {
+                8 => Operation::LegacySheet(legacy::Sheet::Order(positions)),
+                10 => Operation::LegacySheet(legacy::Sheet::Remove(positions)),
+                14 => Operation::ReorderSheets {
+                    order: Order::Permutation(positions),
+                },
+                _ => Operation::RemoveSheets { positions },
+            })
+        },
+        13 => Ok(Operation::ReorderSheets {
+            order: Order::Move {
+                from: read_next_usize(data, offset)?,
+                to: read_next_usize(data, offset)?,
+            },
+        }),
+        9 | 15 => {
+            let catalog_position = read_next_usize(data, offset)?;
+            let state = state_from_wire(read_slice(data, offset, 1)?[0])?;
+            let length = read_next_usize(data, offset)?;
+            let name = std::str::from_utf8(read_slice(data, offset, length)?)
+                .map_err(|_error| Error::InvalidFormat("sheet name is not UTF-8"))?
+                .to_string();
+            if tag == 9 {
+                return Ok(Operation::LegacySheet(legacy::Sheet::Insert(
+                    catalog_position,
+                    name,
+                    state,
+                )));
+            }
+            Ok(Operation::InsertSheet {
+                catalog_position,
+                name,
+                state,
             })
         },
         5 => {
@@ -7183,7 +7156,7 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 target_sheet,
             })
         },
-        12 => {
+        12 | 17 => {
             let length = read_next_usize(data, offset)?;
             let name = std::str::from_utf8(read_slice(data, offset, length)?)
                 .map_err(|_error| Error::InvalidFormat("defined name is not UTF-8"))?
@@ -7196,17 +7169,18 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 ),
             };
             let target = match read_slice(data, offset, 1)?[0] {
-                0 => None,
-                1 => {
+                0 if tag == 12 => NameTarget::OriginalRemove,
+                0 => NameTarget::Remove,
+                1 if tag == 12 => {
                     let sheet = read_next_usize(data, offset)?;
                     let row_first = read_next_u32(data, offset)?;
                     let row_last = read_next_u32(data, offset)?;
                     let col_first = read_next_u32(data, offset)?;
                     let col_last = read_next_u32(data, offset)?;
-                    Some((
+                    NameTarget::Set(
                         sheet,
                         crate::formula::Range::new(row_first, row_last, col_first, col_last)?,
-                    ))
+                    )
                 },
                 _flag => {
                     return Err(Error::InvalidFormat("defined-name target flag is invalid"));
@@ -7592,7 +7566,7 @@ mod bundle_collection_order_tests {
             &source,
             &reversed,
             &reversed,
-            catalog_len,
+            &|first, last| Ok(super::catalog::endpoints(&reversed, None, first, last)),
             &context,
             Limits::DEFAULT,
         ));
@@ -7614,7 +7588,7 @@ mod bundle_collection_order_tests {
             &positions,
             &removed,
             &remaining,
-            catalog_len,
+            &mut crate::cell_values::names::Scoped::default(),
             &context,
             &records,
             Limits::DEFAULT,
