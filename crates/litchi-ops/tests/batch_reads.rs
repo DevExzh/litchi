@@ -3,7 +3,7 @@
 
 use litchi_core::FileFormat;
 use litchi_ops::batch::{Options, Unsupported};
-use litchi_ops::{BatchMode, Code, EditOptions, File, ItemResult, batch, create};
+use litchi_ops::{BatchMode, Code, EditOptions, File, ItemResult, batch, create, open_bytes};
 use serde_json::{Value, json};
 
 fn output(result: &ItemResult) -> Value {
@@ -360,4 +360,23 @@ fn xlsb_read_failure_retries_in_wire_order() {
     assert_eq!(output(&commit.value()[2])["text"], "first");
     assert!(matches!(&commit.value()[4],ItemResult::Failed(e) if e.item()==Some(4)));
     assert_eq!(output(&commit.value()[6])["text"], "third");
+}
+
+/// A text edit takes over a presentation whose properties nobody has read.
+#[test]
+fn document_properties_survive_a_pptx_text_edit_before_the_first_read() {
+    let source = include_bytes!("../../../test-data/ooxml/pptx/curvedConnectors.pptx");
+    let commands = json!([
+        {"op":"set","path":"/slide[1]/shape[1]","props":{"text":"t"}},
+        {"op":"get","path":"/","depth":0},
+    ]);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = open_bytes(source.to_vec()).unwrap();
+        let commit = execute(&file, &commands, mode).unwrap();
+        let read = output(&commit.value()[1]);
+        assert!(read.to_string().contains("revisionNumber"), "{read}");
+        let saved = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        let again = execute(&saved, &json!([commands[1]]), mode).unwrap();
+        assert_eq!(read, output(&again.value()[0]));
+    }
 }
