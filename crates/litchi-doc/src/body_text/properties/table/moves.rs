@@ -9,6 +9,7 @@ use litchi_core::Position;
 enum Transfer {
     MoveRow(u32),
     SwapRows,
+    SwapParagraphs(CpRange),
     KeepParagraphMark,
     Blocks { separator: Option<u32> },
 }
@@ -171,6 +172,15 @@ impl Edit {
         self.splice_rows(editor, gap, &text, Some(source), separator)
     }
 
+    pub(crate) fn swap_enclosed_paragraphs(
+        &mut self,
+        a: CpRange,
+        b: CpRange,
+        span: CpRange,
+    ) -> Result<()> {
+        self.exchange_rows(a, b, Transfer::SwapParagraphs(span))
+    }
+
     pub(crate) fn transfer_paragraphs(&mut self, a: CpRange, b: Option<CpRange>) -> Result<()> {
         // A cut cannot leave the last section without a paragraph mark,
         // or cause two adjacent tables to coalesce.
@@ -223,6 +233,10 @@ impl Edit {
     // An empty range denotes an insertion. Capture both sides in the
     // original coordinates, then splice from right to left in one editor.
     fn exchange_rows(&mut self, a: CpRange, b: CpRange, transfer: Transfer) -> Result<()> {
+        let swap = match transfer {
+            Transfer::SwapParagraphs(span) => Some(span),
+            _ => None,
+        };
         let separator = match transfer {
             Transfer::Blocks { separator } => separator,
             _ => None,
@@ -255,7 +269,7 @@ impl Edit {
         self.ensure_replacement_capacity(added)?;
         let mut editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         let mut capture = |range: CpRange, other: CpRange| -> Result<StoryText> {
-            self.check_row_content(range)?;
+            self.check_block(range, swap)?;
             if range.is_empty() {
                 if matches!(transfer, Transfer::KeepParagraphMark) {
                     return editor
@@ -276,13 +290,16 @@ impl Edit {
                             end: range.start,
                         },
                         true,
+                        swap,
                     )?;
                 }
                 let mut text = editor.capture_row(range).map_err(stories::anchored)?;
                 let target = match transfer {
                     Transfer::MoveRow(mark) => mark,
                     Transfer::SwapRows => other.end - 1,
-                    Transfer::Blocks { .. } | Transfer::KeepParagraphMark => return Ok(text),
+                    Transfer::Blocks { .. }
+                    | Transfer::SwapParagraphs(_)
+                    | Transfer::KeepParagraphMark => return Ok(text),
                 };
                 external::place_row(&mut editor, &mut text, range.end - 1, target)?;
                 Ok(text)
@@ -313,7 +330,7 @@ impl Edit {
         let to_left = left.start + u32::from(separator == Some(left.start));
         let spans = [(left, Some(to_right)), (right, Some(to_left))];
         let carried = editor
-            .carry_anchors(&self.editor, &mut work, &spans, false)
+            .carry_anchors(&self.editor, &mut work, &spans, false, swap)
             .map_err(stories::anchored)?;
         self.ensure_replacement_capacity(added + carried)?;
         self.adopt_stories(editor, work, added + carried)

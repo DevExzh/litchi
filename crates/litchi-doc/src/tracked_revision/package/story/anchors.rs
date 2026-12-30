@@ -17,11 +17,59 @@ struct Entry {
     duplicate: bool,
 }
 
+// Sort the same (CP, ordinal) pairs as the bookmark ends. Preserve
+// source order for coincident anchors, including nested comment ranges.
+fn order_entries(entries: &mut [Entry]) {
+    if entries.is_sorted_by_key(|e| e.at) {
+        return;
+    }
+    let mut positions: Vec<_> = entries.iter().enumerate().map(|(i, e)| (e.at, i)).collect();
+    positions.sort_unstable();
+    for start in 0..positions.len() {
+        let mut at = start;
+        loop {
+            let next = std::mem::replace(&mut positions[at].1, at);
+            if next == start {
+                break;
+            }
+            entries.swap(at, next);
+            at = next;
+        }
+    }
+}
+
 fn invalid() -> crate::package::Error {
     corrupted("inconsistent anchored ranges or note records")
 }
 
 impl RevisionEditor {
+    // The bookmark may end just before the last paragraph mark.
+    pub(crate) fn enclosing_bookmark(&self, left: CpRange, right: CpRange) -> Option<CpRange> {
+        let span = CpRange {
+            start: left.start,
+            end: right.end - 1,
+        };
+        let starts = self.anchor_table(PLCFBKF).ok()?;
+        starts
+            .records
+            .chunks_exact(4)
+            .enumerate()
+            .any(|(i, _)| self.covers(starts, i, span))
+            .then_some(span)
+    }
+
+    fn covers(&self, starts: &CpTable, i: usize, span: CpRange) -> bool {
+        starts.index == PLCFBKF
+            && starts.cps[i] <= span.start
+            && u16_at(&starts.records, 4 * i)
+                .ok()
+                .and_then(|j| {
+                    let (_, ends) = self.anchor_table(PLCFBKL).ok()?.cps.split_last()?;
+                    ends.get(usize::from(j))
+                })
+                .is_some_and(|&end| end >= span.end)
+    }
+
     pub(crate) fn has_block_anchor(&self, range: CpRange) -> bool {
         self.cp_tables.iter().any(|t| {
             if !matches!(t.index, PLCFBKF | PLCFATNBKF | 2 | PLCFANDREF | 46 | 40) {
@@ -124,6 +172,7 @@ impl RevisionEditor {
         work: &mut Splices,
         spans: &[(CpRange, Option<u32>)],
         copy: bool,
+        swap: Option<CpRange>,
     ) -> Result<usize> {
         let owner = |cp| spans.iter().position(|(r, _)| r.contains(cp));
         let mut companions = Vec::new();
@@ -136,7 +185,10 @@ impl RevisionEditor {
             };
             let old = &table.cps[..table.cps.len() - 1];
             let names_stay = copy && index == PLCFBKF;
-            if names_stay || !old.iter().any(|&cp| owner(cp).is_some()) {
+            if names_stay
+                || (!(index == PLCFBKF && swap.is_some())
+                    && !old.iter().any(|&cp| owner(cp).is_some()))
+            {
                 // A range end exactly at a paste point sticks to the left,
                 // unlike a point bookmark or a start at the same CP.
                 let ends = match index {
@@ -172,6 +224,14 @@ impl RevisionEditor {
             let shifted = &self.anchor_table(index)?.cps;
             let mut order = Vec::with_capacity(old.len());
             for (i, &cp) in old.iter().enumerate() {
+                if swap.is_some_and(|span| original.covers(table, i, span)) {
+                    order.push(Entry {
+                        index: i,
+                        at: cp,
+                        duplicate: false,
+                    });
+                    continue;
+                }
                 let position = if names_stay { None } else { owner(cp) };
                 if position.is_none() || copy {
                     order.push(Entry {
@@ -188,7 +248,7 @@ impl RevisionEditor {
                     });
                 }
             }
-            order.sort_by_key(|e| e.at);
+            order_entries(&mut order);
             if index == PLCFANDREF {
                 // A reply tree travels as one contiguous preorder. A relative
                 // parent offset therefore refers to the corresponding copy.
@@ -391,7 +451,7 @@ impl RevisionEditor {
         }
         let (start, stop) = (origin + bounds[first], origin + bounds[last]);
         if self
-            .row_dependency(CpRange { start, end: stop }, false)
+            .row_dependency(CpRange { start, end: stop }, false, None)
             .is_some()
             || self.deletes_tracked_text(start, stop)?
         {

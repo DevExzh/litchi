@@ -77,7 +77,11 @@ impl Edit {
     }
 
     pub(super) fn check_row_content(&self, range: CpRange) -> Result<()> {
-        self.check_boundaries(range, true)?;
+        self.check_block(range, None)
+    }
+
+    pub(super) fn check_block(&self, range: CpRange, swap: Option<CpRange>) -> Result<()> {
+        self.check_boundaries(range, true, swap)?;
         if !range.is_empty()
             && !self
                 .editor
@@ -90,11 +94,16 @@ impl Edit {
     }
 
     pub(super) fn check_row_boundaries(&self, range: CpRange) -> Result<()> {
-        self.check_boundaries(range, false)
+        self.check_boundaries(range, false, None)
     }
 
-    pub(super) fn check_boundaries(&self, range: CpRange, transfer: bool) -> Result<()> {
-        if let Some(dependency) = self.editor.row_dependency(range, transfer) {
+    pub(super) fn check_boundaries(
+        &self,
+        range: CpRange,
+        transfer: bool,
+        swap: Option<CpRange>,
+    ) -> Result<()> {
+        if let Some(dependency) = self.editor.row_dependency(range, transfer, swap) {
             return Err(Error::Refused(Refusal::TransferDependency { dependency }));
         }
         for cp in [range.start, range.end] {
@@ -142,6 +151,7 @@ impl Edit {
                 &mut work,
                 &[span, (range, None)],
                 copy.is_some(),
+                None,
             )
             .map_err(stories::anchored)?;
         self.ensure_replacement_capacity(added + carried)?;

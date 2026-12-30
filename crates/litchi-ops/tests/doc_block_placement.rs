@@ -211,3 +211,41 @@ fn rows_and_tables_keep_both_sections_when_crossing_in_either_direction() {
         }
     }
 }
+
+#[test]
+fn enclosing_bookmark_keeps_both_swapped_paragraphs() {
+    let mut b = litchi_doc::Builder::new();
+    for label in ["First", "Two", "Three", "Last", "Final"] {
+        b.add_paragraph(label).unwrap();
+    }
+    b.add_bookmark(litchi_doc::BookmarkEntry::new("Multi", 0, 15));
+    b.add_bookmark(litchi_doc::BookmarkEntry::new("Outer", 0, 20));
+    b.add_bookmark(litchi_doc::BookmarkEntry::new("Inner", 6, 9));
+    let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+    for (i, j) in [(1, 2), (2, 1), (1, 3), (2, 3)] {
+        let result = file
+            .swap(
+                format!("/body/p[{i}]").as_str(),
+                format!("/body/p[{j}]").as_str(),
+            )
+            .unwrap();
+        let doc = document(&result);
+        let names = doc.bookmarks().unwrap();
+        let bounds = |name: &str| {
+            let m = names.iter().find(|m| m.name == name).unwrap();
+            (m.start, m.end)
+        };
+        assert_eq!(bounds("Multi"), (0, 15));
+        assert_eq!(bounds("Outer"), (0, 20));
+        let (start, end) = bounds("Inner");
+        assert_eq!(&doc.text().unwrap()[start as usize..end as usize], "Two");
+        assert_eq!(
+            names
+                .iter()
+                .filter(|m| m.name != "Inner")
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Multi", "Outer"]
+        );
+    }
+}

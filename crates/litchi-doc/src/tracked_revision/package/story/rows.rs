@@ -111,7 +111,12 @@ impl RevisionEditor {
 
     /// A point reference can be the very first character of a row. The end
     /// of a range belonging to the previous paragraph may also be there.
-    pub(crate) fn row_dependency(&self, range: CpRange, transfer: bool) -> Option<&'static str> {
+    pub(crate) fn row_dependency(
+        &self,
+        range: CpRange,
+        transfer: bool,
+        swap: Option<CpRange>,
+    ) -> Option<&'static str> {
         for table in &self.cp_tables {
             if (transfer && matches!(table.index, 2 | 46 | PLCFANDREF | PLCFBKL | PLCFATNBKL | 40))
                 || matches!(table.index, PLCFFLD_MOM | PLCFTCH)
@@ -135,6 +140,11 @@ impl RevisionEditor {
                         else {
                             return true;
                         };
+                        if table.index == PLCFBKF
+                            && swap.is_some_and(|span| from <= span.start && to >= span.end)
+                        {
+                            return false;
+                        }
                         if transfer
                             && matches!(table.index, PLCFBKF | PLCFATNBKF)
                             && range.contains(from)

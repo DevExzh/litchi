@@ -116,10 +116,15 @@ impl Edit {
             })
         };
         let (a_range, b_range) = (own_text(a)?, own_text(b)?);
+        let enclosing = self.editor.enclosing_bookmark(a_range, b_range);
         let anchored_a = self.anchored_paragraph(a)?.is_some();
         let anchored_b = self.anchored_paragraph(b)?.is_some();
-        if anchored_a || anchored_b {
-            let result = self.transfer_paragraphs(a_range, Some(b_range));
+        if anchored_a || anchored_b || enclosing.is_some() {
+            let result = if let Some(span) = enclosing {
+                self.swap_enclosed_paragraphs(a_range, b_range, span)
+            } else {
+                self.transfer_paragraphs(a_range, Some(b_range))
+            };
             if a_range.end != b_range.start
                 || anchored_a == anchored_b
                 || !matches!(
