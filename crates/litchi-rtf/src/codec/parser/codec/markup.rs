@@ -73,13 +73,24 @@ impl Parser<'_> {
         let mut first_column = None;
         let mut last_column = None;
         let mut is_public = false;
-        let mut depth = 1usize;
+        let mut skips = Vec::new();
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
         let mut fallback_skip = 0usize;
-        while self.pos < self.tokens.len() && depth > 0 {
+        loop {
             match self.tokens.get(self.pos) {
-                Some(Token::OpenBrace) => depth += 1,
-                Some(Token::CloseBrace) => depth -= 1,
+                Some(Token::OpenBrace) => {
+                    skips.push(unicode_skip);
+                    fallback_skip = 0;
+                },
+                Some(Token::CloseBrace) => {
+                    self.pos += 1;
+                    let Some(skip) = skips.pop() else {
+                        break;
+                    };
+                    unicode_skip = skip;
+                    fallback_skip = 0;
+                    continue;
+                },
                 Some(Token::Text(text)) => {
                     let skipped = fallback_skip.min(text.chars().count());
                     fallback_skip -= skipped;
@@ -108,13 +119,11 @@ impl Parser<'_> {
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
                     name.push_str(control_symbol_text(control).unwrap_or_default());
                 },
+                None => return Err(crate::Error::UnexpectedEof),
                 _ => {},
             }
             self.pos += 1;
             ceiling::BOOKMARK_NAME.check(name.len())?;
-        }
-        if depth != 0 {
-            return Err(crate::Error::UnexpectedEof);
         }
         let bookmark_name = name.trim_end_matches(['\r', '\n']).to_string();
         if bookmark_name.is_empty() {
