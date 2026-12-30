@@ -529,7 +529,7 @@ pub(super) fn split_transform_chpx(
 pub(super) fn split_transform_papx(
     runs: &mut [PapxRun],
     intervals: &[(u32, u32)],
-    transform: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    mut transform: impl FnMut(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<()> {
     let mut replacements = Vec::new();
     for (index, run) in runs.iter().enumerate() {
