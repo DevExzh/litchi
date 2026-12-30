@@ -17,7 +17,7 @@ impl Grid<'_> {
         &self,
         change: Change<'_>,
         edits: &mut Vec<Splice>,
-        mut results: Option<&mut super::results::Results>,
+        mut results: Option<&mut super::results::Results<'_>>,
     ) -> Result<()> {
         let Self {
             xml, spans, table, ..

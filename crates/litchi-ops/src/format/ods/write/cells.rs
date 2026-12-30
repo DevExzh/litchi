@@ -356,6 +356,12 @@ impl CellAssignments {
             && self.format.is_empty()
     }
 
+    // An explicit cache describes the inputs at this command. Removing
+    // a formula likewise retains only the result still present here.
+    pub(super) fn uses_cache(&self) -> bool {
+        matches!(self.formula, Some(None)) || self.formula.is_some() && self.value.is_some()
+    }
+
     /// The staged bytes of one target.
     pub(super) fn charge(&self) -> usize {
         CELL_CHARGE.saturating_add(self.bytes)
@@ -454,9 +460,17 @@ impl CellAssignments {
         }
         if let Some(formula) = &self.formula {
             match formula {
-                Some(formula) => cell.set_formula(formula.clone()).map_err(|error| {
-                    leaf(error, Code::InvalidValue).with_property_wire("formula")
-                })?,
+                Some(formula) => {
+                    // An explicit value is the caller's cache. A previous
+                    // expression's result cannot describe its replacement.
+                    if self.value.is_none() && cell.formula.as_ref() != Some(formula) {
+                        cell.value = CellValue::Empty;
+                        cell.text.clear();
+                    }
+                    cell.set_formula(formula.clone()).map_err(|error| {
+                        leaf(error, Code::InvalidValue).with_property_wire("formula")
+                    })?;
+                },
                 None => cell.clear_formula(),
             }
         }
