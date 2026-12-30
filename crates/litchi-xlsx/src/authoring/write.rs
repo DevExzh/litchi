@@ -685,8 +685,10 @@ fn font_body(xml: &mut String, font: &Font, run: bool, scheme: Scheme) {
     if font.color != Color::Auto {
         let _ = write!(xml, "<color{}/>", color_attributes(&font.color));
     }
-    let tag = if run { "rFont" } else { "name" };
-    let _ = write!(xml, "<{tag} val=\"{}\"/>", escape(&font.name));
+    if !font.name.is_empty() {
+        let tag = if run { "rFont" } else { "name" };
+        let _ = write!(xml, "<{tag} val=\"{}\"/>", escape(&font.name));
+    }
     if font.family != 0 {
         let _ = write!(xml, "<family val=\"{}\"/>", font.family);
     }
