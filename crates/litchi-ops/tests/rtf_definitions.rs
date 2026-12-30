@@ -583,4 +583,88 @@ fn explicit_numbering_uses_level_indent_unless_overridden() {
         .unwrap();
     assert_eq!(value(&numbered, "/body/p[2]", "indent"), "11pt");
     assert_eq!(value(&g, "/body/p[2]", "indent"), "72pt");
+    let path = "/body/p[2]";
+    assert_eq!(value(&g, path, "firstLineIndent"), "-18pt");
+    let detached = g
+        .set(path, Props::from_wire([("listStyle", "none")]))
+        .unwrap();
+    for key in ["indent", "firstLineIndent"] {
+        assert_eq!(value(&detached, path, key), "0pt");
+    }
+    assert_eq!(value(&detached, "/body/p[1]", "firstLineIndent"), "-18pt");
+    let local = numbered
+        .set(path, Props::from_wire([("listStyle", "none")]))
+        .unwrap();
+    assert_eq!(value(&local, path, "indent"), "11pt");
+    for props in [
+        Props::from_wire([("numId", "1"), ("firstLineIndent", "0pt")]),
+        Props::from_wire([("firstLineIndent", "0pt"), ("numId", "1")]),
+    ] {
+        let set = f.set(path, props).unwrap();
+        assert_eq!(value(&set, path, "firstLineIndent"), "0pt");
+        assert_eq!(value(&replay(&set), path, "firstLineIndent"), "0pt");
+    }
+}
+
+#[test]
+fn word_alternates_edit_only_the_unicode_entry_and_the_selected_label() {
+    let src = concat!(
+        r"{\rtf1\ansi{\upr{\stylesheet{\s1 Wrong;}}",
+        r"{\*\ud\uc0{\stylesheet{\s1\b A{\uc1\u31456 ?};}{\s2 Other;}}}}",
+        r"{\upr{\*\listtable}{\*\ud\uc0{\*\listtable{\list{\listlevel\levelnfc0",
+        r"{\leveltext\leveltemplateid42\'03{\uc1\u31532 ?\'00\u31456 ?}{\*\vendor keep};}",
+        r"{\levelnumbers\'02;}}\listid7}}}}",
+        r"{\*\listoverridetable{\listoverride\listid7\listoverridecount0\ls1}}",
+        r"\pard\s1\ls1 Text\par}"
+    );
+    let f = open_bytes(src.as_bytes()).unwrap();
+    let path = "/numbering/abstractNum[1]/level[1]";
+    assert_eq!(value(&f, path, "lvlText"), "第%1章");
+    assert_eq!(value(&f, "/body/p[1]", "style"), "A章");
+    for (target, key, expected, new) in [
+        ("/styles/A章", "name", "A章", "Ж"),
+        (path, "lvlText", "第%1章", "(%1)"),
+    ] {
+        let same = f.set(target, Props::from_wire([(key, expected)])).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), src.as_bytes());
+        let change = f
+            .edit(|e| e.set(target, Props::from_wire([(key, new)])))
+            .unwrap();
+        let edited = change.file();
+        let bytes = edited.to_bytes().unwrap();
+        if key == "name" {
+            assert_eq!(
+                bytes,
+                src.replace(r"A{\uc1\u31456 ?}", r"\uc0 \u1046 ").as_bytes()
+            );
+            assert_eq!(value(edited, "/body/p[1]", "style"), new);
+        } else {
+            assert_eq!(value(edited, path, key), new);
+            let out = String::from_utf8_lossy(&bytes);
+            assert!(
+                out.contains(r"\leveltemplateid42\'03(\'00);{\*\vendor keep}"),
+                "{out}"
+            );
+            assert!(!out.contains(r"\u31532"));
+        }
+        assert_eq!(
+            change
+                .patch()
+                .inverse()
+                .apply(edited)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src.as_bytes()
+        );
+    }
+    let added = f
+        .add(
+            "/styles",
+            NewNode::wire("style").prop(Key::wire("name"), "新增"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(value(&added, "/styles/新增", "name"), "新增");
+    assert_eq!(value(&replay(&f), path, "lvlText"), "第%1章");
 }

@@ -187,7 +187,9 @@ Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 as on a paragraph or run. For example, `fill` sets paragraph shading on
 a paragraph style and character shading on a character style. Use
 `/styles/Display` to change a style named Display, including its name.
-Renaming keeps references intact. Removing an unlocked non-default style
+When Word saves both a legacy and a Unicode stylesheet, use the Unicode
+name. Renaming updates that stylesheet and keeps references intact.
+Removing an unlocked non-default style
 leaves the direct formatting in place. Detach dependent styles in Word
 before removing their parent.
 
@@ -1372,9 +1374,11 @@ for its starting value and `indent` for the left indent in twips.
 A new `num` takes the definition’s `id` as `abstractNumId`. Its own
 `id` is the `numId` to use on paragraphs. These IDs can differ from the
 one-based positions in paths. Selecting a list with `numId` copies the
-level’s left indent to the paragraph. A separate paragraph indent takes
-precedence, including an explicit `indent=0pt` in the same command.
-Changing the level later leaves existing paragraph indents in place.
+level’s left and first-line indents to the paragraph. Separate paragraph
+settings take precedence, including an explicit `indent=0pt` or
+`firstLineIndent=0pt` in the same command. Changing the level later leaves
+existing paragraph indents in place. Setting `listStyle=none` clears each
+indent that still matches the level.
 
 ```sh
 litchi add report.rtf /numbering --type abstractNum --prop id=12 --prop format=upperRoman --prop 'text=%1)'
