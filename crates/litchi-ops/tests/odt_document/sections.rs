@@ -447,3 +447,51 @@ fn a_large_literal_paragraph_fits_without_consuming_a_snapshot_per_small_chunk()
         assert_eq!(text(copy, "/body/section[1]/p[1]").len(), words.len())
     });
 }
+
+#[test]
+fn indexed_sections_and_headings_use_their_actual_replay_neighbours() {
+    let index = r#"<text:table-of-content text:name="Contents"><text:table-of-content-source text:outline-level="3"/><text:index-body><text:p>Index</text:p><text:p>Entry</text:p></text:index-body></text:table-of-content>"#;
+    let heading = |n| {
+        format!(
+            r#"<text:h text:outline-level="1"><text:bookmark-start text:name="_Toc{n}"/>h{n}<text:bookmark-end text:name="_Toc{n}"/></text:h>"#
+        )
+    };
+    let (h1, h2, h3, h4, h5) = (heading(1), heading(2), heading(3), heading(4), heading(5));
+    let s = r#"<text:section text:name="S"><text:p>s1</text:p></text:section>"#;
+    let mixed = format!(
+        r#"<text:section text:name="Mix"><text:p>s1</text:p>{h2}<text:p>s2</text:p></text:section>"#
+    );
+    let u = format!("<text:section><text:p>u1</text:p>{h2}<text:p>u2</text:p></text:section>");
+    for body in [
+        format!("{index}<text:p>a</text:p>{s}{h1}<text:p>b</text:p>"),
+        format!(
+            r#"{index}{h1}{mixed}{h3}<text:section text:name="V"><text:p>s3</text:p></text:section>{h4}<text:p>b</text:p>{h5}"#
+        ),
+        format!("{index}{h1}<text:p>b</text:p>{u}{h3}<text:p>c</text:p>"),
+        format!(
+            "<text:section>{h1}<text:p>u1</text:p></text:section>{index}{h2}<text:p>c</text:p>"
+        ),
+        format!("{s}{index}{h1}{u}{h3}"),
+        format!("{index}{h1}{s}{h2}"),
+    ] {
+        let file = source(&body, "");
+        check(&file, |copy| {
+            assert_eq!(copy.text().unwrap(), file.text().unwrap(), "{body}");
+            assert_eq!(copy.query("toc").unwrap().count(), 1);
+            for h in copy.query("heading").unwrap() {
+                let h = h.unwrap();
+                let label = h.view().text().unwrap().unwrap().into_owned();
+                let path = format!("{}/bookmark[1]", h.positional_path());
+                assert!(
+                    copy.get(&path)
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == "name"
+                            && p.to_string() == format!("_Toc{}", &label[1..]))
+                );
+            }
+        });
+    }
+}

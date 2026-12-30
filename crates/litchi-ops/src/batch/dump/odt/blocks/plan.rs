@@ -2,6 +2,7 @@
 //! next required sibling as the body walk reaches them.
 use super::{Blocks, Code, Doc, Error, K, Key, Node, Out, Props, Result, SemanticLimits};
 use crate::format::odt::BlockRef;
+use std::ops::Range;
 
 #[derive(Default)]
 pub(in crate::batch::dump::odt) struct Plan {
@@ -9,6 +10,7 @@ pub(in crate::batch::dump::odt) struct Plan {
     pub(super) oversized: bool,
     pub(in crate::batch::dump::odt) discarded: bool,
     pub(in crate::batch::dump::odt) styles: Vec<u32>,
+    pub(in crate::batch::dump::odt) outline: Range<usize>,
     pending: Vec<Extra>,
 }
 
@@ -19,6 +21,9 @@ enum Extra {
         paragraphs: usize,
         tables: usize,
         before: Option<K>,
+        // Outline positions at the block and at its next paragraph or table.
+        preceding: (usize, usize),
+        through: (usize, usize),
     },
     Note(BlockRef, String),
     Field(String, Vec<(usize, String)>),
@@ -54,14 +59,28 @@ impl Blocks {
                 paragraphs: self.paragraphs,
                 tables: self.tables,
                 before: None,
+                preceding: out
+                    .marks
+                    .contents
+                    .as_ref()
+                    .map_or((0, 0), |plan| plan.position()),
+                through: (usize::MAX, usize::MAX),
             });
         }
     }
 
     pub(in crate::batch::dump) fn anchor(&mut self, out: &mut Out, kind: K) {
         for i in self.waiting.drain(..) {
-            if let Extra::Block { before, .. } = &mut out.marks.blocks.pending[i] {
+            if let Extra::Block {
+                before, through, ..
+            } = &mut out.marks.blocks.pending[i]
+            {
                 *before = Some(kind);
+                *through = out
+                    .marks
+                    .contents
+                    .as_ref()
+                    .map_or((0, 0), |plan| plan.position());
             }
         }
     }
@@ -69,7 +88,7 @@ impl Blocks {
 
 pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) -> Result<()> {
     let mut pending = std::mem::take(&mut out.marks.blocks.pending);
-    if pending.is_empty() {
+    if pending.is_empty() || out.marks.retry.is_some() {
         return Ok(());
     }
     let Some(source) = root.as_odt() else {
@@ -80,6 +99,14 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     let mut room = budget.take(&out.items);
     out.marks.blocks.writing = true;
     out.marks.extra_runs.clear();
+    // Only the prefix retained by the outline planner supplies stable
+    // siblings. The rest must fall back to a paragraph, a table or the end.
+    let outline = out.marks.blocks.outline.clone();
+    let headings = out.items[outline.clone()]
+        .iter()
+        .filter(|item| item.kind.as_deref() == Some("heading"))
+        .count();
+    let mut wraps = Vec::new();
     // Each cell is visited once. Its deferred children remain adjacent.
     let mut previous = String::new();
     let mut at = Blocks::default();
@@ -103,6 +130,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         }
         let start = out.items.len();
         let mut section = None;
+        let mut wrap = None;
         let marks = out.marks.checkpoint();
         let frames = out.frames.checkpoint();
         match &extra {
@@ -131,6 +159,8 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 paragraphs,
                 tables,
                 before,
+                preceding,
+                through,
             } => {
                 let node = saved.resolve(source)?;
                 let first = parent != &previous;
@@ -145,27 +175,44 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 if parent != "/body" && paragraphs == 0 && before.is_none() && first {
                     out.remove(&format!("{parent}/p[1]"));
                 }
+                let prior = if parent == "/body" {
+                    preceding.0.min(headings)
+                } else {
+                    0
+                };
+                let mut h = at.headings + prior;
                 let (mut p, mut t) = (at.paragraphs + paragraphs, at.tables + tables);
                 at.paragraphs = p;
                 at.tables = t;
+                at.headings = h;
                 at.block(out, &node, parent, doc, 0)?;
                 at.paragraphs -= paragraphs;
                 at.tables -= tables;
-                if let Some(anchor) = *before {
-                    // Only promoted blocks change a required sibling's ordinal.
-                    for item in &mut out.items[start..] {
-                        if item.parent.as_deref() != Some(parent.as_str()) {
-                            continue;
+                at.headings -= prior;
+                let anchor = if parent == "/body" && prior < through.0.min(headings) {
+                    Some(K::Heading)
+                } else {
+                    *before
+                };
+                let target = |p, t, h| match anchor {
+                    Some(K::Heading) => Some(format!("{parent}/h[{}]", h + 1).into()),
+                    Some(K::Paragraph) => Some(format!("{parent}/p[{}]", p + 1).into()),
+                    Some(_) => Some(format!("{parent}/tbl[{}]", t + 1).into()),
+                    None => None,
+                };
+                for item in &mut out.items[start..] {
+                    if item.parent.as_deref() == Some(parent.as_str()) {
+                        item.before = target(p, t, h);
+                        match item.kind.as_deref() {
+                            Some("paragraph") => p += 1,
+                            Some("table") => t += 1,
+                            Some("heading") => h += 1,
+                            _ => {},
                         }
-                        let (kind, n) = if anchor == K::Paragraph {
-                            ("p", p + 1)
-                        } else {
-                            ("tbl", t + 1)
-                        };
-                        item.before = Some(format!("{parent}/{kind}[{n}]").into());
-                        p += usize::from(item.kind.as_deref() == Some("paragraph"));
-                        t += usize::from(item.kind.as_deref() == Some("table"));
                     }
+                }
+                if parent == "/body" && preceding.1 < through.1.min(outline.len() - headings) {
+                    wrap = Some((prior, preceding.1..through.1, target(p, t, h)));
                 }
             },
         }
@@ -191,21 +238,31 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                 super::field_warning(out, path);
             }
             budget = next;
-            continue;
+        } else {
+            out.marks.rollback(marks);
+            out.frames.rollback(frames);
+            if !safe
+                || !section.is_some_and(|path| simplify(out, start, &path))
+                || out.items.len() > limit
+                || !budget.take(&out.items[start..])
+            {
+                out.items.truncate(start);
+                skipped(out, &extra, source)?;
+                room = false;
+                continue;
+            }
         }
-        out.marks.rollback(marks);
-        out.frames.rollback(frames);
-        if safe
-            && let Some(path) = section
-            && simplify(out, start, &path)
-            && out.items.len() <= limit
-            && budget.take(&out.items[start..])
-        {
-            continue;
+        if let Some((h, indexes, target)) = wrap {
+            wraps.push(Boundary {
+                headings: h,
+                indexes,
+                after: out.items.len(),
+                target,
+            });
         }
-        out.items.truncate(start);
-        skipped(out, &extra, source)?;
-        room = false;
+    }
+    if !wraps.is_empty() {
+        wrap_indexes(out, outline, wraps);
     }
     let start = out.items.len();
     super::super::marks::finish(out);
@@ -217,6 +274,53 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         ));
     }
     Ok(())
+}
+
+struct Boundary {
+    headings: usize,
+    indexes: Range<usize>,
+    after: usize,
+    target: Option<std::borrow::Cow<'static, str>>,
+}
+
+// Cached paragraphs cannot serve as insertion points after wrapping.
+// Delay only the wrappers that follow a deferred block at this boundary.
+// Both sequences are in source order, so each command moves at most once.
+fn wrap_indexes(out: &mut Out, outline: Range<usize>, wraps: Vec<Boundary>) {
+    let mut spans = wraps.into_iter().peekable();
+    let mut last = None;
+    let mut tail = out.items.split_off(outline.start).into_iter();
+    let (mut heads, mut indexes) = (0, 0);
+    let mut later = Vec::new();
+    for mut item in tail.by_ref().take(outline.len()) {
+        if item.kind.as_deref() == Some("heading") {
+            heads += 1;
+        } else {
+            while spans
+                .peek()
+                .is_some_and(|span| span.indexes.start <= indexes)
+            {
+                last = spans.next();
+            }
+            indexes += 1;
+            if let Some(span) = &last
+                && span.headings == heads
+                && indexes <= span.indexes.end
+            {
+                item.before.clone_from(&span.target);
+                later.push((span.after, item));
+                continue;
+            }
+        }
+        out.items.push(item);
+    }
+    let mut pos = outline.end;
+    for (at, item) in later {
+        out.items.extend(tail.by_ref().take(at - pos));
+        pos = at;
+        out.items.push(item);
+    }
+    out.items.extend(tail);
 }
 
 fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) -> Result<()> {
