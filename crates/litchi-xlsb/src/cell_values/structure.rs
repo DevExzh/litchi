@@ -4095,14 +4095,15 @@ fn modeled_sheet_removal_parts(
         }
     }
 
-    // Catalog entries may reach the roots. Every other incoming edge
-    // must itself belong to the validated removal set.
+    // A remaining drawing can still own a picture on the deleted tab.
+    // Keep shared leaves, except for the sheet-specific binary index.
+    let mut shared = HashSet::new();
     for relationship in package.rels().iter() {
         if relationship.target_mode() != litchi_opc::TargetMode::Internal {
             continue;
         }
         let target = canonical_sheet_removal_target(package, relationship)?;
-        if modeled.iter().any(|part| part.is_equivalent_to(&target)) {
+        if modeled.contains(&target) {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit",
@@ -4117,8 +4118,7 @@ fn modeled_sheet_removal_parts(
                 continue;
             }
             let target = canonical_sheet_removal_target(package, relationship)?;
-            let Some(selected_target) = modeled.iter().find(|part| part.is_equivalent_to(&target))
-            else {
+            let Some(selected_target) = modeled.get(&target) else {
                 continue;
             };
             let target_is_root = roots
@@ -4130,6 +4130,13 @@ fn modeled_sheet_removal_parts(
                 modeled.contains(source.partname())
             };
             if !allowed {
+                if !target_is_root
+                    && !index_owners.contains(selected_target)
+                    && package.get_part(selected_target)?.rels().is_empty()
+                {
+                    shared.insert(target);
+                    continue;
+                }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
@@ -4139,6 +4146,7 @@ fn modeled_sheet_removal_parts(
         }
     }
 
+    modeled.retain(|part| !shared.contains(part));
     Ok((roots, modeled))
 }
 
@@ -4171,9 +4179,7 @@ fn reject_surviving_binary_sheet_dependencies(
         if !part
             .content_type()
             .eq_ignore_ascii_case(WORKSHEET_CONTENT_TYPE)
-            || removed_parts
-                .iter()
-                .any(|removed| removed.is_equivalent_to(part.partname()))
+            || removed_parts.contains(part.partname())
         {
             continue;
         }
@@ -4261,18 +4267,12 @@ fn remove_modeled_sheet_parts(
             source,
         })?;
     for part in package.iter_parts() {
-        if modeled
-            .iter()
-            .any(|removed| removed.is_equivalent_to(part.partname()))
-        {
+        if modeled.contains(part.partname()) {
             to_remove.push(part.partname().clone());
         }
     }
     for part in package.iter_parts() {
-        if to_remove
-            .iter()
-            .any(|partname| partname.is_equivalent_to(part.partname()))
-        {
+        if modeled.contains(part.partname()) {
             continue;
         }
         for relationship in part.rels().iter() {
@@ -4341,9 +4341,7 @@ fn reject_sheet_xml_dependencies(
         return Ok(());
     }
     for part in package.iter_parts() {
-        if removed_parts
-            .iter()
-            .any(|removed| removed.is_equivalent_to(part.partname()))
+        if removed_parts.contains(part.partname())
             || part
                 .content_type()
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)

@@ -33,15 +33,21 @@ pub(super) fn collect(
         return Ok(false);
     }
     for edge in part.rels().iter().filter(|edge| !edge.is_external()) {
-        if expected != ct::OFC_DRAWING || !matches!(edge.reltype(), rt::CHART | rt::STRICT_CHART) {
+        let uri = canonical_sheet_removal_target(package, edge)?;
+        let child = package.get_part(&uri)?;
+        let known = match (expected, edge.reltype()) {
+            (ct::OFC_DRAWING, rt::CHART | rt::STRICT_CHART) => {
+                child.content_type() == ct::DML_CHART
+            },
+            (ct::OFC_DRAWING | ct::OFC_VML_DRAWING, rt::IMAGE | rt::STRICT_IMAGE) => {
+                child.content_type().starts_with("image/")
+            },
+            _ => false,
+        };
+        if !known || !child.rels().is_empty() {
             return Ok(false);
         }
-        let chart = canonical_sheet_removal_target(package, edge)?;
-        let child = package.get_part(&chart)?;
-        if child.content_type() != ct::DML_CHART || !child.rels().is_empty() {
-            return Ok(false);
-        }
-        removed.insert(chart);
+        removed.insert(uri);
     }
     removed.insert(target);
     Ok(true)

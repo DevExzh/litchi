@@ -1748,5 +1748,7 @@ fn live_formula_references_keep_their_tokens_and_recalculate() {
     );
 }
 
+#[path = "sheet_remove/children.rs"]
+mod children;
 #[path = "sheet_remove/names.rs"]
 mod names;
