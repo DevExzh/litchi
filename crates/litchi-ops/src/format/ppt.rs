@@ -213,6 +213,16 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
+            verb: "add",
+            element: "slide",
+            context: "slide-duplication",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Duplicate the slide in PowerPoint",
+        reason: "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "paragraph",
             context: "shared-text-ruler",

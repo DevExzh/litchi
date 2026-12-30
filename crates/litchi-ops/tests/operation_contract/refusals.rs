@@ -245,6 +245,12 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             .remove("/slide[1]")
             .map(drop),
         ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
+        ("add", "slide-duplication") => insert(
+            &fixture("microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"),
+            "/",
+            element,
+            &["duplicateFrom=1", "title=Copy"],
+        ),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
         ("set", "shared-text-ruler") => {

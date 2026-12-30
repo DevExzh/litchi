@@ -33,10 +33,50 @@ impl Transaction {
                 position: destination,
             }));
         }
+        let selected = self.document.slides()?[from.get()];
+        let pid = selected.persist_id();
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == pid)
+            .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+        // A layout or title override must not hide a refusal of the copy itself.
+        let stored;
+        let source = if let Some(view) = self.opened_source() {
+            view.record_bytes_in_snapshot(pid)?
+        } else {
+            stored = super::persisted_record(&self.working, pid)?;
+            &stored
+        };
+        let atom = blank::find_nested(source, &[RecordType::SlideAtom.as_u16()])?
+            .ok_or_else(unsupported)?;
+        if atom.len() != 32 || atom[..2] != [2, 0] || source.get(8..40) != Some(atom) {
+            return Err(unsupported());
+        }
+        if super::read_payload_u32(atom, 24)? != 0 {
+            return Err(Error::Refused(Refusal::UnsupportedSlideDependency {
+                dependency: Dependency::SpeakerNotes,
+            }));
+        }
+        if blank::find_nested(
+            source,
+            &[RecordType::RoundTripContentMasterId12Atom.as_u16()],
+        )?
+        .is_some()
+        {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "slide",
+                reason: "slides saved by PowerPoint 2007 or later cannot be duplicated yet. Duplicate the slide in PowerPoint",
+            }));
+        }
+        let master_id = super::read_payload_u32(atom, 20)?;
+        super::require_master(&self.document, master_id)?;
         // Resolve the text against its original drawing and outline. Only the
         // finished slide payload gets new IDs and enters the destination edit.
         let payload = if layout.is_none() && title.is_none() && body.is_none() {
-            self.copy_payload(from)?
+            self.copy_payload(index, master_id, source)?
         } else {
             let mut draft = self.clone();
             if let Some(geometry) = layout {
@@ -54,39 +94,26 @@ impl Transaction {
                     .set_copy_body(from, text)
                     .map_err(|e| field(e, "text"))?;
             }
-            draft.copy_payload(from)?
+            draft.copy_payload(
+                index,
+                master_id,
+                &super::persisted_record(&draft.working, pid)?,
+            )?
         };
         self.insert_payloads(destination, vec![payload])
     }
 
-    fn copy_payload(&self, from: Position) -> Result<super::SlidePayload> {
-        let selected = self.document.slides()?[from.get()];
-        let pid = selected.persist_id();
-        let index = self
-            .working
-            .document
-            .slides()
-            .iter()
-            .position(|s| s.persist_id() == pid)
-            .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
-        let source = super::persisted_record(&self.working, pid)?;
-        let (root, consumed) = crate::Record::parse(&source, 0, &self.working.limits)?;
+    fn copy_payload(
+        &self,
+        index: usize,
+        master_id: u32,
+        source: &[u8],
+    ) -> Result<super::SlidePayload> {
+        let (root, consumed) = crate::Record::parse(source, 0, &self.working.limits)?;
         if consumed != source.len() || root.record_type != RecordType::Slide {
             return Err(unsupported());
         }
         super::order::outline(&self.working, index)?;
-        let atom = blank::find_nested(&source, &[RecordType::SlideAtom.as_u16()])?
-            .ok_or_else(unsupported)?;
-        if atom.len() != 32 || atom[..2] != [2, 0] || source.get(8..40) != Some(atom) {
-            return Err(unsupported());
-        }
-        if super::read_payload_u32(atom, 24)? != 0 {
-            return Err(Error::Refused(Refusal::UnsupportedSlideDependency {
-                dependency: Dependency::SpeakerNotes,
-            }));
-        }
-        let master_id = super::read_payload_u32(atom, 20)?;
-        super::require_master(&self.document, master_id)?;
         for record in &root.children {
             match record.record_type {
                 RecordType::SlideAtom
@@ -119,7 +146,7 @@ impl Transaction {
                 _ => return Err(unsupported()),
             }
         }
-        let drawing = blank::find_nested(&source, &[RecordType::PPDrawing.as_u16()])?
+        let drawing = blank::find_nested(source, &[RecordType::PPDrawing.as_u16()])?
             .ok_or_else(unsupported)?;
         super::order::copied_drawing(drawing)?;
         let fdg = blank::find_nested(drawing, &[0xf002, 0xf008])?.ok_or_else(unsupported)?;
@@ -177,7 +204,7 @@ impl Transaction {
         }
         let empty = BTreeMap::new();
         super::rewrite_officeart_records(&mut bytes, &empty, &empty, &empty, &empty, &ids)?;
-        let record = blank::replace_nested(&source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
+        let record = blank::replace_nested(source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
         let record = super::grids::without_grid_spacing(record)?;
         let group = self.working.document.edit().slide_group(index)?;
         Ok(super::SlidePayload {

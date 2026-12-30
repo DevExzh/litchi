@@ -4914,6 +4914,15 @@
       "reason": "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them."
     },
     {
+      "code": "unsupported_capability",
+      "context": "slide-duplication",
+      "element": "slide",
+      "followUp": "Duplicate the slide in PowerPoint",
+      "reason": "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet.",
+      "subject": "operation",
+      "verb": "add"
+    },
+    {
       "code": "unsupported_property",
       "context": "shared-text-ruler",
       "element": "paragraph",

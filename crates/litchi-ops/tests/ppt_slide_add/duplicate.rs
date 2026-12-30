@@ -151,3 +151,19 @@ fn warning_mode_never_turns_a_refused_copy_into_a_new_slide() {
         }
     }
 }
+
+#[test]
+fn a_modern_slide_copy_names_the_powerpoint_version_limit() {
+    let source = eager(&fixture(MODERN));
+    let copy = || NewNode::wire("slide").prop(Key::wire("duplicateFrom"), 1);
+    for node in [copy(), copy().prop(Key::wire("layout"), "titleBody")] {
+        let error = source.add("/", node).unwrap_err();
+        assert_eq!(error.code(), super::Code::UnsupportedCapability);
+        assert_eq!(error.property_wire(), None);
+        assert!(
+            error.message().contains("PowerPoint 2007 or later"),
+            "{}",
+            error.message()
+        );
+    }
+}

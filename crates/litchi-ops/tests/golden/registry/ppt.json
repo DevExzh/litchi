@@ -5295,6 +5295,15 @@
     },
     {
       "subject": "operation",
+      "verb": "add",
+      "element": "slide",
+      "context": "slide-duplication",
+      "code": "unsupported_capability",
+      "followUp": "Duplicate the slide in PowerPoint",
+      "reason": "PPT slides saved by PowerPoint 2007 or later and slides with notes, pictures or embedded objects cannot be duplicated yet."
+    },
+    {
+      "subject": "operation",
       "verb": "set",
       "element": "paragraph",
       "context": "shared-text-ruler",
