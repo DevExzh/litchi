@@ -2273,13 +2273,15 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                 docx::Tables::cell(out, docx, &cell_path, width)?;
             }
             #[cfg(feature = "odt")]
-            if out.format == FileFormat::Odt {
-                odt::blocks::Blocks::story(out, cell, &cell_path, doc)?;
-                continue;
-            }
+            let mut blocks = odt::blocks::Blocks::with_blank();
             let mut paragraphs = 0_usize;
             for child in children(cell) {
                 let child = child?;
+                #[cfg(feature = "odt")]
+                if out.format == FileFormat::Odt {
+                    blocks.block(out, &child, &cell_path, doc, 0)?;
+                    continue;
+                }
                 if child.kind() != ElementKind::Paragraph {
                     out.skip(&child);
                     continue;

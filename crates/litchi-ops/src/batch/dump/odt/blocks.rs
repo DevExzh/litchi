@@ -46,20 +46,14 @@ impl Blocks {
     }
 
     /// Sections, cells and notes are created with one empty paragraph.
-    pub(in crate::batch::dump) fn story(
-        out: &mut Out,
-        node: &Node<'_>,
-        path: &str,
-        doc: &Doc,
-    ) -> Result<()> {
+    pub(in crate::batch::dump) fn with_blank() -> Self {
         Self {
             blank: true,
             ..Self::default()
         }
-        .walk(out, node, path, doc, 0)
     }
 
-    fn walk(
+    pub(super) fn walk(
         &mut self,
         out: &mut Out,
         node: &Node<'_>,
@@ -73,7 +67,7 @@ impl Blocks {
         Ok(())
     }
 
-    fn block(
+    pub(in crate::batch::dump) fn block(
         &mut self,
         out: &mut Out,
         node: &Node<'_>,
@@ -144,7 +138,7 @@ impl Blocks {
                 let target = format!("{path}/section[{}]", self.sections);
                 let (add, set) = out.split(node, kind, &[])?;
                 out.add(path, kind, add);
-                Self::story(out, node, &target, doc)?;
+                Self::with_blank().walk(out, node, &target, doc, 0)?;
                 out.set(&target, set);
             },
             K::Table => {
@@ -291,7 +285,15 @@ pub(in crate::batch::dump) fn compact(
     warnings: usize,
 ) -> Result<()> {
     let limit = SemanticLimits::default().max_operations();
-    if out.marks.blocks.is_empty() || out.items.len() <= limit {
+    // Give the outline planner its chance to omit just the cache first.
+    if out.marks.blocks.is_empty()
+        || out.items.len() <= limit
+        || out
+            .marks
+            .contents
+            .as_ref()
+            .is_some_and(|plan| plan.can_omit())
+    {
         return Ok(());
     }
     let Some(leaf) = body.as_odt().and_then(|node| node.leaf()) else {
@@ -299,11 +301,15 @@ pub(in crate::batch::dump) fn compact(
     };
     out.items.truncate(first);
     out.warnings.truncate(warnings);
-    out.marks.blocks.discard();
-    out.frames = Default::default();
-    out.omitted_odt = 0;
+    // All deferred paths belong to the discarded body, including those
+    // for table cells and cached index entries. Retain only the prefix.
+    *out = Out {
+        items: std::mem::take(&mut out.items),
+        warnings: std::mem::take(&mut out.warnings),
+        ..Out::new(out.format)
+    };
     out.warnings.push(Error::new(Code::UnsupportedElement,
-        "dump combined ODT paragraphs without styles, some heading levels, list numbering, table layout, drawings, notes or marks to stay within replay limits"));
+        "dump combined ODT paragraphs without styles, some heading levels, live indexes, list numbering, table layout, drawings, notes or marks to stay within replay limits"));
     let mut until = 0;
     let mut text = String::new();
     for n in leaf.body().nodes() {

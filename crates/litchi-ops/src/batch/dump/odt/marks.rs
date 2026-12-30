@@ -138,7 +138,7 @@ pub(in crate::batch::dump) fn mark(
             let target = format!("{path}/{}[{ordinal}]", kind.as_str());
             if out.marks.blocks.writing {
                 out.add(path, kind, Props::new());
-                return super::blocks::Blocks::story(out, node, &target, doc);
+                return super::blocks::Blocks::with_blank().walk(out, node, &target, doc, 0);
             }
             out.marks.blocks.note(node, target);
         }
@@ -304,9 +304,6 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
         super::compact(out);
         return super::toc::finish(out);
-    }
-    if out.marks.blocks.discarded {
-        return;
     }
     // A flattened native list inserts paragraphs in the replay. Shift
     // absolute range endpoints past all list paragraphs preceding them.

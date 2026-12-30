@@ -8,7 +8,6 @@ use std::ops::Range;
 pub(in crate::batch::dump::odt) struct Plan {
     pub(in crate::batch::dump::odt) writing: bool,
     pub(super) oversized: bool,
-    pub(in crate::batch::dump::odt) discarded: bool,
     pub(in crate::batch::dump::odt) styles: Vec<u32>,
     pub(in crate::batch::dump::odt) outline: Range<usize>,
     pending: Vec<Extra>,
@@ -32,10 +31,6 @@ enum Extra {
 impl Plan {
     pub(super) fn is_empty(&self) -> bool {
         self.pending.is_empty()
-    }
-    pub(super) fn discard(&mut self) {
-        self.pending.clear();
-        self.discarded = true;
     }
     pub(in crate::batch::dump::odt) fn note(&mut self, node: &Node<'_>, path: String) {
         if let Some(source) = node.as_odt().and_then(|n| n.block_ref()) {

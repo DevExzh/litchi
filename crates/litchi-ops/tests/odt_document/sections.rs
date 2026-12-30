@@ -518,3 +518,69 @@ fn ordinary_coloured_runs_leave_room_for_a_short_section() {
         );
     }
 }
+
+#[test]
+fn compact_body_forgets_old_table_and_index_paths() {
+    let table = r#"<table:table table:name="T"><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="35"><text:p>35</text:p></table:table-cell></table:table-row></table:table>"#;
+    let heading = r#"<text:h text:outline-level="1">Title</text:h>"#;
+    let section = r#"<text:section text:name="S"><text:p>End</text:p></text:section>"#;
+    let toc = r#"<text:table-of-content text:name="Topics"><text:table-of-content-source text:outline-level="3"/><text:index-body><text:p>Cache</text:p></text:index-body></text:table-of-content>"#;
+    let file = source(
+        &format!(
+            "{heading}{table}{}{section}{toc}",
+            "<text:p>x</text:p>".repeat(10_005)
+        ),
+        "",
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|item| item.path.as_deref().is_some_and(|p| p.contains("/tc[")))
+    );
+    check(&file, |copy| {
+        let text = copy.text().unwrap();
+        assert_eq!(text.matches("Title").count(), 1);
+        assert_eq!(text.matches("35").count(), 1);
+        assert_eq!(text.matches("End").count(), 1);
+    });
+}
+
+#[test]
+fn typed_cells_are_published_after_their_section_tables() {
+    let table = |value| {
+        format!(
+            r#"<table:table table:name="Table{value}"><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="{value}"><text:p>{value}</text:p></table:table-cell></table:table-row></table:table>"#
+        )
+    };
+    let file = source(
+        &format!(
+            r#"{}<text:section text:name="Figures">{}<text:section text:name="Nested">{}</text:section></text:section>"#,
+            table(10),
+            table(20),
+            table(30)
+        ),
+        "",
+    );
+    let property = |file: &File, path: &str| {
+        file.get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "value")
+            .map(|p| p.to_string())
+    };
+    check(&file, |copy| {
+        for (prefix, expected) in [
+            ("/body", "10"),
+            ("/body/section[1]", "20"),
+            ("/body/section[1]/section[1]", "30"),
+        ] {
+            let path = format!("{prefix}/tbl[1]/tr[1]/tc[1]");
+            assert_eq!(text(copy, &path), expected);
+            assert_eq!(property(copy, &path), property(&file, &path));
+        }
+    });
+}
