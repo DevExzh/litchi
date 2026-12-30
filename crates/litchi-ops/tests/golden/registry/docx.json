@@ -2634,13 +2634,13 @@
             "maxChars": 255
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.date": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.id": {
@@ -2650,16 +2650,17 @@
             "max": 2147483647
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.type": {
           "type": "enum",
           "values": [
-            "ins"
+            "ins",
+            "format"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "kern": {
@@ -3532,13 +3533,13 @@
             "maxChars": 255
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.date": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.id": {
@@ -3548,16 +3549,17 @@
             "max": 2147483647
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "revision.type": {
           "type": "enum",
           "values": [
-            "ins"
+            "ins",
+            "format"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "dirty": {
