@@ -603,7 +603,7 @@ impl FillStore {
         self.publish_with_document(tx, reader, update, None)
     }
 
-    fn publish_with_document(
+    pub(super) fn publish_with_document(
         self,
         tx: &mut Transaction,
         reader: &Presentation,
@@ -623,8 +623,15 @@ impl FillStore {
             expanded.as_slice()
         };
         let mut edits = Vec::with_capacity(3);
-        if (!self.slots.is_empty() || has_reference(&update.before))
-            && let Some(after) = release_slots(reader, Some(after), &update.before, &update.after)?
+        let revised = if !self.slots.is_empty() || has_reference(&update.before) {
+            release_slots(reader, Some(after), &update.before, &update.after)?
+        } else {
+            None
+        };
+        // Adding a background can grow the drawing without adding a picture.
+        if let Some(after) = revised
+            .as_deref()
+            .or(resized.filter(|_| self.slots.is_empty()))
             && after != original
         {
             edits.push(Rewrite {

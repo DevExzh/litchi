@@ -18,6 +18,26 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> Result<Anchor> {
     }
 }
 
+/// The master can place a new body over the copied slide's title.
+/// Clear only boxes covering the first line, regardless of stacking order.
+pub(super) fn below_text(area: Anchor, boxes: &mut [Anchor]) -> Result<Anchor> {
+    let mut top = area.top();
+    boxes.sort_unstable_by_key(|frame| frame.top());
+    for frame in boxes {
+        if frame.top() > top {
+            break;
+        }
+        if frame.left() < area.right() && frame.right() > area.left() {
+            top = top.max(frame.bottom());
+        }
+    }
+    if top > area.top() && top < area.bottom() {
+        rect(area.left(), top, area.right(), area.bottom())
+    } else {
+        Ok(area)
+    }
+}
+
 fn split(start: i32, end: i32, second: bool) -> (i32, i32) {
     // PowerPoint leaves 96 master units between half-width placeholders.
     let gap = 48.min((i64::from(end) - i64::from(start)) / 8) as i32;
