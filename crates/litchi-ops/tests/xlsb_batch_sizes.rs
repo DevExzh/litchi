@@ -278,3 +278,46 @@ fn invalid_values_and_repeated_addresses_keep_their_wire_positions() {
         single.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn formulas_and_formats_share_history_in_separate_runs() {
+    let mut sheet = Worksheet::new("Data");
+    for i in 0..10_000 {
+        sheet.set_cell(i, 0, f64::from(i));
+    }
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let items = [
+        Props::from_wire([("formula", "1+1")]),
+        Props::from_wire([("font.bold", true)]),
+    ]
+    .into_iter()
+    .flat_map(|props| {
+        (1..=5000).map(move |n| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(format!("/Data/A{n}").into());
+            item.props = Some(props.clone());
+            item
+        })
+    })
+    .collect::<Vec<_>>();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch(&items, mode).unwrap();
+        assert_eq!(commit.diagnostics().operations(), items.len());
+        assert_eq!(commit.diagnostics().commits(), 2);
+        assert!(
+            commit
+                .value()
+                .iter()
+                .all(|r| matches!(r, ItemResult::Applied(a) if a.changed))
+        );
+        let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            commit.patch().apply(&undo).unwrap().to_bytes().unwrap(),
+            commit.file().to_bytes().unwrap()
+        );
+    }
+}
