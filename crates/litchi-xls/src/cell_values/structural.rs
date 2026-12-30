@@ -3044,7 +3044,10 @@ fn replace_rowless_cells(
         let mut end = record.end;
         for (_, next) in &top[i + 1..] {
             if !(next.kind == CONTINUE
-                || (next.kind == STRING && record.kind == FORMULA && frames.len() == 1))
+                || record.kind == FORMULA
+                    && (next.kind == STRING
+                        || frames.len() == 1
+                            && matches!(next.kind, ARRAY | TABLE | SHARED_FORMULA)))
             {
                 break;
             }
@@ -4081,12 +4084,17 @@ fn split_group(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
 fn cell_group_end(records: &[Vec<u8>], index: usize) -> Result<usize> {
     let kind = record_kind(&records[index])?;
     let mut end = index + 1;
-    if kind == FORMULA
-        && records
-            .get(end)
-            .is_some_and(|record| record_kind(record).is_ok_and(|kind| kind == STRING))
-    {
-        end += 1;
+    if kind == FORMULA {
+        if let Some(next) = records.get(end)
+            && matches!(record_kind(next)?, ARRAY | TABLE | SHARED_FORMULA)
+        {
+            end += 1;
+        }
+        if let Some(next) = records.get(end)
+            && record_kind(next)? == STRING
+        {
+            end += 1;
+        }
     }
     if matches!(kind, LABEL | RSTRING) || end > index + 1 {
         while let Some(next) = records.get(end) {
