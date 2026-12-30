@@ -4316,7 +4316,7 @@ impl Edit {
     ) -> Result<()> {
         self.require_tab_edit(true)?;
         if copy.is_some() {
-            tabs::require_untracked(&self.source)?;
+            tabs::require_untracked(&self.source, "copy sheet")?;
         }
         structural::validate_sheet_name(name)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
@@ -4382,7 +4382,7 @@ impl Edit {
             && !self.source.inner.source_policy.has_vba_project
             && !catalog.iter().any(|tab| tab.kind == 6);
         self.require_tab_edit(!xlm)?;
-        tabs::require_untracked(&self.source)?;
+        tabs::require_untracked(&self.source, "remove sheet")?;
         let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
             drawings,
