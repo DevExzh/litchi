@@ -371,6 +371,11 @@ headers, footers, footnotes, endnotes and comments. A header or footer
 shared by several sections is reviewed once. Indexed and filtered paths
 still address the main story.
 
+Word can store a text box twice, once as a DrawingML shape and once as a
+VML fallback. Reviewing a change updates both copies. If their changes
+disagree, the bulk command identifies the box in a warning, leaves both
+copies untouched and continues with other changes.
+
 If a change cannot be reviewed safely, a bulk command leaves it in place
 and reports its original position and the reason in a warning. The same
 warnings appear in both batch modes. Use `File::apply` to inspect them in

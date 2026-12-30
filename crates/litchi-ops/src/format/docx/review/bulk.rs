@@ -13,7 +13,8 @@ pub(super) struct Trial {
 }
 
 pub(super) struct Review<'a> {
-    doc: &'a Docx,
+    pub(super) doc: &'a Docx,
+    pub(super) hidden: Vec<usize>,
     key: &'a str,
     warnings: Option<(&'a mut Vec<Error>, usize)>,
 }
@@ -27,6 +28,7 @@ impl<'a> Review<'a> {
     ) -> Self {
         Self {
             doc,
+            hidden: Vec::new(),
             key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
             warnings: warnings.filter(|_| all),
         }
@@ -41,14 +43,24 @@ impl<'a> Review<'a> {
         budget: usize,
         part: &str,
     ) -> Result<Arc<Vec<u8>>> {
-        if selected.is_empty() {
-            return Ok(before.clone());
-        }
         let doc = self.doc;
         let mut trial = Trial {
             budget,
             chain: Vec::new(),
         };
+        let prepared = super::boxes::settle(
+            self,
+            before,
+            limits,
+            &mut selected,
+            accept,
+            &mut trial,
+            part,
+        )?;
+        let before = &prepared.xml;
+        if selected.is_empty() {
+            return Ok(before.clone());
+        }
         let plan = |selection: &HashMap<usize, R>, trial: &mut Trial| {
             trial.chain.clear();
             doc.review_xml(before, limits, selection, accept, trial)
@@ -148,7 +160,7 @@ impl<'a> Review<'a> {
                 self.skipped(
                     &format!(
                         "{part} /revision[{}] ({kind}, position before the command)",
-                        i + 1
+                        prepared.ordinals.get(at).copied().unwrap_or(i + 1)
                     ),
                     error.message(),
                 );
@@ -157,18 +169,34 @@ impl<'a> Review<'a> {
         Ok(after)
     }
 
+    pub(super) fn pending_box(&mut self, part: &str, number: usize, error: Error) -> Result<()> {
+        let name = format!("{part} text box {number} (position before the command)");
+        if self.warnings.is_none() {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                format!("Review {name} in Word. {}", error.message()),
+            )
+            .with_format(litchi_core::FileFormat::Docx)
+            .with_property_wire(self.key)
+            .optional_value());
+        }
+        self.pending(&name, error.message(), Code::UnsupportedCapability);
+        Ok(())
+    }
+
     pub(super) fn skipped(&mut self, part: &str, reason: &str) {
+        self.pending(part, reason, Code::UnsupportedProperty);
+    }
+
+    fn pending(&mut self, part: &str, reason: &str, code: Code) {
         let Some((warnings, index)) = self.warnings.as_mut() else {
             return;
         };
         warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("Left {part} for review in Word. {reason}"),
-            )
-            .with_item(*index)
-            .with_property_wire(self.key)
-            .with_format(litchi_core::FileFormat::Docx),
+            Error::new(code, format!("Left {part} for review in Word. {reason}"))
+                .with_item(*index)
+                .with_property_wire(self.key)
+                .with_format(litchi_core::FileFormat::Docx),
         );
     }
 }

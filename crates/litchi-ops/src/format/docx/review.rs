@@ -14,6 +14,7 @@ use std::{
     sync::Arc,
 };
 
+mod boxes;
 mod bulk;
 pub(super) mod selection;
 pub(super) mod stories;
@@ -77,12 +78,27 @@ impl Docx {
                         p.document()?.part().xml_bytes() == before.as_slice()
                     },
                 };
+                let origin = litchi_core::xml::ReaderOrigin::of(before);
                 let physical = if matches_source {
                     None
                 } else {
                     let mut raw = Reader::new(limits.revisions_value()).main_xml(before)?;
                     raw.retain(|r| !r.is_historical());
                     let visible = super::objects::revisions(self)?;
+                    if raw.len() != visible.len() && boxes::possible(before) {
+                        let active = boxes::active(before, &raw)?;
+                        raw.retain(|r| {
+                            let Some(at) = r.source_offset().and_then(|n| origin.offset(n as u64))
+                            else {
+                                return false;
+                            };
+                            let keep = active.binary_search(&(at as u32)).is_ok();
+                            if !keep && all {
+                                bulk.hidden.push(at);
+                            }
+                            keep
+                        });
+                    }
                     if raw.len() != visible.len()
                         || !raw.iter().zip(visible).all(|(r, v)| {
                             r.revision_type() == v.revision_type()
@@ -100,7 +116,6 @@ impl Docx {
                     Some(raw)
                 };
                 let mut selected = HashMap::with_capacity(nodes.len());
-                let origin = litchi_core::xml::ReaderOrigin::of(before);
                 for node in nodes {
                     let Value::Mark(mark) = &node.value else {
                         return Err(unsupported("expected a revision"));

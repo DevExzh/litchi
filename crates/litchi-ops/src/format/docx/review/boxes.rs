@@ -1,0 +1,284 @@
+//! Review the two stories Word stores for one text box as a unit.
+
+use super::{Arc, Code, HashMap, R, Range, Result, bad_xml, bulk, splice, unsupported, word};
+use litchi_core::xml::ReaderOrigin;
+use litchi_docx::{SemanticLimits, revision::Revision};
+use litchi_ooxml_common::{mce, private::in_scope_declarations};
+use quick_xml::{
+    NsReader,
+    events::{
+        BytesStart, Event,
+        attributes::{AttrError, Attribute},
+    },
+    name::ResolveResult,
+};
+
+pub(super) fn possible(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"AlternateContent").is_some()
+        && memchr::memmem::find(xml, b"txbxContent").is_some()
+}
+
+// Use the same branch selection as get/query. Even identical revision IDs
+// can occur in both branches, or in a neighbouring paragraph.
+pub(super) fn active(xml: &[u8], raw: &[Revision]) -> Result<Vec<u32>> {
+    let origin = ReaderOrigin::of(xml);
+    let offsets = raw
+        .iter()
+        .map(|r| {
+            r.source_offset()
+                .and_then(|n| origin.offset(n as u64))
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| unsupported("the tracked revision has no source position"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    mce::active_offsets(
+        xml,
+        &offsets,
+        &litchi_docx::parts::document_part::visible_document_capabilities(),
+        &Default::default(),
+    )
+    .map_err(|e| litchi_docx::Error::from(e).into())
+}
+
+struct Story {
+    span: Range<usize>,
+    xml: Arc<Vec<u8>>,
+    head: usize,
+    tail: usize,
+}
+
+impl Story {
+    // The existing reviewer accepts a stand-alone Word story. Give it
+    // exactly the bindings at txbxContent and publish only the interior.
+    fn read(reader: &mut NsReader<&[u8]>, tag: &BytesStart<'_>, source: &[u8]) -> Result<Self> {
+        let scope =
+            mce::InScopeNamespaces::from_declarations(in_scope_declarations(reader.resolver()));
+        let qname = tag.name();
+        let prefix = &qname.as_ref()[..qname.as_ref().len() - b"txbxContent".len()];
+        let name = [prefix, b"hdr"].concat();
+        let header = [b"<".as_slice(), &name, b">"].concat();
+        let mut xml = scope
+            .make_self_contained(&header, &Default::default())
+            .map_err(litchi_docx::Error::from)?
+            .into_owned();
+        let head = xml.len();
+        let span = reader.read_to_end(tag.name()).map_err(bad_xml)?;
+        let bom = ReaderOrigin::of(source).skipped();
+        let span = span.start as usize + bom..span.end as usize + bom;
+        xml.extend_from_slice(&source[span.clone()]);
+        xml.extend_from_slice(b"</");
+        xml.extend_from_slice(&name);
+        xml.push(b'>');
+        Ok(Self {
+            span,
+            xml: Arc::new(xml),
+            head,
+            tail: name.len() + 3,
+        })
+    }
+
+    fn original(&self, at: usize) -> usize {
+        self.span.start + (at - self.head)
+    }
+}
+
+// Compare both stories in lockstep. Word renumbers change IDs and omits
+// editing-session and paragraph identifiers in the VML copy. Keep the
+// original spelling of each copy when applying the resulting selections.
+fn attributes<'a>(
+    tag: &'a BytesStart<'_>,
+) -> impl Iterator<Item = std::result::Result<Attribute<'a>, AttrError>> {
+    let name = tag.local_name();
+    let marker = matches!(
+        name.as_ref(),
+        b"ins" | b"del" | b"moveFrom" | b"moveTo" | b"cellIns" | b"cellDel" | b"cellMerge"
+    ) || name.as_ref().ends_with(b"Change");
+    tag.attributes()
+        .with_checks(false)
+        .clone()
+        .filter(move |a| {
+            !a.as_ref().is_ok_and(|a| {
+                let k = a.key.as_ref();
+                marker && k == b"w:id"
+                    || k.starts_with(b"w:rsid")
+                    || matches!(k, b"w14:paraId" | b"w14:textId")
+            })
+        })
+}
+
+type Selection = HashMap<usize, R>;
+
+fn pair(a: &Story, b: &Story, selected: &Selection) -> Result<[Selection; 2]> {
+    let mut left = NsReader::from_reader(a.xml.as_slice());
+    let mut right = NsReader::from_reader(b.xml.as_slice());
+    left.read_event().map_err(bad_xml)?;
+    right.read_event().map_err(bad_xml)?;
+    let (mut x, mut y) = (Selection::new(), Selection::new());
+    loop {
+        let (i, j) = (
+            left.buffer_position() as usize,
+            right.buffer_position() as usize,
+        );
+        let l = left.read_event().map_err(bad_xml)?;
+        let r = right.read_event().map_err(bad_xml)?;
+        match (&l, &r) {
+            (Event::Start(t), Event::Start(u)) | (Event::Empty(t), Event::Empty(u))
+                if t.name() == u.name()
+                    && left.resolver().resolve_element(t.name()).0
+                        == right.resolver().resolve_element(u.name()).0
+                    && attributes(t).eq(attributes(u)) =>
+            {
+                if let Some(&kind) = selected
+                    .get(&a.original(i))
+                    .or_else(|| selected.get(&b.original(j)))
+                {
+                    x.insert(i, kind);
+                    y.insert(j, kind);
+                }
+            },
+            (Event::Eof, Event::Eof) => return Ok([x, y]),
+            (Event::Start(_) | Event::Empty(_), _) => break,
+            _ if l == r => {},
+            _ => break,
+        }
+    }
+    Err(unsupported(
+        "the DrawingML and VML copies have different changes",
+    ))
+}
+
+pub(super) struct Prepared {
+    pub xml: Arc<Vec<u8>>,
+    pub ordinals: HashMap<usize, usize>,
+}
+
+pub(super) fn settle(
+    review: &mut bulk::Review<'_>,
+    source: &Arc<Vec<u8>>,
+    limits: &SemanticLimits,
+    selected: &mut Selection,
+    accept: bool,
+    trial: &mut bulk::Trial,
+    part: &str,
+) -> Result<Prepared> {
+    let mut prepared = Prepared {
+        xml: source.clone(),
+        ordinals: HashMap::new(),
+    };
+    let hidden = std::mem::take(&mut review.hidden);
+    if selected.is_empty() && hidden.is_empty() || !possible(source) {
+        return Ok(prepared);
+    }
+    let mut reader = NsReader::from_reader(source.as_slice());
+    let mut depth = 0usize;
+    let mut branches = Vec::new();
+    let mut stories = Vec::<Story>::new();
+    let mut edits = Vec::new();
+    let mut number = 0;
+    let mut positions = selected.keys().copied().collect::<Vec<_>>();
+    positions.sort_unstable();
+    let inside = |s: &Story| {
+        let from = positions.partition_point(|&p| p < s.span.start);
+        &positions[from..positions.partition_point(|&p| p < s.span.end)]
+    };
+    loop {
+        let e = reader.read_event().map_err(bad_xml)?;
+        let name = match &e {
+            Event::Start(t) => t.name(),
+            Event::End(t) => t.name(),
+            Event::Eof => break,
+            _ => continue,
+        };
+        let (ns, local) = reader.resolver().resolve_element(name);
+        if !matches!(&ns, ResolveResult::Bound(n) if n.as_ref()==mce::NAMESPACE.as_bytes()) {
+            if depth != 0
+                && local.as_ref() == b"txbxContent"
+                && word(ns)
+                && let Event::Start(t) = e
+            {
+                stories.push(Story::read(&mut reader, &t, source)?);
+            }
+            continue;
+        }
+        match (local.as_ref(), &e) {
+            (b"AlternateContent", Event::Start(_)) => depth += 1,
+            (b"Choice", Event::Start(_)) => branches.push((true, stories.len())),
+            (b"Fallback", Event::Start(_)) => branches.push((false, stories.len())),
+            (b"AlternateContent", Event::End(_)) if depth > 0 => {
+                depth -= 1;
+                if depth != 0 {
+                    continue;
+                }
+                let copies = std::mem::take(&mut stories);
+                let paired = branches == [(true, 0), (false, 1)] && copies.len() == 2;
+                branches.clear();
+                if copies.is_empty() {
+                    continue;
+                }
+                number += 1;
+                if !copies.iter().any(|s| {
+                    !inside(s).is_empty()
+                        || hidden
+                            .get(hidden.partition_point(|&p| p < s.span.start))
+                            .is_some_and(|&p| p < s.span.end)
+                }) {
+                    continue;
+                }
+                let checkpoint = edits.len();
+                let result: Result<()> = (|| {
+                    if !paired {
+                        return Err(unsupported(
+                            "the text box has no unique DrawingML and VML pair",
+                        ));
+                    }
+                    let targets = pair(&copies[0], &copies[1], selected)?;
+                    for (s, targets) in copies.iter().zip(targets) {
+                        if targets.is_empty() {
+                            continue;
+                        }
+                        let xml = review
+                            .doc
+                            .review_xml(&s.xml, limits, &targets, accept, trial)?;
+                        edits.push((s.span.clone(), xml[s.head..xml.len() - s.tail].to_vec()));
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = result {
+                    edits.truncate(checkpoint);
+                    if e.code() != Code::UnsupportedCapability {
+                        return Err(e);
+                    }
+                    review.pending_box(part, number, e)?;
+                }
+                for s in &copies {
+                    for at in inside(s) {
+                        selected.remove(at);
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    if selected.len() == positions.len() {
+        return Ok(prepared);
+    }
+    // Translate the remaining source positions by the exact splices, retaining
+    // their original ordinals for diagnostics outside the boxes.
+    let mut offsets = edits.iter().peekable();
+    let (mut removed, mut added) = (0, 0);
+    let old = std::mem::take(selected);
+    for (i, at) in positions.into_iter().enumerate() {
+        let Some(&kind) = old.get(&at) else { continue };
+        while let Some((r, b)) = offsets.next_if(|(r, _)| r.end <= at) {
+            removed += r.len();
+            added += b.len();
+        }
+        let new = at - removed + added;
+        selected.insert(new, kind);
+        prepared.ordinals.insert(new, i + 1);
+    }
+    if !edits.is_empty() {
+        prepared.xml = splice(source, edits, trial.budget)?;
+    }
+    Ok(prepared)
+}

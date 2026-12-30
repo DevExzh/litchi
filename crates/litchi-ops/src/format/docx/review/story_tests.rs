@@ -305,3 +305,119 @@ fn pending_stories_are_reported_in_part_order_across_reopens() {
         }
     }
 }
+
+fn alternate(choice: &str, fallback: &str) -> String {
+    format!(
+        r#"<w:p><w:r><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" Requires="s"><w:drawing><s:wsp><s:txbx><w:txbxContent>{choice}</w:txbxContent></s:txbx></s:wsp></w:drawing></m:Choice><m:Fallback><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="Box"><v:textbox><w:txbxContent>{fallback}</w:txbxContent></v:textbox></v:shape></w:pict></m:Fallback></m:AlternateContent></w:r></w:p>"#
+    )
+}
+
+#[test]
+fn word_text_box_copies_keep_their_own_markup_and_review_together() {
+    let text = format!(
+        "{}<w:p>{REV}</w:p>",
+        marked("del", "<w:r><w:t>A</w:t></w:r>")
+    );
+    let choice = text.replace("<w:p>", r#"<w:p w:rsidR="00292B25">"#);
+    let fallback = text.replace("w:id=\"", "w:id=\"1");
+    let body = alternate(&choice, &fallback);
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = crate::open_bytes_with(
+            package_with_header(&body, "", Some(&body)),
+            &OpenOptions::new().source_mode(mode),
+        )
+        .unwrap();
+        for (verb, word, paragraphs) in [("accept", "new", 1), ("reject", "old", 2)] {
+            let result = file.apply(action(verb)).unwrap();
+            assert!(result.value().warnings.is_empty(), "{:?}", result.value());
+            for xml in [super::doc_xml(result.file()), part(result.file(), 0)] {
+                assert_eq!(xml.matches(&format!(">{word}<")).count(), 2);
+                assert_eq!(xml.matches("w:rsidR=").count(), paragraphs);
+                assert_eq!(xml.matches("</w:p>").count(), 1 + 2 * paragraphs);
+                assert!(!xml.contains("<w:ins") && !xml.contains("<w:del"));
+            }
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+        let one = file
+            .set(
+                "/revision[2]",
+                crate::Props::from_wire([("action", "reject")]),
+            )
+            .unwrap();
+        assert!(!super::doc_xml(&one).contains(">new<"));
+        assert_eq!(super::doc_xml(&one).matches("<w:del ").count(), 4);
+        assert_eq!(part(&one, 0), part(&file, 0));
+    }
+}
+
+#[test]
+fn different_box_changes_leave_only_that_box_pending() {
+    let text = format!("<w:p>{REV}</w:p>");
+    let good = alternate(&text, &text);
+    for other in [
+        text.replace("new", "different"),
+        text.replace("Bob", "Eve"),
+        "<w:p/>".into(),
+    ] {
+        let bad = alternate(&text, &other);
+        let body = format!("{bad}{good}{text}");
+        let file = crate::open_bytes(package_with_header(&body, "", Some(&body))).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch(&[action("accept")], mode).unwrap();
+            let crate::ItemResult::Applied(applied) = &commit.value()[0] else {
+                panic!()
+            };
+            assert!(applied.changed);
+            assert_eq!(applied.warnings.len(), 2);
+            assert!(
+                applied
+                    .warnings
+                    .iter()
+                    .all(|w| w.message().contains("text box")
+                        && w.property_wire() == Some("revision.AcTiOn"))
+            );
+            for xml in [super::doc_xml(commit.file()), part(commit.file(), 0)] {
+                assert!(xml.contains(&bad));
+                let rest = xml.replace(&bad, "");
+                assert!(!rest.contains("<w:ins") && !rest.contains("<w:del"));
+                assert_eq!(rest.matches(">new<").count(), 3);
+            }
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_disagreeing_box_on_its_own_warns_without_rewriting() {
+    let text = format!("<w:p>{REV}</w:p>");
+    for body in [alternate(&text, "<w:p/>"), alternate("<w:p/>", &text)] {
+        let file = crate::open_bytes(package_with_header(&body, "", None)).unwrap();
+        let result = file.apply(action("reject")).unwrap();
+        assert!(!result.value().changed);
+        assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        assert_eq!(result.value().warnings.len(), 1);
+        assert!(
+            result.value().warnings[0]
+                .message()
+                .contains("document text box 1")
+        );
+    }
+}
