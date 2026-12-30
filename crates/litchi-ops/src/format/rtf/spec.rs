@@ -1704,7 +1704,7 @@ const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     operation_gap(
         crate::Code::UnsupportedCapability,
         "set",
@@ -1719,7 +1719,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately.",
+        "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
@@ -1752,22 +1752,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
         "native-source-closure",
         RICH_RUN,
         "A detached field result cannot be removed as a run, so delete the result in Word.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "move",
-        "run",
-        "native-run-edit",
-        "RTF atomic native run edits",
-        "Runs cannot be moved between paragraphs, so choose a position in the same paragraph.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedType,
-        "swap",
-        "run",
-        "native-run-edit",
-        "RTF atomic native run edits",
-        "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
