@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use litchi_core::xml::ReaderOrigin;
+use litchi_core::xml::{ReaderOrigin, escape_xml};
 use litchi_opc::{PackURI, SourceLimits};
 use quick_xml::{NsReader, XmlVersion, events::Event, name::ResolveResult};
 
@@ -40,7 +40,7 @@ pub fn svg_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
 /// The caller supplies a package-generated relationship ID.
 fn extension(id: &str, strict: bool) -> String {
     let (dml, rel) = namespaces(strict);
-    let id = quick_xml::escape::escape(id);
+    let id = escape_xml(id);
     format!(
         r#"<a:ext xmlns:a="{dml}" uri="{URI}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" xmlns:r="{rel}" r:embed="{id}"/></a:ext>"#
     )
@@ -48,7 +48,7 @@ fn extension(id: &str, strict: bool) -> String {
 
 /// A new blip binds the drawing and relationship namespaces itself.
 pub fn extension_list(id: &str) -> String {
-    let id = quick_xml::escape::escape(id);
+    let id = escape_xml(id);
     format!(
         r#"<a:extLst><a:ext uri="{URI}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="{id}"/></a:ext></a:extLst>"#
     )
@@ -259,18 +259,32 @@ impl Blip {
     /// Splice only the reference values and the SVG extension, retaining
     /// other extensions, effects, crop and all surrounding drawing markup.
     pub fn replace(&self, xml: &[u8], raster: &str, svg: Option<&str>, strict: bool) -> Vec<u8> {
-        let mut out = xml.to_vec();
-        let raster = quick_xml::escape::escape(raster);
-        let (_, rel) = namespaces(strict);
-        match (&self.vector, svg) {
-            (Some(old), Some(id)) => {
-                out.splice(old.value.clone(), quick_xml::escape::escape(id).bytes());
-            },
-            (_, None) => {
-                if let Some(span) = &self.extension {
-                    out.drain(span.clone());
+        // The preview reference precedes the optional extension in source
+        // order. Copy the intervening producer markup just once.
+        let raster = escape_xml(raster);
+        let first = if let Some(old) = &self.raster {
+            (old.value.clone(), raster)
+        } else {
+            // An SVG-only picture may already use img for other attributes.
+            // Choose a prefix absent from the entire blip, including its children.
+            let body = &xml[self.tag.start..self.close];
+            let mut prefix = String::from("img");
+            for start in memchr::memmem::find_iter(body, b"img") {
+                let suffix = body[start + 3..].iter().take_while(|&&b| b == b'x').count();
+                while prefix.len() <= 3 + suffix {
+                    prefix.push('x');
                 }
-            },
+            }
+            let rel = namespaces(strict).1;
+            let at = self.tag.end - 1;
+            (
+                at..at,
+                format!(r#" xmlns:{prefix}="{rel}" {prefix}:embed="{raster}""#),
+            )
+        };
+        let second = match (&self.vector, svg) {
+            (Some(old), Some(id)) => Some((old.value.clone(), escape_xml(id))),
+            (_, None) => self.extension.clone().map(|range| (range, String::new())),
             (None, Some(id)) => {
                 let extra;
                 let mut end = self.close;
@@ -288,19 +302,22 @@ impl Blip {
                         .next()
                         .unwrap_or_default();
                     let expanded = format!(">{extra}</{}>", String::from_utf8_lossy(name));
-                    out.splice(parent.end - 2..parent.end, expanded.bytes());
+                    Some((parent.end - 2..parent.end, expanded))
                 } else {
-                    out.splice(end..end, extra.bytes());
+                    Some((end..end, extra))
                 }
             },
+        };
+        let mut out = Vec::with_capacity(
+            xml.len() + first.1.len() + second.as_ref().map_or(0, |(_, text)| text.len()),
+        );
+        let mut at = 0;
+        for (span, text) in [Some(first), second].into_iter().flatten() {
+            out.extend_from_slice(&xml[at..span.start]);
+            out.extend_from_slice(text.as_bytes());
+            at = span.end;
         }
-        if let Some(old) = &self.raster {
-            out.splice(old.value.clone(), raster.bytes());
-        } else {
-            let at = self.tag.end - 1;
-            let attr = format!(r#" xmlns:img="{rel}" img:embed="{raster}""#);
-            out.splice(at..at, attr.bytes());
-        }
+        out.extend_from_slice(&xml[at..]);
         out
     }
 }
