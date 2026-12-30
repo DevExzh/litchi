@@ -312,6 +312,8 @@ pub(crate) enum ShapeText {
     Empty,
     Literal(String),
     Leading(String),
+    // Retain the exact title, but keep both display and paragraph views trimmed.
+    Padded(String),
 }
 
 impl ShapeText {
@@ -319,7 +321,7 @@ impl ShapeText {
         match self {
             Self::Empty => None,
             Self::Literal(s) => Some(s),
-            Self::Leading(s) => Some(s.trim()).filter(|s| !s.is_empty()),
+            Self::Leading(s) | Self::Padded(s) => Some(s.trim()).filter(|s| !s.is_empty()),
         }
     }
 
@@ -327,6 +329,7 @@ impl ShapeText {
         match self {
             Self::Empty => "",
             Self::Literal(s) | Self::Leading(s) => s,
+            Self::Padded(s) => s.trim(),
         }
     }
 
@@ -334,7 +337,7 @@ impl ShapeText {
         match self {
             Self::Empty => String::new(),
             Self::Literal(s) => s,
-            Self::Leading(s) => s.trim().to_owned(),
+            Self::Leading(s) | Self::Padded(s) => s.trim().to_owned(),
         }
     }
 }
