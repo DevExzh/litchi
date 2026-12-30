@@ -461,6 +461,10 @@ with open("presentation.pptx", "rb") as f:
 - **`File.add(parent, type, props=None, index=, after=, before=)`**: Add an element of an `ElementKind`; returns `(File, Path)`
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`
+- For tracked DOCX removal, use `File.batch` or `File.apply`. The
+  `File.remove` and `Edit.remove` methods take only the target.
+  For example, `doc.apply({"command": "remove", "path": "/body/p[1]", "props": {"revision.author": "Ada"}}).file`
+  marks the first body paragraph for deletion.
 - **`File.edit(fn=None)`**: A transaction: an `Edit` (a context manager), or run `fn(edit)` and return its `Commit`
 - Use `deck.add("/", from_="/slide[1]", props={"name": "Summary"})` to copy
   a PPTX slide. Both `File.add` and `Edit.add` also accept a top-level

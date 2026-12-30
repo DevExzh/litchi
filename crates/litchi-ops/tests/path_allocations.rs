@@ -321,3 +321,29 @@ fn revision_reader_resolves_fragment_prefixes_once_per_element() {
         "{paired} allocations for paired tags versus {empty} for empty tags"
     );
 }
+
+#[cfg(feature = "docx")]
+#[test]
+fn locating_a_wrapped_cell_does_not_allocate_for_later_rows() {
+    use litchi_core::Position;
+    use litchi_docx::document::{ElementPath, ElementStep, raw};
+    let first = Position::new(0);
+    let path = ElementPath::new([
+        ElementStep::Table(first),
+        ElementStep::Row(first),
+        ElementStep::Cell(first),
+        ElementStep::Paragraph(first),
+    ]);
+    let count = |rows| {
+        let row = "<w:customXml><w:tr><w:sdt><w:sdtContent><w:tc><w:p/></w:tc></w:sdtContent></w:sdt></w:tr></w:customXml>";
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>{}</w:tbl></w:body></w:document>"#,
+            row.repeat(rows)
+        );
+        let tree = raw::Tree::from_xml(xml.into_bytes(), raw::Limits::default()).unwrap();
+        allocations(|| tree.projected().element_range(&path).unwrap())
+    };
+    let small = count(2);
+    let large = count(1000);
+    assert!(large <= small + 4, "{small} allocations grew to {large}");
+}
