@@ -15,7 +15,7 @@ use crate::elements::xml::{OFFICE_NAMESPACE, TEXT_NAMESPACE, XLINK_NAMESPACE, is
 use crate::note::Note;
 use crate::note::{NoteClass, Notes};
 
-/// Text outside review annotations and tracked change declarations. Text selected by a
+/// The text content outside `office:annotation` elements. Text selected by a
 /// ranged annotation belongs to the document and stays in this projection.
 pub struct TextContent<'a> {
     content: Cow<'a, str>,
@@ -51,8 +51,8 @@ impl SourceBackedDocument {
 impl<'a> TextContent<'a> {
     fn new(content: &'a str, styles: Option<&'a str>, owner: Owner<'a>) -> Result<Self> {
         Ok(Self {
-            content: without_review_history(content)?,
-            styles: styles.map(without_review_history).transpose()?,
+            content: without_annotations(content)?,
+            styles: styles.map(without_annotations).transpose()?,
             owner,
         })
     }
@@ -73,7 +73,7 @@ impl<'a> TextContent<'a> {
     }
 
     /// Display paragraphs and tables with their optional body pictures.
-    /// Image export omits tracked deletions and drawing metadata from the prose.
+    /// Display omits tracked deletions even when images are not requested.
     ///
     /// # Errors
     ///
@@ -300,27 +300,23 @@ fn has_unambiguous_link(xml: &str) -> bool {
         .any(|attr| attr.is_ok_and(|attr| attr.key.as_ref() == b"xlink:href"))
 }
 
-fn without_review_history(content: &str) -> Result<Cow<'_, str>> {
-    if find(content.as_bytes(), b"annotation").is_none()
-        && find(content.as_bytes(), b"tracked-changes").is_none()
-    {
+fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
+    if find(content.as_bytes(), b"annotation").is_none() {
         return Ok(Cow::Borrowed(content));
     }
     let offsets = crate::core::private::XmlOffsets::new(content);
     let mut reader = NsReader::from_str(content);
     let mut output = String::new();
     let mut copied = 0;
-    let xml_error = |error| Error::InvalidFormat(format!("invalid ODT review XML: {error}"));
+    let xml_error = |error| Error::InvalidFormat(format!("invalid ODT annotation XML: {error}"));
     loop {
         let start = offsets.position(reader.buffer_position())?;
         let (ns, event) = reader.read_resolved_event().map_err(xml_error)?;
         match event {
             Event::Eof => break,
             Event::Start(ref tag) | Event::Empty(ref tag)
-                if (is_bound(&ns, OFFICE_NAMESPACE)
-                    && matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end"))
-                    || (is_bound(&ns, TEXT_NAMESPACE)
-                        && tag.local_name().as_ref() == b"tracked-changes") =>
+                if is_bound(&ns, OFFICE_NAMESPACE)
+                    && matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end") =>
             {
                 if matches!(event, Event::Start(_)) {
                     reader.read_to_end(tag.name()).map_err(xml_error)?;
@@ -334,9 +330,9 @@ fn without_review_history(content: &str) -> Result<Cow<'_, str>> {
                     })?;
                 }
                 output.push_str(
-                    content
-                        .get(copied..start)
-                        .ok_or_else(|| Error::InvalidFormat("invalid ODT review range".into()))?,
+                    content.get(copied..start).ok_or_else(|| {
+                        Error::InvalidFormat("invalid ODT annotation range".into())
+                    })?,
                 );
                 copied = offsets.position(reader.buffer_position())?;
             },
@@ -349,7 +345,7 @@ fn without_review_history(content: &str) -> Result<Cow<'_, str>> {
         output.push_str(
             content
                 .get(copied..)
-                .ok_or_else(|| Error::InvalidFormat("invalid ODT review suffix".into()))?,
+                .ok_or_else(|| Error::InvalidFormat("invalid ODT annotation suffix".into()))?,
         );
         Ok(Cow::Owned(output))
     }
