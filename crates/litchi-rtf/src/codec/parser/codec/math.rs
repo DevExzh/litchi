@@ -1,3 +1,4 @@
+mod display;
 mod equations;
 mod runs;
 
@@ -270,7 +271,15 @@ impl<'a> Parser<'a> {
         self.pos += 1; // zone control
         let mut paragraph_properties = None;
         let mut content = Vec::new();
-        self.parse_math_zone_contents(&mut display, &mut paragraph_properties, &mut content, 0)?;
+        let mut lines = display::Lines::default();
+        self.parse_math_zone_contents(
+            &mut display,
+            &mut paragraph_properties,
+            &mut content,
+            &mut lines,
+            0,
+        )?;
+        lines.finish(&mut content)?;
         let kind = if display {
             crate::MathZoneKind::Display
         } else {
@@ -286,6 +295,7 @@ impl<'a> Parser<'a> {
         display: &mut bool,
         paragraph: &mut Option<crate::MathProperties<'a>>,
         content: &mut Vec<crate::MathObject<'a>>,
+        lines: &mut display::Lines<'a>,
         depth: usize,
     ) -> crate::Result<()> {
         ceiling::MATH_NESTING_DEPTH.check(depth)?;
@@ -307,15 +317,11 @@ impl<'a> Parser<'a> {
                     );
                     match self.nested_control_word() {
                         Some(ControlWord::MathZoneInline | ControlWord::MathZoneDisplay) => {
-                            if paragraph_container
-                                && saw_container
-                                && self.nested_control_word() == Some(ControlWord::MathZoneInline)
-                            {
-                                return Err(crate::Error::UnsupportedContent(
-                                    "multiple equations in one math paragraph",
-                                ));
-                            }
-                            if saw_container || !content.is_empty() {
+                            let continuation = paragraph_container
+                                && lines.started()
+                                && content.is_empty()
+                                && self.nested_control_word() == Some(ControlWord::MathZoneInline);
+                            if !continuation && (saw_container || !content.is_empty()) {
                                 return Err(crate::Error::MalformedDocument(
                                     "RTF math envelope contains multiple or mixed containers"
                                         .to_string(),
@@ -325,7 +331,13 @@ impl<'a> Parser<'a> {
                             *display |=
                                 self.nested_control_word() == Some(ControlWord::MathZoneDisplay);
                             self.pos += if starred { 3 } else { 2 };
-                            self.parse_math_zone_contents(display, paragraph, content, depth + 1)?;
+                            self.parse_math_zone_contents(
+                                display,
+                                paragraph,
+                                content,
+                                lines,
+                                depth + 1,
+                            )?;
                         },
                         Some(ControlWord::MathZoneParagraphProperties) if !starred => {
                             if !*display
@@ -346,6 +358,9 @@ impl<'a> Parser<'a> {
                             // Rendered fallbacks stay in the source package;
                             // they are outside the typed mathematics model.
                             self.skip_group()?;
+                        },
+                        _ if *display && !saw_container && self.math_line_break() => {
+                            lines.push(content)?
                         },
                         _ if !saw_container => {
                             self.append_math_content_group(content, depth + 1)?
@@ -620,6 +635,27 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     },
+                },
+                Some(Token::Control(ControlWord::MathPropertyJustify(Some(value))))
+                    if kind == crate::MathPropertiesKind::Paragraph =>
+                {
+                    let value = match crate::MathJustification::from_rtf(*value) {
+                        crate::MathJustification::CenteredAsGroup => "centerGroup",
+                        crate::MathJustification::Centered => "center",
+                        crate::MathJustification::Left => "left",
+                        crate::MathJustification::Right => "right",
+                        crate::MathJustification::Unknown(_) => {
+                            return Err(crate::Error::UnsupportedContent(
+                                "unknown equation alignment",
+                            ));
+                        },
+                    };
+                    ceiling::MATH_PROPERTY_COUNT.check(properties.len() + 1)?;
+                    properties.push(crate::MathProperty::new(
+                        crate::MathPropertyName::Justify,
+                        Cow::Borrowed(value),
+                    )?);
+                    self.pos += 1;
                 },
                 Some(Token::Control(control))
                     if kind == crate::MathPropertiesKind::Control

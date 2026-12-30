@@ -132,3 +132,28 @@ fn unexpected_known_controls_keep_the_entire_equation_opaque() {
     }
     assert!(Package::parse(r"{\rtf1{\mmath{\mr\password x}}}").is_err());
 }
+
+fn word(name: &str) -> Package {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/equations/word")
+        .join(name);
+    Package::open(path).unwrap()
+}
+
+#[test]
+fn zero_is_a_run_even_when_word_omits_the_math_run_group() {
+    let doc = word("zero.rtf");
+    let xml = doc.equation_omml(2, 4096).unwrap();
+    assert!(xml.contains("<m:sup>") && xml.contains("<m:t>0</m:t>"));
+}
+
+#[test]
+fn word_display_justification_and_line_breaks() {
+    let xml = word("left.rtf").equation_omml(0, 4096).unwrap();
+    assert!(xml.contains(r#"<m:jc m:val="left"/>"#));
+    let file = word("break.rtf");
+    assert_eq!(file.equation_count(), 1);
+    let xml = file.equation_omml(0, 4096).unwrap();
+    assert_eq!(xml.matches("<m:e>").count(), 2, "{xml}");
+    assert!(xml.contains("<m:eqArr>") && xml.contains("<m:t>c</m:t>"));
+}

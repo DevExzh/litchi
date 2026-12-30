@@ -45,9 +45,17 @@ impl<'a> Parser<'a> {
                                 state.formatting.font_size = size;
                             }
                         },
-                        ControlWord::Plain => state.formatting = super::super::Formatting::default(),
+                        ControlWord::Plain => {
+                            state.formatting = super::super::Formatting::default()
+                        },
                         _ => {},
                     }
+                    self.pos += 1;
+                },
+                // Word omits the mr destination when the run is a lone zero.
+                Some(Token::Text(text)) if text.as_ref() == "0" => {
+                    ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
+                    content.push(self.finish_math_run("0".into(), None, false)?);
                     self.pos += 1;
                 },
                 Some(Token::Text(text)) if text.trim().is_empty() => self.pos += 1,
@@ -152,6 +160,15 @@ impl<'a> Parser<'a> {
                 },
             }
         }
+        self.finish_math_run(text, properties, normal_text)
+    }
+
+    fn finish_math_run(
+        &mut self,
+        text: String,
+        properties: Option<crate::MathProperties<'a>>,
+        normal_text: bool,
+    ) -> crate::Result<crate::MathObject<'a>> {
         self.math_text_bytes = self.math_text_bytes.saturating_add(text.len());
         ceiling::AGGREGATE_MATH_TEXT_BYTES.check(self.math_text_bytes)?;
         let format = self.current_state()?.formatting;
