@@ -32,6 +32,11 @@ fn ordinary_text_does_not_materialize_an_unedited_sheet() {
         let sheet = source.sheet(1usize).unwrap().unwrap();
         assert!(sheet.data.cells.get().is_none());
         let after = change_input(&source, 97);
+        assert_eq!(
+            after.inner.sheets[1].has_formulas.get(),
+            Some(&false),
+            "{text}"
+        );
         assert!(sheet.data.cells.get().is_none(), "{text}");
         let _ = change_input(&after, 98);
         assert!(after.inner.sheets[1].cells.get().is_none(), "{text}");

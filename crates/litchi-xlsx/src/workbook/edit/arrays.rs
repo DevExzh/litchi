@@ -146,7 +146,9 @@ fn stale(
                     actions.array_edit.is_some() || actions.cells.values().any(input)
                 }),
             };
-            if (!local_change && presence::local_only(xml)) || !has_formulas(&sheet, book) {
+            if (!local_change && presence::local_only(xml, &sheet.data.has_formulas))
+                || !has_formulas(&sheet, book)
+            {
                 continue;
             }
             if !scan.stream(xml) {

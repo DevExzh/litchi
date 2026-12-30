@@ -73,7 +73,8 @@ pub(crate) fn has_formula(xml: &[u8]) -> bool {
 // followed by arithmetic on an integer. Limit this shortcut to one or two
 // column letters and at most six row digits so even unbound names that
 // resemble out-of-grid addresses take the full binder path.
-pub(super) fn local_only(mut xml: &[u8]) -> bool {
+pub(super) fn local_only(mut xml: &[u8], presence: &std::sync::OnceLock<bool>) -> bool {
+    let mut found = false;
     while let Some(at) = memchr::memchr(b'f', xml) {
         match xml[..at].last() {
             Some(b'<') => {},
@@ -107,7 +108,12 @@ pub(super) fn local_only(mut xml: &[u8]) -> bool {
         let Some(tail) = rest.strip_prefix(b"</f>") else {
             return false;
         };
+        found = true;
         xml = tail;
+    }
+    if !found {
+        // No formula tag on this sheet. Reuse this proof until its XML changes.
+        presence.get_or_init(|| false);
     }
     true
 }
