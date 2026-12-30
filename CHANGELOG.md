@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In DOCX files, `litchi set` can track text and formatting edits on runs and paragraphs, including changes made with find and replace.
 - `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
