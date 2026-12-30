@@ -27,6 +27,7 @@ use crate::node::{
     Children as ViewChildren, Format, NodePath, PathStep, Preview, Project, Source, Value,
     ViewOptions,
 };
+use crate::path::navigate::ElementKind;
 use crate::value::{Color, Length};
 use litchi_doc::parts::text::display_text_breaks;
 
@@ -90,9 +91,9 @@ fn step_of(kind: Kind, position: Position, doc: &Doc) -> PathStep<'_> {
             .and_then(|istd| doc.style_id(istd))
         {
             Some(id) => PathStep::new(id),
-            None => PathStep::at(kind_step(kind), position),
+            None => PathStep::at(kind.name(), position),
         },
-        kind => PathStep::at(kind_step(kind), position),
+        kind => PathStep::at(kind.name(), position),
     }
 }
 
@@ -140,6 +141,7 @@ pub(crate) enum Item<'f> {
         body: Option<(Position, u32, u32)>,
     },
     Table(Arc<litchi_doc::Table>),
+    Column(Arc<litchi_doc::Table>, usize),
     Row(Arc<litchi_doc::Row>),
     Cell(Arc<litchi_doc::Cell>, Option<i32>),
     Story {
@@ -516,6 +518,7 @@ impl<'f> Node<'f> {
                     replay: false,
                 },
             ),
+            Item::Column(table, c) => (spec::COLUMN_PROPS, NodeProps::Column(table, *c)),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width, doc)),
@@ -629,44 +632,6 @@ impl<'f> Node<'f> {
     }
 }
 
-/// The path step name of a kind.
-const fn kind_step(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Document => "document",
-        Kind::Body => "body",
-        Kind::Paragraph => "p",
-        Kind::Run => "r",
-        Kind::Table => "tbl",
-        Kind::Row => "tr",
-        Kind::Cell => "tc",
-        Kind::Header => "header",
-        Kind::Footer => "footer",
-        Kind::Footnote => "footnote",
-        Kind::Endnote => "endnote",
-        Kind::Comments => "comments",
-        Kind::Comment => "comment",
-        Kind::Styles => "styles",
-        Kind::Style => "style",
-        Kind::Numbering => "numbering",
-        Kind::AbstractNum => "abstractNum",
-        Kind::Num => "num",
-        Kind::Level => "level",
-        Kind::Hyperlink => "hyperlink",
-        Kind::Bookmark => "bookmark",
-        Kind::Field => "field",
-        Kind::Toc => "toc",
-        Kind::Section => "section",
-        Kind::Tab => "tab",
-        Kind::Break => "break",
-        Kind::TextBox => "textbox",
-        Kind::Shape => "shape",
-        Kind::Equation => "equation",
-        Kind::FormField => "formfield",
-        Kind::Revision => "revision",
-        Kind::Picture => "picture",
-    }
-}
-
 /// The values of a DOC node's `format` member, in its kind's property-table
 /// order.
 #[derive(Debug, Clone, Copy)]
@@ -690,6 +655,7 @@ pub(crate) enum NodeProps<'a> {
         replay: bool,
     },
     Table(&'a litchi_doc::Table),
+    Column(&'a litchi_doc::Table, usize),
     Row(&'a litchi_doc::Row),
     Cell(&'a litchi_doc::Cell, Option<i32>, &'a Doc),
     HeaderFooter(&'a litchi_doc::HeaderFooter, &'a Doc),
@@ -824,6 +790,7 @@ impl<'a> NodeProps<'a> {
                 run::value(run, doc, index)
             },
             Self::Table(table) => table::table_value(table, index),
+            Self::Column(table, c) => table::column_width(table, c),
             Self::Row(row) => table::row_value(row, index),
             Self::Cell(cell, grid_width, doc) => match index {
                 spec::CELL_TEXT.. => run::uniform(
@@ -960,7 +927,7 @@ impl<'f> Project<'f> for Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => self
                 .native_paragraph()?
                 .map_or(0, |p| super::tracked::run_count(self.doc, p)),
-            Item::Run { .. } => 0,
+            Item::Run { .. } | Item::Column(..) => 0,
             Item::Table(table) => table.row_count()?,
             Item::Row(row) => row.cell_count()?,
             Item::Cell(cell, _) => cell.paragraphs()?.len(),
