@@ -1692,7 +1692,7 @@ struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
     lists: numbering::Lists,
     table_bytes: usize,
-    data_names: Option<Box<HashSet<usize>>>,
+    data_names: Option<HashSet<usize>>,
     shared: bool,
     definitions: Vec<String>,
     counter: usize,

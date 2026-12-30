@@ -248,7 +248,7 @@ impl<'a> Node<'a> {
     /// The expression of a Writer table formula, without its namespace prefix.
     #[must_use]
     pub fn cell_formula(self) -> Option<Cow<'a, str>> {
-        if !self.start_tag().contains(":formula") {
+        if !self.start_tag().contains(":formula") || !self.accepts_writer_formula() {
             return None;
         }
         match self.raw_attribute(Ns::Table, "formula")? {
@@ -261,6 +261,22 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn has_cell_formula(self) -> bool {
         self.raw_attribute(Ns::Table, "formula").is_some()
+    }
+
+    /// Whether one stored Writer cell can receive an individual value.
+    ///
+    /// # Errors
+    /// Returns the grid constraint for a covered or repeated cell.
+    pub fn check_value_target(self) -> Result<()> {
+        self.check_table_target(Kind::Cell)
+    }
+
+    /// Whether the Writer formula prefix is available on this cell.
+    #[must_use]
+    pub fn accepts_writer_formula(self) -> bool {
+        !xml::attributes(self.start_tag()).any(|(k, v)| {
+            k == "xmlns:ooow" && xml::unescape(v) != litchi_odf_common::namespace::OOOWNS
+        })
     }
 
     /// Whether the cell has non-text content to account for on replay.
@@ -284,7 +300,7 @@ impl BodyEdits {
         value: &CellValue,
     ) -> Result<()> {
         let target = node(body, id)?;
-        target.check_table_target(Kind::Cell)?;
+        target.check_value_target()?;
         if target
             .table_base()
             .and_then(|base| body.table_attribute(&base, "table-cell", Ns::Style, "cell-protect"))
@@ -297,11 +313,7 @@ impl BodyEdits {
                 "unprotect the Writer cell before changing its value",
             ));
         }
-        if value.formula.is_some()
-            && xml::attributes(target.start_tag()).any(|(k, v)| {
-                k == "xmlns:ooow" && xml::unescape(v) != litchi_odf_common::namespace::OOOWNS
-            })
-        {
+        if value.formula.is_some() && !target.accepts_writer_formula() {
             return Err(unsupported(
                 "the Writer formula prefix is already used in this cell",
             ));
@@ -355,7 +367,7 @@ impl CellValue {
         }
         let reserved = styles
             .data_names
-            .get_or_insert_with(|| Box::new(reserved_names(body)));
+            .get_or_insert_with(|| reserved_names(body));
         let name = loop {
             styles.counter += 1;
             if !reserved.contains(&styles.counter) {

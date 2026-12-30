@@ -27,6 +27,13 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
                 })
                 .map_err(|_| invalid())?
                 .ok_or_else(invalid)?;
+            if staged.text.is_some() {
+                cell.check_value_target().map_err(|err| {
+                    super::core_error(err)
+                        .caused_by_argument(Code::UnsupportedProperty)
+                        .with_property_wire(name)
+                })?;
+            }
             value.replace(parsed).is_some()
         } else if name.eq_ignore_ascii_case("formula") {
             let expr = coerce_text(v, "formula")?.ok_or_else(|| super::wrong("formula"))?;
@@ -34,6 +41,13 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
                 return Err(refusal(
                     Code::InvalidValue,
                     "expected a nonempty Writer expression of up to 8192 bytes",
+                )
+                .with_property_wire(name));
+            }
+            if !cell.accepts_writer_formula() {
+                return Err(refusal(
+                    Code::UnsupportedProperty,
+                    "the cell uses the Writer formula prefix for another namespace",
                 )
                 .with_property_wire(name));
             }

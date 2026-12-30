@@ -848,6 +848,9 @@ A different value replaces the previous formula unless you also supply
 with a custom number format or when flattening merges prevents replay
 of a formula.
 
+Word 2024 keeps the displayed text when it resaves an ODT table but drops
+the typed values and formulas.
+
 ## ODT and FODT table rows
 
 Add a `row` to `/body/tbl[1]` or remove a row such as

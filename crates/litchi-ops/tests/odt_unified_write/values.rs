@@ -157,3 +157,26 @@ fn typed_value_never_replaces_an_unrelated_field() {
         assert!(file.set(CELL, Props::from_wire(p)).is_err());
     }
 }
+
+#[test]
+fn formula_namespace_conflict_does_not_suppress_the_supplied_result() {
+    let file = super::flat_table(
+        "",
+        "<table:table-column/>",
+        r#"<table:table-row><table:table-cell xmlns:ooow="urn:other"><text:p>old</text:p></table:table-cell></table:table-row>"#,
+    );
+    let pairs = [("FormuLA", "1+1"), ("value", "2")];
+    for mode in MODES {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        for order in [pairs, [pairs[1], pairs[0]]] {
+            let result = file.batch_with([set(CELL, &order)], &options).unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!("expected the separately supplied value")
+            };
+            assert_eq!(applied.warnings.len(), 1);
+            assert_eq!(applied.warnings[0].property_wire(), Some("FormuLA"));
+            check(result.file(), CELL, &[("value", "2"), ("text", "2")]);
+            assert!(flat_xml(result.file()).contains(r#"xmlns:ooow="urn:other""#));
+        }
+    }
+}
