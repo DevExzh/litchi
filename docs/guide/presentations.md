@@ -193,6 +193,13 @@ the default scene to the frame using the bounds of its mesh positions
 and node transforms. If the bounds are missing, export the GLB again
 with minimum and maximum values for each position accessor.
 
+Use triangle surfaces. PowerPoint can leave points, lines and surfaces
+seen edge-on invisible. Rotate a flat model to face the camera. If the
+origin is far from the mesh, recenter the mesh before export. Export
+without Draco compression or mesh quantisation to avoid problems when
+PowerPoint saves a PDF. Positions, normals and tangents need floating-point
+values. Texture coordinates can also use unsigned bytes or unsigned shorts.
+
 ```sh
 litchi add deck.pptx "/slide[1]" --type model3d --prop src=triangle.glb --prop preview=triangle.png --prop name=Triangle --prop width=8cm --prop height=6cm
 litchi set deck.pptx "/slide[1]/model3d[1]" --prop x=2cm --prop y=1cm --prop rotation=30,45,0
@@ -204,6 +211,10 @@ litchi remove deck.pptx "/slide[1]/model3d[1]"
 become zero. Use `rotx`, `roty` or `rotz` to change individual axes.
 When changing the model or its orientation, supply a matching `preview`
 to update the picture. Litchi keeps the existing image if you omit it.
+
+Changing `width` or `height` scales the view with the shorter side of the
+frame, keeping the model's zoom. `get` shows the viewport size as
+`viewportSz`. A dump uses this property on `add` to restore a custom zoom.
 
 Set `alt` to describe the model and its preview for screen readers.
 `get` and `query` show the frame, rotation and alternative text. Ungroup

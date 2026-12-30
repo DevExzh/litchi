@@ -2277,6 +2277,9 @@ pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
 /// `view3d` (string): chart in docx, pptx, xlsb, xlsx.
 pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
 
+/// `viewportSz` (length): model3d in pptx.
+pub const VIEWPORT_SZ: PropKey<Length> = PropKey::new("viewportSz");
+
 /// `visible` (bool): axis, comment in docx, ods, pptx, xls, xlsb, xlsx.
 pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 
@@ -7521,6 +7524,10 @@ pub mod model3d {
     /// `src` (string), scoped to the `model3d` element.
     /// Declared by pptx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `viewportSz` (length), scoped to the `model3d` element.
+    /// Declared by pptx.
+    pub const VIEWPORT_SZ: PropKey<Length> = PropKey::new("viewportSz");
 
     /// `width` (length), scoped to the `model3d` element.
     /// Declared by pptx.
