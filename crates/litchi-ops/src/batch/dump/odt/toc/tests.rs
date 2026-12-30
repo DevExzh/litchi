@@ -458,39 +458,59 @@ fn assert_furnished(dump: &Dump) {
 }
 
 #[test]
-fn a_dump_without_room_for_the_outline_has_the_commands_of_one_without_an_index() {
-    let long = "&lt;&amp;&gt;".repeat(400);
-    let blocks: String = (0..30)
-        .map(|i| format!(r#"<text:h text:outline-level="1">Title {i}</text:h><text:p text:style-name="P">{long}</text:p><text:p>a <text:span text:style-name="C">red</text:span> b<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>N{i}</text:p></text:note-body></text:note></text:p><text:list><text:list-item><text:p>Item {i}</text:p></text:list-item></text:list><table:table table:name="T{i}"><table:table-column/><table:table-row><table:table-cell><text:p>Cell {i}</text:p></table:table-cell></table:table-row></table:table>"#))
-        .collect();
-    let file = furnish(&with_index(&blocks));
-    let whole = file.dump().unwrap();
-    assert_furnished(&whole);
-    assert_eq!(count(&whole, "heading"), 30);
-    room::HISTORY.set(0);
-    let dump = file.dump().unwrap();
-    room::HISTORY.set(usize::MAX);
-    assert_furnished(&dump);
-    assert_eq!(count(&dump, "heading") + count(&dump, "toc"), 0);
+fn a_dump_without_room_for_the_outline_keeps_what_one_without_an_index_has() {
+    // A long text is a publication of its own, so packing it gains nothing.
+    let long = |i: u64| {
+        let words = (i * 200..(i + 1) * 200).map(|n| {
+            let word = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            format!("{word:x} ")
+        });
+        format!("<text:p>{}</text:p>", words.collect::<String>().trim_end())
+    };
+    let mixed = r#"<text:p text:style-name="P">Text</text:p><text:p>a <text:span text:style-name="C">red</text:span> b<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>N</text:p></text:note-body></text:note></text:p><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list><table:table><table:table-column/><table:table-row><table:table-cell><text:p>Cell</text:p></table:table-cell></table:table-row></table:table>"#;
+    for packed in [false, true] {
+        let blocks: String = (0..30)
+            .map(|i| {
+                let body = if packed { mixed.into() } else { long(i) };
+                format!(r#"<text:h text:outline-level="1">Title {i}</text:h>{body}"#)
+            })
+            .collect();
+        let indexed = with_index(&blocks);
+        let file = furnish(&indexed);
+        let whole = file.dump().unwrap();
+        assert_furnished(&whole);
+        assert_eq!(count(&whole, "heading"), 30);
+        room::HISTORY.set(0);
+        let dump = file.dump().unwrap();
+        room::HISTORY.set(usize::MAX);
+        assert_furnished(&dump);
+        assert_eq!(count(&dump, "heading") + count(&dump, "toc"), 0);
+        assert_eq!(count(&dump, "hyperlink"), 30);
 
-    // Without its index, the same document has the lines as plain text.
-    let mut remove = BatchItem::new("remove");
-    remove.path = Some("/toc[1]".into());
-    let bare = furnish(&with_index(&blocks).apply(remove).unwrap().into_file());
-    let lines = dump.items().len() - bare.dump().unwrap().items().len();
-    assert_eq!(count(&dump, "hyperlink"), 30);
-    let commands = |dump: &Dump| {
-        let items = dump.items().iter();
-        items
-            .filter(|item| {
+        // Without its index, the same document has no paragraph and link
+        // for each line. All else is the same.
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/toc[1]".into());
+        let bare = furnish(&indexed.apply(remove).unwrap().into_file())
+            .dump()
+            .unwrap();
+        let lines = bare.items().len() + 60;
+        assert_eq!(dump.items().len() < lines, packed);
+        assert!(dump.items().len() <= lines);
+        for kind in ["footnote", "table", "header", "footer", "abstractNum"] {
+            assert_eq!(count(&dump, kind), count(&bare, kind), "{kind}");
+        }
+        let around = |dump: &Dump| {
+            let items = dump.items().iter().filter(|item| {
                 let place = item.parent.as_deref().or(item.path.as_deref());
                 !place.is_some_and(|path| path.starts_with("/body"))
-            })
-            .map(|item| serde_json::to_string(item).unwrap())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(lines, 60, "a paragraph and a link for each line");
-    assert_eq!(commands(&dump), commands(&bare.dump().unwrap()));
+            });
+            items
+                .map(|item| serde_json::to_string(item).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(around(&dump), around(&bare));
+    }
 }
 
 #[test]

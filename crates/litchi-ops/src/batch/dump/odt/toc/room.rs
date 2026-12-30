@@ -39,10 +39,11 @@ pub(super) fn fitting(items: &[BatchItem<'static>]) -> usize {
 }
 
 /// What the estimate charges for all items.
-#[cfg(test)]
-pub(in crate::batch::dump::odt) fn charge(items: &[BatchItem<'static>]) -> usize {
+pub(in crate::batch::dump::odt) fn charge<'a>(
+    items: impl IntoIterator<Item = &'a BatchItem<'static>>,
+) -> usize {
     let mut room = Room::new();
-    items.iter().for_each(|item| room.push(item));
+    items.into_iter().for_each(|item| room.push(item));
     room.retained + room.package()
 }
 

@@ -75,8 +75,10 @@ fn group(out: &mut Out, first: usize) {
 }
 
 /// Group the commands of a complete body. Take it back when it has too many
-/// for one batch with native lists. Returns whether the next body writes its
-/// lists. `start` holds the numbers of commands and warnings before the body.
+/// for one batch with native lists, or when it takes more room than the whole
+/// dump that keeps text with its paragraphs. Returns whether the next body
+/// writes its lists. `start` holds the numbers of commands and warnings before
+/// the body.
 pub(super) fn complete(
     out: &mut Out,
     start: (usize, usize),
@@ -85,23 +87,39 @@ pub(super) fn complete(
 ) -> Option<bool> {
     let limit = crate::transaction::SemanticLimits::default().max_operations();
     group(out, start.0);
-    if !lists
-        || !native
-        || out.items.len() <= limit
-        || out.marks.contents.as_ref().is_some_and(|p| p.can_omit())
+    let mut cache = out.marks.cache;
+    let crowded = out.items.len() > limit;
+    let lists = if let toc::Cache::Main { rival } = cache
+        && rival != usize::MAX
+        && (crowded || body_charge(&out.items) >= rival)
     {
+        cache = toc::Cache::Only { last: true };
+        true
+    } else if lists
+        && native
+        && crowded
+        && !out.marks.contents.as_ref().is_some_and(|p| p.can_omit())
+    {
+        false
+    } else {
         return None;
-    }
+    };
     out.items.truncate(start.0);
     out.warnings.truncate(start.1);
     out.omitted_odt = 0;
     out.omitted_odt_urls = false;
     out.frames = Default::default();
     out.list_counts = Default::default();
-    let cache = out.marks.cache;
     out.marks = Default::default();
     out.marks.cache = cache;
-    Some(false)
+    Some(lists)
+}
+
+/// What a replay of the body takes at least, in either order of its text.
+fn body_charge(items: &[BatchItem<'static>]) -> usize {
+    let blocks = items.iter().filter(|item| !body_inline(item));
+    let inlines = items.iter().filter(|item| body_inline(item));
+    toc::room::charge(items).min(toc::room::charge(blocks.chain(inlines)))
 }
 
 fn group_inlines(out: &mut Out, first: usize) {

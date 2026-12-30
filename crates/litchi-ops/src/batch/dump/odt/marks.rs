@@ -245,7 +245,7 @@ impl Marks {
     /// Whether text joins its paragraph, and the finished dump is measured as
     /// a whole, so that no part of it needs a check or a trial of its own.
     pub(in crate::batch::dump) fn packs(&self) -> bool {
-        self.contents.is_some() && self.cache != super::toc::Cache::Main
+        self.contents.is_some() && !matches!(self.cache, super::toc::Cache::Main { .. })
     }
 }
 

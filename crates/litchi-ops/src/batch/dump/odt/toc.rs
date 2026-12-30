@@ -23,10 +23,12 @@ pub(in crate::batch::dump) enum Cache {
     /// if the whole outline fits then. Otherwise any part of it is a gain,
     /// because the text with the lines has too many commands to replay.
     Omit { all: bool },
-    /// Without the outline, but its lines are in the text.
-    Only,
+    /// Without the outline, but its lines are in the text. `last`: the dump
+    /// without an index has no more room, so take this one.
+    Only { last: bool },
     /// The same commands as without an index, with the checks of their own.
-    Main,
+    /// `rival` is the charge of the dump before, to compare the body with.
+    Main { rival: usize },
 }
 
 #[derive(Default)]
@@ -194,7 +196,7 @@ impl Plan {
                 return Ok(true);
             }
             let lost = leaf.heading_omissions();
-            if !lost.is_empty() && !matches!(self.cache, Cache::Main | Cache::Only) {
+            if !lost.is_empty() && !matches!(self.cache, Cache::Main { .. } | Cache::Only { .. }) {
                 warnings.push(Error::new(
                     Code::UnsupportedProperty,
                     format!(
@@ -277,7 +279,7 @@ pub(super) fn finish(out: &mut Out) {
     let before = out.items.len();
     let (cache, cached) = (plan.cache, plan.cached);
     let room = match cache {
-        Cache::Main | Cache::Only => 0,
+        Cache::Main { .. } | Cache::Only { .. } => 0,
         _ => operations().saturating_sub(before),
     };
     // Keep wire order: an empty index and the following heading can
@@ -301,7 +303,7 @@ pub(super) fn finish(out: &mut Out) {
     out.items.extend(plan.bookmarks);
     out.items.truncate(before + room.min(outline + marks));
     let fitting = match cache {
-        Cache::Main => before,
+        Cache::Main { .. } | Cache::Only { last: true } => before,
         _ => room::fitting(&out.items),
     };
     let kept = fitting.saturating_sub(before);
@@ -309,10 +311,11 @@ pub(super) fn finish(out: &mut Out) {
         // Without cached lines, any part of the outline is a gain.
         Cache::Keep => !cached || kept >= planned,
         Cache::Omit { .. } => kept >= planned,
-        Cache::Only | Cache::Main => true,
+        Cache::Only { .. } | Cache::Main { .. } => true,
     };
     let all = before <= operations();
-    let whole = all && fitting >= before && complete && !out.items.iter().any(large_comment);
+    let large = out.items.iter().any(large_comment);
+    let whole = all && fitting >= before && complete && !large;
     out.items.truncate(before + kept);
     if !whole {
         out.marks.retry = match cache {
@@ -320,9 +323,15 @@ pub(super) fn finish(out: &mut Out) {
             // an outline. Above the limit, that dump could not replay.
             Cache::Keep if cached || !all => Some(Cache::Omit { all }),
             Cache::Omit { all: false } if kept > 0 => None,
-            Cache::Keep | Cache::Omit { .. } => Some(Cache::Only),
-            Cache::Only => Some(Cache::Main),
-            Cache::Main => None,
+            Cache::Keep | Cache::Omit { .. } => Some(Cache::Only { last: false }),
+            Cache::Only { last: false } => Some(Cache::Main {
+                rival: if all && !large {
+                    room::charge(&out.items)
+                } else {
+                    usize::MAX
+                },
+            }),
+            Cache::Only { last: true } | Cache::Main { .. } => None,
         };
     }
     let mut headings = Vec::new();
