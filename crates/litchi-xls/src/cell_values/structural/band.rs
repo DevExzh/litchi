@@ -10,6 +10,7 @@ mod features;
 mod lists;
 mod results;
 mod rule;
+mod shared;
 
 fn refused(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedOperation, "shift cells", reason)
@@ -52,6 +53,14 @@ impl Band {
         } else {
             Area::new(x, a, y, b)
         }
+    }
+
+    fn deletes(self, area: Area) -> bool {
+        !self.insert
+            && self.area.first_row <= area.first_row
+            && self.area.first_column <= area.first_column
+            && self.area.last_row >= area.last_row
+            && self.area.last_column >= area.last_column
     }
 
     fn touches(self, area: Area) -> bool {
@@ -266,8 +275,10 @@ pub(crate) fn shift_cells(
     if target.is_empty() || target.end > workbook.len() {
         return Err(refused("missing XLS worksheet"));
     }
-    let (changed, results) = band.dependencies(workbook, &records, tab, target.clone(), limits)?;
-    if !changed && band.features(&workbook[target.clone()])? == workbook[target.clone()] {
+    let mut splits = shared::Splits::default();
+    let (changed, results) =
+        band.dependencies(workbook, &records, tab, target.clone(), limits, &mut splits)?;
+    if !changed && band.features(&workbook[target.clone()], &splits)? == workbook[target.clone()] {
         return Ok(());
     }
     let strings = results.invalidate(band, workbook, &records);
@@ -292,7 +303,7 @@ pub(crate) fn shift_cells(
             .ok_or_else(|| refused("invalid XLS sheet bounds"))?;
         let sheet;
         let bytes = if current {
-            sheet = band.features(bytes)?;
+            sheet = band.features(bytes, &splits)?;
             sheet.as_slice()
         } else {
             bytes

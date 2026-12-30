@@ -1,5 +1,5 @@
 //! A size command closes a normal cell run. Join consecutive sizes and
-//! the scalar commands between them on the same sheet. Leave a trailing
+//! the cell commands between them on the same sheet. Leave a trailing
 //! atomic cell run intact if another command could extend it.
 
 mod reads;
@@ -61,7 +61,7 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize, Option<Cell
         {
             None
         },
-        "value" => Some(Cell::from_a1(last).ok()?),
+        "value" | "formula" => Some(Cell::from_a1(last).ok()?),
         _ => return None,
     };
     Some((
@@ -72,9 +72,11 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize, Option<Cell
 }
 
 fn cell(item: &BatchItem<'_>) -> bool {
-    item.props
-        .as_ref()
-        .is_some_and(|props| props.iter().any(|(k, _)| k.as_str() == "value"))
+    item.props.as_ref().is_some_and(|props| {
+        props
+            .iter()
+            .any(|(k, _)| matches!(k.as_str(), "value" | "formula"))
+    })
 }
 
 impl<'i> Groups<'i> {

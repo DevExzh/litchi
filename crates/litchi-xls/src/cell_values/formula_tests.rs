@@ -299,3 +299,59 @@ fn shared_members_retarget_the_template_and_replay_both_ways() {
         }
     }
 }
+
+#[test]
+fn long_shared_formula_survives_wrapping_member_counts() {
+    use crate::formula_metadata::{Cell, Range};
+    let mut builder = crate::Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    let anchor = Cell::new(0, 1);
+    builder
+        .write_shared_formula(
+            sheet,
+            Range::try_new(0, 1, 4352, 1).unwrap(),
+            anchor,
+            "A1*2",
+            &[anchor],
+        )
+        .unwrap();
+    for row in 1..4353 {
+        builder.write_formula(sheet, row, 1, "A1").unwrap();
+    }
+    // The builder limits new groups to 255 cells. Give the remaining
+    // Formula records the same five-byte PtgExp as LibreOffice does.
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+    let mut stream = source.workbook_stream().to_vec();
+    for record in Records::new(source.workbook_stream(), litchi_biff::Limits::default()).unwrap() {
+        let rec = record.unwrap();
+        if rec.kind().get() == FORMULA {
+            stream[rec.offset() + 18] |= 8;
+            stream[rec.offset() + 26..rec.offset() + 4 + rec.payload().len()]
+                .copy_from_slice(&[1, 0, 0, 1, 0]);
+        }
+    }
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.create_stream(&["Workbook"], &stream).unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    writer.write_to(&mut bytes).unwrap();
+    let mut book = Snapshot::from_bytes(bytes.into_inner(), Limits::default()).unwrap();
+    for (row, count) in [(0, 0), (128, 255), (4352, 254)] {
+        let mut edit = book.edit();
+        edit.remove_cell(0.into(), reference(row, 1)).unwrap();
+        let (next, patch) = edit.commit().unwrap().into_parts();
+        assert_eq!(patch.inverse().apply(&next).unwrap().bytes(), book.bytes());
+        let semantic = patch.semantic();
+        assert_eq!(
+            semantic.apply(&book).unwrap().package().bytes(),
+            next.bytes()
+        );
+        let restored = semantic.inverse().apply(&next).unwrap().into_parts().0;
+        assert_eq!(formula_at(&book, 255, 1), formula_at(&restored, 255, 1));
+        let raw = record_group::source(&next, 0, reference(1, 1)).unwrap();
+        assert_eq!(raw[31 + 11], count);
+        assert_eq!(formula_at(&next, 255, 1).0.as_deref(), Some("=(A256*2)"));
+        assert_eq!(formula_at(&next, row, 1), (None, None));
+        book = next;
+    }
+}
