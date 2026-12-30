@@ -763,8 +763,16 @@ fn plan(
         };
         let mut rendered = String::new();
         if let Some(values) = value {
-            for value in values {
+            // Compare the individual tags before coalescing repeated keywords.
+            // Unrelated elements can lie between two equal keyword tags.
+            let mut unchanged = existing.len() == values.len();
+            for (i, value) in values.iter().enumerate() {
+                let start = rendered.len();
                 render(&mut rendered, prefix, local, declare.then_some(uri), value);
+                unchanged = unchanged && text[existing[i].clone()] == rendered[start..];
+            }
+            if unchanged {
+                continue;
             }
         }
         match existing.split_first() {

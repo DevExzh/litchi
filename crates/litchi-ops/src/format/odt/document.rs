@@ -252,6 +252,10 @@ impl Node<'_> {
         Ok((false, defaults, skipped))
     }
 
+    pub(crate) fn document_language(&self) -> Result<Option<String>> {
+        Ok(self.odt.metadata()?.and_then(|m| m.language))
+    }
+
     /// Borrow the metadata already retained at open for dump planning.
     pub(crate) fn metadata_xml(&self) -> Result<Option<Cow<'_, [u8]>>> {
         let owner = self.odt.owner();

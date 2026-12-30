@@ -150,7 +150,7 @@ impl super::RunTables {
         let default = default_paragraph(&source);
         for (i, &(align, layout)) in paragraphs.iter().enumerate() {
             if let Some((_, patch)) = extras.next_if(|(n, _)| *n == i) {
-                if patch.style.is_some() || patch.alignment != align || patch.layout != layout {
+                if patch.alignment != align || patch.layout != layout {
                     return Err(Error::unsupported_operation(
                         "inconsistent RTF paragraph overrides",
                     ));

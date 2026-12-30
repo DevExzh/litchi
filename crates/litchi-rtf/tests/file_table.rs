@@ -78,3 +78,25 @@ fn rejects_overlong_file_name() {
     let source = format!(r"{{\rtf1{{\*\filetbl{{\file\fid1 {name};}}}}}}");
     assert!(Tree::parse(&source, litchi_rtf::read::OpenOptions::default()).is_err());
 }
+
+#[test]
+fn unicode_resource_names_retain_their_units_in_word() {
+    let src = r"{\rtf1\ansi\ansicpg1251{\fonttbl{\f0 \u220?ber;}}{\*\filetbl{\file\fid1 \u233?.txt;}}{\stylesheet{\s1 \u26085?\u26412?;}}{\*\listtable{\list{\listlevel\levelnfc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}}{\listname \u1057?tyle;}\listid1}}{\*\revtbl{Unknown;}{Demo\u-10179?\u-8704?X;}}\pard Body\par}";
+    let doc = Tree::parse(src, Default::default()).unwrap();
+    let mut bytes = Vec::new();
+    Writer::new(&mut bytes).write_document(&doc).unwrap();
+    let rtf = std::str::from_utf8(&bytes).unwrap();
+    for wire in [
+        r"\uc0 \u220 ber;",
+        r"\uc0 \u233 .txt;",
+        r"\uc0 \u26085 \u26412 ;",
+        r"\uc0 \u1057 tyle;",
+        r"\uc0 Demo\u-10179 \u-8704 X;",
+    ] {
+        assert!(rtf.contains(wire), "{wire} absent in {rtf}");
+    }
+    let other = Tree::parse_bytes(&bytes, Default::default()).unwrap();
+    assert_eq!(doc.file_table(), other.file_table());
+    assert_eq!(doc.stylesheet().styles(), other.stylesheet().styles());
+    assert_eq!(doc.list_table().lists(), other.list_table().lists());
+}
