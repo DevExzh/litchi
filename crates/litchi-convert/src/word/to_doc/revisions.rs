@@ -100,6 +100,12 @@ impl Changes {
         if !p.revision_ranges().any(|range| range.owner.is_some()) {
             return;
         }
+        // A single change can contain many separately serialized but
+        // identically formatted runs. Reunite them before consuming slots.
+        let remaining = litchi_doc::tracked_revision::MAX_REVISIONS - self.retained;
+        if remaining != 0 && p.inlines.len() >= remaining && story != Story::Other {
+            crate::word::from_doc::merge_text(&mut p.inlines);
+        }
         // Only ordinary body runs go through the writer's revision encoder.
         // In particular, note and comment references own their own end mark.
         p.inlines.retain_mut(|item| {

@@ -513,3 +513,19 @@ fn odt_reports_a_lost_paragraph_revision() {
     let out = convert(&input, FileFormat::Odt, &Options::new()).unwrap();
     assert!(out.report.findings_in(Category::TrackedChanges).any(|finding| matches!(finding.reason,litchi_convert::Reason::FormattingProperty{name,..} if name.contains("paragraph"))));
 }
+
+#[test]
+fn fragmented_deletion_is_not_cut_off_at_a_run_boundary() {
+    let count = litchi_doc::tracked_revision::MAX_REVISIONS + 1;
+    let input = with_body_xml(format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body><w:p><w:del w:id="1" w:author="Ada">{}</w:del><w:r><w:t>Keep</w:t></w:r>
+        </w:p></w:body></w:document>"#,
+        "<w:r><w:delText>X</w:delText></w:r>".repeat(count)
+    ));
+    let package = doc(&input);
+    let revisions = package.tracked_revisions().unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert_eq!(revisions[0].end_cp as usize, count);
+    assert_eq!(package.document().text().unwrap().trim(), "Keep");
+}
