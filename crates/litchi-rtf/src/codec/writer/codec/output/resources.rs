@@ -1428,12 +1428,6 @@ impl<W: Write + ?Sized> Writer<W> {
     }
 
     pub(in super::super) fn write_style_definition(&mut self, style: &Style<'_>) -> io::Result<()> {
-        if style.name.contains(';') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "RTF style names cannot contain a semicolon",
-            ));
-        }
         self.write_str("{")?;
         let control = match style.style_type {
             StyleType::Paragraph => "s",
@@ -1528,7 +1522,7 @@ impl<W: Write + ?Sized> Writer<W> {
             }
         }
         self.write_str(" ")?;
-        self.write_table_name(style.name.as_ref())?;
+        self.write_style_name(style.name.as_ref())?;
         self.write_str(";}")?;
         Ok(())
     }

@@ -701,3 +701,15 @@ fn override_a_numbered_word_paragraph_then_detach_it() {
     assert_eq!(value(&detached, path, "indent"), "0pt");
     assert_eq!(detached.text().unwrap(), file.text().unwrap());
 }
+
+#[test]
+fn escaped_semicolons_survive_style_rename_and_replay() {
+    let input = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1 A\'3bB;}}\s1 Body}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(value(&file, "/body/p[1]", "style"), "A;B");
+    let updated = file
+        .set("/styles/A;B", Props::from_wire([("name", "Q;R")]))
+        .unwrap();
+    assert!(String::from_utf8_lossy(&updated.to_bytes().unwrap()).contains(r"Q\'3bR;"));
+    assert_eq!(value(&replay(&updated), "/body/p[1]", "style"), "Q;R");
+}

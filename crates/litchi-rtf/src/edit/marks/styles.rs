@@ -403,9 +403,12 @@ fn check_style_name_encoding(
                     fallback -= 1;
                 }
                 let text = chars.as_str();
-                let (name, end) = text
-                    .split_once(';')
-                    .map_or((text, false), |(name, _)| (name, true));
+                let (name, end) = if source.bytes()[span.clone()].starts_with(br"\'") {
+                    (text, false)
+                } else {
+                    text.split_once(';')
+                        .map_or((text, false), |(name, _)| (name, true))
+                };
                 if !name.is_ascii() {
                     let page = font.charset.and_then(crate::FontCharset::page);
                     if (font.charset.is_some() && page.is_none())
@@ -436,7 +439,7 @@ fn write_name(out: &mut Vec<u8>, name: &str) -> Result<(), Error> {
     }
     crate::write::Writer::new(out)
         .shared()
-        .write_table_name(name)
+        .write_style_name(name)
         .map_err(|e| Error::Write(e.to_string()))
 }
 
