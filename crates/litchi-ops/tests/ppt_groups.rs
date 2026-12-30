@@ -448,3 +448,32 @@ fn grouping_does_not_disable_animations_or_media_playback() {
         );
     }
 }
+
+#[test]
+fn group_click_is_not_silently_dropped() {
+    use litchi_ppt::writer::{Builder, Hyperlink, shape_options::GroupFrame};
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let id = writer.add_hyperlink(Hyperlink::url("https://example.org"));
+    let mut frame = GroupFrame::default();
+    frame.click = writer.hyperlink_interaction(id);
+    writer
+        .begin_group(slide, 0, 0, 200, 150, 0, 0, 2540000, 1905000)
+        .unwrap();
+    writer.set_group_frame(frame).unwrap();
+    writer.add_textbox(slide, 10, 20, 80, 40, "One").unwrap();
+    writer.add_textbox(slide, 100, 20, 80, 40, "Two").unwrap();
+    writer.end_group(slide).unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    let file = litchi_ops::open_bytes(output.into_inner()).unwrap();
+    let result = file
+        .set(
+            "/slide[1]/group[1]",
+            Props::from_wire([("UnGroup", "true")]),
+        )
+        .unwrap_err();
+    assert_eq!(result.code(), Code::UnsupportedProperty);
+    assert_eq!(result.property_wire(), Some("UnGroup"));
+    assert!(result.message().contains("link"), "{result}");
+}

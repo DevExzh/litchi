@@ -83,6 +83,11 @@ fn relocate(
 }
 
 pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) -> Result<()> {
+    if !group.interactions()?.is_empty() {
+        return Err(fixed(
+            "remove the link or action on the group in PowerPoint before ungrouping",
+        ));
+    }
     let frame = Frame::read(group)?;
     let bounds = group.group_bounds().ok_or_else(ambiguous)?;
     // Each physical record must agree with the projected child ID.
