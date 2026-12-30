@@ -244,6 +244,11 @@ pub(in crate::batch::dump) fn defer_break(
 }
 
 impl Marks {
+    /// The comments and breaks still to be added at the end.
+    pub(super) fn waiting(&self) -> usize {
+        self.comments.len() + self.breaks.len()
+    }
+
     /// Whether text joins its paragraph, and the finished dump is measured as
     /// a whole, so that no part of it needs a check or a trial of its own.
     pub(in crate::batch::dump) fn packs(&self) -> bool {
