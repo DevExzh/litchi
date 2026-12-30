@@ -1,7 +1,7 @@
 //! Which changes the binary Word writer can preserve as native revisions.
 
 use super::{Category, Location, Paragraph, ParagraphItem, Reason, Recorder, Result, Writer};
-use crate::word::model::{Block, CommentDate, Document, Inline, Revision, RevisionKind};
+use crate::word::model::{Block, Document, Inline, Revision, RevisionKind};
 use litchi_doc::{CharacterFormatting, DateTime, TextRevision};
 use std::collections::HashSet;
 
@@ -150,37 +150,6 @@ fn is_reference(item: &Inline) -> bool {
     )
 }
 
-fn timestamp(date: CommentDate) -> Option<DateTime> {
-    let CommentDate {
-        year,
-        month,
-        day,
-        hour,
-        minute,
-    } = date;
-    if !(1900..=2411).contains(&year) {
-        return None;
-    }
-    let clock = litchi_core::metadata::WallTime {
-        year: year.into(),
-        month: month.try_into().ok()?,
-        day: day.try_into().ok()?,
-        hour: hour.try_into().ok()?,
-        minute: minute.try_into().ok()?,
-        second: 0,
-        nanosecond: 0,
-    }
-    .civil()?;
-    Some(DateTime {
-        year,
-        month,
-        day,
-        hour,
-        minute,
-        weekday: clock.weekday().to_sunday_zero_offset() as u8,
-    })
-}
-
 impl Writer<'_, '_, '_> {
     pub(super) fn track(
         &mut self,
@@ -189,7 +158,9 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<()> {
         let mut mark = TextRevision::new(revision.author);
-        mark.timestamp = revision.date.and_then(timestamp);
+        mark.timestamp = revision
+            .date
+            .and_then(|d| DateTime::from_minute(d.year, d.month, d.day, d.hour, d.minute));
         if revision.date.is_some() && mark.timestamp.is_none() {
             self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
         }
