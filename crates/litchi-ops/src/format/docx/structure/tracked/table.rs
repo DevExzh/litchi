@@ -136,10 +136,10 @@ pub(in crate::format::docx) fn add(
             WorkEdit::Eager(e) => e.projected()?,
             WorkEdit::Source(e) => e.projected()?,
         };
-        let mut grid = Grid::read(&projected)?;
+        let grid = Grid::read(&projected)?;
         let range = grid.range(&projected, &parent.child(step))?;
         let container = grid.range(&projected, parent)?;
-        let mut source = Grid::read(doc)?;
+        let source = Grid::read(doc)?;
         let original = source.range(doc, parent)?;
         let mut edits = Vec::new();
         source.insert_slot(original.start, &grid, range.start, &mut edits)?;
@@ -183,7 +183,7 @@ pub(super) fn remove(
     let mut ids = identifiers(records);
     let mut requested = meta.id.as_ref();
     let attributes = meta.attributes(doc);
-    let mut grid = Grid::read(doc)?;
+    let grid = Grid::read(doc)?;
     let mut ranges = Vec::with_capacity(nodes.len());
     for node in nodes {
         ranges.push((
@@ -191,7 +191,7 @@ pub(super) fn remove(
             node.kind == Kind::Row,
         ));
     }
-    ranges.sort_unstable_by_key(|(r, _)| r.start);
+    litchi_core::private::sort_by_key(&mut ranges, |(r, _)| r.start);
     grid.check_cells(&ranges)?;
     if records
         .iter()

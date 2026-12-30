@@ -75,25 +75,36 @@ impl Index<'_> {
     }
 }
 
-use super::{HashMap, unsupported};
+use super::unsupported;
 use litchi_docx::document::{ElementPath, ElementStep, Snapshot};
 
 /// Bind visible row and cell ordinals to the same namespace-aware positions
 /// that review will edit. Resolve each sibling sequence once per selector.
 pub(in crate::format::docx) struct Grid<'a> {
     index: Index<'a>,
-    siblings: HashMap<usize, Vec<usize>>,
+    siblings: Vec<(usize, usize)>,
 }
 
 impl<'a> Grid<'a> {
     pub(in crate::format::docx) fn read(doc: &'a Snapshot) -> Result<Self> {
-        Ok(Self {
-            index: Index::read(doc.xml_bytes(), &HashMap::new(), false)?,
-            siblings: HashMap::new(),
-        })
+        let index = Index::read(doc.xml_bytes(), &super::HashMap::new(), false)?;
+        // Each parent's members form one run in source order. A single
+        // contiguous list avoids a separate allocation for every row.
+        let mut siblings = Vec::new();
+        for (owner, element) in index.elements.iter().enumerate() {
+            let name = match element.kind {
+                "tbl" => "tr",
+                "tr" => "tc",
+                _ => continue,
+            };
+            for child in index.members(owner, name) {
+                siblings.push((owner, child));
+            }
+        }
+        Ok(Self { index, siblings })
     }
 
-    fn locate(&mut self, doc: &Snapshot, path: &ElementPath) -> Result<usize> {
+    fn locate(&self, doc: &Snapshot, path: &ElementPath) -> Result<usize> {
         let missing = || {
             unsupported(
                 "the table member has no unambiguous source position. Check the table in Word",
@@ -111,16 +122,17 @@ impl<'a> Grid<'a> {
             .binary_search_by_key(&table.start, |e| e.start)
             .map_err(|_| missing())?;
         for step in &steps[root + 1..] {
-            let name = match step {
-                ElementStep::Row(_) => "tr",
-                ElementStep::Cell(_) => "tc",
-                _ => return Err(missing()),
-            };
-            let matches = self
-                .siblings
-                .entry(owner)
-                .or_insert_with(|| self.index.members(owner, name).collect());
-            let child = *matches.get(step.position().get()).ok_or_else(missing)?;
+            if !matches!(
+                (self.index.elements[owner].kind, step),
+                ("tbl", ElementStep::Row(_)) | ("tr", ElementStep::Cell(_))
+            ) {
+                return Err(missing());
+            }
+            let start = self.siblings.partition_point(|&(i, _)| i < owner);
+            let &(_, child) = self.siblings[start..]
+                .get(step.position().get())
+                .filter(|(i, _)| *i == owner)
+                .ok_or_else(missing)?;
             if self.index.elements[child].parent != Some(owner) {
                 return Err(unsupported(
                     "the selected table member is wrapped. Review its content control or custom XML in Word first",
@@ -132,7 +144,7 @@ impl<'a> Grid<'a> {
     }
 
     pub(in crate::format::docx) fn range(
-        &mut self,
+        &self,
         doc: &Snapshot,
         path: &ElementPath,
     ) -> Result<Range<usize>> {
