@@ -72,7 +72,7 @@ pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 /// `animation` (string): shape in pptx.
 pub const ANIMATION: PropKey<Text> = PropKey::new("animation");
 
-/// `application` (string, read only): metadata in odm, odt, oth.
+/// `application` (string): metadata in doc, docx, keynote, numbers, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 
 /// `areafill` (string): chart in docx, pptx, xlsb, xlsx.
@@ -84,7 +84,7 @@ pub const ARRAYFORMULA: PropKey<FormulaFlag> = PropKey::new("arrayformula");
 /// `arrayref` (string, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
-/// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
 /// `autoExpand` (bool): table in xlsx.
@@ -345,7 +345,7 @@ pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
 /// `categoriesRef` (string, read only): series in docx, pptx, xls, xlsb, xlsx.
 pub const CATEGORIES_REF: PropKey<Text> = PropKey::new("categoriesRef");
 
-/// `category` (string): document, presentation, workbook in doc, docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `category` (string): document, metadata, presentation, workbook in doc, docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CATEGORY: PropKey<Text> = PropKey::new("category");
 
 /// `categoryCount` (int, read only): series in ppt.
@@ -462,10 +462,16 @@ pub const COMMAND: PropKey<Text> = PropKey::new("command");
 /// `comment` (string): cell, namedrange, tc in keynote, numbers, pages, xls, xlsb, xlsx.
 pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
+/// `company` (string): metadata in doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+pub const COMPANY: PropKey<Text> = PropKey::new("company");
+
 /// `compatMode` (bool): presentation in pptx.
 pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 
-/// `contentType` (string): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
+/// `contentStatus` (string): metadata in doc, docx, keynote, numbers, ppt, pptx, xls, xlsb, xlsx.
+pub const CONTENT_STATUS: PropKey<Text> = PropKey::new("contentStatus");
+
+/// `contentType` (string): audio, media, metadata, ole, picture, video in doc, docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -585,7 +591,7 @@ pub const DELAY: PropKey<i64> = PropKey::new("delay");
 /// `depth` (string): placeholder, shape in pptx.
 pub const DEPTH: PropKey<Text> = PropKey::new("depth");
 
-/// `description` (string): document, drawing, frame, metadata, presentation, shape, table, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `description` (string): document, drawing, frame, metadata, presentation, shape, table, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
 /// `dimension` (string): axis in odc, odp.
@@ -1038,7 +1044,7 @@ pub const KERN: PropKey<i64> = PropKey::new("kern");
 /// `kerning` (bool): placeholder, run, shape in odp.
 pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 
-/// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
 /// `kinsoku` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
@@ -1065,7 +1071,7 @@ pub const LABELFONT: PropKey<Text> = PropKey::new("labelfont");
 /// `lang` (string): notes, paragraph, placeholder, run, shape in odp, ppt, pptx.
 pub const LANG: PropKey<Text> = PropKey::new("lang");
 
-/// `language` (string): metadata in odm, odt, oth.
+/// `language` (string): metadata in doc, docx, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const LANGUAGE: PropKey<Text> = PropKey::new("language");
 
 /// `lastCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
@@ -1074,11 +1080,14 @@ pub const LAST_COL: PropKey<bool> = PropKey::new("lastCol");
 /// `lastMarkerColor` (color): sparkline in xlsb, xlsx.
 pub const LAST_MARKER_COLOR: PropKey<Color> = PropKey::new("lastMarkerColor");
 
-/// `lastModifiedBy` (string): document, metadata, presentation, workbook in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `lastModifiedBy` (string): document, metadata, presentation, workbook in doc, docx, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
 /// `lastPoint` (bool): sparkline in xlsb, xlsx.
 pub const LAST_POINT: PropKey<bool> = PropKey::new("lastPoint");
+
+/// `lastPrinted` (string): metadata in doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+pub const LAST_PRINTED: PropKey<Text> = PropKey::new("lastPrinted");
 
 /// `lastRow` (bool): table in docx, odp, pptx.
 pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
@@ -1205,6 +1214,9 @@ pub const MAJOR_TICK_MARK: PropKey<Text> = PropKey::new("majorTickMark");
 
 /// `majorUnit` (number): axis, chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const MAJOR_UNIT: PropKey<f64> = PropKey::new("majorUnit");
+
+/// `manager` (string): metadata in doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+pub const MANAGER: PropKey<Text> = PropKey::new("manager");
 
 /// `manual` (bool): colbreak, rowbreak in ods, xls, xlsb, xlsx.
 pub const MANUAL: PropKey<bool> = PropKey::new("manual");
@@ -1695,7 +1707,7 @@ pub const RETURN_TO_PARENT: PropKey<bool> = PropKey::new("returnToParent");
 /// `reverse` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const REVERSE: PropKey<bool> = PropKey::new("reverse");
 
-/// `revisionNumber` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `revisionNumber` (string): document, metadata, presentation, workbook in doc, docx, keynote, numbers, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 
 /// `richtext` (bool, read only): cell in xlsb, xlsx.
@@ -2070,7 +2082,7 @@ pub const STYLE_LINK: PropKey<Text> = PropKey::new("styleLink");
 /// `styleName` (string): abstractNum, paragraph in doc, docx, odm, odt, oth.
 pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
-/// `subject` (string): document, drawing, metadata, presentation, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `subject` (string): document, drawing, metadata, presentation, workbook in doc, docx, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
 /// `subscript` (bool): cell, field, heading, paragraph, placeholder, range, run, shape, style, tc in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -2118,7 +2130,7 @@ pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 /// `tcFitText` (bool): cell in doc, docx, rtf.
 pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 
-/// `template` (string, read only): footer, header in pages.
+/// `template` (string): footer, header, metadata in doc, docx, pages, ppt, pptx, xls, xlsb, xlsx.
 pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
 
 /// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, connector, drawing, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, ruby, run, sdt, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -2148,7 +2160,7 @@ pub const TICK_LABEL_POS: PropKey<Text> = PropKey::new("tickLabelPos");
 /// `tickLabelSkip` (number): axis, chart in docx, pptx, xls, xlsb, xlsx.
 pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
-/// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in doc, docx, keynote, odb, odc, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TITLE: PropKey<Text> = PropKey::new("title");
 
 /// `titleLayout` (string): chart in docx, pptx, xlsb, xlsx.
@@ -2273,6 +2285,9 @@ pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
 /// `varyColors` (bool): chart in docx, ppt, pptx, xls, xlsb, xlsx.
 pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
+
+/// `version` (string): metadata in doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+pub const VERSION: PropKey<Text> = PropKey::new("version");
 
 /// `view3d` (string): chart in docx, pptx, xlsb, xlsx.
 pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
@@ -7461,49 +7476,81 @@ pub mod merge_cell {
 pub mod metadata {
     use super::*;
 
-    /// `application` (string, read only), scoped to the `metadata` element.
-    /// Declared by odm, odt, oth.
+    /// `application` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, keynote, numbers, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 
     /// `author` (string), scoped to the `metadata` element.
-    /// Declared by odi, odm, odt, oth.
+    /// Declared by doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
-    /// `created` (string, read only), scoped to the `metadata` element.
-    /// Declared by odm, odt, oth.
+    /// `category` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const CATEGORY: PropKey<Text> = PropKey::new("category");
+
+    /// `company` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const COMPANY: PropKey<Text> = PropKey::new("company");
+
+    /// `contentStatus` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, keynote, numbers, ppt, pptx, xls, xlsb, xlsx.
+    pub const CONTENT_STATUS: PropKey<Text> = PropKey::new("contentStatus");
+
+    /// `contentType` (string), scoped to the `metadata` element.
+    /// Declared by doc, ppt, xls.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `created` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CREATED: PropKey<Text> = PropKey::new("created");
 
     /// `description` (string), scoped to the `metadata` element.
-    /// Declared by odi, odm, odt, oth.
+    /// Declared by doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `keywords` (list), scoped to the `metadata` element.
-    /// Declared by odi, odm, odt, oth.
+    /// Declared by doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
     /// `language` (string), scoped to the `metadata` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by doc, docx, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const LANGUAGE: PropKey<Text> = PropKey::new("language");
 
     /// `lastModifiedBy` (string), scoped to the `metadata` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by doc, docx, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
-    /// `modified` (string, read only), scoped to the `metadata` element.
-    /// Declared by odm, odt, oth.
+    /// `lastPrinted` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const LAST_PRINTED: PropKey<Text> = PropKey::new("lastPrinted");
+
+    /// `manager` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const MANAGER: PropKey<Text> = PropKey::new("manager");
+
+    /// `modified` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
-    /// `revisionNumber` (string, read only), scoped to the `metadata` element.
-    /// Declared by odm, odt, oth.
+    /// `revisionNumber` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, keynote, numbers, odm, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 
     /// `subject` (string), scoped to the `metadata` element.
-    /// Declared by odi, odm, odt, oth.
+    /// Declared by doc, docx, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
+    /// `template` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, ppt, pptx, xls, xlsb, xlsx.
+    pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
+
     /// `title` (string), scoped to the `metadata` element.
-    /// Declared by odi, odm, odt, oth.
+    /// Declared by doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `version` (string), scoped to the `metadata` element.
+    /// Declared by doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const VERSION: PropKey<Text> = PropKey::new("version");
 }
 
 /// The `modernComment.*` properties.

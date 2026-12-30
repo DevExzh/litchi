@@ -182,9 +182,9 @@ fn stage(
     name: &str,
     value: &PropValue<'_>,
     field: Member,
-    current: Option<&Info<'_>>,
+    info: &Info<'_>,
+    root: bool,
 ) -> Result<()> {
-    let root = current.is_some();
     match field {
         Member::Text(member) => {
             let number;
@@ -197,7 +197,13 @@ fn stage(
                 },
                 _ => return Err(wrong_kind(name, "text")),
             };
-            if current.is_some_and(|info| document::text(info, member) == text) {
+            let prior = document::text(info, member);
+            if prior == text
+                || (!root
+                    && member == InfoText::DocumentComment
+                    && prior.is_none()
+                    && text == info.comment.as_deref())
+            {
                 return Ok(());
             }
             set_text(edit, member, name, text, root)?;
@@ -206,7 +212,7 @@ fn stage(
             use litchi_core::metadata::keywords;
             let list = crate::props::keyword_list(value)
                 .ok_or_else(|| wrong_kind(name, "text or a list"))?;
-            if let Some(raw) = current.and_then(|info| info.keywords.as_deref())
+            if let Some(raw) = info.keywords.as_deref()
                 && !list.is_empty()
                 && keywords::split(raw) == list
             {
@@ -228,18 +234,22 @@ fn stage(
         },
         Member::Time(member) => {
             let time = timestamp(name, value, root)?;
-            if let (Some(info), Some(clock)) = (current, time) {
-                let old = if member == InfoTime::Creation {
-                    info.creation_timestamp
-                } else {
-                    info.revision_timestamp
+            if let Some(clock) = time {
+                let old = match member {
+                    InfoTime::Creation => info.creation_timestamp,
+                    InfoTime::Revision => info.revision_timestamp,
+                    InfoTime::Print => info.print_timestamp,
+                    _ => None,
                 };
                 // The producer may have omitted trailing zero components.
-                if timestamp_to_naive(old) == timestamp_to_naive(time) {
+                if let Some(stored) = timestamp_to_naive(old)
+                    && Some(stored) == timestamp_to_naive(time)
+                {
                     return Ok(());
                 }
-                if clock.second != Some(0)
-                    || !clock.year.is_some_and(|y| (1900..=2411).contains(&y))
+                if root
+                    && (clock.second != Some(0)
+                        || !clock.year.is_some_and(|y| (1900..=2411).contains(&y)))
                 {
                     return Err(unsupported(
                         name,
@@ -255,7 +265,7 @@ fn stage(
             // Word opens a file with \version31682 at revision 1.
             if member == InfoNumber::Version
                 && number.is_some_and(|n| !(1..=31681).contains(&n))
-                && current.is_none_or(|info| info.version != number)
+                && info.version != number
             {
                 return Err(wrong_kind(name, "a revision number from 1 to 31681"));
             }
@@ -264,6 +274,44 @@ fn stage(
         },
     }
     Ok(())
+}
+
+/// Start with the same information-group transaction as a set on a blank
+/// file. No input field may disappear when converting to RTF's clock.
+pub(in crate::format::rtf) fn create(file: Rtf, mut data: litchi_core::Metadata) -> Result<Rtf> {
+    use crate::node::{Value, metadata};
+    let format = FileFormat::Rtf;
+    let unsupported = || {
+        Error::new(
+            Code::UnsupportedCapability,
+            "supply only fields stored in the RTF information group and use whole seconds",
+        )
+        .with_format(format)
+    };
+    if [data.created, data.modified, data.last_printed]
+        .into_iter()
+        .flatten()
+        .any(|time| time.clock().nanosecond != 0 || time.clock().second > 59)
+    {
+        return Err(unsupported());
+    }
+    let mut props = Props::new();
+    for (i, field) in metadata::fields(format).iter().enumerate() {
+        let value = match metadata::take(&mut data, format, i) {
+            Some(Value::Text(s)) => PropValue::Text(s),
+            Some(Value::List(list)) => PropValue::List(list),
+            None => continue,
+            _ => return Err(unsupported()),
+        };
+        props.push(crate::Key::wire(field.name), value);
+    }
+    if data.has_data() {
+        return Err(unsupported());
+    }
+    if props.is_empty() {
+        return Ok(file);
+    }
+    Ok(set(&file, &props, &SemanticLimits::default(), false)?.after)
 }
 
 /// Apply `props` to the information group through one native edit.
@@ -289,33 +337,24 @@ pub(super) fn set(
         .into());
     }
     let mut edit = file.0.package.edit_info();
-    let current = root.then(|| file.document().info());
+    let current = file.document().info();
     let mut seen = Vec::new();
     // Validate aliases before a refused value can be removed by warning mode.
-    if root {
-        for (key, _) in props.iter() {
-            let name = key.as_str();
-            let field = member(name, true)?;
-            if seen.contains(&field) {
-                return Err(Error::new(
-                    Code::InvalidArgument,
-                    "a document property was assigned more than once",
-                )
-                .with_property_wire(name)
-                .with_format(FileFormat::Rtf));
-            }
-            seen.push(field);
-        }
-    }
-    for (i, (key, value)) in props.iter().enumerate() {
+    for (key, _) in props.iter() {
         let name = key.as_str();
-        let field = if root { seen[i] } else { member(name, false)? };
-        let original = if field == Member::Number(InfoNumber::Version) {
-            Some(file.document().info())
-        } else {
-            current
-        };
-        stage(&mut edit, name, value, field, original)?;
+        let field = member(name, root)?;
+        if seen.contains(&field) {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "a document property was assigned more than once",
+            )
+            .with_property_wire(name)
+            .with_format(FileFormat::Rtf));
+        }
+        seen.push(field);
+    }
+    for ((key, value), field) in props.iter().zip(&seen) {
+        stage(&mut edit, key.as_str(), value, *field, current, root)?;
     }
     let native = edit.commit().map_err(|error| {
         if root && let litchi_rtf::edit::Error::Refused(reason) = &error {
@@ -323,7 +362,7 @@ pub(super) fn set(
             // Isolate it on the original input so warning mode keeps the rest.
             for ((key, value), field) in props.iter().zip(seen) {
                 let mut single = file.package().edit_info();
-                if stage(&mut single, key.as_str(), value, field, current).is_ok()
+                if stage(&mut single, key.as_str(), value, field, current, root).is_ok()
                     && single.commit().is_err()
                 {
                     return unsupported(key.as_str(), reason.reason());
@@ -370,7 +409,7 @@ pub(crate) fn filter_replay(file: &Rtf, props: &mut Props<'_>) -> bool {
         let blank = Info::default();
         props.retain(&mut |name, value| {
             let valid = member(name, true)
-                .and_then(|field| stage(&mut edit, name, value, field, Some(&blank)))
+                .and_then(|field| stage(&mut edit, name, value, field, &blank, true))
                 .is_ok();
             omitted |= !valid;
             valid

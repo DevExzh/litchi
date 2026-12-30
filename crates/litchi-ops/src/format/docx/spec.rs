@@ -2179,26 +2179,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
             GapSpec {
                 subject: Subject::OperationWire {
                     verb: "set",
-                    element: "paragraph",
-                    context: "wrapped-or-unproven-selection",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "Paragraphs inside custom XML wrappers cannot be located safely, so edit a direct paragraph or unwrap the content in Word.",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "set",
-                    element: "run",
-                    context: "wrapped-or-unproven-selection",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "To edit a run in a paragraph wrapped in custom XML, unwrap the paragraph in Word first.",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "set",
                     element: "paragraph/run",
                     context: "mixed-paragraph-run-fanout",
                 },
@@ -2260,31 +2240,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 subject: Subject::OperationWire {
                     verb: "move",
                     element: "paragraph/run",
-                    context: "wrapped-or-unproven-selection",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "A paragraph inside a custom XML wrapper has no safe move target, so unwrap it in Word first.",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "move",
-                    element: "paragraph/run",
                     context: "complex-leaf-content",
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
                 reason: "A move cannot separate the ends of a range, so close or remove the range first.",
-            },
-            GapSpec {
-                subject: Subject::OperationWire {
-                    verb: "swap",
-                    element: "paragraph/run",
-                    context: "nested-or-unproven-selection",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "To swap a paragraph wrapped in custom XML, unwrap it in Word first.",
             },
             GapSpec {
                 subject: Subject::OperationWire {

@@ -50,16 +50,54 @@ struct Pending {
     first_is_math_paragraph: bool,
 }
 
+#[derive(Default)]
+struct Siblings {
+    paragraphs: u32,
+    tables: u32,
+    controls: u32,
+    wrappers: u32,
+    owner: Option<u32>,
+}
+
 struct Builder {
     origin: usize,
     entries: Vec<BlockEntry>,
     kind_counts: [u32; BlockKind::COUNT],
-    direct_paragraphs: u32,
-    direct_tables: u32,
-    direct_controls: u32,
+    siblings: Siblings,
+    outer: Vec<Siblings>,
+    // (parent link, same-name ordinal), shared by all descendants.
+    wrapped_steps: Vec<(u32, u32)>,
 }
 
 impl Builder {
+    fn link(&mut self, ordinal: u32) -> Result<u32> {
+        // Both links and ordinals are bounded by MAX_NODES.
+        self.wrapped_steps
+            .try_reserve(1)
+            .map_err(|source| Error::Allocation {
+                resource: "block wrapper index",
+                source,
+            })?;
+        let index = self.wrapped_steps.len() as u32;
+        self.wrapped_steps
+            .push((self.siblings.owner.unwrap_or(NO_DIRECT_POSITION), ordinal));
+        Ok(index)
+    }
+
+    fn open_wrapper(&mut self) -> Result<()> {
+        self.outer
+            .try_reserve(1)
+            .map_err(|source| Error::Allocation {
+                resource: "block wrapper stack",
+                source,
+            })?;
+        let owner = self.link(self.siblings.wrappers)?;
+        self.siblings.wrappers += 1;
+        self.outer.push(std::mem::take(&mut self.siblings));
+        self.siblings.owner = Some(owner);
+        Ok(())
+    }
+
     fn push(
         &mut self,
         kind: BlockKind,
@@ -96,18 +134,14 @@ impl Builder {
         *slot = slot
             .checked_add(1)
             .ok_or_else(|| Error::InvalidFormat("block ordinal overflow".into()))?;
-        let counter = if wrapped {
-            None
-        } else {
-            match element {
-                Element::Paragraph => Some(&mut self.direct_paragraphs),
-                Element::Table => Some(&mut self.direct_tables),
-                Element::ContentControl => Some(&mut self.direct_controls),
-                Element::MathParagraph
-                | Element::SectionProperties
-                | Element::AltChunk
-                | Element::Other => None,
-            }
+        let counter = match element {
+            Element::Paragraph => Some(&mut self.siblings.paragraphs),
+            Element::Table => Some(&mut self.siblings.tables),
+            Element::ContentControl => Some(&mut self.siblings.controls),
+            Element::MathParagraph
+            | Element::SectionProperties
+            | Element::AltChunk
+            | Element::Other => None,
         };
         let direct = match counter {
             Some(counter) => {
@@ -116,7 +150,7 @@ impl Builder {
                     .checked_add(1)
                     .filter(|next| *next != NO_DIRECT_POSITION)
                     .ok_or_else(|| Error::InvalidFormat("block position overflow".into()))?;
-                value
+                if wrapped { self.link(value)? } else { value }
             },
             None => NO_DIRECT_POSITION,
         };
@@ -334,7 +368,10 @@ impl Scan {
             return Ok(());
         };
         match self.classify(element, parent) {
-            Child::Wrapper => self.parents.push(depth),
+            Child::Wrapper => {
+                self.builder.open_wrapper()?;
+                self.parents.push(depth);
+            },
             Child::Properties => {},
             Child::Block(kind) => {
                 let namespaces = self.namespaces()?;
@@ -373,7 +410,11 @@ impl Scan {
             return Ok(());
         };
         match self.classify(element, parent) {
-            Child::Wrapper | Child::Properties => Ok(()),
+            Child::Wrapper => {
+                self.builder.siblings.wrappers += 1;
+                Ok(())
+            },
+            Child::Properties => Ok(()),
             Child::Block(kind) => {
                 let namespaces = self.namespaces()?;
                 let wrapped = self.parents.len() > 1;
@@ -410,6 +451,9 @@ impl Scan {
         }
         if self.parents.last() == Some(&depth) {
             self.parents.pop();
+            if let Some(parent) = self.builder.outer.pop() {
+                self.builder.siblings = parent;
+            }
         }
         Ok(())
     }
@@ -477,9 +521,9 @@ pub(crate) fn index(
             origin,
             entries: Vec::new(),
             kind_counts: [0; BlockKind::COUNT],
-            direct_paragraphs: 0,
-            direct_tables: 0,
-            direct_controls: 0,
+            siblings: Siblings::default(),
+            outer: Vec::new(),
+            wrapped_steps: Vec::new(),
         },
     };
     let mut depth = 0usize;
@@ -613,7 +657,10 @@ pub(crate) fn index(
             Event::Comment(_) | Event::Decl(_) => {},
         }
     }
-    BlockIndex::from_entries(scan.builder.entries, scan.builder.kind_counts, positions)
+    let mut index =
+        BlockIndex::from_entries(scan.builder.entries, scan.builder.kind_counts, positions)?;
+    index.wrapped_steps = scan.builder.wrapped_steps.into_boxed_slice();
+    Ok(index)
 }
 
 /// Validate attributes even on opaque blocks, without echoing authored XML.
@@ -667,4 +714,38 @@ pub(super) fn validate_text(text: &str) -> Result<()> {
         return Err(Error::Xml("invalid XML character in block text".into()));
     }
     Ok(())
+}
+
+impl super::Blocks {
+    /// A custom XML container still has a wrapper link after its last
+    /// child is removed, even though it contributes no visible blocks.
+    pub(in crate::document) fn has_custom_xml_container(&self) -> bool {
+        matches!(&self.index, super::Index::Full(index) if !index.wrapped_steps.is_empty())
+    }
+}
+
+impl super::IndexedBlock {
+    /// The enclosing custom XML positions, outermost first, and the block's
+    /// position inside its immediate parent. Each counts same-named siblings.
+    /// As for [`Self::direct_position`], edits also require proof that the
+    /// main document's markup compatibility projection preserves positions.
+    #[must_use]
+    pub fn wrapped_position(&self) -> Option<(Vec<litchi_core::Position>, litchi_core::Position)> {
+        use litchi_core::Position;
+        let super::Index::Full(index) = &self.blocks.index else {
+            return None;
+        };
+        if !self.is_wrapped() {
+            return None;
+        }
+        let &(mut owner, slot) = index.wrapped_steps.get(self.entry.direct as usize)?;
+        let mut wrappers = Vec::new();
+        while owner != NO_DIRECT_POSITION {
+            let &(parent, position) = index.wrapped_steps.get(owner as usize)?;
+            wrappers.push(Position::new(position as usize));
+            owner = parent;
+        }
+        wrappers.reverse();
+        Some((wrappers, Position::new(slot as usize)))
+    }
 }

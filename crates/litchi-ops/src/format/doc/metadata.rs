@@ -10,6 +10,7 @@ mod group;
 use crate::Props;
 use crate::error::{Code, Error, Result};
 use crate::format::ole_metadata;
+use crate::node::properties;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 pub(crate) use group::Settings;
 pub(super) use group::orient;
@@ -649,5 +650,19 @@ fn combine(layout: WriteCommit, mut result: WriteCommit) -> Result<WriteCommit> 
         Ok(result)
     } else {
         Ok(layout)
+    }
+}
+
+impl Doc {
+    pub(crate) fn read_properties(
+        &self,
+        data: &mut Metadata,
+        custom: &mut properties::Custom,
+    ) -> Result<()> {
+        if let super::DocSource::Retained(package) = &self.0.source {
+            properties::ole(data, custom, &package.shared_source())?;
+            self.check_source()?;
+        }
+        Ok(())
     }
 }
