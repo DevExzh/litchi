@@ -20,6 +20,7 @@ pub(super) fn extra_columns(cell: &Node<'_>) -> usize {
 }
 
 pub(super) fn group(out: &mut Out, first: usize) {
+    values::pack(out);
     if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
     }

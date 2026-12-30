@@ -2015,6 +2015,10 @@ fn paragraph(
         {
             odt::pack_text(out, first, existing);
         }
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt && !existing && parent == "/body" {
+            odt::values::record_plain(out, first, path);
+        }
         Ok(false)
     } else {
         #[cfg(feature = "doc")]

@@ -8,7 +8,45 @@ pub(in crate::batch::dump) struct Values {
     sets: Vec<(String, Props<'static>)>,
     omitted: bool,
     direct: usize,
+    plain: Vec<usize>,
     levels: std::collections::HashMap<String, usize>,
+}
+
+// Record the run at the point where its paragraph path is known. After
+// commands are grouped, adjacency no longer identifies the parent.
+pub(in crate::batch::dump) fn record_plain(out: &mut Out, first: usize, path: &str) {
+    if let [paragraph, run] = &out.items[first..]
+        && paragraph.kind.as_deref() == Some("paragraph")
+        && paragraph.props.is_none()
+        && run.kind.as_deref() == Some("run")
+        && run.parent.as_deref() == Some(path)
+        && run.props.as_ref().is_some_and(|p| {
+            p.len() == 1
+                && p.get(Key::wire("text"))
+                    .and_then(crate::PropValue::as_text)
+                    .is_some_and(|s| s.len() <= 1024 && super::literal(s))
+        })
+    {
+        out.values.plain.push(first + 1);
+    }
+}
+
+pub(super) fn pack(out: &mut Out) {
+    let plain = std::mem::take(&mut out.values.plain);
+    if out.values.direct == 0 || plain.is_empty() {
+        return;
+    }
+    for &i in &plain {
+        let props = out.items[i].props.take();
+        out.items[i - 1].props = props;
+    }
+    let mut remove = plain.into_iter().peekable();
+    let mut index = 0;
+    out.items.retain(|_| {
+        let keep = remove.next_if_eq(&index).is_none();
+        index += 1;
+        keep
+    });
 }
 
 pub(in crate::batch::dump) fn collect(

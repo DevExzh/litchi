@@ -39,6 +39,17 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
                                 .as_ref()
                                 .is_some_and(|v| v.get(crate::Key::wire("value")).is_some()))
                 }),
+                Verb::Add
+                    if item.kind.as_deref() == Some("paragraph")
+                        && item.parent.as_deref() == Some("/body") =>
+                {
+                    item.props.as_ref().is_some_and(|p| {
+                        p.len() == 1
+                            && p.get(crate::Key::wire("text"))
+                                .and_then(crate::PropValue::as_text)
+                                .is_some_and(|s| s.len() <= 1024)
+                    })
+                },
                 Verb::Add => {
                     item.kind.as_deref() == Some("run")
                         && item

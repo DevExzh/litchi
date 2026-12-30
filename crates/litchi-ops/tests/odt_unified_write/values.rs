@@ -753,3 +753,40 @@ fn writer_field_refresh_and_ruby_base_edits_invalidate_readers() {
         );
     }
 }
+
+#[test]
+fn a_large_typed_table_can_share_the_replay_budget_with_body_paragraphs() {
+    let row=format!("<table:table-row>{}</table:table-row>",r#"<table:table-cell office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell>"#.repeat(10));
+    let table = super::flat_table(
+        "",
+        r#"<table:table-column table:number-columns-repeated="10"/>"#,
+        &row.repeat(900),
+    );
+    let xml =
+        flat_xml(&table).replace("<text:p>end</text:p>", &"<text:p>word</text:p>".repeat(800));
+    let source = super::open_bytes(xml.into_bytes()).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire("value")).is_some()))
+            .count(),
+        9000
+    );
+    for mode in MODES {
+        let copy = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(copy.diagnostics().commits() < 32);
+        check(
+            copy.file(),
+            "/body/tbl[1]/tr[900]/tc[10]",
+            &[("value", "7")],
+        );
+        assert_eq!(text(copy.file(), "/body/p[801]"), "word");
+    }
+}
