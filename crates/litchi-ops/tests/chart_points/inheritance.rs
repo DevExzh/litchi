@@ -208,3 +208,40 @@ fn missing_points_explain_the_value_position() {
         );
     }
 }
+
+#[test]
+fn replay_does_not_apply_an_inherited_fill_as_an_override() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let blank = create(format).unwrap();
+        for (kind, data, style, value) in [
+            ("column", "A:4,-8", "invertIfNeg", "true"),
+            ("column", "A:4,-8", "invertIfNeg", "false"),
+            ("column", "A:4,8;B:2,3", "series2.color", "0077CC"),
+            ("column", "A:4,8;B:2,3", "legend", "top"),
+            ("line", "A:4,8", "marker", "circle"),
+            ("line", "A:4,8", "marker", "circle:14:FF8800"),
+        ] {
+            let mut chart = NewNode::wire("chart")
+                .prop(Key::wire("chartType"), kind)
+                .prop(Key::wire("data"), data)
+                .prop(Key::wire(style), value)
+                .prop(Key::wire("point2.line"), "FF0000");
+            if kind == "column" {
+                chart = chart.prop(Key::wire("series1.color"), "00AA00");
+            }
+            let file = blank.add("/Sheet1", chart).unwrap().file;
+            let dump = file.dump().unwrap();
+            assert!(
+                dump.warnings().is_empty(),
+                "{format:?} {style}={value} {:?}",
+                dump.warnings()
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                assert_eq!(
+                    xml(blank.batch(dump.items(), mode).unwrap().file()),
+                    xml(&file)
+                );
+            }
+        }
+    }
+}

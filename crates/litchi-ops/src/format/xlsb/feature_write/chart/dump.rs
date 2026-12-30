@@ -161,6 +161,7 @@ fn differences(chart: &ChartItem, plain: &ChartItem, xml: &[u8], props: &mut Pro
             props.push(Key::wire(spec.name), value);
         }
     }
+    summary.finish_point_dump(xml, props);
     let Some(color) = SERIES_PROPS.iter().position(|spec| spec.name == "color") else {
         return;
     };

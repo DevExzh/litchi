@@ -255,9 +255,6 @@ impl Summary {
         use super::formatting::Field;
         use crate::Key;
         use crate::format::chart_attr::get;
-        if self.series_value(0, "invertIfNeg") == Some(Value::Bool(true)) {
-            props.push(Key::wire("invertIfNeg"), true);
-        }
         let Some(group) = self
             .chart
             .as_ref()
@@ -296,6 +293,73 @@ impl Summary {
             props.push(Key::wire("gradient"), gradient.to_string());
         }
         get(xml, "solidFill srgbClr", b"val").is_none()
+    }
+
+    // Reconstruct the series controls that gave the point its starting style.
+    // Both workbook writers check the resulting chart bytes before emitting it.
+    pub(crate) fn finish_point_dump(&self, xml: &[u8], props: &mut crate::Props<'static>) {
+        use crate::Key;
+        use memchr::memmem::find;
+        let Some(series) = self
+            .chart
+            .as_ref()
+            .and_then(|c| c.plot_area.type_groups.first())
+            .and_then(|g| g.common().series.first())
+        else {
+            return;
+        };
+        let Some(start) = find(xml, b"<c:dPt>") else {
+            return;
+        };
+        let prefix = &xml[..start];
+        if let Some(value) = self.series_value(0, "invertIfNeg")
+            && find(prefix, b"<c:invertIfNegative ").is_some()
+        {
+            props.push(Key::wire("invertIfNeg"), value.to_string());
+        }
+        // Reapplying the inherited green, for example, as an explicit fill
+        // would turn off inversion on a negative column with a new outline.
+        if series.invert_if_negative {
+            for point in &series.data_points {
+                if point.invert_if_negative && point.index < u32::from(SERIES / 4) {
+                    let slot = point.index as usize * 4;
+                    if props.get(Key::wire(NAMES[slot + 1])).is_some()
+                        && props.get(Key::wire(NAMES[slot])).and_then(|v| v.as_text())
+                            == self.series[0].color.as_deref()
+                    {
+                        props.retain(&mut |k, _| k != NAMES[slot]);
+                    }
+                }
+            }
+        }
+        // A shared symbol without a size uses Office's implicit size. The
+        // numbered symbol command would supply the automatic size instead.
+        let Some(symbol) = series.marker_symbol else {
+            return;
+        };
+        let mut marker = symbol.xml_value().to_owned();
+        if let Some(size) = series.marker_size {
+            let Some(start) = find(prefix, b"<c:marker>") else {
+                return;
+            };
+            let block = &prefix[start..];
+            let Some(end) = find(block, b"</c:marker>") else {
+                return;
+            };
+            if find(&block[..end], b"<c:spPr xmlns:c=").is_none() {
+                return;
+            }
+            let Some(color) = self.series_value(0, "markerColor") else {
+                return;
+            };
+            marker = format!("{marker}:{size}:{color}");
+            props.retain(&mut |k, _| !matches!(k, "markerColor" | "markerSize"));
+        }
+        props.retain(&mut |k, _| {
+            !(k.starts_with("series") && k.ends_with(".marker"))
+                && !matches!(k, "marker" | "showMarker" | "showMarkers")
+        });
+        props.push(Key::wire("marker"), marker);
     }
 
     // The palette writer declares the namespaces on every slice shape.

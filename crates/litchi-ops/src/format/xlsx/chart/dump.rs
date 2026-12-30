@@ -103,7 +103,17 @@ fn rebuild(
     if let Some(title) = spec.value_axis_title() {
         props.push(Key::wire("axisTitle"), title.to_owned());
     }
+    let partial = points && !separate_fill && spec.series().iter().any(|s| s.color.is_none());
     for (i, series) in spec.series().iter().enumerate() {
+        if partial
+            && !separate_alpha
+            && let Some(color) = series.color
+        {
+            props.push(
+                Key::wire(chart::dotted_key(i + 1, chart::SeriesField::Color)),
+                color.to_string(),
+            );
+        }
         if separate_alpha && let Some(color) = series.color {
             // A color with an alpha channel also changes the outline on radar charts.
             props.push(
@@ -119,6 +129,9 @@ fn rebuild(
             Key::wire(chart::dotted_key(i + 1, chart::SeriesField::Values)),
             chart::join_values(&series.values),
         );
+    }
+    if points {
+        summary.finish_point_dump(xml, &mut props);
     }
     // Never replay stale cell caches as literals or discard unknown elements.
     let notices = Notices::begin();
