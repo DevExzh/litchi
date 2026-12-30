@@ -4427,6 +4427,9 @@ impl Edit {
                 &mut LinkSpellings::default(),
             )?;
         }
+        if let tabs::TabChangeKind::Remove { position, .. } = &kind {
+            structural::discard::strings(&self.source, *position, &mut workbook)?;
+        }
         let source_names = catalog.iter().map(|tab| tab.name.clone()).collect();
         let target_names = tabs::catalog(&workbook)?
             .into_iter()

@@ -232,6 +232,7 @@ fn remove_drops_a_tab_and_restores_exactly() {
     edit.remove_sheet(Selector::Name("DROP")).unwrap();
     let (target, patch) = edit.commit().unwrap().into_parts();
     assert_eq!(names(&target), ["Keep"]);
+    assert!(target.inner.shared_strings.is_empty());
     assert_eq!(
         contents(target.bytes()),
         [("Keep".into(), vec!["0:0=Float(1.0)".to_string()])]
@@ -246,6 +247,29 @@ fn remove_drops_a_tab_and_restores_exactly() {
     // The forward semantic patch replays on the same source.
     let replayed = patch.semantic().apply(&source).unwrap().into_parts().0;
     assert_eq!(replayed.bytes(), target.bytes());
+}
+
+#[test]
+fn removal_keeps_shared_strings_and_remaps_later_slots_across_continue_records() {
+    let mut builder = crate::Builder::new();
+    let drop = builder.add_worksheet("Drop").unwrap();
+    let keep = builder.add_worksheet("Keep").unwrap();
+    builder
+        .write_string(drop, 0, 0, &"gone".repeat(3000))
+        .unwrap();
+    builder.write_string(drop, 1, 0, "both").unwrap();
+    builder.write_string(keep, 0, 0, "both").unwrap();
+    builder
+        .write_string(keep, 1, 0, &"漢".repeat(5000))
+        .unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(contents(target.bytes()), contents(&bytes)[1..]);
+    assert_eq!(target.inner.shared_strings.len(), 2);
+    assert_eq!(patch.inverse().apply(&target).unwrap().bytes(), &bytes[..]);
 }
 
 #[test]
