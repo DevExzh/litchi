@@ -1415,13 +1415,7 @@ impl Draft {
             Arc::clone(&self.source)
         };
         let snapshot = read_shared(Arc::clone(&after), self.limits, self.leniency)?;
-        let changes = semantic_changes(
-            &self.entries,
-            &self.inserted,
-            &self.removed,
-            &snapshot,
-            maximum,
-        )?;
+        let changes = semantic_changes(&self, &snapshot, maximum)?;
         Ok(Commit {
             snapshot,
             patch: Patch {
@@ -3208,15 +3202,9 @@ fn is_any_cell(kind_value: crate::raw::Kind) -> bool {
     is_supported_cell(kind_value)
 }
 
-fn semantic_changes(
-    entries: &[Entry],
-    _inserted: &BTreeMap<Reference, StoredCell>,
-    _removed: &BTreeSet<Reference>,
-    after: &Snapshot,
-    maximum: usize,
-) -> Result<Vec<Change>> {
+fn semantic_changes(draft: &Draft, after: &Snapshot, maximum: usize) -> Result<Vec<Change>> {
     let mut before_by_reference = BTreeMap::<Reference, StoredCell>::new();
-    for entry in entries {
+    for entry in &draft.entries {
         if before_by_reference
             .insert(entry.original.reference, entry.original.clone())
             .is_some()
@@ -3253,10 +3241,11 @@ fn semantic_changes(
             resource: "semantic cell patch changes",
             source,
         })?;
+    let anchors = draft.changed_array_anchors()?;
     for reference in references {
         let before = before_by_reference.get(&reference);
         let destination = after_by_reference.get(&reference);
-        if before != destination {
+        if before != destination || anchors.contains(&reference) {
             if changes.len() == maximum {
                 return Err(Error::Limit {
                     kind: LimitKind::Changes.into(),

@@ -921,6 +921,8 @@ impl Patch {
     }
 
     /// Cell-level semantic changes retained by this package patch.
+    /// An array definition change lists the anchor even when its stored
+    /// pointer and cache are identical before and after the edit.
     #[must_use]
     pub fn changes(&self) -> &[Change] {
         self.worksheet_patch.changes()

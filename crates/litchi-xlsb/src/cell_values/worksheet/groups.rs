@@ -30,6 +30,28 @@ fn inconsistent() -> Error {
 }
 
 impl Draft {
+    // BrtArrFmla follows its anchor. Replacing it can leave every stored
+    // cell (including its PtgExp pointer and cached result) byte-identical.
+    pub(super) fn changed_array_anchors(&self) -> Result<super::BTreeSet<Reference>> {
+        let mut anchors = super::BTreeSet::new();
+        if let Some(metadata) = &self.metadata
+            && !metadata.definitions.is_empty()
+        {
+            for group in &metadata.formula_groups {
+                if let Some(payload) = metadata.definitions.get(&group.offset)
+                    && !payload.is_empty()
+                    && payload != group.payload(&self.source, self.limits.raw)?
+                {
+                    anchors.insert(Reference::new(
+                        group.range.row_first,
+                        group.range.col_first,
+                    )?);
+                }
+            }
+        }
+        Ok(anchors)
+    }
+
     pub(crate) fn groups_changed(&self) -> bool {
         self.metadata
             .as_ref()

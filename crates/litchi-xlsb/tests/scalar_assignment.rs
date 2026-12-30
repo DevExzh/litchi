@@ -686,3 +686,23 @@ fn a_formula_written_without_a_chain_requests_recalculation() {
         );
     }
 }
+#[test]
+fn patch_lists_the_anchor_of_a_replaced_array() {
+    let mut sheet = builder::Worksheet::new("Data");
+    sheet.set_array_formula(0, 1, 4, 1, "A1:A5*2").unwrap();
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let package = book.build().unwrap();
+    let mut edit = package.edit_cell_values(0).unwrap();
+    edit.set_formula_text(b1(), "A1:A5*9").unwrap();
+    let commit = edit.commit().unwrap();
+    let patch = commit.patch();
+    assert_eq!(patch.changes().len(), 1);
+    assert_eq!(patch.changes()[0].reference(), b1());
+    assert_eq!(patch.inverse().changes()[0].reference(), b1());
+    let undo = commit
+        .package()
+        .apply_cell_values(&patch.inverse())
+        .unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), patch.before());
+}
