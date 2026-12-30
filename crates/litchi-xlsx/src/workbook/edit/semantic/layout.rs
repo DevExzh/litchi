@@ -306,7 +306,8 @@ impl Column<'_> {
         Ok(self)
     }
 
-    /// Remove the explicit width and its derived custom-width marker.
+    /// Return the column to the default width of the sheet, without the
+    /// custom-width marker.
     pub fn reset_width(&mut self) -> &mut Self {
         self.action().width = Some(WidthEffect::Reset);
         self
