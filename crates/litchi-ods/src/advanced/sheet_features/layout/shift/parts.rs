@@ -14,8 +14,10 @@ impl Grid<'_> {
     ) -> Result<Vec<u8>> {
         let package = self.package.package();
         let mut parts = Vec::new();
-        if matches!(change, Change::Rename(_)) && self.xml.contains("object") {
-            self.rename_charts(change, &mut parts)?;
+        if (matches!(change, Change::Rename(_)) || change.rows().is_some())
+            && self.xml.contains("object")
+        {
+            self.update_charts(change, &mut parts)?;
         }
         if !matches!(change, Change::Copy(_) | Change::Reorder)
             && let Some(xml) = self.package.styles_xml()

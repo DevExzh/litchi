@@ -1150,7 +1150,7 @@ fn audit_structure_package(package: &Archive, scope: Structure) -> Result<()> {
         {
             continue;
         }
-        if matches!(scope, Structure::Sheet)
+        if !matches!(scope, Structure::Lines { wrapped: false })
             && sheet_features::layout::shift::charts::chart_member(package, &path)?
         {
             continue;

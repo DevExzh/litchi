@@ -630,3 +630,35 @@ fn calc_shortcut_placeholder_survives_removal_of_a_formula_input() {
     assert_eq!(prop(&after, "/Sheet1/A2", "cachedValue"), None);
     assert_eq!(prop(&after, "/Sheet1/A3", "cachedValue"), None);
 }
+
+#[test]
+fn line_edits_update_chart_series_and_refresh_addresses_together() {
+    let path = "test-data/odf/charts/shared-axis.ods";
+    let file = litchi_ops::open(format!("../../{path}")).must();
+    for (axis, expected) in [
+        ("row", "Sheet1.B3:Sheet1.B5"),
+        ("col", "Sheet1.C2:Sheet1.C4"),
+    ] {
+        let edit = file
+            .edit(|tx| tx.add("/Sheet1", NewNode::wire(axis).at(at(0))).map(|_| ()))
+            .must();
+        let after = edit.file();
+        assert!(xml(after).contains(expected));
+        let chart = part(after, "Sales/content.xml");
+        assert!(
+            chart.contains(&format!(r#"chart:values-cell-range-address="{expected}""#)),
+            "{chart}"
+        );
+        assert_eq!(
+            edit.patch().inverse().apply(after).must().to_bytes().must(),
+            file.to_bytes().must()
+        );
+        let path = if axis == "row" {
+            "/Sheet1/row[1]"
+        } else {
+            "/Sheet1/col[A]"
+        };
+        let undone = after.remove(path).must();
+        assert!(part(&undone, "Sales/content.xml").contains("Sheet1.B2:Sheet1.B4"));
+    }
+}
