@@ -2443,8 +2443,8 @@ pub fn inspect<R: Read + Seek>(
 
 /// Inspect an OOXML encryption DataSpaces graph with narrowly scoped native
 /// producer compatibility. Generic DataSpaces callers continue to use the
-/// strict [`inspect`] path. The OOXML adapter excludes custom XML stores
-/// and their promotion markers before inspecting the encryption graph.
+/// strict [`inspect`] path. The OOXML adapter excludes sensitivity labels,
+/// custom XML stores and promotion markers before inspecting the graph.
 #[cfg(any(feature = "ooxml", test))]
 pub(crate) fn inspect_ooxml<R: Read + Seek>(
     ole: &mut OleFile<R>,
@@ -2626,7 +2626,7 @@ fn inspect_inner<R: Read + Seek, const OOXML: bool>(
 
     validate_graph(ole, &map, &definitions, &transforms, limits)?;
     let irm = classify_irm(&map, &definitions, &transforms)?;
-    let (label_info, labels) = if ole.exists(&[STORAGE, "TransformInfo", "LabelInfo"]) {
+    let (label_info, labels) = if !OOXML && ole.exists(&[STORAGE, "TransformInfo", "LabelInfo"]) {
         let bytes = read_stream(ole, &[STORAGE, "TransformInfo", "LabelInfo"], limits)?;
         let labels = labels::parse(&bytes, &labels::Limits::from_spaces(limits))
             .map_err(map_labels_error)?;

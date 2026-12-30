@@ -292,6 +292,11 @@ pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> 
 }
 
 fn checked_graph(ole: &mut OleFile<Cursor<&[u8]>>, limits: &Limits, mode: Mode) -> Result<bool> {
+    if ole.exists(&[STORAGE, "TransformInfo", "LabelInfo"]) {
+        return Err(Error::Unsupported(
+            "saving password-protected files with sensitivity labels (LabelInfo) is unsupported. Use Office to edit the file and keep its label".into(),
+        ));
+    }
     for name in [
         STORE_STORAGE,
         MODIFIED_PROMOTION_STORAGE,
@@ -403,7 +408,6 @@ fn validate_graph(graph: &spaces::Graph, mode: Mode) -> Result<()> {
         ));
     }
     if graph.irm.is_some()
-        || graph.label_info.is_some()
         || graph.summary_information_integrity.is_some()
         || graph.document_summary_information_integrity.is_some()
     {

@@ -265,3 +265,50 @@ fn custom_xml_is_refused_by_outer_storage_without_parsing_items() {
     );
     assert!(open(bytes, &key, &limits).is_ok());
 }
+
+#[test]
+fn sensitivity_labels_are_named_before_xml_or_rights_management_validation() {
+    use litchi_crypto::ooxml::{Kind, inspect, open_encrypted};
+    use litchi_crypto::{labels, spaces};
+
+    let limits = Limits::default();
+    let key = std::process::id().to_string();
+    let source = encrypt(vec![13; 100], &key, Mode::Standard, &limits).unwrap();
+    let profile = open(source.clone(), &key, &limits)
+        .unwrap()
+        .profile()
+        .unwrap();
+    let label = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?><labelList xmlns="{}">"#,
+            r#"<label id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" enabled="1" method="Standard" "#,
+            r#"siteId="12345678-1234-5678-90ab-1234567890ab" contentBits="8" removed="0"/></labelList>"#,
+        ),
+        labels::NAMESPACE
+    );
+    labels::parse(label.as_bytes(), &labels::Limits::default()).unwrap();
+    for contents in [label.as_bytes(), b"<"] {
+        let bytes = with_outer_entry(
+            &source,
+            |_| {},
+            |writer| {
+                writer
+                    .create_stream(&[spaces::STORAGE, "TransformInfo", "LabelInfo"], contents)
+                    .unwrap();
+            },
+        );
+        assert_eq!(
+            inspect(&bytes, &limits).unwrap(),
+            Kind::Encrypted(Mode::Standard)
+        );
+        for error in [
+            open_encrypted(&bytes, &key, &limits).unwrap_err(),
+            profile
+                .encrypt_preserving(vec![8; 100], &key, &limits, &bytes)
+                .unwrap_err(),
+        ] {
+            assert!(matches!(error, Error::Unsupported(message)
+                if message.contains("sensitivity labels") && message.contains("saving") && message.contains("Office")));
+        }
+    }
+}
