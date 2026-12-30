@@ -172,8 +172,30 @@ pub(crate) fn relocate(
             if hidden.insert(id, entry.span).is_some() {
                 return Err(locate(id, ambiguous()));
             }
-        } else if let Some(replacement) = sibling(&dml[entry.span.clone()])? {
-            drawing_edits.push((entry.span, replacement));
+        } else if let Some(part) = drawing {
+            let body = &dml[entry.span.clone()];
+            let replacement = sibling(body).map_err(|error| {
+                let crate::Error::Refused(refusal) = error else {
+                    return error;
+                };
+                let layout = WorksheetLayout::scan(body).ok();
+                let reason = match layout {
+                    Some(l) if l.child("pic").is_some() => {
+                        "cannot shift the picture safely. Move or remove the picture first"
+                    },
+                    Some(l) if l.child("sp").is_some() => {
+                        "cannot shift the shape safely. Move or remove the shape first"
+                    },
+                    _ => refusal.reason(),
+                };
+                crate::Error::GridDependency {
+                    part: part.to_string(),
+                    reason,
+                }
+            })?;
+            if let Some(replacement) = replacement {
+                drawing_edits.push((entry.span, replacement));
+            }
         }
     }
     let old = Grid::read_rows(source, 0..=litchi_sheet::ROWS - 1)?;
@@ -211,10 +233,10 @@ pub(crate) fn relocate(
         return Err(ambiguous());
     }
     if other_anchor {
-        return Err(super::write::unsupported(
-            "edit_grid",
-            "a separate VML shape also has a cell anchor. Move it first",
-        ));
+        return Err(crate::Error::GridDependency {
+            part: legacy.to_string(),
+            reason: "a separate VML shape also has a cell anchor. Move it first",
+        });
     }
     let mut changed = false;
     for (part, edits) in [

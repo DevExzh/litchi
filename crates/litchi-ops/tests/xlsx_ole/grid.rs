@@ -336,3 +336,37 @@ fn refusals_locate_the_affected_attachment_among_siblings() {
         }
     }
 }
+
+fn with_picture() -> File {
+    let shape=blank().add("/Sheet1",NewNode::wire("picture")
+        .prop(Key::wire("src"),"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==")
+        .prop(Key::wire("anchor"),"J4:K6")).unwrap().file;
+    let shape = worksheet::change_part(&shape, "xl/drawings/drawing1.xml", |s| {
+        s.replace(r#"editAs="oneCell""#, r#"editAs="twoCell""#)
+    });
+    run(&shape, &format!("[{ADD}]"), BatchMode::Atomic)
+}
+
+#[test]
+fn line_refusals_name_the_picture_beside_the_attachment() {
+    let book = with_picture();
+    for command in [INSERT_ROW, INSERT_COL] {
+        let input = format!("[{command}]");
+        let items = batch::from_bytes(input.as_bytes(), &Default::default()).unwrap();
+        let err = book.apply(&items[0]).err().unwrap();
+        assert!(
+            err.message().contains("picture") && !err.message().contains("control"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn picture_shift_refusals_name_the_drawing_part() {
+    let book = with_picture();
+    let command = br#"[{"command":"remove","path":"/Sheet1/J3:K8","props":{"sHiFt":"up"}}]"#;
+    let items = batch::from_bytes(command, &Default::default()).unwrap();
+    let err = book.apply(&items[0]).err().unwrap();
+    assert_eq!(err.property_wire(), Some("sHiFt"));
+    assert!(err.message().contains("/xl/drawings/drawing1.xml"), "{err}");
+}
