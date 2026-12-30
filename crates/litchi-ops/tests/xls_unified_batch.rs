@@ -80,30 +80,6 @@ fn many_cells(count: usize) -> Vec<u8> {
         .expect("serialize many-cell fixture")
 }
 
-fn formula_fixture() -> Vec<u8> {
-    let mut builder = litchi_xls::Builder::new();
-    let sheet = builder.add_worksheet("Data").expect("Data worksheet");
-    builder
-        .write_number(sheet, 0, 0, 3.0)
-        .expect("formula input");
-    builder
-        .write_formula(sheet, 0, 3, "A1*2")
-        .expect("formula cell");
-    let package = builder.build().expect("build formula fixture");
-    let mut edit = package.edit().expect("formula cache edit");
-    edit.set_value(
-        "Data",
-        Reference::new(0, 3).expect("formula coordinate"),
-        Value::FormulaCache(FormulaCache::Number(6.0)),
-    )
-    .expect("set formula cache");
-    edit.commit()
-        .expect("commit formula cache")
-        .into_package()
-        .to_bytes()
-        .expect("serialize formula fixture")
-}
-
 fn fixture_with_blank() -> Vec<u8> {
     let source = fixture();
     let package = litchi_xls::Package::from_bytes(&source).expect("open blank fixture source");
@@ -523,68 +499,46 @@ fn reads_queries_ranges_and_renames_are_native_run_barriers() {
 
 #[test]
 fn atomic_and_best_effort_batches_attribute_formula_admission_failures() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    let member = "/sheet[1]/C5";
+    let items = || {
+        [
+            batch_set(A1, Props::from_wire([("value", "kept")])),
+            batch_remove(member),
+            batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
+        ]
+    };
     for eager in [false, true] {
-        let original = open_owner(&formula_fixture(), eager);
-        let before = original.to_bytes().expect("publish formula source");
+        let original = open_owner(bytes, eager);
         let atomic = original
-            .batch(
-                [
-                    batch_set(
-                        A1,
-                        Props::new().with(litchi_ops::Key::wire("value"), "kept"),
-                    ),
-                    batch_remove(D1),
-                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
-                ],
-                BatchMode::Atomic,
-            )
-            .expect_err("atomic batch must reject formula dependency");
+            .batch(items(), BatchMode::Atomic)
+            .expect_err("cannot remove only part of an array");
+        assert!(atomic.message().contains("C4:C7"));
         assert_eq!(atomic.item(), Some(1));
         assert_eq!(atomic.code(), Code::UnsupportedCapability);
-        assert_eq!(
-            original.to_bytes().expect("publish rollback source"),
-            before
-        );
+        assert_eq!(original.to_bytes().unwrap(), bytes.as_slice());
 
         let best_effort = original
-            .batch(
-                [
-                    batch_set(
-                        A1,
-                        Props::new().with(litchi_ops::Key::wire("value"), "kept"),
-                    ),
-                    batch_remove(D1),
-                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
-                ],
-                BatchMode::BestEffort,
-            )
+            .batch(items(), BatchMode::BestEffort)
             .expect("best-effort batch");
-        assert!(matches!(
-            &best_effort.value()[0],
-            ItemResult::Applied(applied) if applied.changed
-        ));
+        for i in [0, 2] {
+            assert!(matches!(&best_effort.value()[i], ItemResult::Applied(step) if step.changed));
+        }
         assert!(matches!(
             &best_effort.value()[1],
             ItemResult::Failed(error)
                 if error.item() == Some(1) && error.code() == Code::UnsupportedCapability
         ));
-        assert!(matches!(
-            &best_effort.value()[2],
-            ItemResult::Applied(applied) if applied.changed
-        ));
         assert_eq!(cell_text(best_effort.file(), A1).as_deref(), Some("kept"));
         assert_eq!(cell_text(best_effort.file(), B1).as_deref(), Some("9"));
-        assert_eq!(cell_text(best_effort.file(), D1).as_deref(), Some("6"));
-        assert_eq!(
-            best_effort
-                .patch()
-                .inverse()
-                .apply(best_effort.file())
-                .expect("inverse best-effort batch")
-                .to_bytes()
-                .expect("publish inverse batch"),
-            before
-        );
+        assert_eq!(cell_text(best_effort.file(), member).as_deref(), Some("60"));
+        let restored = best_effort
+            .patch()
+            .inverse()
+            .apply(best_effort.file())
+            .unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), bytes.as_slice());
     }
 }
 

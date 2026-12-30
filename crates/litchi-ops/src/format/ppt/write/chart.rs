@@ -15,11 +15,13 @@ use litchi_ppt::embedded::object;
 use litchi_xls::chart::{Graph, Property, ValueAxisChange};
 
 pub(super) fn requested(props: &Props<'_>) -> bool {
-    props.iter().any(|(k, _)| {
-        CHART_FRAME
-            .lookup(k.as_str())
-            .is_some_and(|(_, entry)| matches!(entry.access, Access::Set(ShapeSetter::Graph(_))))
-    })
+    props.iter().any(|(k, _)| setting(k.as_str()))
+}
+
+pub(super) fn setting(name: &str) -> bool {
+    CHART_FRAME
+        .lookup(name)
+        .is_some_and(|(_, entry)| matches!(entry.access, Access::Set(ShapeSetter::Graph(_))))
 }
 
 fn settings<'a>(props: &'a Props<'_>) -> Result<(Vec<Property<'a>>, ValueAxisChange)> {
