@@ -294,7 +294,14 @@ impl Grid<'_> {
                 );
             let named = sf::is_element(s, TABLE, "named-range")
                 || sf::is_element(s, TABLE, "named-expression");
-            if !sheet_copy_element_supported(s) && !named && !map && !validation && !conditional {
+            let note = change.rows().is_some() && cell_note(spans, s);
+            if !sheet_copy_element_supported(s)
+                && !named
+                && !map
+                && !validation
+                && !conditional
+                && !note
+            {
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
@@ -388,6 +395,9 @@ impl Grid<'_> {
                     "style:apply-style-name" if map => continue,
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,
+                    "office:name" | "office:display" | "draw:style-name" | "draw:text-style-name"
+                    | "svg:width" | "svg:height" if note => continue,
+                    "svg:x" | "svg:y" if note => return invalid("the ODS note has an absolute position. Remove its position before shifting cells"),
                     _ if validation && includes_name(
                         b"table:allow-empty-cell table:display-list table:title table:message-type table:display",
                         key.as_bytes(),
@@ -462,6 +472,22 @@ impl Grid<'_> {
 }
 
 pub(crate) use columns::column;
+
+// Cell notes travel with their owning cell. Continue auditing the body
+// so an embedded reference or a separate end marker still stops the edit.
+fn cell_note(spans: &[Span], s: &Span) -> bool {
+    use litchi_odf_common::namespace::{DCNS, METANS};
+    let Some(p) = s.parent else {
+        return false;
+    };
+    if sf::is_element(s, OFFICE, "annotation") {
+        return sf::is_element(&spans[p], TABLE, "table-cell");
+    }
+    matches!(
+        (s.namespace.as_deref(), s.local.as_str()),
+        (Some(DCNS), "creator" | "date") | (Some(METANS), "date-string")
+    ) && sf::is_element(&spans[p], OFFICE, "annotation")
+}
 
 fn movable(key: &str, s: &Span) -> bool {
     let Some((prefix, name)) = key.split_once(':') else {

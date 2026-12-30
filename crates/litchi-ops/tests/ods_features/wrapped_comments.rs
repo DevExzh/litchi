@@ -146,3 +146,48 @@ fn added_annotation_precedes_paragraphs_in_the_cell() {
     assert!(row.find("<office:annotation").unwrap() < row.find("<text:p").unwrap());
     assert_eq!(prop(&after, "/Sheet1/A1", "value").as_deref(), Some("1"));
 }
+
+#[test]
+fn a_cell_note_moves_with_its_owner_and_only_once() {
+    let pos = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
+    for file in [workbook(), super::calc()] {
+        let file = file
+            .add("/sheet[1]", note("A2").prop(Key::wire("author"), "Lee"))
+            .must()
+            .file;
+        let check = |file: &File, cell: &str| {
+            assert_eq!(file.query("comment").must().count(), 1);
+            assert_eq!(
+                prop(file, "/sheet[1]/comment[1]", "author").as_deref(),
+                Some("Lee")
+            );
+            assert!(
+                prop(file, "/sheet[1]/comment[1]", "anchoredTo")
+                    .unwrap()
+                    .ends_with(cell)
+            );
+        };
+        check(&file.move_to("/sheet[1]/row[2]", pos(0)).must(), "/A1");
+        let changed = file
+            .add("/sheet[1]", NewNode::wire("col").at(pos(0)))
+            .must()
+            .file;
+        check(&changed, "/B2");
+        check(
+            &changed
+                .add("/sheet[1]", NewNode::wire("row").at(pos(1)))
+                .must()
+                .file,
+            "/B3",
+        );
+        assert_eq!(
+            changed
+                .remove("/sheet[1]/col[B]")
+                .must()
+                .query("comment")
+                .must()
+                .count(),
+            0
+        );
+    }
+}

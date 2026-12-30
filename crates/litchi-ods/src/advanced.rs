@@ -725,6 +725,7 @@ pub(crate) fn edit_logical_rows(
             is_element(s, STYLE, "map")
                 || sheet_features::drawing::grid_object(s)
                 || is_element(s, CALCEXT, "conditional-formats")
+                || is_element(s, OFFICE, "annotation")
                 || is_element(s, TABLE, "table")
                     && xml[s.start..s.tag_end].contains("table:print-ranges")
                 || is_element(s, TABLE, "table-cell")
