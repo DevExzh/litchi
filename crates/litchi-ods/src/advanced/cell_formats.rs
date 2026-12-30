@@ -37,7 +37,9 @@ pub enum CellAttribute {
     Position,
 }
 
+mod number;
 mod text;
+use number::{CODES, data_markup};
 
 use CellAttribute as A;
 static ATTRIBUTES: &[(A, &str)] = &[
@@ -161,61 +163,6 @@ impl Style {
             || rest
                 .strip_suffix("/>")
                 .is_some_and(|attrs| body.strip_suffix("></style:style>") == Some(attrs)))
-    }
-}
-
-// Translate only formats representable by a single ODF data style.
-static CODES: &[&str] = &[
-    "0",
-    "0.0",
-    "0.00",
-    "0.000",
-    "#,##0",
-    "#,##0.00",
-    "0%",
-    "0.0%",
-    "0.00%",
-    "yyyy-mm-dd",
-    "hh:mm:ss",
-    "@",
-    "yyyy-mm-dd hh:mm:ss",
-];
-
-fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
-    use super::{DataStyleNode, NUMBER};
-    let name = name.to_owned();
-    let decimal_places =
-        u8::try_from(code.matches('0').count().saturating_sub(1)).unwrap_or_default();
-    match code {
-        "@" => Ok(format!(
-            r#"<number:text-style xmlns:number="{NUMBER}" xmlns:style="{STYLE}" style:name="{name}"><number:text-content/></number:text-style>"#
-        )),
-        "yyyy-mm-dd" => super::data_style_markup(&DataStyleNode::Date { name }),
-        "yyyy-mm-dd hh:mm:ss" => {
-            let mut date = super::data_style_markup(&DataStyleNode::Date { name })?;
-            date.insert_str(date.len() - "</number:date-style>".len(),
-                r#"<number:text xml:space="preserve"> </number:text><number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/>"#);
-            Ok(date)
-        },
-        "hh:mm:ss" => super::data_style_markup(&DataStyleNode::Time {
-            name,
-            decimal_places: 0,
-        }),
-        _ if code.ends_with('%') => super::data_style_markup(&DataStyleNode::Percentage {
-            name,
-            decimal_places,
-            min_integer_digits: 1,
-        }),
-        _ => super::decimal_markup(
-            &super::NumberStyleNode {
-                name,
-                decimal_places,
-                min_integer_digits: 1,
-                prefix: None,
-                suffix: None,
-            },
-            code.starts_with('#'),
-        ),
     }
 }
 
