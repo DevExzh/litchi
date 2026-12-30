@@ -37,6 +37,29 @@ pub(super) fn revision(node: Node<'_>) -> Option<Revision> {
 }
 
 impl Reader<'_, '_> {
+    /// A break inserted and then deleted disappears under either decision.
+    /// The model can only preserve one owner, so join its neighbours now.
+    pub(super) fn paragraph_mark(&self, props: Option<Node<'_>>) -> (Option<Revision>, bool) {
+        let Some(props) = props else {
+            return (None, false);
+        };
+        let mut changes = props.elements().filter_map(revision);
+        let first = changes.next();
+        if let Some(owner) = &first
+            && changes.any(|change| change.kind != owner.kind)
+        {
+            self.overlapping_edits();
+            return (None, true);
+        }
+        (first, false)
+    }
+
+    pub(super) fn overlapping_edits(&self) {
+        self.ids
+            .unread
+            .note(Aspect::TrackedChanges, "insertions subsequently deleted");
+    }
+
     pub(super) fn removed(&self, node: Node<'_>) -> bool {
         let removed = match node.name() {
             "tr" => node.child("trPr").and_then(|p| p.child("del")).is_some(),

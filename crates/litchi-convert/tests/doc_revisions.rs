@@ -386,3 +386,32 @@ fn with_body_xml(xml: String) -> Vec<u8> {
     source.write_to(&mut bytes).unwrap();
     bytes
 }
+
+#[test]
+fn overlapping_edits_disappear_on_both_word_decisions() {
+    let insertion = r#"<w:ins w:id="1" w:author="Ada"/>"#;
+    let deletion = r#"<w:del w:id="2" w:author="Bob"/>"#;
+    for mark in [
+        format!("{insertion}{deletion}"),
+        format!("{deletion}{insertion}"),
+    ] {
+        let input = with_body_xml(format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body><w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:t>First</w:t></w:r>
+            <w:ins w:id="3" w:author="Ada"><w:del w:id="4" w:author="Bob"><w:r><w:delText>Removed</w:delText></w:r></w:del></w:ins>
+            </w:p><w:p><w:r><w:t>Second</w:t></w:r>
+            <w:ins w:id="5" w:author="Cy"><w:r><w:t>Third</w:t></w:r></w:ins></w:p></w:body></w:document>"#
+        ));
+        let output = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
+        let package = Package::from_bytes(&output.output).unwrap();
+        assert_eq!(review(&package, true).trim(), "FirstSecondThird");
+        assert_eq!(review(&package, false).trim(), "FirstSecond");
+        assert!(
+            output
+                .report
+                .findings_in(Category::TrackedChanges)
+                .next()
+                .is_some()
+        );
+    }
+}
