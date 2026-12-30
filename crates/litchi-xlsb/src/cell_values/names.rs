@@ -27,7 +27,9 @@
 use std::ops::Range as Span;
 
 mod index;
+mod scoped;
 use litchi_opc::{OpcPackage, PackURI};
+pub(super) use scoped::Scoped;
 
 use crate::Workbook;
 use crate::formula::{ParsedFormula, Range};
@@ -327,25 +329,37 @@ fn formula_offset(payload: &[u8]) -> Result<usize> {
         .ok_or(Error::InvalidFormat("BrtName name is truncated"))
 }
 
-/// Set (`Some`) or remove (`None`) the defined name `name` of `scope`
-/// (a complete-catalog position, or the workbook). Returns whether the
-/// workbook changed.
+/// The range assignment or deletion recorded for a defined name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Set(usize, Range),
+    Remove,
+    /// Saved before worksheet rules and relative operands could be rebased.
+    OriginalRemove,
+}
+
 pub(super) fn apply(
     workbook: &mut Workbook,
     name: &str,
     scope: Option<usize>,
-    target: Option<(usize, Range)>,
+    target: Target,
 ) -> Result<bool> {
-    let ranges = target
-        .as_ref()
-        .map(|(sheet, r)| (*sheet, std::slice::from_ref(r)));
-    let changes = rewrite(
+    let (ranges, grammar) = match &target {
+        Target::Set(sheet, r) => (
+            Some((*sheet, std::slice::from_ref(r))),
+            index::Grammar::Current,
+        ),
+        Target::Remove => (None, index::Grammar::Current),
+        Target::OriginalRemove => (None, index::Grammar::Original),
+    };
+    let changes = rewrite_with(
         &workbook.package,
         workbook.raw_limits_value(),
         name,
         scope,
         ranges,
         None,
+        grammar,
     )?;
     if changes.is_empty() {
         return Ok(false);
@@ -361,6 +375,26 @@ pub(crate) fn rewrite(
     scope: Option<usize>,
     target: Option<(usize, &[Range])>,
     setting: Option<BuiltinName>,
+) -> Result<Vec<(PackURI, Vec<u8>)>> {
+    rewrite_with(
+        package,
+        raw_limits,
+        name,
+        scope,
+        target,
+        setting,
+        index::Grammar::Current,
+    )
+}
+
+fn rewrite_with(
+    package: &OpcPackage,
+    raw_limits: RawLimits,
+    name: &str,
+    scope: Option<usize>,
+    target: Option<(usize, &[Range])>,
+    setting: Option<BuiltinName>,
+    grammar: index::Grammar,
 ) -> Result<Vec<(PackURI, Vec<u8>)>> {
     let book = package.main_document_part()?;
     let stream = book.blob();
@@ -501,13 +535,14 @@ pub(crate) fn rewrite(
                 u32::try_from(n)
                     .map_err(|_error| Error::InvalidFormat("defined-name index exceeds u32"))
             };
-            let removal = index::Removal::new(
+            let mut removal = index::Removal::new(
                 book.partname(),
                 wire(ordinal + 1)?,
                 wire(names.len())?,
                 raw_limits,
             );
-            related = removal.dependencies(package, stream, &records, index, &mut splices)?;
+            removal.grammar = grammar;
+            related = removal.dependencies(package, stream, &records, Some(index), &mut splices)?;
             splices.push(Splice {
                 span: records[index].span.clone(),
                 bytes: Vec::new(),
