@@ -1,7 +1,7 @@
 //! Same-document copies reuse image parts. Editable objects and hyperlinks
 //! get independent targets, even when another relationship is equivalent.
 use super::{Package, TransactionError, TransferRefusal, copy_relationship_closure};
-use litchi_opc::{OpcPackage, TargetMode};
+use litchi_opc::OpcPackage;
 
 impl Package {
     /// Copy the main relationship of a chart, embedded file or link into
@@ -21,7 +21,8 @@ impl Package {
             TransactionError::Transfer(TransferRefusal::MissingDonorRelationship(id.to_owned()))
         })?;
         let kind = edge.reltype().rsplit('/').next().unwrap_or_default();
-        if kind == "hyperlink" || (kind == "oleObject" && edge.is_external()) {
+        // A link points at an existing resource. Never open or copy its target.
+        if edge.is_external() || matches!(kind, "hyperlink" | "subDocument" | "image") {
             let rels = candidate
                 .get_part_mut(main.partname())
                 .map_err(crate::Error::from)?
@@ -35,20 +36,16 @@ impl Package {
                 edge.reltype().to_owned(),
                 edge.target_ref().to_owned(),
                 fresh.clone(),
-                if edge.is_external() {
-                    TargetMode::External
-                } else {
-                    TargetMode::Internal
-                },
+                edge.target_mode(),
             )
             .map_err(crate::Error::from)?;
             return Ok(fresh);
         }
-        if edge.is_external() || !matches!(kind, "chart" | "chartEx" | "package" | "oleObject") {
+        if !matches!(kind, "chart" | "chartEx" | "package" | "oleObject") {
             return Err(crate::Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "copy relationship",
-                "copy this drawing in Word to preserve its related parts",
+                "copy this content in Word to preserve its related parts",
             )
             .into());
         }

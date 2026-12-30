@@ -181,3 +181,42 @@ fn removing_a_copy_releases_its_chart_but_keeps_the_shared_picture() {
     };
     assert_eq!(retained(after), retained(before));
 }
+
+#[test]
+fn subdocument_links_have_an_independent_edge_to_the_same_child() {
+    let bytes =
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-master-document.docx");
+    let source = litchi_ops::open_bytes(bytes.as_slice()).unwrap();
+    let copy = check(
+        &source,
+        r#"[{"command":"add","parent":"/body","from":"/body/p[4]"}]"#,
+    );
+    let xml = main_document_xml(&copy);
+    let ids = xml
+        .split("<w:subDoc r:id=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect::<HashSet<_>>();
+    assert_eq!(ids.len(), 2, "{xml}");
+    let archive = parts(&copy);
+    let rels = std::str::from_utf8(&archive["word/_rels/document.xml.rels"]).unwrap();
+    for id in ids {
+        let edge = rels
+            .split("<Relationship ")
+            .find(|s| {
+                s.split("/>")
+                    .next()
+                    .unwrap()
+                    .contains(&format!("Id=\"{id}\""))
+            })
+            .unwrap()
+            .split("/>")
+            .next()
+            .unwrap();
+        assert!(
+            edge.contains("relationships/subDocument\"")
+                && edge.contains("word-master-document/CHILD\"")
+                && edge.contains("TargetMode=\"External\"")
+        );
+    }
+}
