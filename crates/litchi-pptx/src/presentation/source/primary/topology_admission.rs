@@ -464,10 +464,7 @@ fn canonical_edge(owner: &PackURI, relationship: &litchi_opc::Relationship) -> R
             .target_partname()?
             .relative_ref(owner.base_uri())
     {
-        return refuse(
-            SlideRemovalRefusal::AmbiguousTopology,
-            "primary durable removal requires canonical owner-relative relationship targets",
-        );
+        return Err(Error::noncanonical_slide_edge());
     }
     Ok(())
 }

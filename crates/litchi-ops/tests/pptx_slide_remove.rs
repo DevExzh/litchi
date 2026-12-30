@@ -535,3 +535,69 @@ fn powerpoint_custom_shows_and_zoom_fallbacks_share_a_destination() {
         );
     }
 }
+
+#[test]
+fn equivalent_relationship_spellings_survive_undo() {
+    use std::io::{Cursor, Read, Write};
+    let bytes = fixture()
+        .set(
+            "/slide[1]/shape[1]",
+            props! {litchi_ops::Key::wire("link") => "slide[2]"},
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut member = input.by_index(i).unwrap();
+        let mut data = Vec::new();
+        member.read_to_end(&mut data).unwrap();
+        let name = member.name().unwrap();
+        if matches!(
+            name.as_ref(),
+            "ppt/_rels/presentation.xml.rels"
+                | "ppt/slides/_rels/slide2.xml.rels"
+                | "ppt/slides/_rels/slide1.xml.rels"
+        ) {
+            let xml = std::str::from_utf8(&data).unwrap();
+            let replaced = xml
+                .replace(
+                    "Target=\"slides/slide2.xml\"",
+                    "Target=\"/ppt/slides/slide2.xml\"",
+                )
+                .replace("Target=\"../slideLayouts/", "Target=\"./../slideLayouts/");
+            let replaced = replaced.replace(r#"Target="slide2.xml""#, r#"Target="./slide2.xml""#);
+            assert_ne!(replaced, xml);
+            data = replaced.into_bytes();
+        }
+        output
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        output.write_all(&data).unwrap();
+    }
+    let bytes = output.finish().unwrap().into_inner();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let deletion = file.batch([batch_remove("/slide[2]")], mode).unwrap();
+        assert_eq!(texts(deletion.file()), ["A", "C"]);
+        assert_eq!(
+            deletion
+                .file()
+                .query("shape[link='slide[2]']")
+                .unwrap()
+                .count(),
+            1
+        );
+        assert!(
+            deletion
+                .patch()
+                .inverse()
+                .apply(deletion.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}

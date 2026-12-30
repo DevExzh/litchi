@@ -11,9 +11,21 @@ use quick_xml::{NsReader, events::Event, name::Namespace, name::ResolveResult};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Error {
-    /// Whether a source-only slide removal needs a patch spanning surviving parts.
+    pub(crate) const fn noncanonical_slide_edge() -> Self {
+        Self::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "slide_removal",
+            "the source patch cannot restore the spelling of this relationship. Use a whole-package edit",
+        )
+    }
+
+    /// Whether a source-only slide removal needs a whole-package patch.
     #[doc(hidden)]
-    pub fn slide_has_other_owners(&self) -> bool {
+    pub fn needs_slide_removal_patch(&self) -> bool {
+        self.slide_has_other_owners() || self.refusal() == Self::noncanonical_slide_edge().refusal()
+    }
+
+    fn slide_has_other_owners(&self) -> bool {
         self.refusal() == Self::slide_removal_refused(SlideRemovalRefusal::SharedOwner).refusal()
     }
 }
@@ -131,8 +143,16 @@ fn remove_show_entries(
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut splice = Splice::default();
+    static PATH: &[&[u8]] = &[
+        b"presentation",
+        b"custShowLst",
+        b"custShow",
+        b"sldLst",
+        b"sld",
+    ];
     let mut path = Vec::new();
     let mut show = None;
+    let mut ordinal = 0;
     let mut nodes = 0;
     loop {
         let start = xml::position(&reader, origin)?;
@@ -144,18 +164,14 @@ fn remove_show_entries(
                 let (ns, name) = reader.resolver().resolve_element(e.name());
                 let known = xml::is_presentation_namespace(&ns)
                     && path.last().copied().unwrap_or(true)
-                    && [
-                        b"presentation".as_slice(),
-                        b"custShowLst",
-                        b"custShow",
-                        b"sldLst",
-                        b"sld",
-                    ]
-                    .get(path.len())
-                    .copied()
-                        == Some(name.as_ref());
+                    && PATH.get(path.len()).copied() == Some(name.as_ref());
                 if known && path.len() == 2 {
-                    show = link::attribute(&reader, &e, b"name", false)?;
+                    ordinal += 1;
+                    show = Some(
+                        link::attribute(&reader, &e, b"name", false)?
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| format!("unnamed show {ordinal}")),
+                    );
                 }
                 if known
                     && path.len() == 4

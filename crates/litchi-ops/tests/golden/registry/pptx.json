@@ -10020,15 +10020,6 @@
     },
     {
       "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
-      "context": "canonical-target",
-      "code": "unsupported_capability",
-      "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "shape",
       "context": "native-shape-text-preservation",

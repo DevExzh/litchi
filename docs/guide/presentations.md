@@ -226,6 +226,7 @@ Moving or swapping slides keeps numbered show and print ranges at the
 same positions. Custom shows keep their slide identities and order.
 Moving a slide across sections updates its membership.
 
+Slide removal resolves both absolute and relative package paths.
 When you remove a slide, jumps to it follow the slide that takes its
 place. If you remove the last slide, those jumps become inactive. A slide
 zoom targeting the deleted slide leaves with its fallback picture.

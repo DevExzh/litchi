@@ -595,9 +595,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
         (Ppt, ("remove", "notes", "notes-page")) => {
             "A shared or dangling notes reference requires inconsistent slide records."
         },
-        (Pptx, ("remove", "slide", "canonical-target")) => {
-            "The package writer normalizes relationship targets on save."
-        },
         (Xlsb, ("remove", "namedrange", "opaque-name-reference")) => {
             "Requires an opaque formula referencing a shifted name index."
         },

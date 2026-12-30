@@ -1907,6 +1907,7 @@ fn pptx_reports_selection_and_structural_writes() {
         ("add", "shape", "non-append-placement"),
         ("remove", "shape", "dependency-topology"),
         ("remove", "slide", "dependency-topology"),
+        ("remove", "slide", "canonical-target"),
         ("move", "slide", "positional-owner"),
         ("swap", "slide", "positional-owner"),
         ("remove", "shape", "master-or-layout"),
@@ -1934,26 +1935,6 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .is_none()
     );
-    for (context, follow_up, reason) in [(
-        "canonical-target",
-        "PPTX equivalent relationship-target spellings",
-        "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
-    )] {
-        let gap = caps
-            .gaps()
-            .find(|gap| {
-                gap.subject()
-                    == litchi_ops::capabilities::Subject::OperationWire {
-                        verb: "remove",
-                        element: "slide",
-                        context,
-                    }
-            })
-            .unwrap_or_else(|| panic!("slide removal gap {context} is missing"));
-        assert_eq!(gap.code(), Code::UnsupportedCapability);
-        assert_eq!(gap.follow_up(), follow_up);
-        assert_eq!(gap.reason(), reason);
-    }
 }
 
 #[cfg(feature = "ppt")]

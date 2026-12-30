@@ -128,9 +128,9 @@ impl Pptx {
                         Target::Slide(slide) => {
                             sections.extend(edit.slide_section_warning(slide)?);
                             if let Err(e) = edit.remove_slide(Position::new(slide)) {
-                                if e.slide_has_other_owners() {
-                                    // Restart from the original selection. Incoming links
-                                    // can require a patch over several surviving parts.
+                                if e.needs_slide_removal_patch() {
+                                    // Restart from the original selection. The opened patch
+                                    // can also retain the original relationship spellings.
                                     return self.remove_resolved(positions, plan, limits, true);
                                 }
                                 return Err(e.into());
