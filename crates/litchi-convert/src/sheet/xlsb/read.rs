@@ -808,11 +808,12 @@ pub(crate) fn read(
             .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
         &native_entries
     };
+    let mut books = super::external::Books::default();
     for (index, entry) in entries.iter().enumerate() {
         if entry.formula_binding {
             continue;
         }
-        let formula = entry
+        let mut formula = entry
             .formula
             .as_deref()
             .and_then(|formula| text::parse(formula).ok())
@@ -824,6 +825,16 @@ pub(crate) fn read(
                 Reason::UnreadableSource,
             )?;
             continue;
+        }
+        if target == FileFormat::Xlsx
+            && let Some(expr) = &mut formula
+            && books.bind(source, &mut workbook.external_books, expr)
+        {
+            recorder.degraded(
+                Category::ExternalLinks,
+                Location::DefinedName { index },
+                Reason::NotYetSupported,
+            )?;
         }
         let builtin = entry
             .built_in
