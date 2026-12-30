@@ -375,43 +375,43 @@ fn formula_cache_equal_scalars_materialize_direct_typed_values() {
 }
 
 #[test]
-fn scalar_assignment_refuses_grouped_formula_cells() {
+fn scalar_assignment_detaches_shared_formula_cells() {
     let source = package_with_grouped_formula();
-    let original = source.to_bytes().expect("source bytes");
     let mut edit = source
         .edit_cell_values(0)
-        .expect("selector")
+        .unwrap()
         .resolve()
-        .expect("worksheet resolution")
-        .expect("worksheet");
-    assert!(edit.set_scalar(a1(), Scalar::Number(4.0)).is_err());
-    assert!(edit.set_scalar(b1(), Scalar::Blank).is_err());
-    let commit = edit.commit().expect("unchanged commit");
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.patch().before(), original.as_slice());
-    assert_eq!(commit.patch().after(), original.as_slice());
+        .unwrap()
+        .unwrap();
+    assert!(!edit.set_formula_text(a1(), "1").unwrap());
+    assert!(edit.set_scalar(a1(), Scalar::Number(4.0)).unwrap());
+    assert!(!edit.set_scalar(a1(), Scalar::Number(4.0)).unwrap());
+    assert!(edit.set_scalar(b1(), Scalar::Blank).unwrap());
+    let commit = edit.commit().unwrap();
+    assert_eq!(snapshot_cell(commit.package(), a1()), Value::Number(4.0));
+    assert_eq!(snapshot_cell(commit.package(), b1()), Value::Blank);
 }
 
 #[test]
-fn scalar_assignment_refuses_missing_group_follower() {
+fn scalar_assignment_fills_a_hole_in_a_shared_range() {
     let source = package_with_missing_group_follower();
-    let original = source.to_bytes().expect("source bytes");
     let mut edit = source
         .edit_cell_values(0)
-        .expect("selector")
+        .unwrap()
         .resolve()
-        .expect("worksheet resolution")
-        .expect("worksheet");
-    assert!(edit.set_scalar(b1(), Scalar::Number(4.0)).is_err());
-    assert!(edit.set_scalar(b1(), Scalar::Blank).is_err());
-    let commit = edit.commit().expect("unchanged commit");
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.patch().before(), original.as_slice());
-    assert_eq!(commit.patch().after(), original.as_slice());
+        .unwrap()
+        .unwrap();
+    assert!(edit.set_scalar(b1(), Scalar::Number(4.0)).unwrap());
+    let commit = edit.commit().unwrap();
+    assert_eq!(snapshot_cell(commit.package(), b1()), Value::Number(4.0));
+    assert_eq!(
+        snapshot_cell(commit.package(), a1()),
+        snapshot_cell(&source, a1())
+    );
 }
 
 #[test]
-fn formula_assignment_refuses_transitional_and_strict_calculation_chains() {
+fn formula_changes_drop_transitional_and_strict_calculation_chains() {
     for relationship_type in [
         litchi_opc::constants::relationship_type::CALC_CHAIN,
         litchi_opc::constants::relationship_type::STRICT_CALC_CHAIN,
@@ -444,10 +444,17 @@ fn formula_assignment_refuses_transitional_and_strict_calculation_chains() {
             .resolve()
             .expect("worksheet resolution")
             .expect("worksheet");
-        let error = edit
-            .set_scalar(a1(), Scalar::Number(2.0))
-            .expect_err("chain guard");
-        assert!(error.to_string().contains("calculation chain"));
+        assert!(edit.set_scalar(a1(), Scalar::Number(2.0)).unwrap());
+        assert!(edit.set_formula_text(b1(), "A1+1").unwrap());
+        let commit = edit.commit().unwrap();
+        assert!(!commit.package().calculation_chain().unwrap().is_present());
+        assert_eq!(snapshot_cell(commit.package(), a1()), Value::Number(2.0));
+        let mut edit = source
+            .edit_cell_values(0)
+            .unwrap()
+            .resolve()
+            .unwrap()
+            .unwrap();
         edit.insert_formula(
             b1(),
             style_zero(),
@@ -548,24 +555,16 @@ fn removal_of_missing_cells_and_cancelled_insertions_is_exact() {
 }
 
 #[test]
-fn removal_refuses_formula_group_members_including_absent_followers() {
-    for source in [
-        package_with_grouped_formula(),
-        package_with_missing_group_follower(),
-    ] {
-        let before = source.to_bytes().expect("bytes");
-        let mut edit = source
-            .edit_cell_values(0)
-            .expect("edit")
-            .resolve()
-            .expect("worksheet resolution")
-            .expect("sheet");
-        for reference in [a1(), b1()] {
-            assert!(edit.remove(reference).is_err());
-        }
-        assert!(edit.commit().expect("unchanged commit").patch().is_noop());
-        assert_eq!(source.to_bytes().expect("source"), before);
-    }
+fn removing_a_missing_shared_follower_does_not_erase_the_anchor() {
+    let source = package_with_missing_group_follower();
+    let mut edit = source
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(!edit.remove(b1()).unwrap());
+    assert!(edit.commit().unwrap().patch().is_noop());
 }
 
 #[test]
@@ -591,21 +590,7 @@ fn ordinary_formula_removal_drops_the_complete_record() {
 
 #[test]
 fn formula_removal_inserts_missing_calculation_settings_and_undo_removes_them() {
-    let mut opc = package_with_ordinary_formula().into_opc();
-    let book = opc.main_document_part().unwrap();
-    let uri = book.partname().clone();
-    let mut bytes = Vec::new();
-    let limits = litchi_xlsb::raw::Limits::DEFAULT;
-    for record in Records::new(book.blob(), limits) {
-        let record = record.unwrap();
-        if record.kind() != kind::CALC_PROP {
-            Encoder::new(&mut bytes, limits)
-                .write_record(record.kind(), record.payload())
-                .unwrap();
-        }
-    }
-    opc.get_part_mut(&uri).unwrap().set_blob(bytes);
-    let source = Package::from_opc(opc).unwrap();
+    let source = without_calculation_settings(package_with_ordinary_formula());
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit_cell_values(0).unwrap();
     assert!(edit.remove(a1()).unwrap());
@@ -660,4 +645,69 @@ fn semantic_mutation_refuses_unmodeled_cell_families_without_guessing_coordinate
         Err(litchi_xlsb::package::PackageError::Refused(_))
     ));
     assert_eq!(source.to_bytes().expect("unchanged"), before);
+}
+
+fn without_calculation_settings(package: Package) -> Package {
+    let mut opc = package.into_opc();
+    let book = opc.main_document_part().unwrap();
+    let uri = book.partname().clone();
+    let mut bytes = Vec::new();
+    let limits = litchi_xlsb::raw::Limits::DEFAULT;
+    for record in Records::new(book.blob(), limits) {
+        let record = record.unwrap();
+        if record.kind() != kind::CALC_PROP {
+            Encoder::new(&mut bytes, limits)
+                .write_record(record.kind(), record.payload())
+                .unwrap();
+        }
+    }
+    opc.get_part_mut(&uri).unwrap().set_blob(bytes);
+    Package::from_opc(opc).unwrap()
+}
+
+#[test]
+fn a_formula_written_without_a_chain_requests_recalculation() {
+    for (source, at) in [
+        (package_with_grouped_formula(), b1()),
+        (package_with_scalars(), b1()),
+        (package_with_ordinary_formula(), a1()),
+        (package_with_ordinary_formula(), b1()),
+    ] {
+        let source = without_calculation_settings(source);
+        let mut edit = source.edit_cell_values(0).unwrap();
+        edit.set_formula_text(at, "C1+1000").unwrap();
+        let changed = edit.commit().unwrap();
+        let read = Package::from_bytes(changed.patch().after()).unwrap();
+        assert!(
+            read.workbook()
+                .unwrap()
+                .calc()
+                .has(litchi_xlsb::calc::Opts::FULL_ON_LOAD)
+        );
+    }
+}
+#[test]
+fn patch_lists_the_anchor_of_a_replaced_array() {
+    let mut sheet = builder::Worksheet::new("Data");
+    sheet.set_array_formula(0, 1, 4, 1, "A1:A5*2").unwrap();
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let package = book.build().unwrap();
+    let mut edit = package.edit_cell_values(0).unwrap();
+    let follower = Reference::new(2, 1).unwrap();
+    assert!(edit.set_formula_text(follower, "A1:A5*9").is_err());
+    assert!(edit.set_scalar(follower, Scalar::Blank).is_err());
+    assert!(edit.remove(follower).is_err());
+    let range = edit.replace_array_formula(follower, "A1:A5*9").unwrap();
+    assert_eq!(range.to_a1(), "B1:B5");
+    let commit = edit.commit().unwrap();
+    let patch = commit.patch();
+    assert_eq!(patch.changes().len(), 1);
+    assert_eq!(patch.changes()[0].reference(), b1());
+    assert_eq!(patch.inverse().changes()[0].reference(), b1());
+    let undo = commit
+        .package()
+        .apply_cell_values(&patch.inverse())
+        .unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), patch.before());
 }
