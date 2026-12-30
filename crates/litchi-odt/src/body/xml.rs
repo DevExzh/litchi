@@ -512,7 +512,7 @@ impl Bindings {
                 continue;
             };
             let value = unescape(value);
-            let ns = [Ns::Style, Ns::Svg, Ns::Fo, Ns::Office, Ns::Loext]
+            let ns = [Ns::Style, Ns::Svg, Ns::Fo, Ns::Office, Ns::Loext, Ns::Text]
                 .into_iter()
                 .find(|n| n.uri() == value);
             if let Some(bound) = preferred.as_deref_mut()

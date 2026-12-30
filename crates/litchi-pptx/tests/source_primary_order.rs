@@ -350,13 +350,24 @@ fn standalone_source_order_publishes_modeled_properties_and_custom_show() {
 }
 
 #[test]
+fn order_preserves_uninterpreted_extension_payloads_byte_for_byte() {
+    for properties in [
+        UNKNOWN_EXTENSION_PRES_PROPS,
+        NESTED_EXTENSION_PRES_PROPS,
+        WRONG_URI_PAYLOAD_PRES_PROPS,
+        DUPLICATE_EXTENSION_PRES_PROPS,
+    ] {
+        let bytes = with_pres_props(&fixture(), properties);
+        let output = reordered_bytes(&bytes);
+        assert_eq!(member_bytes(&output, "/ppt/presProps.xml"), properties);
+        assert_eq!(texts(&fresh(&output)), ["B", "C", "A"]);
+    }
+}
+
+#[test]
 fn order_refuses_unsafe_presentation_properties_atomically() {
     let cases = [
-        ("unknown extension", UNKNOWN_EXTENSION_PRES_PROPS),
-        ("nested extension payload", NESTED_EXTENSION_PRES_PROPS),
         ("markup compatibility content", MCE_PRES_PROPS),
-        ("wrong extension payload", WRONG_URI_PAYLOAD_PRES_PROPS),
-        ("duplicate extension", DUPLICATE_EXTENSION_PRES_PROPS),
         ("foreign laser child", FOREIGN_LASER_CHILD_PRES_PROPS),
         (
             "relationship laser attribute",

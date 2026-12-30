@@ -7,6 +7,7 @@
 
 mod dom;
 mod props;
+mod revisions;
 mod table_look;
 mod text_boxes;
 pub(crate) mod theme;
@@ -736,7 +737,7 @@ impl<'p> Reader<'p, '_> {
         };
         let mut blocks = Vec::with_capacity(Self::direct_blocks(body));
         let mut sections = Vec::new();
-        self.body_blocks(body, context, &mut blocks, &mut sections)?;
+        self.body_blocks(body, context, &mut blocks, &mut sections, &mut false)?;
         let final_section = match body.child("sectPr") {
             Some(properties) => self.section(properties, part, blocks.len(), sections.len())?,
             None => default_section(blocks.len()),
@@ -755,14 +756,22 @@ impl<'p> Reader<'p, '_> {
         context: Context<'_>,
         blocks: &mut Vec<Block>,
         sections: &mut Vec<Section>,
+        join: &mut bool,
     ) -> Result<()> {
         for node in parent.elements() {
             match node.name() {
                 "p" => {
-                    let paragraph = self.paragraph(node, context)?;
-                    blocks.push(Block::Paragraph(paragraph));
+                    let (paragraph, join_next) = self.paragraph(node, context)?;
+                    if *join && let Some(Block::Paragraph(previous)) = blocks.last_mut() {
+                        previous.inlines.extend(paragraph.inlines);
+                        previous.mark = paragraph.mark;
+                    } else {
+                        blocks.push(Block::Paragraph(paragraph));
+                    }
+                    *join = join_next;
                     if let Some(properties) = node.child("pPr").and_then(|ppr| ppr.child("sectPr"))
                     {
+                        *join = false;
                         sections.push(self.section(
                             properties,
                             context.part,
@@ -775,15 +784,16 @@ impl<'p> Reader<'p, '_> {
                 "sdt" => {
                     self.content_control(context)?;
                     if let Some(content) = node.child("sdtContent") {
-                        self.body_blocks(content, context, blocks, sections)?;
+                        self.body_blocks(content, context, blocks, sections, join)?;
                     }
                 },
+                "del" | "moveFrom" => self.accepted_deletion(),
                 "customXml" | "ins" | "moveTo" => {
-                    self.body_blocks(node, context, blocks, sections)?;
+                    self.body_blocks(node, context, blocks, sections, join)?;
                 },
                 "AlternateContent" => {
                     if let Some(choice) = node.child("Choice").or_else(|| node.child("Fallback")) {
-                        self.body_blocks(choice, context, blocks, sections)?;
+                        self.body_blocks(choice, context, blocks, sections, join)?;
                     }
                 },
                 "permStart" => self.ids.unread.element(Aspect::ContentControls, node),
@@ -821,7 +831,7 @@ impl<'p> Reader<'p, '_> {
         };
         let mut blocks = Vec::with_capacity(capacity);
         let mut sections = Vec::new();
-        self.body_blocks(parent, context, &mut blocks, &mut sections)?;
+        self.body_blocks(parent, context, &mut blocks, &mut sections, &mut false)?;
         if blocks.is_empty() {
             blocks.push(Block::Paragraph(Paragraph::default()));
         }
@@ -879,7 +889,8 @@ impl<'p> Reader<'p, '_> {
                     .collect()
             })
             .unwrap_or_default();
-        let row_nodes = row_nodes(node);
+        let mut row_nodes = row_nodes(node);
+        row_nodes.retain(|row| !self.removed(*row));
         let mut rows = Vec::with_capacity(row_nodes.len());
         let mut layout = None;
         for &row in &row_nodes {
@@ -887,6 +898,9 @@ impl<'p> Reader<'p, '_> {
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
+                if self.removed(cell) {
+                    continue;
+                }
                 cells.push(Cell {
                     props: props::cell(cell.child("tcPr"), &self.ids),
                     blocks: self.blocks(cell, context)?,
@@ -901,11 +915,14 @@ impl<'p> Reader<'p, '_> {
         Ok(Table { props, grid, rows })
     }
 
-    fn paragraph(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Paragraph> {
+    fn paragraph(&mut self, node: Node<'_>, context: Context<'_>) -> Result<(Paragraph, bool)> {
         let location = self.location(context.story);
         let properties = node.child("pPr");
         let props = props::paragraph(properties, &self.ids);
-        let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
+        let rpr = properties.and_then(|ppr| ppr.child("rPr"));
+        let mut mark = props::run(rpr, &self.ids);
+        let (owner, join) = self.paragraph_mark(rpr);
+        mark.revision = owner;
         // Count runs known to emit an inline. A host or the first note
         // paragraph often contains just text and a separate citation run.
         // Missing reference targets contribute nothing.
@@ -924,11 +941,14 @@ impl<'p> Reader<'p, '_> {
             .count();
         let mut inlines = Vec::with_capacity(runs);
         self.inlines(node, context, location, &mut inlines)?;
-        Ok(Paragraph {
-            props,
-            mark,
-            inlines,
-        })
+        Ok((
+            Paragraph {
+                props,
+                mark,
+                inlines,
+            },
+            join,
+        ))
     }
 
     fn note_reference(&self, child: Node<'_>) -> Option<(NoteKind, usize)> {
@@ -981,16 +1001,13 @@ impl<'p> Reader<'p, '_> {
                     self.field(code, node, context, location, inlines)?;
                 },
                 "ins" | "moveTo" | "del" | "moveFrom" => {
-                    let kind = if matches!(node.name(), "ins" | "moveTo") {
-                        RevisionKind::Inserted
-                    } else {
-                        RevisionKind::Deleted
-                    };
-                    let revision = Revision {
-                        kind,
-                        author: node.attr("author").unwrap_or_default().to_owned(),
-                        date: node.attr("date").and_then(parse_date),
-                    };
+                    let revision = revisions::revision(node);
+                    if let (Some(outer), Some(inner)) = (context.revision, revision.as_ref())
+                        && outer.kind != inner.kind
+                    {
+                        self.overlapping_edits();
+                        continue;
+                    }
                     if node.name().starts_with("move") {
                         self.loss_once(
                             Aspect::TrackedChanges,
@@ -1000,7 +1017,11 @@ impl<'p> Reader<'p, '_> {
                         )?;
                     }
                     let inner = Context {
-                        revision: Some(&revision),
+                        revision: if context.deleted() {
+                            context.revision
+                        } else {
+                            revision.as_ref()
+                        },
                         ..context
                     };
                     self.inlines(node, inner, location, inlines)?;
@@ -1050,7 +1071,7 @@ impl<'p> Reader<'p, '_> {
                     }
                 },
                 "oMath" | "oMathPara" => {
-                    self.math(node, location, inlines)?;
+                    self.math(node, context, location, inlines)?;
                 },
                 _ => {},
             }
@@ -1083,15 +1104,22 @@ impl<'p> Reader<'p, '_> {
     }
 
     /// Office Math is lowered to the neutral LaTeX equation representation.
-    fn math(&mut self, node: Node<'_>, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
+    fn math(
+        &mut self,
+        node: Node<'_>,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let props = RunProps {
+            revision: context.revision.cloned(),
+            ..Default::default()
+        };
         #[cfg(feature = "equation")]
         {
             let source = node.find("oMath").unwrap_or(node).xml_fragment();
             if let Ok(latex) = litchi_equation::omml_to_latex(&source, &self.equation_limits) {
-                inlines.push(Inline::Equation {
-                    latex,
-                    props: RunProps::default(),
-                });
+                inlines.push(Inline::Equation { latex, props });
                 return Ok(());
             }
         }
@@ -1100,10 +1128,7 @@ impl<'p> Reader<'p, '_> {
         self.recorder
             .degraded(Aspect::Equations, location, Cause::Flattened)?;
         if !text.is_empty() {
-            inlines.push(Inline::Text {
-                text,
-                props: RunProps::default(),
-            });
+            inlines.push(Inline::Text { text, props });
         }
         Ok(())
     }
@@ -1142,6 +1167,7 @@ impl<'p> Reader<'p, '_> {
                 std::mem::take(&mut props)
             };
             match child.name() {
+                "delText" | "delInstrText" if !context.deleted() => self.accepted_deletion(),
                 "t" | "delText" => {
                     let text = child.text();
                     if !text.is_empty() {
@@ -1287,7 +1313,7 @@ impl<'p> Reader<'p, '_> {
             if let Some(textbox) = frame.find("txbxContent") {
                 self.box_references(frame, location)?;
                 inlines.push(Inline::TextBox {
-                    text: textbox.text(),
+                    text: textbox.text_except(&|node| self.removed(node)),
                     floating: anchored.then(|| anchor(frame)),
                     props: props.clone(),
                 });

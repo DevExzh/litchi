@@ -19,7 +19,12 @@ properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
 In XLS, you can change or remove any cell in a shared formula. The other
-cells keep their formulas. To replace an array or a what-if data table
+cells keep their formulas. This also works for shared columns with more
+than 255 cells. When you shift cells through a shared formula, surviving
+formulas follow their inputs. If a referenced cell is deleted, Excel shows
+`#REF!` for that reference.
+
+To replace an array or a what-if data table
 with ordinary values or formulas, select its entire output range, such as
 `/Sheet1/C4:C7`. Use the same range to clear or remove the results.
 Selecting only part of the group reports the range to use.
@@ -847,6 +852,14 @@ out of Excel’s Unhide dialog.
 By default, a duplicate name fails (`ifExists=error`). With
 `ifExists=skip`, a matching name returns the existing tab’s path and
 leaves the entire workbook unchanged. Use `set` to change that tab.
+
+Removing an XLSX worksheet also removes the parts only that sheet used,
+including its drawings, charts and their cached values. Shared parts and
+parts that were already unlinked stay in the file. The shared string
+table can retain cell text, and `docProps/app.xml` can retain the sheet
+name. Before sharing the file, also check for pictures from cells in
+`xl/richData`, connection details in `xl/connections.xml` and Power Query
+data in `customXml`. These can outlive the sheet.
 
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
