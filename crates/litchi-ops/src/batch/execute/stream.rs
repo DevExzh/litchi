@@ -442,7 +442,7 @@ impl File {
                             && (item.props.is_none()
                                 || !matches!(
                                     self.format(),
-                                    Some(FileFormat::Xls | FileFormat::Xlsx)
+                                    Some(FileFormat::Xls | FileFormat::Xlsx | FileFormat::Docx)
                                 )) =>
                     {
                         let path = match remove_fields(&item) {
