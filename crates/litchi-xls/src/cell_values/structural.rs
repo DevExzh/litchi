@@ -249,6 +249,7 @@ pub(super) fn update_shared_strings(
     )
 }
 
+mod anchors;
 mod band;
 pub(super) use band::axis::updates as result_updates;
 pub(super) use band::axis::{Caches, formula_observer};
@@ -2056,7 +2057,7 @@ fn rewrite_worksheet(
     let worksheet = workbook
         .get(start..end)
         .ok_or_else(|| Error::InvalidData("worksheet range is outside Workbook".into()))?;
-    let replacement = rebuild_sheet(
+    let mut replacement = rebuild_sheet(
         worksheet,
         start,
         sheet,
@@ -2065,6 +2066,7 @@ fn rewrite_worksheet(
         layout,
         shared_strings,
     )?;
+    anchors::retarget(&mut replacement, source, operations)?;
     replace_range_and_adjust_bounds(workbook, start, end, &replacement)
 }
 
