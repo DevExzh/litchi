@@ -10020,24 +10020,6 @@
     },
     {
       "subject": "operation",
-      "verb": "move",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "slide",
-      "context": "positional-owner",
-      "code": "unsupported_capability",
-      "followUp": "PPTX positional-owner slide ordering",
-      "reason": "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "slide",
       "context": "canonical-target",

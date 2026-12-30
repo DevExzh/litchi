@@ -219,7 +219,7 @@ impl SourceBackedPresentationEditor {
         // the physical source limit before any semantic or protection parser.
         crate::source_limits::validate_xml_limits(presentation_xml, self.limits)?;
         reject_package_features(&self.package, presentation_xml)?;
-        map_order_refusal(super::order::validate_source_order_publication(
+        map_order_refusal(super::order::validate_removal_publication(
             &self.package,
             presentation.partname(),
         ))?;
@@ -368,7 +368,7 @@ pub(super) fn validate_primary_root(
     }
     crate::source_limits::validate_xml_limits(root, package.read_limits())?;
     reject_package_features(package, root)?;
-    map_order_refusal(super::order::validate_source_order_publication(
+    map_order_refusal(super::order::validate_removal_publication(
         package,
         presentation,
     ))?;

@@ -3554,7 +3554,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 8] = [
+static PPTX_WRITE_GAPS: [GapSpec; 6] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3575,26 +3575,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 8] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Slide,
-            context: "positional-owner",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX positional-owner slide ordering",
-        reason: "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Slide,
-            context: "positional-owner",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX positional-owner slide ordering",
-        reason: "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Remove,

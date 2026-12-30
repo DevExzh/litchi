@@ -1907,6 +1907,8 @@ fn pptx_reports_selection_and_structural_writes() {
         ("add", "shape", "non-append-placement"),
         ("remove", "shape", "dependency-topology"),
         ("remove", "slide", "dependency-topology"),
+        ("move", "slide", "positional-owner"),
+        ("swap", "slide", "positional-owner"),
         ("remove", "shape", "master-or-layout"),
         ("add", "shape", "non-slide-parent"),
         ("set", "table", "merged-table-dividers"),
@@ -1920,25 +1922,6 @@ fn pptx_reports_selection_and_structural_writes() {
                 }
         }));
     }
-    for (verb, context) in [("move", "positional-owner"), ("swap", "positional-owner")] {
-        let gap = caps
-            .gaps()
-            .find(|gap| {
-                gap.subject()
-                    == litchi_ops::capabilities::Subject::OperationWire {
-                        verb,
-                        element: "slide",
-                        context,
-                    }
-            })
-            .unwrap_or_else(|| panic!("source-backed slide {verb} remains an explicit gap"));
-        assert_eq!(gap.code(), Code::UnsupportedCapability);
-        assert_eq!(gap.follow_up(), "PPTX positional-owner slide ordering");
-        assert_eq!(
-            gap.reason(),
-            "Unknown presentation extensions and numbered slide ranges can depend on slide order, so remove those dependencies before reordering slides."
-        );
-    }
     assert!(
         caps.gaps()
             .find(|gap| {
@@ -1951,13 +1934,11 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .is_none()
     );
-    for (context, follow_up, reason) in [
-        (
-            "canonical-target",
-            "PPTX equivalent relationship-target spellings",
-            "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
-        ),
-    ] {
+    for (context, follow_up, reason) in [(
+        "canonical-target",
+        "PPTX equivalent relationship-target spellings",
+        "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first.",
+    )] {
         let gap = caps
             .gaps()
             .find(|gap| {

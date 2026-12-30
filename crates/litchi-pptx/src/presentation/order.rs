@@ -218,7 +218,7 @@ impl SourceBackedPresentationEditor {
         self.package.check_execution()?;
         if patch.is_changed() {
             validate_for_rewrite(&current)?;
-            validate_effective_publication_source(&self.package, &current.presentation_uri)?;
+            validate_source_order_publication(&self.package, &current.presentation_uri)?;
             let replacement = target.xml.edited_bytes().ok_or_else(|| {
                 Error::Invalid("source-backed slide-order target has no replacement".into())
             })?;
@@ -558,7 +558,7 @@ pub(super) fn validate_source_order_root(
             other => other,
         },
     )?;
-    validate_effective_publication_source(package, presentation_uri)
+    validate_source_order_publication(package, presentation_uri)
 }
 
 /// Validate the retained package boundary before a primary root/order
@@ -567,12 +567,22 @@ pub(super) fn validate_source_order_publication(
     package: &litchi_opc::SourceBackedPackage,
     presentation_uri: &PackURI,
 ) -> Result<()> {
-    validate_effective_publication_source(package, presentation_uri)
+    validate_effective_publication_source(package, presentation_uri, false)
+}
+
+/// Deletion changes the number of available positions. A range can lose
+/// an endpoint and a retained extension can refer to a missing slide.
+pub(super) fn validate_removal_publication(
+    package: &litchi_opc::SourceBackedPackage,
+    presentation_uri: &PackURI,
+) -> Result<()> {
+    validate_effective_publication_source(package, presentation_uri, true)
 }
 
 fn validate_effective_publication_source(
     package: &litchi_opc::SourceBackedPackage,
     presentation_uri: &PackURI,
+    removing: bool,
 ) -> Result<()> {
     package.validate_topology_source_boundary()?;
     if presentation_uri.as_str() != "/ppt/presentation.xml" {
@@ -613,7 +623,7 @@ fn validate_effective_publication_source(
             },
         ));
     }
-    validate_positional_metadata(package)?;
+    validate_positional_metadata(package, removing)?;
     Ok(())
 }
 
@@ -623,7 +633,10 @@ enum MetadataOwner {
     PresentationProperties,
 }
 
-fn validate_positional_metadata(package: &litchi_opc::SourceBackedPackage) -> Result<()> {
+fn validate_positional_metadata(
+    package: &litchi_opc::SourceBackedPackage,
+    removing: bool,
+) -> Result<()> {
     let context = package.execution_context();
     let view_limits = crate::view_properties::Limits::from_source_limits(package.read_limits());
     let presentation_limits =
@@ -650,6 +663,12 @@ fn validate_positional_metadata(package: &litchi_opc::SourceBackedPackage) -> Re
             },
             MetadataOwner::PresentationProperties => {
                 inspect_presentation_properties_xml(data.as_bytes(), context.as_ref())?;
+                // PowerPoint keeps numbered ranges at the same positions.
+                // A permutation leaves every position and slide ID valid,
+                // including in extensions the strict codec cannot project.
+                if !removing {
+                    continue;
+                }
             },
         }
         check_execution_context(context.as_ref())?;
@@ -662,10 +681,12 @@ fn validate_positional_metadata(package: &litchi_opc::SourceBackedPackage) -> Re
                 .map_err(|error| {
                     metadata_refusal(owner, format!("view properties parse failed: {error}"))
                 })?;
-                if properties
-                    .outline
-                    .as_ref()
-                    .is_some_and(|outline| !outline.slides.is_empty())
+                // Outline collapse flags follow relationship IDs, independent of position.
+                if removing
+                    && properties
+                        .outline
+                        .as_ref()
+                        .is_some_and(|outline| !outline.slides.is_empty())
                 {
                     return Err(metadata_refusal(
                         owner,
@@ -1192,9 +1213,8 @@ fn reject_root_features(xml: &[u8], context: Option<&ExecutionContext>) -> Resul
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut roots = 0usize;
-    // Whether the root's `p:extLst` is open: its `p:ext` children must name
-    // non-positional extensions or the section list, whose membership slide
-    // order and removal maintain.
+    // Only the section list needs a splice. All other root extensions
+    // retain their exact XML, including references to stable slide IDs.
     let mut extension_list = false;
     let mut section_extension = false;
     let mut sections = false;
@@ -1216,10 +1236,7 @@ fn reject_root_features(xml: &[u8], context: Option<&ExecutionContext>) -> Resul
                 let section = uri.as_deref() == Some(crate::opened::SECTION_EXTENSION_URI);
                 if !is_presentation_namespace(&namespace)
                     || element.name().local_name().as_ref() != b"ext"
-                    || !(section
-                        || uri.as_deref().is_some_and(|uri| {
-                            crate::opened::NON_POSITIONAL_EXTENSIONS.contains(&uri)
-                        }))
+                    || uri.as_deref().is_none_or(str::is_empty)
                 {
                     return Err(refusal(
                         SlideOrderRefusal::PositionalOwner,
