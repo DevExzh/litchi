@@ -68,7 +68,7 @@ fn removals_report_the_affected_link_and_custom_show_per_item() {
             let messages = report["results"][index]["warnings"].to_string();
             assert!(
                 messages.contains(action)
-                    && messages.contains("hyperlink 31")
+                    && messages.contains("Content Placeholder 2")
                     && messages.contains("slide 2"),
                 "{messages}"
             );

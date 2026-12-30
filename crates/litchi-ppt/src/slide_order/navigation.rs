@@ -375,7 +375,7 @@ enum Change {
 pub(super) struct Navigation {
     links: HashMap<u32, Change>,
     owners: HashMap<u32, u32>,
-    sites: Vec<(u32, u32)>,
+    sites: Vec<(u32, u32, Option<Arc<str>>)>,
 }
 
 impl Navigation {
@@ -393,7 +393,7 @@ impl Navigation {
         }) {
             self.owners.entry(id).or_insert(owner);
             if matches!(self.links.get(&id), Some(Change::Removed(..))) {
-                self.sites.push((id, owner));
+                self.sites.push((id, owner, None));
             }
         } else {
             // A shared definition with conflicting actions is ambiguous.

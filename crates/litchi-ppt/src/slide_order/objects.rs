@@ -124,6 +124,7 @@ impl Uses {
             _ => return Ok(()),
         }
 
+        let first = self.navigation.site_count();
         for child in wire::children(record)? {
             let child = child?;
             if depth > 1
@@ -137,6 +138,9 @@ impl Uses {
             } else {
                 self.scan(child, depth - 1)?;
             }
+        }
+        if ty == 0xf004 && first != self.navigation.site_count() {
+            self.navigation.label_drawing(record, first);
         }
         Ok(())
     }

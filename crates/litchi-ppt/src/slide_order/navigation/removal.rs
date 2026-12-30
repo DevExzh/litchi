@@ -14,6 +14,31 @@ impl SlideRemovals {
 }
 
 impl Navigation {
+    pub(in crate::slide_order) fn site_count(&self) -> usize {
+        self.sites.len()
+    }
+
+    // Only read a label for a shape that owns an affected action.
+    pub(in crate::slide_order) fn label_drawing(&mut self, shape: &[u8], first: usize) {
+        use crate::odraw::{
+            Limits, Record,
+            prop::{Id, Props},
+        };
+        let limits = Limits::default();
+        if let Ok(Some(opt)) = super::blank::find_nested(shape, &[0xf00b])
+            && let Ok((record, _)) = Record::parse(opt, 0, limits)
+            && let Ok(props) = Props::parse(&record, limits)
+            && let Some(name) = props
+                .get_binary(Id::GroupName)
+                .and_then(crate::odraw::utf16z_string)
+        {
+            let name = std::sync::Arc::<str>::from(name);
+            for site in &mut self.sites[first..] {
+                site.2 = Some(name.clone());
+            }
+        }
+    }
+
     pub(in crate::slide_order) fn redirect(
         &mut self,
         source: &document_structure::Snapshot,
@@ -43,9 +68,9 @@ impl Navigation {
                 number -= 1;
             }
         }
-        self.sites.sort_unstable();
+        self.sites.sort_unstable_by_key(|s| (s.0, s.1));
         self.sites.dedup();
-        for &(id, owner) in &self.sites {
+        for (id, owner, name) in self.sites.drain(..) {
             let Some(Change::Removed(position, _)) = self.links.get(&id) else {
                 continue;
             };
@@ -58,8 +83,9 @@ impl Navigation {
                 Some(number) => format!("slide {number}"),
                 None => format!("page with persist ID {owner}"),
             };
+            let name = name.unwrap_or_else(|| format!("hyperlink {id}").into());
             warnings.push(format!(
-                "{action} jump from \"hyperlink {id}\" on {place} after removing slide {}.",
+                "{action} jump from {name:?} on {place} after removing slide {}.",
                 position.get() + 1
             ));
         }
