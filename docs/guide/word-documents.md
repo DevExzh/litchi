@@ -360,10 +360,10 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
-Litchi's acceptance removes picture and note references from the document
-body. The package can still contain their data. Before converting a DOCX
-to binary DOC, settle its deletions. That conversion can expose deleted
-text as ordinary text.
+While a deletion is pending, the package keeps its pictures and notes so
+you can reject it. Accepting the deletion removes pictures and notes that
+lose their last reference. Before converting a DOCX to binary DOC, settle
+its deletions. That conversion can expose deleted text as ordinary text.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
