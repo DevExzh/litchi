@@ -304,9 +304,9 @@ and `tcPrChange` respectively with the same three suffixes. Their prefixed
 IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
 the current formatting alone would lose previous settings.
 
-To track a DOCX insertion, add a paragraph to `/body` or a run to a
+To track a DOCX text insertion, add a paragraph to `/body` or a run to a
 direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracked additions are unavailable in cells,
+inside a smart tag. Tracked text additions are unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -367,13 +367,31 @@ to the first new marker. Read run paths again after replacing text.
 Formatting changes keep the previous properties for rejection.
 `revision.type=format` is optional for formatting alone.
 
+A tracked search can replace text beside fields and content controls.
+If a match inside a simple field or control blocks the edit, the error
+identifies its location. Narrow the search to an editable paragraph.
 A search at `/` also examines other stories. If a match lies in a header,
 footer or note, use `/body` to track just the main document. Review another
 author's insertion or pending formatting change before editing it. With
 `--unsupported warn`, a skipped tracking property can leave an ordinary
 edit. Use strict mode when tracking is required.
 
-To track a removal, supply revision metadata on a direct body paragraph
+In a main-document table, add or remove a row or cell with the same
+revision metadata. For example, these commands append a row, insert a
+cell in the first row and mark the second row for deletion.
+
+```sh
+litchi add draft.docx '/body/tbl[1]' --type row --prop revision.author=Ada
+litchi add draft.docx '/body/tbl[1]/tr[1]' --type cell --prop text=Proposed --prop revision.author=Ada
+litchi remove draft.docx '/body/tbl[1]/tr[2]' --prop revision.author=Ada
+```
+
+Each change belongs to the entire row or cell. A tracked cell addition
+leaves the other rows and the table grid alone. Pending deletions still
+occupy their positions until acceptance. Removing your own pending
+insertion cancels it. Review another author's insertion before removing it.
+
+To track a text removal, supply revision metadata on a direct body paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
 and list Ada's deletions.
 
