@@ -171,7 +171,7 @@ impl Edit {
             return Ok(Commit::new(source.clone(), self.source, 1, Vec::new()));
         }
         edit::ensure_changed_publication_allowed(source)?;
-        let (bytes, cut, anchors) = body_segments(source)?;
+        let (bytes, mut cut, anchors) = body_segments(source)?;
         let mut items = pieces(&anchors, &cut)?;
         let slot = |items: &[Piece], n: Position| {
             items
@@ -234,7 +234,7 @@ impl Edit {
                 Kind::Fixed => {},
             }
         }
-        let splice = |restore: bool| {
+        let splice = |cut: &Segments, restore: bool| {
             let mut output = part(&bytes, 0..start)?.to_vec();
             let mut previous = Some(start);
             let mut row = false;
@@ -249,7 +249,7 @@ impl Edit {
                 } else {
                     if restore && Some(p.range.start) != previous && p.kind != Kind::Fixed {
                         output.extend_from_slice(br"\pard\plain ");
-                        replay(&bytes, &cut, p.range.start, &mut output)?;
+                        replay(&bytes, cut, p.range.start, &mut output)?;
                     } else if Some(p.range.start) != previous
                         && (output.ends_with(br"\par") || output.ends_with(br"\row"))
                         && (super::needs_delimiter(&bytes, p.range.start)
@@ -290,8 +290,22 @@ impl Edit {
             edit::run_fields::verify_revisions(source, &next)?;
             Ok(next)
         };
-        let next = match splice(false) {
-            Err(first) if !cut.controls.is_empty() => splice(true).map_err(|_| first)?,
+        let next = match splice(&cut, false) {
+            Err(first) if !cut.controls.is_empty() || !source.tables().is_empty() => {
+                let reason = if matches!(first, Error::Rtf(crate::Error::MalformedDocument(_))) {
+                    // Row definitions are not inherited paragraph formatting. Replaying
+                    // them after the splice could start a second row or merge two grids.
+                    let mut blocks = cut.blocks.iter().peekable();
+                    cut.controls.retain(|(span, _)| {
+                        while blocks.next_if(|b| b.range.end <= span.start).is_some() {}
+                        blocks.peek().is_some_and(|b| b.paragraph)
+                    });
+                    boundary()
+                } else {
+                    first
+                };
+                splice(&cut, true).map_err(|_| reason)?
+            },
             result => result?,
         };
         drop(bytes);

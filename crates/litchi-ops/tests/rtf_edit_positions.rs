@@ -287,3 +287,17 @@ fn a_legacy_byte_before_a_table_does_not_require_utf8_for_list_labels() {
             .starts_with(b"{\\rtf1\\ansi\\ansicpg1252\\pard caf\xe9\\par")
     );
 }
+
+#[test]
+fn moving_a_bare_paragraph_past_a_floating_table_restores_body_state() {
+    let src = concat!(
+        r"{\rtf1\ansi\pard\plain Start\par Bare\par",
+        r"\trowd\tpvpara\tphmrg\tposx211\cellx1000\pard\intbl A\cell\row",
+        r"\pard End\par}",
+    );
+    let moved = open_bytes(src.as_bytes())
+        .unwrap()
+        .move_to("/body/p[2]", Placement::before("/body/p[3]").unwrap())
+        .unwrap();
+    assert_eq!(moved.view(Mode::Text).unwrap(), "Start\nA\nBare\nEnd\n");
+}
