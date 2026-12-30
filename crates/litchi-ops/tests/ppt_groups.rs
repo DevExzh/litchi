@@ -1,0 +1,323 @@
+//! Drawing identities and geometry through an OfficeArt group boundary.
+#![cfg(feature = "ppt")]
+
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, Props};
+
+const REAL: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-visual-objects.ppt");
+const GROUP: &str = "/slide[5]/group[1]";
+const SLIDE: &str = "/slide[1]";
+
+fn property(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|v| v.key() == key)
+        .unwrap_or_else(|| panic!("{path} lacks {key}"))
+        .to_string()
+}
+
+fn blank() -> File {
+    litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+}
+
+fn add(kind: &'static str, props: &[(&'static str, &'static str)]) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some(SLIDE.into());
+    item.kind = Some(kind.into());
+    item.props = Some(Props::from_wire(props.iter().copied()));
+    item
+}
+
+fn group() -> BatchItem<'static> {
+    add(
+        "group",
+        &[("name", "Pair"), ("shapes", "3,/slide[1]/shape[1]")],
+    )
+}
+
+fn drawings() -> [BatchItem<'static>; 3] {
+    [("First", "1in"), ("Middle", "3in"), ("Last", "5in")].map(|(name, x)| {
+        add(
+            "shape",
+            &[
+                ("name", name),
+                ("text", name),
+                ("x", x),
+                ("width", "1in"),
+                ("height", "1in"),
+            ],
+        )
+    })
+}
+
+#[test]
+fn group_uses_the_frontmost_slot_and_keeps_each_id() {
+    let file = blank()
+        .batch(drawings(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let first = property(&file, "/slide[1]/shape[1]", "id");
+    let last = property(&file, "/slide[1]/shape[3]", "id");
+    let mut ungroup = BatchItem::new("set");
+    ungroup.path = Some("/slide[1]/group[1]".into());
+    ungroup.props = Some(Props::from_wire([("ungroup", "true")]));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let grouped = file.batch([group()], mode).unwrap();
+        let page = grouped.file();
+        let path = "/slide[1]/group[1]";
+        assert_eq!(property(page, path, "name"), "Pair");
+        assert_eq!(property(page, path, "zorder"), "2");
+        assert_eq!(property(page, "/slide[1]/group[1]/shape[1]", "id"), first);
+        assert_eq!(property(page, "/slide[1]/group[1]/shape[2]", "id"), last);
+        assert_eq!(property(page, "/slide[1]/shape[1]", "name"), "Middle");
+        assert!(page.remove(path).unwrap().get(path).is_err());
+        let result = file.batch([group(), ungroup.clone()], mode).unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|i| matches!(i, ItemResult::Applied(_)))
+        );
+        let reopened = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(property(&reopened, "/slide[1]/shape[2]", "id"), first);
+        assert_eq!(property(&reopened, "/slide[1]/shape[3]", "id"), last);
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn turned_and_mirrored_office_group_promotes_members_at_their_slide_positions() {
+    let file = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let file = file
+        .set(GROUP, Props::from_wire([("rotation", "90")]))
+        .unwrap();
+    let file = file
+        .set(GROUP, Props::from_wire([("flipH", "true")]))
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some(GROUP.into());
+    item.props = Some(Props::from_wire([("ungroup", "true")]));
+    let result = file.batch([item], BatchMode::Atomic).unwrap();
+    let page = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+    for (item, left, top) in [
+        ("shape[2]", 306, 18),
+        ("shape[3]", 414, 522),
+        ("connector[1]", 324, 252),
+    ] {
+        let path = format!("/slide[5]/{item}");
+        let frame = page.get(&path).unwrap();
+        for (key, n) in [("x", left), ("y", top)] {
+            let value = frame
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert!(
+                matches!(value.value(),litchi_ops::node::Value::Length(l) if l.emu()==n*12700),
+                "{path} {key} = {value}"
+            );
+        }
+        assert_eq!(property(&page, &path, "rotation"), "90");
+        assert_eq!(property(&page, &path, "flipH"), "true");
+    }
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(&page)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    let grouped = page
+        .add(
+            "/slide[5]",
+            NewNode::wire("group").prop(Key::wire("shapes"), "1,2,3"),
+        )
+        .unwrap();
+    assert!(grouped.file.get("/slide[5]/group[1]/connector[1]").is_ok());
+}
+
+#[test]
+fn ungroup_validates_the_full_request_before_dissolving() {
+    let file = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    assert_eq!(
+        file.set(GROUP, Props::from_wire([("ungroup", "false")]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        REAL
+    );
+    for mut pairs in [
+        [("UnGroup", "true"), ("name", "Kept")],
+        [("name", "Kept"), ("UnGroup", "true")],
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(GROUP.into());
+        item.props = Some(Props::from_wire(pairs));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = file.batch_with([item.clone()], &options).unwrap();
+            assert_eq!(property(result.file(), GROUP, "name"), "Kept");
+        }
+        for (key, value) in &mut pairs {
+            if *key == "UnGroup" {
+                *value = "maybe";
+            }
+        }
+        let error = file.set(GROUP, Props::from_wire(pairs)).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("UnGroup"));
+    }
+    let file = blank()
+        .batch(drawings(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    for shapes in ["1,1", "1,2,1", "1,4"] {
+        assert_eq!(
+            file.add(
+                SLIDE,
+                NewNode::wire("group").prop(Key::wire("shapes"), shapes)
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn dump_regroups_members_in_place_and_keeps_connector_ends() {
+    let source = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let file = blank()
+        .batch(
+            [
+                drawings()[0].clone(),
+                drawings()[1].clone(),
+                add(
+                    "connector",
+                    &[("from", "/slide[1]/shape[1]"), ("to", "/slide[1]/shape[2]")],
+                ),
+                add("group", &[("shapes", "1,2,3"), ("name", "Back")]),
+                drawings()[2].clone(),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for (s, path) in [(&source, GROUP), (&file, "/slide[1]/group[1]")] {
+            let replay = litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(s.dump().unwrap().into_items(), mode)
+                .unwrap();
+            assert!(
+                replay
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, ItemResult::Applied(_)))
+            );
+            for key in ["zorder", "name", "x", "width"] {
+                assert_eq!(
+                    property(s, path, key),
+                    property(replay.file(), path, key),
+                    "{path} {key}"
+                );
+            }
+            if path != GROUP {
+                for (key, member) in [("startShape", 1), ("endShape", 2)] {
+                    let child = format!("{path}/shape[{member}]");
+                    let connector = format!("{path}/connector[1]");
+                    assert_eq!(
+                        property(replay.file(), &connector, key),
+                        property(replay.file(), &child, "id")
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grouped_pictures_survive_ungroup_and_are_discarded_on_removal() {
+    let picture = add(
+        "picture",
+        &[(
+            "src",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/equations/x-squared.png"
+            ),
+        )],
+    );
+    let table = add("table", &[("rows", "2"), ("cols", "2")]);
+    let file = blank()
+        .batch([table, picture, drawings()[0].clone()], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let error = file
+        .add(
+            SLIDE,
+            NewNode::wire("group").prop(Key::wire("ShApEs"), "1,2"),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("tables"), "{error}");
+    assert_eq!(error.property_wire(), Some("ShApEs"));
+    let path = "/slide[1]/group[1]";
+    let file = file
+        .add(
+            SLIDE,
+            NewNode::wire("group").prop(Key::wire("shapes"), "2,3"),
+        )
+        .unwrap()
+        .file;
+    file.get("/slide[1]/group[1]/picture[1]").unwrap();
+    let ungrouped = file
+        .set(path, Props::from_wire([("ungroup", "true")]))
+        .unwrap();
+    ungrouped.get("/slide[1]/picture[1]").unwrap();
+    let removed = file.remove(path).unwrap();
+    let data = include_bytes!("../../../test-data/equations/x-squared.png");
+    assert!(
+        !removed
+            .to_bytes()
+            .unwrap()
+            .windows(data.len())
+            .any(|bytes| bytes == data)
+    );
+}
+
+#[test]
+fn older_groups_can_have_compact_client_anchors_on_their_members() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/slideshow/44770.ppt").to_vec(),
+    )
+    .unwrap();
+    let path = "/slide[16]/group[1]";
+    let before = property(&file, "/slide[16]/group[1]/shape[1]", "id");
+    let ungrouped = file
+        .set(path, Props::from_wire([("ungroup", "true")]))
+        .unwrap();
+    assert_eq!(property(&ungrouped, "/slide[16]/shape[3]", "id"), before);
+}

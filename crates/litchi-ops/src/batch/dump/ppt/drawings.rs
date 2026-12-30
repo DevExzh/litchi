@@ -1,4 +1,4 @@
-//! Restore the shapes and connectors that stand directly on a slide. Every
+//! Restore shapes, connectors and groups on a slide. Every
 //! item is tried on a slide of its own first, so that a replay accepts it and
 //! a value that it does not restore gives a warning.
 use super::history::{self, History};
@@ -26,6 +26,7 @@ struct Stacked {
     /// Its position on the source slide. Placeholders that the source does
     /// not have come first.
     source: Option<usize>,
+    member: usize,
     id: u32,
     shape: bool,
 }
@@ -40,6 +41,7 @@ pub(super) struct Drawings {
     shapes: Vec<Item>,
     links: Vec<Command>,
     connectors: Vec<Item>,
+    groups: Vec<(usize, Props<'static>)>,
 }
 
 /// A kind of drawing, whether it has text, what the source reports and what
@@ -56,10 +58,18 @@ const TRIED: usize = 256;
 
 /// Whether `add` can make this kind of drawing.
 pub(super) fn supported(shape: &ShapeEnum<'_>) -> bool {
-    matches!(
-        shape,
-        ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_) | ShapeEnum::Line(_)
-    )
+    let simple = |s: &ShapeEnum<'_>| {
+        matches!(
+            s,
+            ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_) | ShapeEnum::Line(_)
+        )
+    };
+    match shape {
+        ShapeEnum::Group(group) => {
+            group.children().len() >= 2 && group.children().iter().all(simple)
+        },
+        _ => simple(shape),
+    }
 }
 
 impl Drawings {
@@ -74,6 +84,7 @@ impl Drawings {
             shapes: Vec::new(),
             links: Vec::new(),
             connectors: Vec::new(),
+            groups: Vec::new(),
         })
     }
 
@@ -98,6 +109,7 @@ impl Drawings {
             .iter()
             .map(|place| Stacked {
                 source: place.map(|place| place.source),
+                member: 0,
                 id: place.map_or(0, |place| place.id),
                 shape: true,
             })
@@ -106,6 +118,8 @@ impl Drawings {
         let parent = source.get(&format!("/slide[{}]", index + 1))?;
         // The shapes first: the paths of connected shapes count them all.
         let mut nodes = [Vec::new(), Vec::new()];
+        let mut groups = BTreeMap::new();
+        let mut members = BTreeMap::new();
         for node in children(&parent) {
             let node = node?;
             let Some(ppt) = node.as_ppt() else { continue };
@@ -114,20 +128,67 @@ impl Drawings {
             };
             if supported(shape) {
                 let at = target.shape().get();
-                // A plain line becomes a straight connector without ends:
-                // `add` cannot make a shape without a height or width.
-                let connector = is_connector(shape) || matches!(shape, ShapeEnum::Line(_));
-                nodes[usize::from(connector)].push((connector, at, node));
+                if let Some(group) = shape.as_group() {
+                    let native = art
+                        .iter()
+                        .flat_map(|d| d.shapes())
+                        .find(|s| s.id() == shape.id());
+                    let Some(native) = native else {
+                        losses.add(Loss::Shapes);
+                        continue;
+                    };
+                    if let Some(client) = native.client_data() {
+                        losses.client(client.data(), false);
+                    }
+                    let look = format(&node)?;
+                    let hidden = native
+                        .props()
+                        .get_int(odraw::prop::Id::from(0x03bf))
+                        .is_some_and(|bits| bits & 0x20002 == 0x20002);
+                    if hidden
+                        || look.get("rotation").is_some_and(|angle| angle != "0")
+                        || look.contains_key("flipH")
+                        || look.contains_key("flipV")
+                    {
+                        losses.add(Loss::Shapes);
+                        continue;
+                    }
+                    if native
+                        .props()
+                        .iter()
+                        .any(|p| !matches!(p.raw_id(), 4 | 0x380 | 0x3bf))
+                    {
+                        losses.add(Loss::Drawings);
+                    }
+                    members.extend(native.children().iter().map(|s| (s.id(), s)));
+                    groups.insert(at, (group.children().len(), look));
+                    for (i, child) in children(&node).enumerate() {
+                        let child = child?;
+                        if let Some(s) = child.as_ppt().and_then(|n| n.shape()) {
+                            let connector = is_connector(s) || matches!(s, ShapeEnum::Line(_));
+                            nodes[usize::from(connector)].push((connector, at, i, child));
+                        }
+                    }
+                } else {
+                    // A plain line becomes a straight connector without ends.
+                    let connector = is_connector(shape) || matches!(shape, ShapeEnum::Line(_));
+                    nodes[usize::from(connector)].push((connector, at, 0, node));
+                }
             }
         }
         let mut linked = Vec::new();
-        for (connector, at, node) in nodes.iter().flatten() {
-            let shape = &shapes[*at];
+        for (connector, at, member, node) in nodes.iter().flatten() {
+            let Some(shape) = node.as_ppt().and_then(|n| n.shape()) else {
+                continue;
+            };
             let id = shape.id();
-            let native = art
-                .iter()
-                .flat_map(|art| art.shapes())
-                .find(|native| native.id() == id);
+            let native = if groups.contains_key(at) {
+                members.get(&id).copied()
+            } else {
+                art.iter()
+                    .flat_map(|art| art.shapes())
+                    .find(|s| s.id() == id)
+            };
             let (kind, element) = match shape {
                 _ if *connector => ("connector", ElementKind::Connector),
                 ShapeEnum::TextBox(_) => ("textbox", ElementKind::Shape),
@@ -182,13 +243,18 @@ impl Drawings {
             }
             let position = stack
                 .iter()
-                .rposition(|below| below.source.is_none_or(|source| source < *at))
+                .rposition(|below| {
+                    below
+                        .source
+                        .is_none_or(|source| (source, below.member) < (*at, *member))
+                })
                 .map_or(0, |below| below + 1);
             if position < stack.len() {
                 push(&mut props, "zorder", (position + 1).to_string().into());
             }
             let stacked = Stacked {
                 source: Some(*at),
+                member: *member,
                 id,
                 shape: !*connector,
             };
@@ -200,13 +266,56 @@ impl Drawings {
             };
             items.push((slide, kind, props));
         }
-        if let Some(front) = front {
-            front.extend(stack.iter().rev().map(|s| s.source));
-        }
         for (id, props) in linked {
             if let Some(path) = path(&stack, slide, id) {
                 self.links.push((slide, path, props, Kept::Link));
             }
+        }
+        if !groups.is_empty() {
+            // Number the replayed drawings without placeholders.
+            // Group from front to back so earlier ordinals stay unchanged.
+            let mut number = 0;
+            let first = self.groups.len();
+            let mut collapsed = Vec::new();
+            for part in stack.chunk_by(|a, b| a.source == b.source) {
+                let group = part[0].source.and_then(|at| groups.remove(&at));
+                let mut members = Vec::new();
+                for obj in part {
+                    if obj
+                        .source
+                        .is_some_and(|i| shapes[i].as_placeholder().is_none())
+                    {
+                        number += 1;
+                        if group.is_some() {
+                            members.push(number.to_string());
+                        }
+                    }
+                }
+                if let Some((n, look)) = group {
+                    if n == members.len() {
+                        let mut props = Props::new();
+                        if let Some(name) = look.get("name").filter(|name| {
+                            !name.is_empty()
+                                && name.encode_utf16().count() <= 32767
+                                && !name.contains('\0')
+                        }) {
+                            push(&mut props, "name", name.clone().into());
+                        }
+                        push(&mut props, "shapes", members.join(",").into());
+                        self.groups.push((slide, props));
+                        collapsed.push(part[0].source);
+                        continue;
+                    }
+                    losses.add(Loss::Shapes);
+                }
+                collapsed.extend(part.iter().map(|s| s.source));
+            }
+            if let Some(front) = front {
+                front.extend(collapsed.into_iter().rev());
+            }
+            self.groups[first..].reverse();
+        } else if let Some(front) = front {
+            front.extend(stack.iter().rev().map(|s| s.source));
         }
         Ok(())
     }
@@ -368,6 +477,15 @@ impl Drawings {
                     super::keep(out, history, losses, link);
                 }
             }
+        }
+        for (slide, props) in self.groups {
+            full |= out.items.len() >= SemanticLimits::default().max_operations();
+            if full || !history.revision(&[slide], 512 + 2 * text_bytes(&props), Some(128)) {
+                full = true;
+                losses.exceed(Kept::Drawing, 1);
+                continue;
+            }
+            out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);
         }
         !full
     }
