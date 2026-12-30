@@ -3,6 +3,21 @@
 
 use super::{COMPLEX, Error, INVALID, Refusal, Result, TapParser, external, op, records_of};
 
+// Word splits each kind of full-color shading into 22, 22 and 19 cells.
+// The records need not be adjacent or in cell order.
+static SHADING: [[u16; 3]; 2] = [
+    [
+        op::SPRM_T_DEF_TABLE_SHD,
+        op::SPRM_T_DEF_TABLE_SHD2ND,
+        op::SPRM_T_DEF_TABLE_SHD3RD,
+    ],
+    [
+        op::SPRM_T_DEF_TABLE_SHD_RAW,
+        op::SPRM_T_DEF_TABLE_SHD2ND_RAW,
+        op::SPRM_T_DEF_TABLE_SHD3RD_RAW,
+    ],
+];
+
 pub(super) struct Resize {
     pub at: u8,
     pub count: u8,
@@ -40,6 +55,51 @@ impl Resize {
             out.extend_from_slice(bytes);
         }
         Ok(())
+    }
+
+    fn shading(
+        &self,
+        records: super::Grpprl<'_>,
+        codes: &[u16; 3],
+    ) -> Result<Option<[Vec<u8>; 3]>> {
+        if self.count < 22 {
+            return Ok(None);
+        }
+        let mut parts = [None; 3];
+        let mut duplicate = false;
+        for r in records.iter() {
+            if let Some(i) = codes.iter().position(|&code| code == r.opcode) {
+                duplicate |= parts[i].replace(r.operand_bytes()).is_some();
+            }
+        }
+        // A single short prefix, possibly repeated, uses the ordinary
+        // array path. A split array requires unambiguous boundaries.
+        if parts[1..] == [None, None] && (duplicate || parts[0].is_none_or(|p| p.len() < 220)) {
+            return Ok(None);
+        }
+        let mut joined = Vec::new();
+        for (i, part) in parts.iter().enumerate() {
+            if let Some(bytes) = part {
+                if duplicate || joined.len() != i * 220 || bytes.len() > 220 {
+                    return Err(Error::Refused(Refusal::TransferDependency {
+                        dependency: "split shading array with missing or repeated entries",
+                    }));
+                }
+                joined.extend_from_slice(bytes);
+            }
+        }
+        let mut resized = Vec::new();
+        self.array(&joined, 10, &mut resized)?;
+        let mut output = [Vec::new(), Vec::new(), Vec::new()];
+        for (i, bytes) in resized.chunks(220).enumerate() {
+            // A newly required chunk follows the previous one. Leave
+            // every existing chunk in its original place among other SPRMs.
+            let record = &mut output[if parts[i].is_some() { i } else { i - 1 }];
+            record.extend(codes[i].to_le_bytes());
+            record.push(bytes.len() as u8);
+            record.extend_from_slice(bytes);
+        }
+        Ok(Some(output))
     }
 
     fn definition(&self, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
@@ -82,8 +142,21 @@ impl Resize {
         let mut out = Vec::with_capacity(body.len() + 64);
         let mut insert = None;
         let mut range_width = false;
-        for record in records_of(body)?.iter() {
+        let records = records_of(body)?;
+        let shading = [
+            self.shading(records, &SHADING[0])?,
+            self.shading(records, &SHADING[1])?,
+        ];
+        'record: for record in records.iter() {
             let code = record.opcode;
+            for (codes, output) in SHADING.iter().zip(&shading) {
+                if let Some(output) = output
+                    && let Some(i) = codes.iter().position(|&v| code == v)
+                {
+                    out.extend_from_slice(&output[i]);
+                    continue 'record;
+                }
+            }
             let bytes = record.operand_bytes();
             let start = out.len();
             out.extend_from_slice(&body[record.offset..record.offset + record.size]);
@@ -229,5 +302,58 @@ impl Resize {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shading_moves_across_both_word_boundaries() {
+        for codes in &SHADING {
+            for count in [22u8, 24, 44, 46, 62] {
+                let mut body = op::SPRM_T_INSERT.to_le_bytes().to_vec();
+                body.extend([0, count, 100, 0]);
+                let entries: Vec<_> = (0..count)
+                    .flat_map(|n| [0, 0, 0, 255, n, 0, 0, 0, 0, 0])
+                    .collect();
+                for (code, part) in codes.iter().zip(entries.chunks(220)) {
+                    body.extend(op::SPRM_T_TABLE_HEADER.to_le_bytes());
+                    body.push(0);
+                    body.extend(code.to_le_bytes());
+                    body.push(part.len() as u8);
+                    body.extend(part);
+                }
+                for at in [0, count - 1, count] {
+                    let add = Resize {
+                        at,
+                        count,
+                        width: Some(100),
+                    }
+                    .apply(&body)
+                    .unwrap();
+                    let remove = Resize {
+                        at,
+                        count: count + 1,
+                        width: None,
+                    }
+                    .apply(&add)
+                    .unwrap();
+                    let colors = |bytes: &[u8]| {
+                        records_of(bytes)
+                            .unwrap()
+                            .iter()
+                            .filter(|r| codes.contains(&r.opcode))
+                            .flat_map(|r| r.operand_bytes().chunks_exact(10).map(|entry| entry[4]))
+                            .collect::<Vec<_>>()
+                    };
+                    let mut expected: Vec<_> = (0..count).collect();
+                    assert_eq!(colors(&remove), expected);
+                    expected.insert(usize::from(at), at.min(count - 1));
+                    assert_eq!(colors(&add), expected);
+                }
+            }
+        }
     }
 }
