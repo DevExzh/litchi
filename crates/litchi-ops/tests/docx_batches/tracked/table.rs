@@ -375,3 +375,21 @@ fn pending_deletions_cannot_receive_nested_changes() {
         }
     }
 }
+
+#[test]
+fn accepting_a_cell_deletion_gives_the_vacated_columns_to_the_surviving_neighbor() {
+    let file = open(TABLE);
+    for n in [1, 2] {
+        let changed = file
+            .apply(remove(&format!("/body/tbl[1]/tr[1]/tc[{n}]")))
+            .unwrap();
+        let accepted = xml(&review(changed.file(), "accept"));
+        let (first, last) = accepted.split_once("</w:tr>").unwrap();
+        assert!(
+            first.contains("gridSpan") && first.contains(r#"w:val="2""#),
+            "{first}"
+        );
+        assert!(!last.contains("gridSpan"));
+        assert!(!xml(&review(changed.file(), "reject")).contains("gridSpan"));
+    }
+}

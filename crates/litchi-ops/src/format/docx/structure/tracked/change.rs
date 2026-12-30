@@ -159,19 +159,24 @@ fn children(
     }
 }
 
-fn marker_id(xml: &[u8], start: usize, namespace: &str) -> Result<Range<usize>> {
+pub(in crate::format::docx) fn word_attribute(
+    xml: &[u8],
+    start: usize,
+    namespace: &str,
+    key: &[u8],
+) -> Result<Range<usize>> {
     let mut reader = NsReader::from_reader(&xml[start..]);
     let tag = match reader.read_event().map_err(bad_xml)? {
         Event::Empty(e) | Event::Start(e) => e,
-        _ => return Err(refusal("the paragraph break has no marker")),
+        _ => return Err(refusal("the tracked property has no marker")),
     };
-    let invalid = || refusal("review the paragraph break with an invalid revision ID first");
+    let invalid = || refusal("check the tracked property with a missing or invalid Word attribute");
     for attr in tag.checked_attributes() {
         let attr = attr.map_err(|_| invalid())?;
-        if attr.key.local_name().as_ref() != b"id" {
+        if attr.key.local_name().as_ref() != key {
             continue;
         }
-        // Extension attributes can have the same local name as the Word ID.
+        // Extension attributes can have the same local name as a Word attribute.
         let word = match reader.resolver().resolve_attribute(attr.key).0 {
             ResolveResult::Bound(uri) => uri.as_ref() == namespace.as_bytes(),
             ResolveResult::Unknown(prefix) => {
@@ -313,7 +318,7 @@ impl Writer<'_> {
 
 // Preserve the enclosing element, creating its property set only when
 // the native setter cleared the last property.
-pub(super) fn insert(
+pub(in crate::format::docx) fn insert(
     xml: &[u8],
     range: Range<usize>,
     replacement: &[u8],
@@ -430,7 +435,7 @@ impl Writer<'_> {
             let lo = self.breaks.partition_point(|p| *p < base);
             let hi = self.breaks.partition_point(|p| *p < base + previous.len());
             for &offset in self.breaks[lo..hi].iter().rev() {
-                let slot = marker_id(self.source, offset, self.namespace)?;
+                let slot = word_attribute(self.source, offset, self.namespace, b"id")?;
                 let range = slot.start - base..slot.end - base;
                 prior.splice(range, (self.allocate)()?.to_string().bytes());
             }

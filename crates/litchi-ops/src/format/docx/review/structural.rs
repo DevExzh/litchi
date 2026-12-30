@@ -12,6 +12,7 @@ use std::{
     sync::Arc,
 };
 
+mod layout;
 mod paragraphs;
 pub(super) mod tables;
 use paragraphs::{merge_paragraphs, surviving_paragraphs};
@@ -65,6 +66,10 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"p" => "p",
         b"body" => "body",
         b"tbl" => "tbl",
+        b"tblGrid" => "tblGrid",
+        b"gridCol" => "gridCol",
+        b"gridBefore" => "gridBefore",
+        b"gridAfter" => "gridAfter",
         b"tr" => "tr",
         b"tc" => "tc",
         b"pPr" => "pPr",
@@ -154,7 +159,11 @@ impl<'a> Index<'a> {
                         if selected.contains_key(&at)
                             || matches!(
                                 kind,
-                                "fldChar"
+                                "gridBefore"
+                                    | "gridAfter"
+                                    | "gridSpan"
+                                    | "vMerge"
+                                    | "fldChar"
                                     | "bookmarkStart"
                                     | "bookmarkEnd"
                                     | "commentRangeStart"
@@ -461,7 +470,7 @@ pub(super) fn apply(
         accept,
         &historical_merges,
     )?);
-    index.drop_members(&removed_cells, &mut removed_rows, &mut drops)?;
+    index.drop_members(&removed_cells, &mut removed_rows, &mut drops, &mut edits)?;
     // Content, cell and paragraph property changes can overlap a discarded
     // row, cell, numbering override, or inline wrapper.
     let mut remaining = Vec::new();
