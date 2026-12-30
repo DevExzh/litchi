@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - PPT users can group slide drawings, ungroup them with rotation and mirroring preserved, and replay simple groups of shapes and connectors. Picture batches now release superseded undo data.
+- DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
 - `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
@@ -45,7 +46,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - XLSX embedded files follow their Excel placement settings when rows, columns or cells shift, even when a corner lands in a smaller or hidden cell. Edits that would erase an attachment stop and identify it.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
-- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
+- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font, restores a missing closing quote on a simple number format suffix and identifies incomplete codes. XLSX borders accept `border.start` and `border.end` for setting and clearing lines and colors. Setting a color adds a thin line where needed, and `border.left.color=none` clears just the color. Fill, border and font color edits keep extension data.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.
 - XLSB workbooks with a calculation chain now support adding, moving, swapping and removing sheets and deleting ordinary formula cells.
 - DOCX users can swap paragraphs and runs across table cells and rich text controls. Runs in hyperlinks, smart tags and inline custom XML support swaps, removal, and insertion or movement before or after another run.
@@ -1005,6 +1006,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
