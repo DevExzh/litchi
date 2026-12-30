@@ -521,8 +521,7 @@ impl Document {
     ///
     /// Assigns the object's VML shape identity when unset, rejecting explicit
     /// IDs that collide with shapes already present in the document. The
-    /// payload is stored verbatim as an inert `/word/embeddings/oleObjectN.bin`
-    /// part and is discoverable through
+    /// payload is stored verbatim under `/word/embeddings/` and is discoverable through
     /// [`crate::Package::embedded`] after save and reopen.
     ///
     /// # Errors
