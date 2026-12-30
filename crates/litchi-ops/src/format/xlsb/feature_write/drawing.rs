@@ -44,7 +44,7 @@ fn read_source(src: &str, staged: usize) -> Result<Vec<u8>> {
 fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'static str)> {
     let image = read_source(src, staged)?;
     let (content_type, extension) =
-        crate::format::ooxml_picture::image_type(&image, litchi_core::FileFormat::Xlsb, "src")?;
+        crate::format::ooxml_picture::image_type(&image, FileFormat::Xlsb, "src")?;
     Ok((image, content_type, extension))
 }
 

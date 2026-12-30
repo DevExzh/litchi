@@ -90,7 +90,7 @@ pub mod ods;
 pub mod odt;
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
 pub(crate) mod ole_metadata;
-#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "pptx", feature = "docx"))]
 pub(crate) mod ooxml_picture;
 #[cfg(any(
     feature = "odt",

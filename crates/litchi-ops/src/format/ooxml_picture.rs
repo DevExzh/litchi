@@ -25,19 +25,21 @@ pub(crate) fn image_type(
     format: FileFormat,
     key: &str,
 ) -> Result<(&'static str, &'static str)> {
-    raster_type(data)
-        .or_else(|| litchi_ooxml_common::picture::svg_type(data))
-        .ok_or_else(|| {
-            let (code, message) = if memchr::memmem::find(data, b"<!DOCTYPE").is_some() {
-                (Code::InvalidValue, "SVG images with a DTD are not accepted")
-            } else {
-                (
-                    Code::UnsupportedCapability,
-                    "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
-                )
-            };
-            Error::new(code, message)
-                .with_format(format)
-                .with_property_wire(key)
-        })
+    // Word has already checked its own raster signatures, which also
+    // cover metafiles, before asking about a possible SVG.
+    if format != FileFormat::Docx
+        && let Some(raster) = raster_type(data)
+    {
+        return Ok(raster);
+    }
+    litchi_ooxml_common::picture::svg_type(data).ok_or_else(|| {
+        let (code,message)=if memchr::memmem::find(data,b"<!DOCTYPE").is_some() {
+            (Code::InvalidValue, "SVG images with a DTD are not accepted")
+        } else if format == FileFormat::Docx {
+            (Code::InvalidValue,"the picture source is neither a recognized image nor well-formed SVG without a DTD")
+        } else {
+            (Code::UnsupportedCapability,"the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image")
+        };
+        Error::new(code,message).with_format(format).with_property_wire(key)
+    })
 }

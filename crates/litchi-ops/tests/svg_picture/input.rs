@@ -67,7 +67,12 @@ fn a_doctype_is_named_when_refusing_a_source() {
             super::NewNode::wire("picture").prop(Key::wire("src"), source.to_owned())
         };
         let err = file.add(parent, picture(&data)).unwrap_err();
-        assert!(err.message().contains("DTD"), "{format:?} {err}");
+        assert_eq!(
+            err.message(),
+            "SVG images with a DTD are not accepted",
+            "{format:?} {err}"
+        );
+        assert_eq!(err.property_wire(), Some("src"));
         let added = file.add(parent, picture(&src(PNG))).unwrap().into_file();
         let err = added
             .set(
@@ -75,6 +80,11 @@ fn a_doctype_is_named_when_refusing_a_source() {
                 props! {Key::wire("src")=>data.clone()},
             )
             .unwrap_err();
-        assert!(err.message().contains("DTD"), "{format:?} {err}");
+        assert_eq!(
+            err.message(),
+            "SVG images with a DTD are not accepted",
+            "{format:?} {err}"
+        );
+        assert_eq!(err.property_wire(), Some("src"));
     }
 }

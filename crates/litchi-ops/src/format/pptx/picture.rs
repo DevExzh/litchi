@@ -313,7 +313,7 @@ impl Pptx {
                 let (content_type, extension) = crate::format::ooxml_picture::image_type(
                     &data,
                     litchi_core::FileFormat::Pptx,
-                    *key,
+                    key,
                 )?;
                 Some(litchi_pptx::media_parts::Resource::new(
                     format!("/ppt/media/image1.{extension}"),

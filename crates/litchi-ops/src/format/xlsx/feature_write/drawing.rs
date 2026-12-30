@@ -534,11 +534,8 @@ fn assignment(
                         .with_property_wire("src")
                 })?;
                 let bytes = read_source(&src, limits.max_staged_bytes())?;
-                let (content_type, extension) = crate::format::ooxml_picture::image_type(
-                    &bytes,
-                    litchi_core::FileFormat::Xlsx,
-                    "src",
-                )?;
+                let (content_type, extension) =
+                    crate::format::ooxml_picture::image_type(&bytes, FileFormat::Xlsx, "src")?;
                 image = Some((bytes, content_type, extension));
             },
             "flipBoth" => {
