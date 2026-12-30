@@ -198,6 +198,15 @@ pub(super) fn set_cells_with_limits(
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
+    let key = super::table_cells::key(props);
+    let commit_error = |error| match error {
+        litchi_xls::package::edit::Error::CellValues(litchi_xls::Error::UnsupportedFeature(
+            reason,
+        )) => Error::new(Code::UnsupportedProperty, reason)
+            .with_property_wire(key)
+            .with_format(FileFormat::Xls),
+        other => native_edit_error(other),
+    };
     if let CellAssignment::Runs(runs) = &plan.assignment {
         if runs.format.is_none()
             && let Some(path) = target.path()
@@ -234,7 +243,7 @@ pub(super) fn set_cells_with_limits(
             edit.set_value(sheet, cell, empty)
                 .map_err(native_edit_error)?;
         }
-        let native = edit.commit().map_err(native_edit_error)?;
+        let native = edit.commit().map_err(commit_error)?;
         let target = litchi_xls::sheet_features::edit::RichCell {
             sheet,
             cell,
@@ -250,7 +259,6 @@ pub(super) fn set_cells_with_limits(
         );
     }
     let mut tables = super::table_cells::Changes::default();
-    let key = super::table_cells::key(props);
     if let CellAssignment::Formula(expression) = &plan.assignment {
         // Each coordinate is written once: an absent cell gains a Formula,
         // and a scalar cell is replaced with one keeping its XF.
@@ -263,7 +271,7 @@ pub(super) fn set_cells_with_limits(
             )
             .map_err(|e| formula_error(e).with_property_wire(props.as_slice()[0].0.as_str()))?;
         }
-        let native = edit.commit().map_err(native_edit_error)?;
+        let native = edit.commit().map_err(commit_error)?;
         return tables.finish(finish_commit(file, native, 1, limits)?, Some(key), limits);
     }
     let explicit = format.is_some() && props.get(crate::Key::wire("numberformat")).is_some();
@@ -355,7 +363,7 @@ pub(super) fn set_cells_with_limits(
                 .map_err(native_edit_error)?;
         }
     }
-    let native = edit.commit().map_err(native_edit_error)?;
+    let native = edit.commit().map_err(commit_error)?;
     tables.finish(styled.publish(file, native, limits)?, Some(key), limits)
 }
 

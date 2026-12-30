@@ -601,7 +601,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
@@ -613,14 +613,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "Use File::metadata() to read properties because get treats /metadata as a sheet name.",
     ),
     operation_gap(
-        Code::UnsupportedCapability,
-        "remove",
-        "cell",
-        "native-dependency-closure",
-        "XLS dependency-complete cell removal",
-        "A formula cell cannot be removed independently, so replace its value or edit the formula in Excel.",
-    ),
-    operation_gap(
         Code::InvalidValue,
         "set",
         "cell",
@@ -629,12 +621,12 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "Font colors outside the workbook palette cannot be applied, so choose a palette color.",
     ),
     operation_gap(
-        Code::UnsupportedCapability,
+        Code::UnsupportedProperty,
         "set",
         "cell",
         "existing-formula-cells",
-        "XLS dependency-aware formula replacement",
-        "Shared, array and data table formulas cannot be edited one cell at a time, so change the whole group in Excel.",
+        "Select the entire range named in the error.",
+        "Excel requires the entire output range when changing an array or a what-if data table.",
     ),
     operation_gap(
         Code::UnsupportedCapability,

@@ -18,6 +18,16 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
+In XLS, you can change or remove any cell in a shared formula. The other
+cells keep their formulas. To replace an array or a what-if data table
+with ordinary values or formulas, select its entire output range, such as
+`/Sheet1/C4:C7`. Use the same range to clear or remove the results.
+Selecting only part of the group reports the range to use.
+
+Removing a formula without shifting cells leaves references to that address
+in place. Excel recalculates dependent formulas when it opens the workbook.
+Litchi keeps unrelated stored results.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.

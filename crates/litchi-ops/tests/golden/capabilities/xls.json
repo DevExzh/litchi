@@ -4060,15 +4060,6 @@
     },
     {
       "subject": "operation",
-      "verb": "remove",
-      "element": "cell",
-      "context": "native-dependency-closure",
-      "code": "unsupported_capability",
-      "followUp": "XLS dependency-complete cell removal",
-      "reason": "A formula cell cannot be removed independently, so replace its value or edit the formula in Excel."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "non-scalar-properties",
@@ -4081,9 +4072,9 @@
       "verb": "set",
       "element": "cell",
       "context": "existing-formula-cells",
-      "code": "unsupported_capability",
-      "followUp": "XLS dependency-aware formula replacement",
-      "reason": "Shared, array and data table formulas cannot be edited one cell at a time, so change the whole group in Excel."
+      "code": "unsupported_property",
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when changing an array or a what-if data table."
     },
     {
       "subject": "operation",
