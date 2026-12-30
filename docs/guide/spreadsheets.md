@@ -423,6 +423,28 @@ worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
 
+## XLS worksheet defaults and printed text
+
+Set `defaultRowHeight` and `defaultColWidth` on a worksheet such as
+`/Sheet1`. Height is in points (0.05 to 408.95). Width uses the same
+character units as `width` on a column (1/256 to 255). Excel subtracts
+cell padding when it displays widths. Stored rows and columns keep their
+own sizes. To restore a row's automatic height, set its `height` to
+`auto` or JSON `null`.
+
+A sheet reports its stored default height and any explicit standard column
+width. A dump keeps automatic row sizing automatic. For example, query
+`sheet[defaultRowHeight=21pt]` to select sheets with that height.
+
+Use `header` and `footer` for the ordinary pages. Setting `firstHeader`
+or `firstFooter` enables a separate first page. Setting `evenHeader` or
+`evenFooter` enables separate even pages. Each pair starts blank.
+Use Excel's formatting codes in the whole string, or append `.left`,
+`.center` or `.right` to edit just that section. For example, set
+`footer.right` to `Page &P` or query `sheet[evenHeader.left=Sales]`.
+Use `&&` for a literal ampersand. Write either the whole string or its
+sections in one command.
+
 ## XLS outlines and column widths
 
 Set `outline` on a row such as `/Sheet1/row[3]` or a column such as
@@ -716,6 +738,18 @@ names before formulas and validations that use them.
 
 ## XLSX worksheet layout
 
+To add a worksheet, run `litchi add book.xlsx / --type sheet --prop
+name=Sales --prop position=0 --prop tabColor=#357DBB --prop freeze=A2`.
+The zero-based `position` works like `--index`. Use one placement option
+per command or omit it to append. You can include the view, filter,
+protection and print settings below in the same command. Use
+`hidden=true` to hide the tab or `visibility=veryHidden` to keep it
+out of Excel’s Unhide dialog.
+
+By default, a duplicate name fails (`ifExists=error`). With
+`ifExists=skip`, a matching name returns the existing tab’s path and
+leaves the entire workbook unchanged. Use `set` to change that tab.
+
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
 --prop paperSize=9 --prop fitToPage=1x0 --prop margin.left=0.5in` prints
@@ -819,6 +853,8 @@ Conditional formats accept an optional leading `=` in the formula, comparison
 values and formula thresholds. For data bars, `min=10` sets a number,
 `min=10%` a percentage, `min=percentile:10` a percentile and
 `min=formula:=$A$1` a formula. The same applies to `max`.
+Repeating the text of a stored formula threshold keeps its formula kind,
+so use `num:10`, `percentile:10` or `percent:50` to change the kind.
 
 For a list validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can

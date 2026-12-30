@@ -434,3 +434,76 @@ fn one_table_after_formatted_cells_needs_no_trial_replay() {
                 .any(|e| e.message().contains("XLS tables at the replay limit"))
     );
 }
+
+#[test]
+fn optional_page_settings_yield_to_existing_commands() {
+    let limit = SemanticLimits::default().max_operations();
+    let mut out = with_values(limit - 1);
+    let mut sheets = for_print(false);
+    sheets.push((
+        "/sheet[2]".to_owned(),
+        Props::new().with(Key::wire("evenHeader"), "&LReport"),
+    ));
+    plan(&mut out, 0, Props::new(), Props::new(), sheets);
+    assert_eq!(out.items.len(), limit);
+    assert!(
+        out.items
+            .last()
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("printArea"))
+            .is_some()
+    );
+    assert_eq!(out.warnings.len(), 1);
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn page_text_does_not_trial_replay_formatted_cells() {
+    use super::super::trial::REPLAYS;
+    let values = with_values(1600);
+    let cells = crate::create(FileFormat::Xls)
+        .unwrap()
+        .batch(&values.items, crate::BatchMode::Atomic)
+        .unwrap();
+    let file = cells
+        .file()
+        .set(
+            "/sheet[1]/A1:A1600",
+            Props::new().with(Key::wire("font.bold"), true),
+        )
+        .unwrap()
+        .set(
+            "/sheet[1]",
+            Props::new().with(Key::wire("firstHeader.left"), "Test"),
+        )
+        .unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() >= 1600);
+    assert_eq!(REPLAYS.get(), 0);
+}
+
+#[test]
+fn separate_value_saves_leave_no_room_for_an_extra_sheet_command() {
+    let mut out = Out::new(FileFormat::Xls);
+    let body = "x".repeat(24_995);
+    for row in 1..=100 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), format!("{row:05}{body}")),
+        );
+    }
+    let settings = Props::new().with(Key::wire("defaultRowHeight"), "21pt");
+    plan(
+        &mut out,
+        2_531_328,
+        Props::new(),
+        Props::new(),
+        vec![("/sheet[1]".to_owned(), settings)],
+    );
+    assert_eq!(out.items.len(), 100);
+    assert_eq!(out.warnings.len(), 1);
+}
