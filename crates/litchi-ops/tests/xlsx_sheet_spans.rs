@@ -94,7 +94,7 @@ fn inserting_inside_a_span_recalculates_without_rewriting_the_sheet() {
     let mut add = BatchItem::new("add");
     add.parent = Some("/".into());
     add.kind = Some("sheet".into());
-    add.props = Some(props! {Key::wire("name")=>"Extra"});
+    add.props = Some(litchi_ops::Props::new().with(Key::wire("name"), "Extra"));
     add.after = Some("/Red".into());
     let package = check(add);
     let original = OpcPackage::from_bytes(&source(), Default::default()).unwrap();
