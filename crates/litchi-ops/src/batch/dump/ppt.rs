@@ -4,6 +4,7 @@
 mod drawings;
 mod history;
 mod losses;
+mod ole;
 mod pictures;
 mod placeholder;
 mod tables;
@@ -234,7 +235,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     }
     let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
     let tables_complete = tables.write(out, &mut history, &mut losses);
-    pictures.write(
+    let objects = pictures.write(
         reader,
         out,
         &mut history,
@@ -281,6 +282,18 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 "PPT dump leaves out print settings that cannot be replayed".into(),
             );
         }
+    }
+    // Keep every accepted print and metadata edit ahead of optional files in
+    // the budget. Only the final metadata edit moves past the new frames.
+    if !objects.is_empty() {
+        let mut omitted = Losses::default();
+        let metadata = out
+            .items
+            .last()
+            .is_some_and(|item| item.path.as_deref() == Some("/metadata"));
+        let before = out.items.len() - usize::from(metadata);
+        objects.write(reader, out, &mut history, &mut omitted, before);
+        omitted.warn(out);
     }
     file.check_source()
 }
@@ -341,7 +354,7 @@ fn bodies(
                     .or_insert_with(|| reader.drawing_defaults(page, frame.props()).ok());
                 defaults.as_ref().map(|d| (frame, d))
             });
-            pictures.collect((slide, index + 1, source), shape, style);
+            pictures.collect((slide, index + 1, source), shape, style, losses);
             continue;
         }
         let ShapeEnum::Placeholder(p) = shape else {

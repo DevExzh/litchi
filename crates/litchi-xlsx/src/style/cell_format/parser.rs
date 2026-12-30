@@ -34,14 +34,15 @@ use quick_xml::reader::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 use super::{
-    Alignment, Border, CellXf, Color, Dir, Fill, Font, FormatTable, GradientFill, GradientKind,
-    GradientStop, Horizontal, Indent, Line, MAX_RECORDS, Pattern, PatternFill, Protection, Reading,
-    Rgb, Rotation, Scheme, Script, Side, Tint, Underline, Vertical,
+    Alignment, Border, BorderRecord, CellXf, Color, Dir, Fill, Font, FormatTable, GradientFill,
+    GradientKind, GradientStop, Horizontal, Indent, Line, MAX_RECORDS, Pattern, PatternFill,
+    Protection, Reading, Rgb, Rotation, Scheme, Script, Side, Tint, Underline, Vertical,
 };
 use crate::error::{Error, Result, allocation, invalid};
 use crate::raw::namespace::{
     SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE, is_spreadsheetml_name,
 };
+use crate::style::BorderEdge as SideSlot;
 
 /// [MS-OE376] 2.1.728 limits `cellXfs` to 65,430 records; the shared-style
 /// catalog enforces the same bound.
@@ -70,20 +71,6 @@ enum Frame {
     Ignored,
 }
 
-/// One `CT_Border` edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SideSlot {
-    Start,
-    End,
-    Left,
-    Right,
-    Top,
-    Bottom,
-    Diagonal,
-    Vertical,
-    Horizontal,
-}
-
 impl SideSlot {
     fn from_local_name(name: &[u8]) -> Option<Self> {
         Some(match name {
@@ -100,7 +87,7 @@ impl SideSlot {
         })
     }
 
-    const fn bit(self) -> u16 {
+    pub(super) const fn bit(self) -> u16 {
         1 << self as u16
     }
 
@@ -153,12 +140,6 @@ struct PendingStop {
     color: Option<Color>,
 }
 
-#[derive(Default)]
-struct PendingBorder {
-    border: Border,
-    seen: u16,
-}
-
 struct PendingSide {
     slot: SideSlot,
     line: Option<Line>,
@@ -177,7 +158,7 @@ struct Reader {
     number_formats: Vec<(u32, Box<str>)>,
     fonts: Vec<Font>,
     fills: Vec<Fill>,
-    borders: Vec<Border>,
+    borders: Vec<BorderRecord>,
     cell_formats: Vec<CellXf>,
     sections: u8,
     declared_cell_formats: Option<u32>,
@@ -187,7 +168,7 @@ struct Reader {
     pattern: Option<PendingPattern>,
     gradient: Option<PendingGradient>,
     stop: Option<PendingStop>,
-    border: Option<PendingBorder>,
+    border: Option<BorderRecord>,
     side: Option<PendingSide>,
     cell_format: Option<PendingCellFormat>,
 }
@@ -455,7 +436,7 @@ impl Reader {
             },
             Frame::Border => {
                 let pending = self.border.take().ok_or_else(missing_record)?;
-                push(&mut self.borders, pending.border, "borders")
+                push(&mut self.borders, pending, "borders")
             },
             Frame::BorderSide(slot) => self.finish_side(slot),
             Frame::CellFormat => {
@@ -755,7 +736,10 @@ impl Reader {
             }
         }
         border.set_diagonal_dir(Dir::from_flags(up, down));
-        self.border = Some(PendingBorder { border, seen: 0 });
+        self.border = Some(BorderRecord {
+            border,
+            ..BorderRecord::default()
+        });
         Ok(())
     }
 
@@ -794,7 +778,11 @@ impl Reader {
                 None => value,
             }
         });
-        let border = &mut self.border.as_mut().ok_or_else(missing_record)?.border;
+        let record = self.border.as_mut().ok_or_else(missing_record)?;
+        if side.line.is_none() && side.color.is_some() {
+            record.hidden_colors |= slot.bit();
+        }
+        let border = &mut record.border;
         match slot {
             SideSlot::Start => border.start = value,
             SideSlot::End => border.end = value,
