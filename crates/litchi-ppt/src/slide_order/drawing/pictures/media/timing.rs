@@ -237,8 +237,10 @@ pub(in crate::slide_order) fn rewrite(
                 data.extend(write_extended_time_node(&child)?);
             }
         } else if command(&child, id)
-            && !change
-                .is_some_and(|(_, s)| s.auto_play.is_none_or(|auto| auto == main_sequence(&child)))
+            && change.is_none_or(|(_, s)| {
+                s.auto_play
+                    .is_some_and(|auto| auto != main_sequence(&child))
+            })
         {
             let mut children = child.children.iter();
             let mut kept = 0;
