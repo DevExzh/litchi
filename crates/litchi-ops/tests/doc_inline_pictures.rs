@@ -411,3 +411,37 @@ fn comments_keep_utf16_ranges_across_inline_pictures() {
         );
     }
 }
+
+#[test]
+fn best_effort_replay_keeps_mixed_runs_and_pictures_under_the_history_limit() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let mut items = Vec::new();
+    for i in 0..20 {
+        items.push(add(PATHS[0], Props::from_wire([("src", PNG)])));
+        let mut run = BatchItem::new("add");
+        run.parent = Some(PATHS[0].into());
+        run.kind = Some("run".into());
+        run.props = Some(Props::from_wire([("text", i.to_string())]));
+        items.push(run);
+    }
+    let source = apply(&blank, &items, BatchMode::Atomic);
+    let dump = source.dump().unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(640 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new()
+        .mode(BatchMode::BestEffort)
+        .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    let done = blank.batch_with(dump.items(), &options).unwrap();
+    assert!(
+        done.value()
+            .iter()
+            .all(|v| matches!(v, ItemResult::Applied(_)))
+    );
+    assert_eq!(done.file().text().unwrap(), source.text().unwrap());
+    assert_eq!(done.file().query("picture").unwrap().count(), 20);
+    let undo = done.patch().inverse().apply(done.file()).unwrap();
+    assert!(undo.to_bytes().unwrap() == blank.to_bytes().unwrap());
+}
