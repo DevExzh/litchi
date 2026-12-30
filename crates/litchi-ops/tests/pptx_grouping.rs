@@ -693,3 +693,19 @@ fn inserted_members_keep_child_coordinates_and_refit_both_groups() {
         assert_eq!(file.apply(&add).unwrap_err().code(), Code::UnsupportedType);
     }
 }
+
+#[test]
+fn adding_to_an_empty_group_reports_the_add_operation() {
+    let bytes = edit_slide(&deck(), |xml| {
+        xml.replace("</p:spTree>", r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="30" name="Empty"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:grpSp></p:spTree>"#)
+    });
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let error = file
+        .add(
+            "/slide[1]/group[1]",
+            node("table", &[("rows", "2"), ("cols", "2")]),
+        )
+        .unwrap_err();
+    assert!(error.message().contains("add_drawing"), "{error}");
+    assert!(file.to_bytes().unwrap() == bytes);
+}

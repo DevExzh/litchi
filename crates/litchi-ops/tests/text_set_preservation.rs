@@ -766,7 +766,7 @@ mod doc {
     }
 }
 
-/// RTF paragraph replacement cannot move an intervening field to one end.
+/// Field results stay between the same text slots. Custom note marks need their own run.
 #[cfg(feature = "rtf")]
 mod rtf {
     use litchi_ops::{Code, props};
@@ -774,13 +774,32 @@ mod rtf {
     use super::support::{count, open, refused, reopen, text};
 
     #[test]
-    fn text_crossing_an_inline_object_is_refused() {
-        for name in ["rtf/hyperlink.rtf", "rtf/repeated-deftab.rtf"] {
-            let file = open(name);
-            let error = refused(&file, "/body/p[1]", "Replaced");
-            assert_eq!(error.code(), Code::UnsupportedProperty, "{name}: {error}");
-            assert_eq!(error.property_wire(), Some("text"));
-        }
+    fn text_crossing_a_field_keeps_its_instruction_and_result() {
+        let file = open("rtf/hyperlink.rtf");
+        let changed = file
+            .set("/body/p[1]", litchi_ops::wire_props! {"text"=>"Replaced"})
+            .unwrap();
+        let raw = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+        let field = include_str!("../../../test-data/rtf/hyperlink.rtf")
+            .split_once("Hello")
+            .unwrap()
+            .1
+            .split_once('!')
+            .unwrap()
+            .0
+            .trim();
+        let (left, right) = raw.split_once(field).unwrap();
+        assert!(left.contains("Repla") && right.contains("ced"), "{raw}");
+        assert_eq!(text(&reopen(&changed), "/body/p[1]"), "Replaced");
+    }
+
+    #[test]
+    fn a_custom_note_mark_is_not_ordinary_text() {
+        let file = open("rtf/repeated-deftab.rtf");
+        let error = refused(&file, "/body/p[1]", "Replaced");
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("text"));
+        assert!(error.message().contains("note"));
     }
 
     #[test]
