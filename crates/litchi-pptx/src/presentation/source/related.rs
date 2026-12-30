@@ -1044,7 +1044,7 @@ impl SourceSlide {
                         .owner
                         .slides
                         .iter()
-                        .position(|slide| slide.part_uri.as_str() == part)
+                        .position(|slide| slide.part_uri.as_str().eq_ignore_ascii_case(part))
                         .map(Position::new))
                 },
             )
