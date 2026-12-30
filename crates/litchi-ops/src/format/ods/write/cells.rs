@@ -271,18 +271,19 @@ impl CellAssignments {
                             let scalar = scalar.ok_or_else(|| {
                                 refusal(Code::InvalidValue, "missing ODS format value")
                             })?;
-                            let value = Value::from(scalar).into_owned();
-                            if let Some(previous) = out.format.iter_mut().find(|p| p.0 == key) {
-                                if key == FormatKey::NumberFormat && props.types_cell_value() {
-                                    return Err(refusal(
-                                        Code::InvalidArgument,
-                                        "duplicate number format",
-                                    ));
-                                }
-                                previous.2 = value;
-                            } else {
-                                out.format.push((key, entry.spec.name, value));
+                            if key == FormatKey::NumberFormat
+                                && let Scalar::Text(code) = scalar
+                            {
+                                typed::check_format(code)?;
                             }
+                            let value = Value::from(scalar).into_owned();
+                            if out.format.iter().any(|p| p.0 == key) {
+                                return Err(refusal(
+                                    Code::InvalidArgument,
+                                    "duplicate ODS cell formatting property",
+                                ));
+                            }
+                            out.format.push((key, entry.spec.name, value));
                         },
                         CellSetter::Style => {
                             out.style = Some(match scalar {
@@ -373,6 +374,7 @@ impl CellAssignments {
         existing: Option<&Cell>,
         sheet: &str,
         inferred: Option<&(CellValue, String)>,
+        derived: Option<&String>,
         file: &Ods,
         (tab, row, column): (u32, u32, u32),
     ) -> Result<Option<Cell>> {
@@ -474,7 +476,10 @@ impl CellAssignments {
                 None => cell.clear_formula(),
             }
         }
-        if let Some(style) = &self.style {
+        if let Some(style) = derived
+            .map(Some)
+            .or_else(|| self.style.as_ref().map(Option::as_ref))
+        {
             match style {
                 Some(style) => cell
                     .set_style_name(style.clone())
@@ -612,6 +617,7 @@ fn cell_changes(
     file: &Ods,
     targets: &[Target],
     assignments: &CellAssignments,
+    styles: &BTreeMap<Option<&str>, Option<String>>,
     limits: &SemanticLimits,
 ) -> Result<BTreeMap<u32, BTreeMap<(u32, u32), Cell>>> {
     let sheets = file.worksheets()?;
@@ -631,16 +637,29 @@ fn cell_changes(
                 ));
             }
             let existing = data.cell(row as usize, column as usize);
+            let derived = if styles.is_empty() {
+                None
+            } else {
+                let base = typed::base(file, assignments, existing, sheet, row, column)?;
+                styles.get(&base).and_then(Option::as_ref)
+            };
             let number = if assignments.number.is_some()
-                && !typed::is_text(file, assignments, existing, sheet, row, column)?
-            {
+                && !match typed::requested_text(assignments) {
+                    Some(text) => text,
+                    None => typed::is_text(file, assignments, existing, sheet, row, column)?,
+                } {
                 assignments.number.as_ref()
             } else {
                 None
             };
-            if let Some(cell) =
-                assignments.apply(existing, &data.name, number, file, (sheet, row, column))?
-            {
+            if let Some(cell) = assignments.apply(
+                existing,
+                &data.name,
+                number,
+                derived,
+                file,
+                (sheet, row, column),
+            )? {
                 entry.insert((row, column), cell);
             }
         }
@@ -739,76 +758,58 @@ pub(super) fn set_cells(
         Target::Cell { sheet, .. } | Target::Range { sheet, .. } => Some(sheet),
         _ => None,
     });
-    let mut assignments = CellAssignments::admit(props, ranges, file, on)?;
+    let assignments = CellAssignments::admit(props, ranges, file, on)?;
     if let Some(style) = assignments.style.as_ref().and_then(Option::as_deref) {
         validate_style(file, style)?;
     }
     let mut staged = None;
     let mut splice = false;
+    let mut styles = BTreeMap::new();
     if !assignments.format.is_empty() {
-        let mut base = None;
+        // Resolve each distinct original base once, including inherited row
+        // and column styles. None means this base already has the requested values.
         let sheets = file.worksheets()?;
         for (sheet, coords) in cell_coordinates(targets, limits)? {
             let data = sheets.get(sheet as usize).ok_or_else(node::missing_sheet)?;
             let rows = file.cache().rows(sheets, sheet as usize)?;
             for (r, c) in coords {
-                let direct = match &assignments.style {
-                    Some(style) => style.as_deref(),
-                    None => rows
-                        .cell(data, r as usize, c as usize)
-                        .and_then(|cell| cell.style_name.as_deref()),
+                let cell = rows.cell(data, r as usize, c as usize);
+                let base = typed::base(file, &assignments, cell, sheet, r, c)?;
+                let std::collections::btree_map::Entry::Vacant(entry) = styles.entry(base) else {
+                    continue;
                 };
-                let name = if direct.is_some() {
-                    direct
-                } else {
-                    file.default_cell_style(sheet, r, c)?
+                let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
+                let Some(format) = formatting::Format::prepare(&assignments.format, current)?
+                else {
+                    entry.insert(None);
+                    continue;
                 };
-                if let Some(prior) = base.replace(name)
-                    && prior != name
-                    && !name
-                        .or(prior)
-                        .and_then(|n| file.cell_formats(n))
-                        .is_some_and(|formats| {
-                            file.maps_allowed()
-                                && file
-                                    .format_xml()
-                                    .is_ok_and(|xml| formats.same_base(xml, prior, name))
-                        })
-                {
-                    return Err(refusal(
-                        Code::UnsupportedCapability,
-                        "format cells with different base styles separately",
-                    ));
-                }
+                splice = format.extended;
+                let edit = match &mut staged {
+                    Some(edit) => edit,
+                    None => staged.insert(file.leaf_edit()?),
+                };
+                let name = edit
+                    .ensure_cell_format_with(
+                        base,
+                        &format.cell,
+                        &format.text,
+                        &format.attrs,
+                        format.number.as_deref(),
+                    )
+                    .map_err(|e| {
+                        let key = assignments.format[0].1;
+                        let wire = props
+                            .iter()
+                            .find(|(k, _)| k.as_str().eq_ignore_ascii_case(key))
+                            .map_or(key, |(k, _)| k.as_str());
+                        odf_leaf(e, Code::UnsupportedProperty).with_property_wire(wire)
+                    })?;
+                entry.insert(Some(name));
             }
         }
-        let base = base.flatten();
-        let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
-        if let Some(number) = assignments.number.take()
-            && !typed::requested_text(&assignments)
-                .unwrap_or_else(|| current.and_then(|style| style.number_format()) == Some("@"))
-        {
-            assignments.value = Some(Some(number));
-        }
-        // With the direct style assignment and the common base known, omit
-        // unchanged properties before attempting to reproduce producer XML.
-        if let Some(format) = formatting::Format::prepare(&assignments.format, current)? {
-            splice = format.extended;
-            let mut edit = file.leaf_edit()?;
-            let name = edit
-                .ensure_cell_format_with(
-                    base,
-                    &format.cell,
-                    &format.text,
-                    &format.attrs,
-                    format.number.as_deref(),
-                )
-                .map_err(|e| odf_leaf(e, Code::InvalidValue))?;
-            assignments.style = Some(Some(name));
-            staged = Some(edit);
-        }
     }
-    let mut changes = cell_changes(file, targets, &assignments, limits)
+    let mut changes = cell_changes(file, targets, &assignments, &styles, limits)
         .map_err(|error| cell_type::spelled(props, error))?;
     // An explicit merge list may name rectangles away from the added cell.
     // Only publish the add if its own address also acquired content.
@@ -840,7 +841,8 @@ pub(super) fn set_cells(
         && assignments.formula.is_none()
         && !assignments.clear
         && assignments.merge.is_none()
-        && let Some(Some(name)) = &assignments.style
+        && styles.len() == 1
+        && let Some(Some(name)) = styles.values().next()
         && let [target] = targets
     {
         let (sheet, rect) = match *target {

@@ -729,8 +729,9 @@ fn dump_keeps_cells_together_for_hidden_filtered_and_styled_rows() {
     assert_eq!(dump.warnings().len(), 1);
     assert_eq!(dump.warnings()[0].code(), Code::UnsupportedProperty);
     let items = dump.items();
-    assert_eq!(items.len(), 130);
-    for (i, item) in items[2..].iter().enumerate() {
+    assert_eq!(items.len(), 131);
+    assert_eq!(items[130].path.as_deref(), Some("/sheet[1]"));
+    for (i, item) in items[2..130].iter().enumerate() {
         assert_eq!(
             item.path.as_deref().unwrap(),
             format!("/sheet[1]/A{}", i + 1)
@@ -985,3 +986,6 @@ mod definition_layouts;
 mod excel_needs;
 #[path = "ods_features/formula_round_trip.rs"]
 mod formula_round_trip;
+
+#[path = "ods_features/cell_formats.rs"]
+mod cell_formats;
