@@ -606,6 +606,10 @@ the second picture. The anchor must be a top-level drawing on the same
 slide. If you also give a shape or connector a `zorder` value, it must
 select the same position.
 
+A drawing added beside a linked drawing stays outside its hyperlink. When
+several drawings share one hyperlink, insert before the first or after the
+last. A position between them would split the link.
+
 Add a `group` under a slide with `shapes=1,3` to group the first and third
 drawings. You can also give a comma-separated list of drawing paths.
 By default the group replaces the last member in drawing order. An explicit

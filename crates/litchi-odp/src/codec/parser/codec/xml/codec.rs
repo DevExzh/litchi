@@ -1465,7 +1465,8 @@ impl Parser {
                             }
                             let hyperlink_applies = current_hyperlink.is_some()
                                 && hyperlink_parent_depth == Some(shape_stack.len());
-                            if hyperlink_applies && hyperlink_shape_seen {
+                            if hyperlink_applies && hyperlink_shape_seen && !shape_stack.is_empty()
+                            {
                                 return Err(Error::InvalidFormat(
                                     "draw:a must wrap exactly one drawing shape".to_string(),
                                 ));
@@ -1487,7 +1488,8 @@ impl Parser {
                                 let mut builder =
                                     Self::shape_builder(&*reader, element, shape_element)?;
                                 if hyperlink_applies && let Some(hyperlink) = &current_hyperlink {
-                                    builder.hyperlink = Some(hyperlink.clone());
+                                    builder.hyperlink =
+                                        Some(hyperlink.for_shape(hyperlink_shape_seen));
                                     hyperlink_shape_seen = true;
                                 }
                                 shape_stack.push(builder);
@@ -1504,7 +1506,8 @@ impl Parser {
                                 let mut builder =
                                     Self::shape_builder(&*reader, element, shape_element)?;
                                 if hyperlink_applies && let Some(hyperlink) = &current_hyperlink {
-                                    builder.hyperlink = Some(hyperlink.clone());
+                                    builder.hyperlink =
+                                        Some(hyperlink.for_shape(hyperlink_shape_seen));
                                     hyperlink_shape_seen = true;
                                 }
                                 shape_stack.push(builder);
@@ -1954,7 +1957,8 @@ impl Parser {
                             }
                             let hyperlink_applies = current_hyperlink.is_some()
                                 && hyperlink_parent_depth == Some(shape_stack.len());
-                            if hyperlink_applies && hyperlink_shape_seen {
+                            if hyperlink_applies && hyperlink_shape_seen && !shape_stack.is_empty()
+                            {
                                 return Err(Error::InvalidFormat(
                                     "draw:a must wrap exactly one drawing shape".to_string(),
                                 ));
@@ -1962,7 +1966,7 @@ impl Parser {
                             let mut builder =
                                 Self::shape_builder(&*reader, element, shape_element)?;
                             if hyperlink_applies && let Some(hyperlink) = &current_hyperlink {
-                                builder.hyperlink = Some(hyperlink.clone());
+                                builder.hyperlink = Some(hyperlink.for_shape(hyperlink_shape_seen));
                                 hyperlink_shape_seen = true;
                             }
                             if let Some(parent) = shape_stack.last_mut() {
@@ -2064,7 +2068,7 @@ impl Parser {
                                 || !hyperlink_shape_seen
                             {
                                 return Err(Error::InvalidFormat(
-                                    "draw:a must wrap exactly one complete drawing shape"
+                                    "draw:a must wrap at least one complete drawing shape"
                                         .to_string(),
                                 ));
                             }
