@@ -157,6 +157,13 @@ impl<'a> Planner<'a> {
             return Err(unsupported("cannot exchange drawings across a shared link"));
         }
         let (left, right) = self.pair(self.objects(first)?, a, b);
+        // Inside one shared link the drawings change places on their own.
+        // Any other link has to travel with its drawing.
+        if a.shared_link_members().is_none()
+            && ((a.wrapped && left == a.range()) || (b.wrapped && right == b.range()))
+        {
+            return Err(unsupported("cannot move part of a drawing link"));
+        }
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())
