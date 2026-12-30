@@ -73,7 +73,7 @@ impl<'a> TextContent<'a> {
     }
 
     /// Display paragraphs and tables with their optional body pictures.
-    /// Image export omits tracked deletions and drawing metadata from the prose.
+    /// Display omits tracked deletions even when images are not requested.
     ///
     /// # Errors
     ///
@@ -354,6 +354,28 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_is_never_a_display_block() {
+        let xml = r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:c="urn:oasis:names:tc:opendocument:xmlns:text:1.0" o:version="1.3" o:mimetype="application/vnd.oasis.opendocument.text">
+            <o:body><o:text><c:tracked-changes><c:changed-region c:id="d"><c:deletion><c:p>Deleted</c:p></c:deletion></c:changed-region></c:tracked-changes>
+            <c:p>Current<c:change c:change-id="d"/></c:p></o:text></o:body></o:document>"#;
+        let document = crate::flat::Document::from_bytes(xml.as_bytes())
+            .unwrap()
+            .to_package()
+            .unwrap()
+            .document()
+            .unwrap();
+        let content = document.text_content().unwrap();
+        for images in [false, true] {
+            let mut blocks = content.display_blocks(images).unwrap();
+            let (OrderElement::Paragraph(p), ..) = blocks.next().unwrap() else {
+                panic!("expected current paragraph")
+            };
+            assert_eq!(p.text().unwrap(), "Current");
+            assert!(blocks.next().is_none());
+        }
+    }
 
     #[test]
     fn independent_note_slots_keep_host_order_and_item_labels() {
