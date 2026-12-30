@@ -139,5 +139,15 @@ fn canonical_bullet_spelling_survives_a_rewrite() {
     let doc = litchi_rtf::Package::from_bytes(input).unwrap();
     let mut output = Vec::new();
     Writer::new(&mut output).write_document(doc.raw()).unwrap();
-    assert!(String::from_utf8_lossy(&output).contains(r"\leveltext\'01\bullet "));
+    let reopened = litchi_rtf::Package::from_bytes(&output).unwrap();
+    for list in doc.raw().list_table().lists() {
+        let rewritten = reopened.raw().list_table().get(list.id).unwrap();
+        for level in &list.levels {
+            assert_eq!(
+                level.number_text,
+                rewritten.levels[usize::from(level.level)].number_text
+            );
+        }
+    }
+    assert!(String::from_utf8_lossy(&output).contains(r"\leveltext\'01\uc0\u8226 "));
 }

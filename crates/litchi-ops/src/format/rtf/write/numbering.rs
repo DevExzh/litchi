@@ -131,15 +131,12 @@ fn update(level: &mut ListLevel<'_>, fields: &Fields<'_>) -> Result<()> {
             {
                 ch = char::from((digit as u8).checked_sub(b'1').ok_or_else(invalid)?);
             }
-            if (ch.is_control() && ch as u32 > u32::from(level.level))
-                || ch == ';'
-                || ch.len_utf16() != 1
-            {
+            if (ch.is_control() && ch as u32 > u32::from(level.level)) || ch == ';' {
                 return Err(invalid());
             }
             result.push(ch);
         }
-        if result.chars().count() > 255
+        if result.encode_utf16().count() > 255
             || (result.is_empty() && level.level_type != Format::None)
             || (level.is_bullet()
                 && (result.chars().count() != 1 || result.chars().any(char::is_control)))

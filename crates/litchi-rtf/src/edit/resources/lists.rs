@@ -201,7 +201,6 @@ impl Lists {
         let mut defs = Vec::new();
         let mut overrides = Vec::new();
         let mut writer = Writer::new(&mut defs);
-        writer.new_list_markers = true;
         Writer::<dyn std::io::Write + '_>::write_list_table(&mut writer, &self.definitions)
             .map_err(|e| Error::Write(e.to_string()))?;
         Writer::<dyn std::io::Write + '_>::write_list_override_table(

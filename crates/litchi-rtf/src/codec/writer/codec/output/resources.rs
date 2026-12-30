@@ -512,26 +512,38 @@ impl<W: Write + ?Sized> Writer<W> {
         }
     }
 
-    pub(crate) fn write_list_level_text(&mut self, text: &str, positions: &str) -> io::Result<()> {
-        let count = u8::try_from(text.chars().count()).map_err(|_err| {
+    /// Write a length-prefixed list label and its one-based placeholder offsets.
+    /// Placeholders are characters zero through eight. An empty positions string
+    /// derives their locations from the label's UTF-16 units.
+    ///
+    /// # Errors
+    /// Returns an error on output failure or a label longer than 255 units.
+    pub fn write_list_level_text(&mut self, text: &str, positions: &str) -> io::Result<()> {
+        let count = u8::try_from(text.encode_utf16().count()).map_err(|_err| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "RTF list level text cannot exceed 255 characters",
+                "RTF list level text cannot exceed 255 UTF-16 units",
             )
         })?;
         self.write_str("{")?;
         self.write_control_word("leveltext", None)?;
         self.write_hex_byte(count)?;
+        let mut unicode = false;
         for ch in text.chars() {
-            // Word reads the named \bullet control in a length-prefixed
-            // level as a null character. Spell the marker as one UTF-16 unit.
-            if self.new_list_markers && ch == '•' {
-                self.write_str(r"\u8226 ?")?;
-            } else if u32::from(ch) <= u8::MAX.into() && (ch.is_control() || !ch.is_ascii()) {
-                self.write_hex_byte(ch as u8)?;
-            } else {
-                let mut buffer = [0; 4];
-                self.write_text(ch.encode_utf8(&mut buffer))?;
+            // Word treats named character controls and escaped braces as
+            // body text here. A space after \uc0 also counts towards the label.
+            match ch {
+                '\0'..='\x08' => self.write_hex_byte(ch as u8)?,
+                ' '..='~' if !matches!(ch, '{' | '}' | '\\') => {
+                    self.writer.write_all(&[ch as u8])?
+                },
+                _ => {
+                    if !unicode {
+                        self.write_str(r"\uc0")?;
+                        unicode = true;
+                    }
+                    self.write_unicode_units(ch)?;
+                },
             }
         }
         self.write_str(";}")?;
@@ -539,8 +551,8 @@ impl<W: Write + ?Sized> Writer<W> {
         self.write_str("{")?;
         self.write_control_word("levelnumbers", None)?;
         if positions.is_empty() {
-            for (index, ch) in text.chars().enumerate() {
-                if u32::from(ch) <= 8 {
+            for (index, unit) in text.encode_utf16().enumerate() {
+                if unit <= 8 {
                     let position = u8::try_from(index + 1).map_err(|_err| {
                         io::Error::new(io::ErrorKind::InvalidInput, "invalid RTF list placeholder")
                     })?;

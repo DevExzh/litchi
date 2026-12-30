@@ -95,7 +95,6 @@ impl Source<'_> {
         if before.number_text != after.number_text {
             let mut data = Vec::new();
             let mut writer = Writer::new(&mut data);
-            writer.new_list_markers = true;
             Writer::<dyn std::io::Write + '_>::write_list_level_text(
                 &mut writer,
                 &after.number_text,
@@ -123,7 +122,7 @@ impl Source<'_> {
                 );
                 for (token, span) in self.direct_tokens(old.open + 1..old.close) {
                     let text = match token {
-                        Token::Text(_) | Token::Control(C::Unicode(_)) => true,
+                        Token::Text(_) | Token::Control(C::Unicode(_) | C::UnicodeSkip(_)) => true,
                         Token::Control(c) => crate::codec::parser::control_symbol_text(c).is_some(),
                         _ => false,
                     };

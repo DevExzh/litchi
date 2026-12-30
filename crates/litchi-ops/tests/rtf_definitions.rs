@@ -393,3 +393,30 @@ fn unicode_style_names_use_word_style_escapes() {
         );
     }
 }
+
+#[test]
+fn list_text_uses_utf16_offsets_and_no_word_text_controls() {
+    let f = open_bytes(br"{\rtf1\ansi\ansicpg1251\pard Body\par}".as_slice()).unwrap();
+    let f = f
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("text"), "第%1章"),
+        )
+        .unwrap()
+        .file;
+    let bytes = f.to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r"\'03\uc0\u31532 \'00\u31456 ;"));
+    let path = "/numbering/abstractNum[1]/level[1]";
+    for (text, wire) in [
+        ("“%1”", r"\u8220 \'00\u8221 "),
+        ("{%1}", r"\u123 \'00\u125 "),
+        ("é%1", r"\u233 \'00"),
+        ("Глава %1.", r"\u1043 \u1083 \u1072 \u1074 \u1072  \'00."),
+        ("😀%1", r"\u-10179 \u-8704 \'00;}{\levelnumbers\'03;}"),
+    ] {
+        let changed = f.set(path, Props::from_wire([("lvlText", text)])).unwrap();
+        let bytes = changed.to_bytes().unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(wire), "{text}");
+        assert_eq!(changed.text().unwrap(), f.text().unwrap());
+    }
+}

@@ -131,14 +131,11 @@ pub(in crate::batch::dump) fn lists(out: &mut Out, file: &Rtf) {
                     || !(0..=32767).contains(&l.start_at)
                     || matches!(l.level_type, F::Other(_))
                     || text.is_empty()
-                    || text.chars().count() > 255
+                    || text.encode_utf16().count() > 255
                     || (l.is_bullet()
                         && (text.chars().count() != 1 || text.chars().any(char::is_control)))
                     || text.chars().any(|c| {
-                        c == ';'
-                            || c == '%'
-                            || c.len_utf16() != 1
-                            || (c.is_control() && c as u32 > u32::from(l.level))
+                        c == ';' || c == '%' || (c.is_control() && c as u32 > u32::from(l.level))
                     })
                 {
                     return None;
