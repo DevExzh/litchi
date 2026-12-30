@@ -423,3 +423,18 @@ fn accepted_row_changes_repair_vertical_merge_boundaries() {
         assert!(!xml(&review(result.file(), "accept")).contains("vMerge"));
     }
 }
+#[test]
+fn merged_cells_are_checked_in_their_own_table() {
+    for marker in [
+        r#"<w:hMerge w:val="restart"/>"#,
+        r#"<w:vMerge w:val="restart"/>"#,
+    ] {
+        let merged = TABLE.replacen("<w:tc>", &format!("<w:tc><w:tcPr>{marker}</w:tcPr>"), 1);
+        let file = open(&TABLE.replacen("<w:tc>", &format!("<w:tc>{merged}"), 1));
+        let nested = "/body/tbl[1]/tr[1]/tc[1]/tbl[1]/tr[1]";
+        let error = file.apply(remove(&format!("{nested}/tc[2]"))).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.message().contains("merge"), "{error}");
+        file.apply(remove("/body/tbl[1]/tr[1]/tc[2]")).unwrap();
+    }
+}

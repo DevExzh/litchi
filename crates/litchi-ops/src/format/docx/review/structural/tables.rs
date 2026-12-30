@@ -212,3 +212,46 @@ impl Grid<'_> {
         Ok(())
     }
 }
+
+impl Grid<'_> {
+    pub(in crate::format::docx) fn check_cells(
+        &self,
+        targets: &[(Range<usize>, bool)],
+    ) -> Result<()> {
+        let mut checked = HashSet::new();
+        for (range, row) in targets {
+            if !row {
+                let i = self.member(range.start)?;
+                let owner = self.index.parent(i, "tr", R::CellDelete)?;
+                if checked.insert(owner) {
+                    self.check_row(owner)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_row(&self, row: usize) -> Result<()> {
+        let index = &self.index;
+        if let Some(p) = index.child(row, "trPr") {
+            if index.child(p, "deletion").is_some() {
+                return Err(unsupported(
+                    "review the pending row deletion before editing its cells",
+                ));
+            }
+            if index.child(p, "gridBefore").is_some() || index.child(p, "gridAfter").is_some() {
+                return Err(unsupported(
+                    "the row skips grid columns. Edit the whole row or change the cell without tracking",
+                ));
+            }
+        }
+        for i in index.members(row, "tc") {
+            if index.cell_prop(i, "hMerge").is_some() || index.cell_prop(i, "vMerge").is_some() {
+                return Err(unsupported(
+                    "a horizontal or vertical merge crosses this row. Edit the whole row or change the cell without tracking",
+                ));
+            }
+        }
+        Ok(())
+    }
+}

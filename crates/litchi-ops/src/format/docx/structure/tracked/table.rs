@@ -190,6 +190,7 @@ pub(super) fn remove(
         ));
     }
     ranges.sort_unstable_by_key(|(r, _)| r.start);
+    grid.check_cells(&ranges)?;
     if records
         .iter()
         .any(|r| matches!(r.revision_type(), R::RowDelete | R::CellDelete))
