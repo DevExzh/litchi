@@ -65,9 +65,13 @@ fn marked(s: &crate::chart::Series) -> Result<bool> {
 
 // OfficeCLI writes an unbound series with no categories, a hidden
 // marker, an explicit dash and a literal value repeated across the plot.
-fn office_line(s: &crate::chart::Series) -> bool {
+fn office_line(s: &crate::chart::Series, plot: &crate::chart::plot_area::LineTypeGroup) -> bool {
     use crate::chart::edit::formatting::{child, fragment};
-    if s.categories.is_some() || s.marker_symbol != Some(crate::chart::types::MarkerStyle::None) {
+    let hidden = match s.marker_symbol {
+        Some(symbol) => symbol == crate::chart::types::MarkerStyle::None,
+        None => !plot.marker,
+    };
+    if s.categories.is_some() || !hidden {
         return false;
     }
     let Some(data) = s.values.as_ref() else {
@@ -108,7 +112,9 @@ impl ReferenceSlot {
                     {
                         return Err(unsupported());
                     }
-                } else if (groups.len() == 1 && plot.common.series.len() == 1) || !office_line(s) {
+                } else if (groups.len() == 1 && plot.common.series.len() == 1)
+                    || !office_line(s, plot)
+                {
                     continue;
                 }
                 let separate = plot.common.series.len() == 1;

@@ -701,3 +701,31 @@ fn a_line_inserted_under_other_namespace_prefixes_remains_editable() {
         .unwrap();
     assert_eq!(xml(removed.file()), xml(&source));
 }
+
+#[test]
+fn hidden_plot_markers_and_linked_values_are_distinct() {
+    let (plain, path) = column(FileFormat::Xlsx);
+    let original = plain.apply(set(&path, &[("refline", "6")])).unwrap();
+    let inherited = replace_xml(original.file(), |s| {
+        let (before, rest) = s.split_once("<c:extLst").unwrap();
+        let before = before.replace(r#"<c:marker><c:symbol val="none"/></c:marker>"#, "");
+        format!("{before}{}", rest.split_once("</c:extLst>").unwrap().1)
+    });
+    let clear = set(&path, &[("RefLine", "none")]);
+    assert_eq!(xml(inherited.apply(&clear).unwrap().file()), xml(&plain));
+    let linked = replace_xml(original.file(), |s| {
+        let (base, line) = s.split_once("<c:lineChart").unwrap();
+        let linked = line
+            .replace(
+                "<c:numLit>",
+                "<c:numRef><c:f>Sheet1!$A$1:$A$3</c:f><c:numCache>",
+            )
+            .replace("</c:numLit>", "</c:numCache></c:numRef>");
+        format!("{base}<c:lineChart{linked}")
+    });
+    let error = linked.apply(clear).unwrap_err();
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::UnsupportedProperty, Some("RefLine"))
+    );
+}
