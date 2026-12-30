@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::{Error, Position, Refusal, Result, Transaction, blank, records::Replacement};
 use crate::{
     RecordType, record_wire as wire,
+    shapes::ShapeEnum,
     text_edit::{Target, native_shape_id},
 };
 
@@ -16,7 +17,7 @@ const PATH: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, GROUP];
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "shape order",
-        reason: "the slide needs one identifiable OfficeArt container per top-level shape",
+        reason: "repair the missing or ambiguous sibling records in PowerPoint before changing their order",
     })
 }
 
@@ -43,12 +44,50 @@ pub(super) fn identity(container: &[u8]) -> Result<(u32, u32)> {
     ))
 }
 
-fn reorder(slide: &[u8], expected: &[u32], from: usize, to: usize) -> Result<Vec<u8>> {
-    let group = blank::find_nested(slide, PATH)?.ok_or_else(unsupported)?;
+/// Follow the same projected child positions used to resolve the edit.
+/// Verify each group's physical slot and id before entering its records.
+pub(super) fn member<'a>(
+    mut shapes: &'a [ShapeEnum<'static>],
+    mut at: usize,
+    members: &[usize],
+    mut path: Option<&mut Vec<(usize, u32)>>,
+) -> Result<(&'a [ShapeEnum<'static>], usize)> {
+    for &next in members {
+        let shape = shapes.get(at).ok_or_else(unsupported)?;
+        if let Some(ref mut path) = path {
+            path.push((
+                shape.source_index().ok_or_else(unsupported)?,
+                native_shape_id(shape),
+            ));
+        }
+        shapes = shape.as_group().ok_or_else(unsupported)?.children();
+        at = next;
+    }
+    Ok((shapes, at))
+}
+
+fn reorder(
+    slide: &[u8],
+    parents: &[(usize, u32)],
+    expected: &[u32],
+    from: usize,
+    to: usize,
+) -> Result<Vec<u8>> {
+    let mut group = blank::find_nested(slide, PATH)?.ok_or_else(unsupported)?;
+    for &(index, id) in parents {
+        group = wire::children(group)?
+            .nth(index + 1)
+            .transpose()?
+            .ok_or_else(unsupported)?;
+        if wire::record_type(group)? != GROUP || identity(group)?.0 != id {
+            return Err(unsupported());
+        }
+    }
     let mut records = wire::children(group)?;
     let patriarch = records.next().transpose()?.ok_or_else(unsupported)?;
     let (id, flags) = identity(patriarch)?;
-    if flags & 5 != 5 || wire::record_type(patriarch)? != SHAPE {
+    let required = if parents.is_empty() { 5 } else { 1 };
+    if flags & 5 != required || wire::record_type(patriarch)? != SHAPE {
         return Err(unsupported());
     }
     let mut seen = BTreeSet::from([id]);
@@ -86,16 +125,24 @@ fn reorder(slide: &[u8], expected: &[u32], from: usize, to: usize) -> Result<Vec
         return Err(unsupported());
     }
     siblings.insert(to, selected);
-    let mut payload = Vec::with_capacity(group.len() - wire::HEADER_LEN);
-    payload.extend_from_slice(patriarch);
+    // Reordering siblings changes no enclosing length. Overwrite only the
+    // sibling range, leaving the drawing, group header and all owners intact.
+    let mut output = slide.to_vec();
+    let mut offset = patriarch.as_ptr() as usize - slide.as_ptr() as usize + patriarch.len();
     for sibling in siblings {
-        payload.extend_from_slice(sibling);
+        output[offset..offset + sibling.len()].copy_from_slice(sibling);
+        offset += sibling.len();
     }
-    blank::replace_nested(slide, PATH, &payload)
+    Ok(output)
 }
 
 impl Transaction {
-    pub(crate) fn set_shape_order(&mut self, target: Target, destination: Position) -> Result<()> {
+    pub(crate) fn set_shape_order(
+        &mut self,
+        target: Target,
+        members: &[usize],
+        destination: Position,
+    ) -> Result<()> {
         self.require_position(target.slide())?;
         let persist = self.document.slides()?[target.slide().get()].persist_id();
         let source = self
@@ -107,8 +154,13 @@ impl Transaction {
             .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
         let presentation = self.working_presentation()?;
         let slide = presentation.slide_at(source)?.ok_or_else(unsupported)?;
-        let shapes = slide.shapes()?;
-        let from = target.shape().get();
+        let mut parents = Vec::new();
+        let (shapes, from) = member(
+            slide.shapes()?,
+            target.shape().get(),
+            members,
+            Some(&mut parents),
+        )?;
         let to = destination.get();
         let shape = shapes
             .get(from)
@@ -121,17 +173,11 @@ impl Transaction {
         if to >= shapes.len() {
             return Err(Error::Refused(Refusal::InvalidElementValue {
                 element: "shape order",
-                reason: "the destination must be within the slide's top-level shape list",
+                reason: "choose a position within the drawing's siblings",
             }));
         }
-        // Importers can omit a picture or OLE frame without a preview.
-        // Do not count such a frame when establishing a visible position.
-        if shapes[..=from.max(to)]
-            .iter()
-            .any(|s| s.as_picture().is_some_and(|p| p.blip_id().is_none()))
-        {
-            return Err(unsupported());
-        }
+        // A picture or embedded object without a preview still occupies
+        // its own Selection Pane slot. Its container and id establish it.
         let mut ids = Vec::with_capacity(shapes.len());
         for (i, shape) in shapes.iter().enumerate() {
             if shape.source_index() != Some(i) {
@@ -142,7 +188,7 @@ impl Transaction {
         self.stage_records(Some(target.slide()), false, |view| {
             let bytes = view.slide.ok_or_else(unsupported)?.bytes;
             Ok(Replacement {
-                slide: Some(reorder(bytes, &ids, from, to)?),
+                slide: Some(reorder(bytes, &parents, &ids, from, to)?),
                 document: None,
             })
         })?;
@@ -150,7 +196,8 @@ impl Transaction {
         ids.insert(to, selected);
         let updated = self.working_presentation()?;
         let page = updated.slide_at(source)?.ok_or_else(unsupported)?;
-        if page.persist_id() != persist || !page.shapes()?.iter().map(native_shape_id).eq(ids) {
+        let (updated, _) = member(page.shapes()?, target.shape().get(), members, None)?;
+        if page.persist_id() != persist || !updated.iter().map(native_shape_id).eq(ids) {
             return Err(unsupported());
         }
         Ok(())

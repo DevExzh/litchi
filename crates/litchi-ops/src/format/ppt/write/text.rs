@@ -51,6 +51,14 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
             return lost_effect();
         },
         Native(Refused(Refusal::UnsupportedElement {
+            element: "shape order",
+            reason,
+        })) => ("zorder", reason, Code::UnsupportedProperty),
+        Native(Refused(Refusal::InvalidElementValue {
+            element: "shape order",
+            reason,
+        })) => ("zorder", reason, Code::InvalidValue),
+        Native(Refused(Refusal::UnsupportedElement {
             element:
                 key @ ("title" | "text" | "layout" | "src" | "gradient" | "opacity" | "fill" | "image"
                 | "pattern" | "flipH" | "flipV" | "rotation"),
