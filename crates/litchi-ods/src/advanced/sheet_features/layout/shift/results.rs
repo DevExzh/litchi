@@ -465,7 +465,17 @@ impl Results<'_> {
                     },
                     // Both operands bound the cells in an intersection. A
                     // structural change can also change the overlap itself.
-                    "!" if change.rows().is_none() && rest.trim_start().starts_with('[') => {
+                    "!" if change.rows().is_none() && {
+                        let right = rest.trim_start();
+                        right.starts_with('[')
+                            || self
+                                .name(
+                                    f.at.sheet,
+                                    &right[..crate::codec::formula::pieces::word(right)],
+                                )
+                                .is_some()
+                    } =>
+                    {
                         direct = false;
                         continue;
                     },

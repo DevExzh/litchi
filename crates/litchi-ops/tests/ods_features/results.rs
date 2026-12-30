@@ -903,3 +903,13 @@ fn a_broken_reference_has_no_cell_dependency() {
         assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), at == "/Data/B1");
     }
 }
+
+#[test]
+fn intersections_of_names_keep_unrelated_results() {
+    let names = r#"<table:named-expressions><table:named-range table:name="Part" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$3:.$A$4"/></table:named-expressions>"#;
+    let file = sales(&cell("SUM(Sales!Part)", 7), names);
+    for at in ["/Data/A1", "/Data/A3"] {
+        let out = file.apply(set(at, "value", 99)).must();
+        assert_eq!(cache(out.file(), "/Refs/A1").is_none(), at == "/Data/A3");
+    }
+}
