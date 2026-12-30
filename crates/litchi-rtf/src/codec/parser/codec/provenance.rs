@@ -245,7 +245,7 @@ impl Parser<'_> {
                 .as_deref()
                 .is_none_or(|g| !g.has_start())
         {
-            self.cell_boundary(super::provenance::Edge::Start);
+            self.cell_boundary(Edge::Start);
         }
         self.pos += 1;
         self.apply_control_word(control)?;
@@ -256,7 +256,7 @@ impl Parser<'_> {
             )
             && self.current_state()?.destination == super::Destination::DocumentBody
         {
-            self.cell_boundary(super::provenance::Edge::Start);
+            self.cell_boundary(Edge::Start);
         }
         Ok(())
     }

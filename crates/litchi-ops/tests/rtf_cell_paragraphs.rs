@@ -381,3 +381,19 @@ fn removing_a_paragraph_preserves_the_preceding_cell_word() {
     assert_eq!(text(&edited, CELL), "AAA1.\nAAA2.");
     assert_eq!(text(&edited, "/body/tbl[1]/tr[1]/tc[3]"), "CCC1.\nCCC2.");
 }
+
+#[test]
+fn a_nested_table_is_readable_and_named_when_it_blocks_editing() {
+    let src=br"{\rtf1\trowd\cellx5000\pard\intbl Outer\par\pard\intbl\itap2 Inner\nestcell{\*\nesttableprops\itap2\trowd\cellx1000\nestrow}\pard\intbl\itap1 Tail\cell\row}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    assert_eq!(text(&f, P), "Outer");
+    assert_eq!(text(&f, &format!("{CELL}/p[2]")), "Tail");
+    let error = f.set(P, Props::from_wire([("TeXt", "New")])).unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("TeXt"));
+    assert!(
+        error.message().contains("nested table"),
+        "{}",
+        error.message()
+    );
+}

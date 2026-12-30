@@ -13,7 +13,7 @@ use std::ops::Range;
 #[cold]
 fn boundary() -> Error {
     Error::unsupported_source(
-        "cannot separate this RTF cell from surrounding table controls. Edit the cell text as a whole or save the table in Word",
+        "this RTF cell shares controls with surrounding content. Save the table in Word before editing",
     )
 }
 
@@ -188,6 +188,19 @@ impl StoryPlaces {
         key: (usize, usize, usize),
         editable: bool,
     ) -> Result<Package, Error> {
+        let (t, r, c) = key;
+        let cell = self
+            .package
+            .tables()
+            .get(t)
+            .and_then(|t| t.rows().get(r))
+            .and_then(|r| r.cells().get(c))
+            .ok_or_else(boundary)?;
+        if !cell.nested_tables().is_empty() {
+            return Err(Error::unsupported_source(
+                "this RTF cell contains a nested table. Edit its paragraphs in Word",
+            ));
+        }
         let p = self.cell_place(key)?;
         let bytes = source_bytes(&self.package)?;
         let mut content = p.prefix(&self.package)?;
@@ -208,14 +221,6 @@ impl StoryPlaces {
                 &self.package,
             )?
         };
-        let (t, r, c) = key;
-        let cell = self
-            .package
-            .tables()
-            .get(t)
-            .and_then(|t| t.rows().get(r))
-            .and_then(|r| r.cells().get(c))
-            .ok_or_else(boundary)?;
         if doc.text().strip_suffix('\n') != Some(cell.text())
             || doc.paragraph_count() != cell.paragraphs().len()
         {
