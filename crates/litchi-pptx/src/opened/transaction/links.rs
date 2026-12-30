@@ -1117,7 +1117,7 @@ impl Edit {
                 Ok(self
                     .slides
                     .iter()
-                    .position(|slide| slide.part_name.as_str() == part)
+                    .position(|slide| slide.part_name.as_str().eq_ignore_ascii_case(part))
                     .map(Position::new))
             },
         )
