@@ -207,3 +207,24 @@ fn rle4_runs_and_absolute_pixels_become_png() {
         }
     }
 }
+
+#[test]
+fn bitmap_pixel_offset_skips_a_gap_but_never_header_or_palette_bytes() {
+    for (header, depth) in [(40, 24), (40, 4), (56, 24), (124, 8)] {
+        let mut bmp = column(header, depth);
+        let start = bmp.len() - 8;
+        bmp.splice(start..start, [0xaa; 10]);
+        let len = bmp.len() as u32;
+        bmp[2..6].copy_from_slice(&len.to_le_bytes());
+        bmp[10..14].copy_from_slice(&(len - 8).to_le_bytes());
+        let png = office_bitmap(&bmp, 2048).unwrap();
+        let rgb = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .unwrap()
+            .into_rgb8();
+        assert_eq!(rgb.as_raw(), &[255, 0, 0, 0, 0, 255]);
+        for offset in [start as u32 - 1, len - 7, u32::MAX] {
+            bmp[10..14].copy_from_slice(&offset.to_le_bytes());
+            assert!(office_bitmap(&bmp, 2048).is_none());
+        }
+    }
+}

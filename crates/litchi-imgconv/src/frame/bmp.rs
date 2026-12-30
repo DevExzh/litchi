@@ -36,12 +36,17 @@ pub(super) fn prepare(data: &[u8], maximum: usize) -> Option<Cow<'_, [u8]>> {
     } else {
         bare
     };
-    let dib = Dib::parse(packed, Default::default()).ok()?;
+    let mut dib = Dib::parse(packed, Default::default()).ok()?;
     if bare.len() != data.len() {
         let offset = u32::from_le_bytes(data.get(10..14)?.try_into().ok()?) as usize;
         let extra = packed.len() - bare.len();
-        if offset != 14 + dib.bitmap_info().len().checked_sub(extra)? {
-            return None;
+        let start = offset.checked_sub(14)?.checked_add(extra)?;
+        if start != dib.bitmap_info().len() {
+            // A file may pad the space after its palette. A packed DIB
+            // has no pixel offset, so decode from the actual split.
+            let (info, bits) = packed.split_at_checked(start)?;
+            dib = Dib::parse_parts(info, bits, Default::default(), Default::default()).ok()?;
+            return encode(&dib, maximum);
         }
     }
     // Word opens other DIBs but can leave the frame blank.
@@ -65,10 +70,14 @@ pub(super) fn prepare(data: &[u8], maximum: usize) -> Option<Cow<'_, [u8]>> {
     {
         return Some(Cow::Borrowed(bare));
     }
+    encode(&dib, maximum)
+}
+
+fn encode(dib: &Dib<'_>, maximum: usize) -> Option<Cow<'static, [u8]>> {
     let mut image = dib.to_dynamic_image().ok()?;
     // Some producers declare an alpha mask but leave the entire plane
     // unused. A single nonzero value makes every alpha sample meaningful.
-    if info.masks[3] != 0
+    if dib.info().masks[3] != 0
         && let Some(rgba) = image.as_mut_rgba8()
         && rgba.pixels().all(|p| p[3] == 0)
     {
