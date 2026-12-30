@@ -64,12 +64,8 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
             &b,
             match context {
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
-                "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
-                "move-properties" => {
-                    r#"[{"command":"move","path":"/body/p[1]","index":1,"props":{"text":"New"}}]"#
-                },
-                "move-parent-and-relative-anchor" => {
-                    r#"[{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}]"#
+                "add-from-related-content" => {
+                    r#"[{"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":"Start"}},{"command":"add","parent":"/body","from":"/body/p[1]"}]"#
                 },
                 _ => panic!("DOCX batch {context}"),
             },
@@ -261,7 +257,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove("/slide[5]")
                 .map(drop)
         },
-        ("set", "title-placeholder") => change(&deck, s, &["title=New"]),
+        ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
         ("add", "layout-placeholders") => {
@@ -276,8 +272,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             change(&a, "/slide[1]/shape[1]/p[1]", &["marginLeft=1cm"])
         },
-        ("add", "object-storage" | "media-objects") => insert(&deck, s, element, &[]),
-        ("set", "object-storage") => change(&shapes(), "/slide[1]/ole[1]", &["src=object.bin"]),
+        ("add", "media-objects") => insert(&deck, s, element, &[]),
         ("set", "media-objects") => change(
             &fixture("poi/test-data/slideshow/sound.ppt"),
             "/slide[1]/media[1]",
@@ -420,8 +415,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .get("/sheet[2]/A1")
                 .map(drop)
         },
-        ("remove", "cell", "native-dependency-closure") => {
-            set(f, a, &["formula=1+2"]).remove(a).map(drop)
+        ("remove", "cell", "formula-groups") if f.format() == Some(Xls) => {
+            fixture("microsoft-office/excel/excel-formula-owners.xls")
+                .remove("/sheet[1]/J5")
+                .map(drop)
         },
         ("set", "cell", "non-scalar-properties") => {
             change(&set(f, a, &["value=Hi"]), a, &["font.color=123456"])
@@ -432,8 +429,8 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             &["value=New"],
         ),
         ("set", "cell", "existing-formula-cells") => change(
-            &fixture("poi/test-data/spreadsheet/SharedFormulaTest.xls"),
-            "/sheet[1]/B2",
+            &fixture("microsoft-office/excel/excel-formula-owners.xls"),
+            "/sheet[1]/C5",
             &["value=New"],
         ),
         ("remove", "sheet", "native-dependency-closure") => {
@@ -469,14 +466,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 structural(&file, verb, tab, "/sheet[2]")
             }
         },
-        ("remove", "sheet", "removed-scoped-names") => add(
-            &another(),
-            "/",
-            "namedrange",
-            &["name=Total", "ref=Sheet1!A1"],
-        )
-        .remove(tab)
-        .map(drop),
         ("set", "sheet", "sheet-name-markup-compatibility" | "sheet-name-unmodeled-reference") => {
             let data = xml(
                 &another(),
@@ -515,19 +504,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             let data = xml(
                 &set(f, a, &["fill=FF0000"]),
                 "/xl/styles.xml",
-                "</patternFill>",
-                "<extra/></patternFill>",
+                r#"<fgColor rgb="FFFF0000""#,
+                r#"<fgColor custom="keep" rgb="FFFF0000""#,
             );
             change(&data, a, &["fill=gradient;FF0000;0000FF;45"])
-        },
-        ("set", "cell", "border-opaque-content") => {
-            let data = xml(
-                &set(f, a, &["border.left=thin"]),
-                "/xl/styles.xml",
-                "</left>",
-                r#"<color rgb="FF123456" custom="keep"/></left>"#,
-            );
-            data.set(a, litchi_ops::props! {litchi_ops::Key::wire("border.left.color") => litchi_ops::PropValue::Null}).map(drop)
         },
         ("set", "cell", "font-authoring-profile") => {
             let data = xml(
@@ -546,9 +526,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
-        ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
-        ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
-        ("set", "cell", "border-native-only-edges") => change(f, a, &["border.start=thin"]),
         ("remove", "sheet", "non-worksheet-tabs") => {
             fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx")
                 .remove(tab)
@@ -573,9 +550,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
         },
         (Xlsb, ("set", "sheet", "print-area-opaque-name-reference")) => {
             "Requires an opaque name reference after a print area."
-        },
-        (Xlsb, ("add" | "move" | "swap", "sheet", "noncontiguous-3d-dependency")) => {
-            "Requires a three-sheet reference spanning the edited position."
         },
         (Xlsb, ("remove", "cell", "unmodeled-cell-records")) => {
             "Requires a reserved cell record with no known coordinate layout."

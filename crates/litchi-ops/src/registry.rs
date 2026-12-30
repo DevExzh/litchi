@@ -120,7 +120,6 @@ impl Admission {
     };
 
     /// Mark a writable property as accepting `null` to clear its value.
-    #[cfg(any(feature = "pages", feature = "keynote", feature = "numbers"))]
     pub(crate) const fn clearable(self) -> Self {
         Self {
             clear: true,
@@ -214,7 +213,7 @@ impl<S: Copy> Entry<S> {
             return stage(setter, None);
         }
         let mut scratch = CoerceScratch::new();
-        prepare_value(&self.spec, &self.constraint, value, &mut scratch)
+        prepare_value(&self.spec, &self.constraint, operation, value, &mut scratch)
             .and_then(|value| stage(setter, Some(value)))
             .map_err(|error| error.with_property_wire(self.spec.name))
     }
@@ -226,13 +225,17 @@ impl<S: Copy> Entry<S> {
 fn prepare_value<'s>(
     spec: &PropSpec,
     constraint: &Constraint,
+    operation: Operation,
     value: &'s PropValue<'_>,
     scratch: &'s mut CoerceScratch,
 ) -> Result<Scalar<'s>> {
     if matches!(value, PropValue::Null) {
         return Err(Error::new(
-            Code::InvalidValue,
-            "the property cannot be cleared",
+            match operation {
+                Operation::Set => Code::UnsupportedProperty,
+                Operation::Add => Code::InvalidValue,
+            },
+            "the property cannot be cleared, supply a replacement value",
         ));
     }
     let scalar = if matches!(spec.ty, ValueType::Bool)
@@ -302,7 +305,7 @@ pub(crate) struct Alias {
     pub(crate) entry: usize,
 }
 
-#[cfg(any(test, feature = "docx", feature = "pptx"))]
+#[cfg(any(test, feature = "docx", feature = "ppt", feature = "pptx"))]
 impl Alias {
     /// Another name of the entry `target`, checked at compile time.
     pub(crate) const fn of<S>(entries: &[Entry<S>], name: &'static str, target: &str) -> Self {

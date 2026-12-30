@@ -126,7 +126,6 @@ pub(super) struct SourceDirectory {
 ///
 /// Returns an error when `document` is not a `DocumentContainer` that starts
 /// with its `DocumentAtom`.
-#[cfg(feature = "equation")]
 pub(crate) fn replace_or_insert_object_list(document: &[u8], list: &[u8]) -> Result<Vec<u8>> {
     rewrite::replace_or_insert_object_list(document, list)
 }

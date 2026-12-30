@@ -286,3 +286,126 @@ fn ordering_charges_catalog_storage_separately_from_selected_targets() {
         .expect_err("complete catalog storage must be admitted before allocation");
     assert_eq!(error.code(), Code::LimitExceeded);
 }
+
+#[test]
+fn crossing_adjacent_endpoints_preserves_only_the_stationary_tab() {
+    use litchi_core::sheet::CellValue;
+    use litchi_xlsb::builder::{Builder, Worksheet};
+
+    let mut builder = Builder::new();
+    for (name, value) in [("Alpha", 1.0), ("Beta", 10.0)] {
+        let mut sheet = Worksheet::new(name);
+        sheet.set_cell(0, 0, value);
+        builder.add_worksheet(sheet);
+    }
+    let mut calc = Worksheet::new("Calc");
+    calc.set_cell(
+        0,
+        0,
+        CellValue::Formula {
+            formula: "SUM(Alpha:Beta!$A$1)".into(),
+            cached_value: Some(Box::new(CellValue::Float(11.0))),
+            is_array: false,
+            array_range: None,
+        },
+    );
+    builder.add_worksheet(calc);
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let first = "/sheet[1]";
+    let second = "/sheet[2]";
+    let mut forward = BatchItem::new("move");
+    forward.path = Some(first.into());
+    forward.after = Some(second.into());
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        for (item, formula) in [
+            (&forward, "SUM(Beta!$A$1)"),
+            (&move_batch(second, first), "SUM(Alpha!$A$1)"),
+            (&swap_batch(first, second), "SUM('Beta:Alpha'!$A$1)"),
+        ] {
+            let single = file.apply(item.clone()).unwrap();
+            let after = single.file().to_bytes().unwrap();
+            let reopened = open_owner(&after, eager);
+            let cell = reopened.get("Calc!A1").unwrap();
+            let shown = cell
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "formula")
+                .unwrap();
+            assert_eq!(shown.to_string(), formula);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch([item], mode).unwrap();
+                assert_eq!(commit.file().to_bytes().unwrap(), after);
+                let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+                assert_eq!(undo.to_bytes().unwrap(), bytes);
+                assert_eq!(
+                    commit.patch().apply(&undo).unwrap().to_bytes().unwrap(),
+                    after
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hidden_endpoints_update_names_rules_and_print_scopes() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    use litchi_xlsb::conditional_formatting::{Formatting, Rule, RuleType};
+    use litchi_xlsb::named_ranges::Definition;
+    use litchi_xlsb::sheet::{FeatureSet, State};
+
+    for (last, index, left, right) in [
+        ("/Beta", 2, "Beta", "Alpha"),
+        ("/Gamma", 3, "'Beta:Gamma'", "'Alpha:Beta'"),
+        ("/Delta", 4, "'Beta:Delta'", "'Alpha:Gamma'"),
+    ] {
+        let formula = format!("SUM(Alpha:{}!$A$1)", &last[1..]);
+        let mut builder = Builder::new();
+        let mut calc = Worksheet::new("Calc");
+        let mut validation = litchi_xlsb::Validation::new(7, "B1".into());
+        validation.formula1 = Some(formula.clone());
+        calc.add_data_validation(validation);
+        let mut group = Formatting::new(vec!["C1".into()]);
+        let mut rule = Rule::new(RuleType::Expression, 1);
+        rule.formula_texts.push(formula);
+        group.rules.push(rule);
+        calc.add_conditional_formatting(group);
+        builder.add_worksheet(calc);
+        for name in ["Alpha", "Beta", "Gamma", "Delta"] {
+            builder.add_worksheet(Worksheet::new(name));
+        }
+        // The builder puts the first multi-sheet link just after the five single tabs.
+        builder.add_named_range(
+            Definition::new("Span".into(), None)
+                .with_formula(Definition::area3d_formula(5, 0, 1, 0, 1).unwrap()),
+        );
+        builder.add_builtin_named_range(
+            Definition::new("Print_Area".into(), Some(1))
+                .with_formula(Definition::area3d_formula(1, 0, 1, 0, 1).unwrap()),
+        );
+        let mut edit = builder.build().unwrap().edit().unwrap();
+        edit.set_sheet_state("Alpha", State::Hidden).unwrap();
+        let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+        let file = open_owner(&bytes, false);
+        for (tab, anchor, kept, hidden) in [
+            ("/Alpha", Placement::after(last).unwrap(), left, index),
+            (last, Placement::before("/Alpha").unwrap(), right, 2),
+        ] {
+            let changed = file.move_to(tab, anchor).unwrap().to_bytes().unwrap();
+            let package = litchi_xlsb::Package::from_bytes(&changed).unwrap();
+            let book = package.workbook().unwrap();
+            assert_eq!(book.sheets().nth(hidden).unwrap().state(), State::Hidden);
+            let names = book.defined_name_entries().unwrap();
+            assert_eq!(names[0].formula, Some(format!("{kept}!$A$1:$B$2")));
+            assert_eq!(names[1].scope, Some(hidden));
+            assert_eq!(names[1].formula.as_deref(), Some("Alpha!$A$1:$B$2"));
+            let features = book
+                .sheet_features(0, FeatureSet::VALIDATIONS | FeatureSet::FORMATS)
+                .unwrap();
+            let expected = format!("SUM({kept}!$A$1)");
+            assert_eq!(features.validations[0].formula1.as_ref(), Some(&expected));
+            assert_eq!(features.formats[0].rules[0].formula_texts, [expected]);
+        }
+    }
+}

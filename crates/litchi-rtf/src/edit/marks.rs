@@ -937,3 +937,4 @@ pub(super) fn commit(
 
 mod numbering;
 mod styles;
+mod tables;

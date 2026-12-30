@@ -26,6 +26,7 @@ mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
 mod notes;
+mod ole;
 mod paragraph;
 pub(crate) mod picture;
 mod stacking;
@@ -200,6 +201,7 @@ struct SlideTextPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Ole(Box<ole::Input>),
     Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
     Paragraphs {
@@ -661,6 +663,7 @@ pub(crate) fn add_with_limits(
         return add_shape(file, &parent, &node, limits);
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
         Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
         Some(Kind::Run | Kind::LineBreak) => {
@@ -914,8 +917,13 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if (kind == Kind::Picture
-            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
+        if (kind == Kind::Ole
+            && key.eq_ignore_ascii_case("progId")
+            && props
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("src") || k.eq_ignore_ascii_case("path")))
+            || (kind == Kind::Picture
+                && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
             || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
         {
             mask |= 1 << i;
@@ -1374,6 +1382,9 @@ fn build_plans(
     }
     if nodes.iter().all(|n| n.element() == Kind::SlideMaster) {
         return presentation::master_plans(&nodes, props, limits);
+    }
+    if nodes.iter().any(|n| n.element() == Kind::Ole) && ole::requested(props) {
+        return ole::plans(nodes, props, limits);
     }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
@@ -2012,29 +2023,6 @@ fn admit_slide_props(
                 })
                 .map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        // Inline titles retain the unknown-property contract. The command
-        // channel can then skip just this assignment in warning mode, even
-        // when the title matches the projection or other properties follow.
-        if key.eq_ignore_ascii_case("title") {
-            for node in nodes {
-                let position = node
-                    .slide_position()
-                    .ok_or_else(|| unsupported_target("slide target has no position"))?;
-                let slide = node
-                    .file()
-                    .reader()?
-                    .slide_at(position)?
-                    .ok_or_else(|| unsupported_target("slide not found"))?;
-                if slide.has_inline_title()? {
-                    return Err(Error::new(
-                        Code::UnsupportedProperty,
-                        "the element has no such property",
-                    )
-                    .with_format(FileFormat::Ppt)
-                    .with_property_wire(key.as_str().to_owned()));
-                }
-            }
-        }
         let (index, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
@@ -2079,6 +2067,11 @@ fn admit_slide_props(
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide title"));
                     };
+                    // Warning mode can skip a conflicting title assignment,
+                    // but a malformed value must still fail the whole call.
+                    if props.len() > 1 && (text.is_empty() || text.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t' | '\u{b}'))) {
+                        return Err(invalid_geometry("expected a nonempty slide title without control characters other than tabs and line breaks"));
+                    }
                     values.title = Some(text.to_owned());
                     Ok(())
                 },
@@ -2401,6 +2394,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
+            Plan::Ole(input) => input.targets.len(),
             Plan::Picture(..) | Plan::Paragraphs { .. } => 1,
             Plan::SlideName(_)
             | Plan::Title(_)
@@ -2477,6 +2471,7 @@ fn stage_plans(
             }) if batch_shapes => {
                 replacements.push(ShapeTextReplacement::new(target, text));
             },
+            Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
@@ -2585,7 +2580,7 @@ fn stage_plans(
                 .map_err(native_edit_error)?,
             Plan::Title(plan) => edit
                 .set_slide_title(plan.position, &plan.text)
-                .map_err(native_edit_error)?,
+                .map_err(|e| presentation::named_error(native_edit_error(e), "title"))?,
             Plan::NotesStyle(position, style) => {
                 let mut key = "direction";
                 style

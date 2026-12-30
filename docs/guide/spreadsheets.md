@@ -18,6 +18,16 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
+In XLS, you can change or remove any cell in a shared formula. The other
+cells keep their formulas. To replace an array or a what-if data table
+with ordinary values or formulas, select its entire output range, such as
+`/Sheet1/C4:C7`. Use the same range to clear or remove the results.
+Selecting only part of the group reports the range to use.
+
+Removing a formula without shifting cells leaves references to that address
+in place. Excel recalculates dependent formulas when it opens the workbook.
+Litchi keeps unrelated stored results.
+
 For an XLSX cell with a theme-colored border, `get` reports the line
 style, such as `border.right=thin`, and omits `border.right.color`.
 An absent color key alone does not mean the cell has no border.
@@ -346,11 +356,26 @@ value to clear the saved setting without rearranging the rows.
 
 A number format ending in a literal unit such as `0.00" kg` gets its
 missing closing quote. Include both quotes when the suffix has digits,
-punctuation or more than one possible ending.
+punctuation or more than one possible ending. For incomplete codes, the
+error identifies a missing quote, bracket or character after an operator.
 
-A border color needs a visible line. For example, set `border.left=thin`
-and `border.left.color=#2370BA` together. If a targeted side has no line,
-`--unsupported warn` skips the color and applies the other properties.
+Excel drops a border color when the side has no line. Setting
+`border.left.color=#2370BA` adds a thin line where needed and keeps each
+cell’s existing line style. You can choose a different line in the same
+edit. A new diagonal created by a color alone runs from the top left to
+the bottom right. Use `border.left.color=none` to clear just the color.
+If you clear a line and set its color together, the edit fails. With
+`--unsupported warn`, the line clears and the color is skipped.
+
+Use `border.start` and `border.end` as aliases for `border.left` and
+`border.right`, including their `.style` and `.color` properties. Reads
+and dumps use the left and right names. Strict workbooks store the
+corresponding start and end edges.
+
+When you switch between a pattern and a gradient, the new fill keeps
+extension attributes and children on the pattern or gradient. If a color
+or stop itself carries extension data, keep the same fill kind and stop
+positions so the extension stays attached to its owner.
 
 ## XLSX column widths
 
@@ -387,6 +412,21 @@ you insert or reorder sheets.
 Removing a sheet also removes its own printer settings, notes and simple
 drawings, including charts with no further dependencies. If another sheet
 uses one of those parts or the sheet owns a table, detach it in Excel first.
+
+For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
+the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
+endpoint normally moves the boundary with it. If it crosses the other
+endpoint, its former neighbor becomes the new boundary. Removing an
+endpoint shortens the span to the remaining tabs. Excel recalculates affected references when it opens the workbook.
+
+Removing a sheet leaves references to its cells in formulas and workbook
+names as `#REF!`, with the original addresses. Unused local names and print
+areas disappear with the sheet. A local name still needed by a formula
+becomes a workbook name if its spelling is available. Redirect chart
+formulas and internal hyperlinks before removing their target sheet.
+
+An XLSB dump warns when a formula needs sheet links or defined names that
+replay cannot create. It keeps the cached value when available.
 
 ## XLSB worksheet layout
 
