@@ -319,6 +319,7 @@ pub(in crate::batch::dump) fn compact(
         warnings: std::mem::take(&mut out.warnings),
         ..Out::new(out.format)
     };
+    out.marks.blocks.combined = true;
     out.warnings.push(Error::new(Code::UnsupportedElement,
         "dump combined ODT paragraphs without styles, some heading levels, live indexes, list numbering, table layout, drawings, notes or marks to stay within replay limits"));
     let mut until = 0;
@@ -435,5 +436,40 @@ fn optional_tables_do_not_trigger_comment_trials() {
             .filter(|i| i.kind.as_deref() == Some("comment"))
             .count(),
         50
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn defaults_on_combined_section_text_need_no_trial() {
+    use crate::batch::dump::trial::REPLAYS;
+    let heading = format!(
+        r#"<text:h text:outline-level="1">{}</text:h>"#,
+        "x".repeat(1800)
+    );
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0">
+        <office:styles><style:default-style style:family="paragraph"><style:text-properties fo:font-size="12pt"/></style:default-style></office:styles>
+        <office:body><office:text>{}<text:section text:name="S">{}</text:section></office:text></office:body></office:document>"#,
+        "<text:p>x</text:p>".repeat(10_005),
+        heading.repeat(360)
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(dump.items().iter().any(|item| {
+        item.props
+            .as_ref()
+            .is_some_and(|p| p.get(Key::wire("docDefaults.fontSize")).is_some())
+    }));
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("heading"))
+            .count(),
+        360
     );
 }

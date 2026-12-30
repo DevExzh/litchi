@@ -24,7 +24,7 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
         out.set("/", settings);
         out.items.len() - 1
     };
-    if out.marks.packs() || certainly_fits(&out.items) {
+    if out.marks.packs() || fits_with_metadata(out) {
         return;
     }
     let mut ranks = vec![0; out.items.len()];
@@ -63,7 +63,7 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
         }
         return out.items.truncate(keep.max(required));
     }
-    if certainly_fits(&out.items) {
+    if fits_with_metadata(out) {
         return;
     }
     let mut ranks = vec![0; required];
@@ -132,6 +132,21 @@ fn give_up_best_effort(out: &mut Out, ranks: &[u32]) -> bool {
         });
     }
     out.marks.atomic_only
+}
+
+// The combined body has only plain paragraphs and headings. Their full
+// text is a poor measure of the packages retained by a metadata edit.
+// Leave room for both snapshots even with the compressed estimate.
+fn fits_with_metadata(out: &Out) -> bool {
+    if certainly_fits(&out.items) {
+        return true;
+    }
+    let limits = SemanticLimits::default();
+    let mut estimate = Estimate::default();
+    out.marks.blocks.combined
+        && out.items.len() <= limits.max_operations()
+        && estimate.required(&out.items)
+        && estimate.total <= limits.max_snapshot_bytes() / 2
 }
 
 /// The wire item limit counts the declaration. Staging applies within an

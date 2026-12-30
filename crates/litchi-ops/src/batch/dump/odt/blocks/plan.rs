@@ -8,6 +8,7 @@ use std::ops::Range;
 pub(in crate::batch::dump::odt) struct Plan {
     pub(in crate::batch::dump::odt) writing: bool,
     pub(super) oversized: bool,
+    pub(in crate::batch::dump::odt) combined: bool,
     pub(in crate::batch::dump::odt) styles: Vec<u32>,
     pub(in crate::batch::dump::odt) outline: Range<usize>,
     pub(super) cells: Vec<(usize, litchi_odt::body::NodeId)>,
