@@ -111,6 +111,9 @@ impl Planner<'_> {
         // Each anchor contributes at most one interval to the new line.
         // A permutation must preserve every rectangle and its top-left corner.
         let mut occupied = vec![0; width];
+        // Column defaults are only needed for promotions. Build the index
+        // once, including repeated declarations, rather than per anchor.
+        let mut defaults = Vec::new();
         for (y, row) in rows.iter().enumerate() {
             for (x, cell) in row.cells.iter().enumerate() {
                 if cell.is_covered() != (occupied[x] > y) {
@@ -173,7 +176,8 @@ impl Planner<'_> {
                 let span =
                     parts::start_tag(self.xml, cell.range()).ok_or_else(|| missing("cell tag"))?;
                 let raw = &self.xml[span.clone()];
-                let key = StartTag::parse(raw)?
+                let tag = StartTag::parse(raw)?;
+                let key = tag
                     .key_of_local(&format!("number-{dim}-spanned"))
                     .ok_or_else(split_merge)?;
                 let value = (size > 1).then(|| size.to_string());
@@ -184,20 +188,52 @@ impl Planner<'_> {
                     } else {
                         &rows[y + 1].cells[x]
                     };
+                    // Programs write a style on covered cells; it is never shown.
                     if !self.xml[promote.range()].ends_with("/>")
-                        || parts::raw_attributes(&self.xml[promote.range()].as_bytes()[1..])
-                            .next()
-                            .is_some()
+                        || parts::raw_attributes(&self.xml[promote.range()].as_bytes()[1..]).any(
+                            |(key, _)| {
+                                !std::str::from_utf8(key)
+                                    .is_ok_and(|k| ns.matches(k, TABLENS, "style-name"))
+                            },
+                        )
                     {
                         return Err(unsupported(
                             "the covered cell to promote has its own content or attributes; remove the merge first",
                         ));
                     }
-                    let mut markup = StartTag::parse(raw)?.write(
-                        &[(key.to_owned(), value)],
-                        raw.ends_with("/>"),
-                        false,
-                    );
+                    let mut changes = vec![(key.to_owned(), value)];
+                    // The new row or column can have another default style.
+                    let (new_y, new_x) = if horizontal { (y, x + 1) } else { (y + 1, x) };
+                    if tag.key_of_local("style-name").is_none() {
+                        if defaults.is_empty() {
+                            for c in parts::table_columns(self.xml, table) {
+                                defaults.extend(std::iter::repeat_n(
+                                    c.range(),
+                                    (c.repeat() as usize).min(width - defaults.len()),
+                                ));
+                            }
+                        }
+                        let default = |r: usize, c: usize| {
+                            let row = parts::start_tag(self.xml, rows[r].range());
+                            row.into_iter()
+                                .chain(defaults.get(c).cloned())
+                                .find_map(|tag| {
+                                    parts::raw_attributes(
+                                        &self.xml.as_bytes()[tag.start + 1..tag.end],
+                                    )
+                                    .find(|(key, value)| {
+                                        key.ends_with(b":default-cell-style-name")
+                                            && !value.is_empty()
+                                    })
+                                    .map(|(_, value)| value)
+                                })
+                        };
+                        let old = default(y, x);
+                        if old != default(new_y, new_x) {
+                            changes.push((format!("{t}:style-name"), old.map(parts::unescape)));
+                        }
+                    }
+                    let mut markup = tag.write(&changes, raw.ends_with("/>"), false);
                     markup.push_str(&self.xml[span.end..cell.range.end]);
                     self.push(promote.range(), Fragment::Markup(markup));
                 } else {
