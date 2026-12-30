@@ -51,6 +51,9 @@ fn check(item: BatchItem<'_>) -> OpcPackage {
             after
         );
     }
+    let result = litchi_xlsx::Package::from_bytes(&after).unwrap();
+    let calc = result.workbook_ref().calculation_metadata().unwrap();
+    assert!(calc.properties().unwrap().full_calculation_on_load());
     OpcPackage::from_bytes(&after, Default::default()).unwrap()
 }
 
@@ -85,7 +88,6 @@ fn crossing_depends_on_the_moved_tab_and_reaches_all_formula_owners() {
         assert!(sheet.contains("<f>2+3</f><v>5</v>"));
         let book = xml(&result, BOOK);
         assert!(book.contains(&format!("SUM({short}!D1)")));
-        assert!(book.contains("fullCalcOnLoad=\"1\""));
     }
 }
 
@@ -99,7 +101,6 @@ fn inserting_inside_a_span_recalculates_without_rewriting_the_sheet() {
     let package = check(add);
     let original = OpcPackage::from_bytes(&source(), Default::default()).unwrap();
     assert_eq!(xml(&package, CALC), xml(&original, CALC));
-    assert!(xml(&package, BOOK).contains("fullCalcOnLoad=\"1\""));
 }
 
 #[test]
