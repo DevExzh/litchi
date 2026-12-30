@@ -12,6 +12,44 @@ use crate::{Error, Result};
 pub(crate) const MAX_RELATIONSHIP_FIELD_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_RELATIONSHIPS: usize = 4_096;
 
+/// Separate explicit slide jumps in a notes drawing from the page's
+/// implicit backlink. Disabled actions have an empty relationship ID.
+pub(crate) fn jump_ids(
+    part: &dyn litchi_opc::Part,
+    conformance: super::Conformance,
+    limits: Limits,
+) -> Result<HashSet<String>> {
+    let scan = super::scan_xml_with_limits(
+        part.blob(),
+        super::MAX_NOTES_XML.min(limits.max_input_bytes),
+        conformance,
+        "notes",
+        limits,
+    )?;
+    if scan.jump_attributes != scan.relationship_attributes.len() {
+        return Err(invalid(
+            "notes slide contains unsupported outbound relationship references",
+        ));
+    }
+    let mut jumps = HashSet::new();
+    for id in scan.relationship_attributes {
+        if id.is_empty() {
+            continue;
+        }
+        let edge = part
+            .rels()
+            .get(&id)
+            .ok_or_else(|| invalid("missing notes jump relationship"))?;
+        if edge.reltype() != conformance.slide_rel() || edge.is_external() {
+            return Err(invalid(
+                "notes slide contains unsupported outbound relationship references",
+            ));
+        }
+        jumps.insert(id);
+    }
+    Ok(jumps)
+}
+
 pub(crate) fn validate_link(link: &Link) -> Result<()> {
     validate_id(link.id(), "notes relationship ID")?;
     validate_field(link.relationship_type(), "notes relationship type")?;

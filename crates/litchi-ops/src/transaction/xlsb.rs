@@ -87,7 +87,10 @@ impl Edit {
         for (i, (index, item)) in items.iter().enumerate() {
             let props = item.props.as_ref().ok_or_else(pending)?;
             let path = item.path.as_deref().ok_or_else(pending)?;
-            if props.iter().any(|(k, _)| k.as_str() == "value") {
+            if props
+                .iter()
+                .any(|(k, _)| matches!(k.as_str(), "value" | "formula"))
+            {
                 let plan = TargetArg::parse(path)
                     .and_then(|target| file.cell_plan(&target, props, &self.limits));
                 match plan {

@@ -527,3 +527,42 @@ fn nonmatching_deletions_across_every_row_need_a_grid_decision() {
     assert_eq!(accepted.query("tc").unwrap().count(), 2);
     assert_eq!(xml(&accepted).matches("<w:gridCol ").count(), 1);
 }
+
+#[test]
+fn settling_text_box_copies_rebases_cell_and_row_deletions() {
+    let story = |id: usize| {
+        format!(
+            r#"<w:p><w:del w:id="{id}" w:author="Ben"><w:r><w:delText>Old</w:delText></w:r></w:del><w:ins w:id="{}" w:author="Ben"><w:r><w:t>New words</w:t></w:r></w:ins></w:p>"#,
+            id + 1
+        )
+    };
+    let drawing = format!(
+        r#"<w:p><w:r><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006">
+        <m:Choice xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" Requires="s"><w:drawing><s:wsp><s:txbx><w:txbxContent>{}</w:txbxContent></s:txbx></s:wsp></w:drawing></m:Choice>
+        <m:Fallback><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="Box"><v:textbox><w:txbxContent>{}</w:txbxContent></v:textbox></v:shape></w:pict></m:Fallback>
+        </m:AlternateContent></w:r></w:p>"#,
+        story(7),
+        story(17)
+    );
+    let file = open(&TABLE.replacen("<w:tc>", &format!("<w:tc>{drawing}"), 1));
+    for (path, gone) in [
+        ("/body/tbl[1]/tr[1]/tc[1]", "A"),
+        ("/body/tbl[1]/tr[1]/tc[2]", "B"),
+        ("/body/tbl[1]/tr[2]", "C"),
+    ] {
+        let pending = file.apply(remove(path)).unwrap().into_file();
+        for (action, word) in [("accept", "New words"), ("reject", "Old")] {
+            let settled = review(&pending, action);
+            assert_eq!(settled.query("revision").unwrap().count(), 0);
+            let raw = xml(&settled);
+            let keep = action == "reject" || gone != "A";
+            assert_eq!(
+                raw.matches(&format!(">{word}<")).count(),
+                if keep { 2 } else { 0 }
+            );
+            assert_eq!(raw.contains(&format!(">{gone}<")), action == "reject");
+            assert_eq!(raw.contains("gridSpan"), action == "accept" && gone != "C");
+            assert!(raw.contains(if gone == "A" { ">B<" } else { ">A<" }));
+        }
+    }
+}

@@ -26,7 +26,7 @@ pub(crate) use package::{clear, put, remove, with_refused_slide_root_reservation
 pub(crate) use package::{load, load_snapshot, remove_checked};
 pub(crate) use transaction::Draft;
 pub use transaction::{Revision, Snapshot};
-pub(crate) use validation::validate_id;
+pub(crate) use validation::{jump_ids, validate_id};
 
 pub(crate) const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 pub(crate) const PS: &str = "http://purl.oclc.org/ooxml/presentationml/main";
