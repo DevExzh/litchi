@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
+- RTF paragraph edits preserve inline pictures, fields, bookmarks and numbered note references. Moving or swapping runs between body paragraphs with the same style keeps neighboring text formatted correctly in Word.
 - RTF users can edit paragraph and character styles by name, clear a run’s style, define and restart lists with Unicode labels, and remove inherited tab stops from the first paragraph.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
 - In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
