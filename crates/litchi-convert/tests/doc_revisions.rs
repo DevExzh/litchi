@@ -415,3 +415,26 @@ fn overlapping_edits_disappear_on_both_word_decisions() {
         );
     }
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn word_rtf_author_zero_is_reserved_for_unknown() {
+    let input = with_body_xml(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>
+        <w:ins w:id="1" w:author="Ada"><w:r><w:t>A</w:t></w:r></w:ins>
+        <w:del w:id="2" w:author="Bob"><w:r><w:delText>B</w:delText></w:r></w:del>
+        <w:ins w:id="3" w:author="Cy"><w:r><w:t>C</w:t></w:r></w:ins>
+        </w:p></w:body></w:document>"#.into());
+    let rtf = convert(&input, FileFormat::Rtf, &Options::new()).unwrap();
+    let text = String::from_utf8_lossy(&rtf.output);
+    assert!(
+        text.contains(r"\revtbl{Unknown;}{Ada;}{Bob;}{Cy;}"),
+        "{text}"
+    );
+    let doc = litchi_rtf::Package::from_bytes(&rtf.output).unwrap();
+    let names: Vec<_> = doc
+        .revisions()
+        .iter()
+        .map(|r| (r.id, r.author.as_ref()))
+        .collect();
+    assert_eq!(names, [(1, "Ada"), (2, "Bob"), (3, "Cy")]);
+}

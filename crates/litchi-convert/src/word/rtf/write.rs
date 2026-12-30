@@ -115,6 +115,7 @@ struct Resources {
     fonts: BTreeMap<String, usize>,
     colors: BTreeMap<[u8; 3], usize>,
     authors: BTreeMap<String, usize>,
+    author_bytes: usize,
     bookmarks: HashMap<u32, String>,
     ranged: HashSet<usize>,
     referenced: HashSet<usize>,
@@ -146,8 +147,7 @@ impl Resources {
         }
         self.shading(p.shading);
         if let Some(r) = &p.revision {
-            let i = self.authors.len();
-            self.authors.entry(r.author.clone()).or_insert(i);
+            self.register_author(&r.author);
         }
     }
     fn color(&mut self, c: RGBColor) {

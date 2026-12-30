@@ -13,6 +13,24 @@ use litchi_core::RGBColor;
 /// The largest distance that RTF and Word take.
 pub(super) const MAX_TWIPS: i32 = 31_680;
 
+impl super::Resources {
+    pub(super) fn register_author(&mut self, name: &str) {
+        use litchi_rtf::review::{MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES, MAX_REVISION_AUTHORS};
+        if self.authors.is_empty() {
+            self.authors.insert("Unknown".into(), 0);
+            self.author_bytes = "Unknown".len();
+        }
+        let index = self.authors.len();
+        if index < MAX_REVISION_AUTHORS
+            && name.len() <= MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES - self.author_bytes
+            && !self.authors.contains_key(name)
+        {
+            self.authors.insert(name.into(), index);
+            self.author_bytes += name.len();
+        }
+    }
+}
+
 impl Writer<'_, '_, '_> {
     /// A change to the break ends before the next paragraph's controls.
     pub(super) fn paragraph_break(&mut self, mark: &RunProps) -> Result<()> {
@@ -250,7 +268,10 @@ impl Writer<'_, '_, '_> {
                 RevisionKind::Inserted => "\\revised",
                 RevisionKind::Deleted => "\\deleted",
             });
-            let author = self.res.authors.get(&r.author).copied().unwrap_or(0);
+            let author = self.res.authors.get(&r.author).copied().unwrap_or_else(|| {
+                self.lost.note(Category::Metadata, "revision author");
+                0
+            });
             let (author_key, date_key) = match r.kind {
                 RevisionKind::Inserted => ("\\revauth", "\\revdttm"),
                 RevisionKind::Deleted => ("\\revauthdel", "\\revdttmdel"),

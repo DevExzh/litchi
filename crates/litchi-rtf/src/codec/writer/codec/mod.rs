@@ -149,6 +149,8 @@ pub struct Writer<W: Write + ?Sized> {
     font_table: FontTable<'static>,
     /// Color table
     color_table: ColorTable,
+    // Word reserves author zero even when an imported table did not.
+    author_offset: i32,
     legacy_paragraph_numbering: Vec<LegacyParagraphNumbering<'static>>,
     // Keep the sink last so the document writer can borrow the entire
     // state as Writer<dyn Write> without moving or buffering anything.
@@ -238,6 +240,7 @@ impl<W: Write> Writer<W> {
             options,
             font_table: FontTable::new(),
             color_table: ColorTable::new(),
+            author_offset: 0,
             legacy_paragraph_numbering: Vec::new(),
         }
     }
