@@ -48,6 +48,8 @@ impl File {
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
         let mut results = Vec::new();
+        let mut read_bytes = limits.max_snapshot_bytes();
+        let mut history = crate::transaction::ReadHistory::default();
         #[cfg(not(feature = "xlsx"))]
         let mut items = source.peekable();
         let mut execute = |edit: &mut Edit| {
@@ -68,7 +70,14 @@ impl File {
                 #[cfg(any(feature = "xlsb", feature = "pptx"))]
                 let next = match self {
                     #[cfg(feature = "xlsb")]
-                    File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
+                    File::Xlsb(_) => groups.next(
+                        &mut items,
+                        edit,
+                        options,
+                        results,
+                        &mut read_bytes,
+                        &mut history,
+                    )?,
                     #[cfg(feature = "pptx")]
                     File::Pptx(_) => appends.next(&mut items, edit, options, results)?,
                     _ => items.next(),
@@ -95,6 +104,24 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                if let Verb::Read(command) = verb {
+                    // Publish before checking the read envelope. Deferred
+                    // write failures already carry the earlier wire index.
+                    let file = edit.batch_revision(&mut history)?;
+                    results.push(
+                        match super::read::run(file, command, &item, index, &mut read_bytes) {
+                            Ok(output) => ItemResult::Read(output),
+                            Err(error) if mode == BatchMode::Atomic || fatal(&error) => {
+                                return Err(error.with_item(index));
+                            },
+                            Err(error) => ItemResult::Failed(error.with_item(index)),
+                        },
+                    );
+                    continue;
+                }
+                // A first stage can fail before its run records any item.
+                // Keep its wire position for a failure publishing that run.
+                edit.wire_item = Some(index);
                 #[cfg(feature = "odp")]
                 if matches!(self, File::Odp(_))
                     && edit.supports_coalesced_add()
@@ -170,7 +197,6 @@ impl File {
                         && let File::Docx(doc) = self
                     {
                         edit.flush_pending()?;
-                        edit.wire_item = Some(index);
                         let result = docx::stories(doc, edit, &item, lists)
                             .map_err(|error| error.with_item(index));
                         results.push(match result {
@@ -480,7 +506,8 @@ impl File {
                     | Verb::Move
                     | Verb::Swap
                     | Verb::Import
-                    | Verb::ReadOnly
+                    | Verb::Read(_)
+                    | Verb::Pending
                     | Verb::Unknown => None,
                 };
                 if let Some(changed) = joined {
@@ -496,10 +523,6 @@ impl File {
                     continue;
                 }
                 edit.flush_pending()?;
-                #[cfg(feature = "docx")]
-                {
-                    edit.wire_item = Some(index);
-                }
                 #[cfg(all(feature = "xlsx", feature = "eval"))]
                 if matches!(self, File::Xlsx(_))
                     && let Some(formula) = item
@@ -568,7 +591,14 @@ impl File {
             edit.check_ppt_removals()?;
             outcome
         });
-        let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
+        let commit = commit.map_err(|error| {
+            let error = warnings::skipped_before(error, &mut results);
+            if read_bytes < limits.max_snapshot_bytes() && error.code() == Code::LimitExceeded {
+                error.after_batch_read()
+            } else {
+                error
+            }
+        })?;
         let diagnostics = *commit.diagnostics();
         let (file, patch, ()) = commit.into_parts();
         Ok(BatchCommit {

@@ -7221,15 +7221,6 @@
     },
     {
       "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "structural-and-coalesced-commands",
-      "code": "unsupported_capability",
-      "followUp": "XLSX structure and native transaction coalescing",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "number-format-input-repair",
