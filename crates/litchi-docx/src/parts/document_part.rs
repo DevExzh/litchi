@@ -634,7 +634,9 @@ pub struct DocumentPart<'a> {
 /// lets `w14:paraId`, `w14:textId`, `w14:noSpellErr` and unrelated `w14`
 /// markup survive the visibility pass for typed and opaque readers. Word
 /// 2012 supplies the typed collapsed-heading and footnote-column properties.
-pub(crate) fn visible_document_capabilities() -> litchi_ooxml_common::mce::Capabilities {
+#[doc(hidden)]
+#[must_use]
+pub fn visible_document_capabilities() -> litchi_ooxml_common::mce::Capabilities {
     let mut capabilities = litchi_ooxml_common::mce::Capabilities::default();
     capabilities.understand_namespace(crate::paragraph::extensions::WORD_2010_NAMESPACE);
     capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
