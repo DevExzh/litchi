@@ -1050,7 +1050,12 @@ fn native_query_predicates_require_raw_admission() {
 
 #[test]
 fn capabilities_match_live_paths_queries_and_views() {
-    let file = report();
+    let file = report()
+        .set(
+            "/metadata",
+            crate::props! {crate::Key::wire("title")=>"Report"},
+        )
+        .unwrap();
     let caps = file.capabilities();
     // The report has no comments part; comment paths are checked on a copy
     // with one added.
@@ -1264,6 +1269,7 @@ fn capabilities_match_live_paths_queries_and_views() {
             }
             let path = template
                 .replace("<id or name>", "Accent")
+                .replace("<property>", "title")
                 .replace("[@type=T]", "[@type=default]")
                 .replace("[@name=X]", "[@name=Intro]")
                 .replace("[@role=ROLE]", "[@role=category]")

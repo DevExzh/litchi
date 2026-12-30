@@ -12,26 +12,25 @@ impl<'a> Parser<'a> {
 
     /// Start a table if not already started.
     pub(super) fn start_table_if_needed(&mut self) {
+        let in_body = self
+            .current_state()
+            .is_ok_and(|s| s.destination == Destination::DocumentBody);
         if self.current_table.is_none() {
-            // A paragraph mark can still be buffered when the row starts.
-            self.body_story_events
-                .push(super::ParsedBodyStoryEvent::TableStart(self.tables.len()));
             let paragraphs = self.preceding_body_paragraphs();
-            self.text_provenance.set_table_start(
-                self.tables.len(),
-                self.body_text_len.max(self.body_after_last_paragraph_break),
-                Some(paragraphs),
-            );
+            self.text_provenance
+                .set_table_start(self.tables.len(), in_body.then_some(paragraphs));
             self.current_table = Some(super::super::super::table::Table::new());
         }
-        // A different story may start a row before a body paragraph
-        // closes the previous table. A mixed grid cannot be replayed.
-        if self
-            .current_state()
-            .is_ok_and(|s| s.destination != Destination::DocumentBody)
-            && let Some(table) = self.text_provenance.table_starts.last_mut()
-        {
-            table.body = None;
+        if let Some(table) = self.text_provenance.table_starts.last_mut() {
+            if !in_body {
+                // A mixed grid cannot be replayed as one body table.
+                table.body = None;
+            } else if table.offset.is_none() {
+                // A paragraph mark can still be buffered when the row starts.
+                table.offset = Some(self.body_text_len.max(self.body_after_last_paragraph_break));
+                self.body_story_events
+                    .push(super::ParsedBodyStoryEvent::TableStart(self.tables.len()));
+            }
         }
         if self.current_row.is_none() {
             self.current_row = Some(super::super::super::table::Row::new());
@@ -562,13 +561,12 @@ impl<'a> Parser<'a> {
                     // stands in front of the table.
                     if (row, index) == (0, 0) {
                         let paragraphs = self.preceding_body_paragraphs();
-                        if let Some(body) = self
-                            .text_provenance
-                            .table_starts
-                            .get_mut(table)
-                            .and_then(|start| start.body.as_mut())
+                        if let Some(start) = self.text_provenance.table_starts.get_mut(table)
+                            && let Some(body) = &mut start.body
                         {
                             *body = paragraphs;
+                            start.offset =
+                                Some(self.body_text_len.max(self.body_after_last_paragraph_break));
                         }
                     }
                 }

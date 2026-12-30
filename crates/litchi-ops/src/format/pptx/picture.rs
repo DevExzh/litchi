@@ -551,3 +551,36 @@ impl Pictures {
         reference
     }
 }
+
+impl super::Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        use crate::extract::Content;
+        let Item::Tree(tree) = self.item() else {
+            return Ok(None);
+        };
+        let file = self.file();
+        file.finish(|| {
+            let Some(rels) = file.picture_relationships(tree.container) else {
+                return Ok(None);
+            };
+            let uri = if tree.kind == Kind::Picture {
+                litchi_pptx::media_parts::Reference::original_picture(tree.handle.view())
+                    .and_then(|image| image.target(rels))
+            } else {
+                let Some(payload) = litchi_pptx::shape::raw::payload(tree.handle.view())
+                    .map_err(crate::extract::damaged)?
+                else {
+                    return Ok(None);
+                };
+                let id = payload.relationship_id().map_err(crate::extract::damaged)?;
+                litchi_ooxml_common::embedded::target(rels, &id)
+            };
+            let Some(uri) = uri else { return Ok(None) };
+            match &file.0.owner {
+                super::PptxOwner::Eager(p) => Content::eager(p.opc()?, &uri),
+                super::PptxOwner::Source(p) => Content::source(p.source_backed_package(), &uri),
+            }
+            .map(Some)
+        })
+    }
+}

@@ -1664,6 +1664,7 @@ impl<'a> Parser<'a> {
             2
         };
         let mut value = String::new();
+        let positions = !is_name && !strip_length;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
@@ -1689,7 +1690,19 @@ impl<'a> Parser<'a> {
                     self.skip_group()?;
                     continue;
                 },
-                Some(Token::Text(text)) => value.push_str(&self.decode_transport_text(text)?),
+                // Length and placeholder positions are bytes, even when
+                // the surrounding text uses a different code page.
+                Some(Token::Text(text)) if positions => value.push_str(text),
+                Some(Token::Text(text)) => {
+                    let mut chars = text.chars();
+                    if strip_length
+                        && value.is_empty()
+                        && let Some(length) = chars.next()
+                    {
+                        value.push(length);
+                    }
+                    value.push_str(&self.decode_transport_text(chars.as_str())?);
+                },
                 Some(Token::Control(ControlWord::Unicode(first))) => {
                     let decoded = self.parse_style_unicode(*first, unicode_skip)?;
                     value.push_str(&decoded);
