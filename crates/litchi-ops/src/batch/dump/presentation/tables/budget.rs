@@ -156,16 +156,29 @@ fn grid(props: &Props<'_>) -> Option<usize> {
     let height = usize::try_from(emu(text("rowHeight")?)?).ok()?;
     let rows = 1 + data.matches(';').count();
     let cells = rows + data.matches(',').count();
-    if cells > 5000
-        || height == 0
-        || props.len() != 12
-        || !["firstRow", "bandedRows"].into_iter().all(|key| {
-            matches!(
-                props.get(Key::wire(key)),
-                Some(crate::PropValue::Bool(true))
-            )
-        })
-    {
+    if cells > 5000 || height == 0 {
+        return None;
+    }
+    // The writer removes disabled switches from tblPr, including the
+    // default firstRow and bandRow. An enabled switch adds ' key="1"'.
+    let mut attributes = 0;
+    let mut switches = 0;
+    for (key, value) in props.iter() {
+        let name = match key.as_str() {
+            "firstRow" | "firstCol" | "lastRow" | "lastCol" => key.as_str(),
+            "bandedRows" => "bandRow",
+            "bandedCols" => "bandCol",
+            _ => continue,
+        };
+        let crate::PropValue::Bool(on) = value else {
+            return None;
+        };
+        switches += 1;
+        if *on {
+            attributes += 5 + name.len();
+        }
+    }
+    if props.len() != 10 + switches {
         return None;
     }
     let mut cols = 0;
@@ -182,9 +195,9 @@ fn grid(props: &Props<'_>) -> Option<usize> {
     }
     let empty = data.split([',', ';']).filter(|s| s.is_empty()).count();
     let body = 100 * cells + 15 * empty + (18 + digits(height)) * rows;
-    // The width and height follow the final grid. The two default table
-    // switches are included in the fixed markup.
-    let mut frame = 505 + escaped(text("name")?) + digits(width) + digits(rows * height);
+    // The width and height follow the final grid.
+    let mut frame =
+        480 + attributes + escaped(text("name")?) + digits(width) + digits(rows * height);
     for key in ["x", "y"] {
         let n = emu(text(key)?)?;
         frame += digits(n.unsigned_abs() as usize) + usize::from(n < 0);
@@ -283,6 +296,37 @@ mod tests {
             let replay = opened.batch(&out.items, mode).unwrap();
             assert!(replay.diagnostics().snapshot_bytes() <= budget);
             assert!(replay.file().get("/slide[4]/table[1]").is_ok());
+        }
+    }
+
+    #[test]
+    fn table_switches_use_their_actual_frame_size() {
+        let blank = create(FileFormat::Pptx).unwrap();
+        for (first, banded, last) in [
+            (false, true, false),
+            (false, false, true),
+            (true, false, true),
+        ] {
+            let mut out = Out::new(FileFormat::Pptx);
+            slide(&mut out, 1);
+            table(&mut out, 1, "a,b;c,d");
+            let props = out.items[2].props.as_mut().unwrap();
+            props.retain(&mut |k, _| k != "firstRow" && k != "bandedRows");
+            props.push(Key::wire("firstRow"), first);
+            props.push(Key::wire("bandedRows"), banded);
+            if last {
+                props.push(Key::wire("lastCol"), true);
+                props.push(Key::wire("bandedCols"), true);
+            }
+            let frame = grid(props).unwrap() + 1;
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let cost = blank
+                    .batch(&out.items, mode)
+                    .unwrap()
+                    .diagnostics()
+                    .snapshot_bytes();
+                assert_eq!(cost, slide_bytes(1) + 42 + 1442 + frame);
+            }
         }
     }
 
