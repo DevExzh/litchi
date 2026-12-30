@@ -95,6 +95,41 @@ impl<'a> SheetOrder<'a> {
         self.affected.get()
     }
 
+    /// Whether a range's sequence of tabs changes, given its two original
+    /// zero-based positions. Unknown positions conservatively count as changed.
+    /// This query does not affect the aggregate [`Self::affected`] flag.
+    #[must_use]
+    pub fn affects(&self, first: usize, last: usize) -> bool {
+        let (start, end) = (first.min(last), first.max(last));
+        end >= self.positions.len()
+            || self.positions[start] == usize::MAX
+            || self.run_start[end] > start
+    }
+
+    /// Whether the range prefix changes, for formulas reading formula text.
+    /// Positions refer to the original sheet catalog.
+    #[must_use]
+    pub fn rewrites(&self, first: usize, last: usize) -> bool {
+        self.affects(first, last) && self.surviving_ends(first, last) != Some((first, last))
+    }
+
+    fn surviving_ends(&self, a: usize, b: usize) -> Option<(usize, usize)> {
+        let (mut first, mut last) = (a.min(b), a.max(b));
+        if last >= self.positions.len() {
+            return None;
+        }
+        while self.positions[first] == usize::MAX {
+            if first == last {
+                return None;
+            }
+            first += 1;
+        }
+        while self.positions[last] == usize::MAX {
+            last -= 1;
+        }
+        Some(ordered_endpoints(self.positions, self.moved, first, last))
+    }
+
     pub(super) fn adjust(&self, left: &str, right: &str) -> Span<'a> {
         let index = self.index.get_or_init(|| {
             self.names
@@ -107,21 +142,13 @@ impl<'a> SheetOrder<'a> {
         else {
             return Span::Unchanged;
         };
-        let (mut first, mut last) = (a.min(b), a.max(b));
-        if self.run_start[last] <= first && self.positions[first] != usize::MAX {
+        if !self.affects(a, b) {
             return Span::Unchanged;
         }
         self.affected.set(true);
-        while self.positions[first] == usize::MAX {
-            if first == last {
-                return Span::Deleted;
-            }
-            first += 1;
-        }
-        while self.positions[last] == usize::MAX {
-            last -= 1;
-        }
-        let (first, last) = ordered_endpoints(self.positions, self.moved, first, last);
+        let Some((first, last)) = self.surviving_ends(a, b) else {
+            return Span::Deleted;
+        };
         if (first, last) == (a, b) {
             Span::Unchanged
         } else {
@@ -239,5 +266,31 @@ mod tests {
             let output = rewrite(&xml, &order).unwrap();
             assert!(output.contains("Two") && !output.contains("One"), "{value}");
         }
+    }
+
+    #[test]
+    fn dependency_checks_distinguish_text_changes_from_membership_changes() {
+        let names = ["One", "Two", "Three"];
+        let moved = SheetOrder::new(&names, &[1, 0, 2], Some(0))
+            .unwrap()
+            .unwrap();
+        assert!(moved.affects(0, 1) && moved.rewrites(0, 1));
+        assert!(moved.affects(0, 2) && !moved.rewrites(0, 2));
+        let outside = SheetOrder::new(&names, &[1, 2, 0], Some(2))
+            .unwrap()
+            .unwrap();
+        assert!(!outside.affects(0, 1) && !outside.rewrites(0, 1));
+        assert!(!outside.affected());
+        let inserted = SheetOrder::new(&names, &[0, 2, 3], None).unwrap().unwrap();
+        assert!(inserted.affects(0, 1) && !inserted.rewrites(0, 1));
+        let removed = SheetOrder::new(&names, &[usize::MAX, 0, 1], None)
+            .unwrap()
+            .unwrap();
+        assert!(removed.rewrites(0, 2));
+        assert!(!removed.affects(1, 2));
+        // The shared permutation rule returns identities, not new positions.
+        assert_eq!(ordered_endpoints(&[1, 0, 2], None, 0, 1), (1, 0));
+        assert_eq!(ordered_endpoints(&[1, 0, 2], Some(0), 0, 1), (1, 1));
+        assert_eq!(ordered_endpoints(&[1, 0, 2], Some(1), 0, 1), (0, 0));
     }
 }
