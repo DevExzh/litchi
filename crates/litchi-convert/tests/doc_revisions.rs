@@ -397,15 +397,29 @@ fn overlapping_edits_disappear_on_both_word_decisions() {
     ] {
         let input = with_body_xml(format!(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-            <w:body><w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:t>First</w:t></w:r>
+            <w:body><w:p><w:pPr><w:jc w:val="center"/><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:t>First</w:t></w:r>
             <w:ins w:id="3" w:author="Ada"><w:del w:id="4" w:author="Bob"><w:r><w:delText>Removed</w:delText></w:r></w:del></w:ins>
-            </w:p><w:p><w:r><w:t>Second</w:t></w:r>
+            </w:p><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Second</w:t></w:r>
             <w:ins w:id="5" w:author="Cy"><w:r><w:t>Third</w:t></w:r></w:ins></w:p></w:body></w:document>"#
         ));
         let output = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
         let package = Package::from_bytes(&output.output).unwrap();
         assert_eq!(review(&package, true).trim(), "FirstSecondThird");
         assert_eq!(review(&package, false).trim(), "FirstSecond");
+        #[cfg(feature = "rtf")]
+        {
+            let output = convert(&input, FileFormat::Rtf, &Options::new()).unwrap();
+            let file = litchi_rtf::Package::from_bytes(&output.output).unwrap();
+            assert_eq!(
+                file.raw()
+                    .iter_paragraphs()
+                    .next()
+                    .unwrap()
+                    .properties
+                    .alignment,
+                litchi_rtf::Alignment::Right
+            );
+        }
         assert!(
             output
                 .report
