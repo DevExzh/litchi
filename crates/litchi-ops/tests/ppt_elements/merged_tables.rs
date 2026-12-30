@@ -364,3 +364,68 @@ fn insertion_carries_the_neighbors_span_and_validates_covered_seeds() {
         }
     }
 }
+
+#[test]
+fn fully_hidden_edges_survive_text_edits_and_replay() {
+    let deck = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table")
+                .prop(Key::wire("data"), "One,Two;Three,Four")
+                .prop(Key::wire("colWidths"), "80pt,120pt"),
+        )
+        .unwrap()
+        .file;
+    let joined = deck
+        .set(
+            FIRST,
+            props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
+        )
+        .unwrap();
+    let edited = reopen(&joined)
+        .set(FIRST, props! {Key::wire("text")=>"A & B"})
+        .unwrap();
+    let dump = reopen(&edited).dump().unwrap();
+    for mode in MODES {
+        let replay = litchi_ops::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for file in [&edited, replay.file()] {
+            let view = reopen(file);
+            assert_eq!(text(&view, FIRST), "A & B");
+            assert_eq!(prop(&view, FIRST, "rowspan").as_deref(), Some("2"));
+            assert_eq!(prop(&view, FIRST, "colspan").as_deref(), Some("2"));
+            assert_eq!(
+                prop(&view, "/slide[1]/table[1]/col[2]", "width").as_deref(),
+                Some("120pt")
+            );
+        }
+    }
+}
+
+#[test]
+fn skipped_spans_preserve_the_input_spelling_and_apply_text() {
+    let file = super::eager(&fixture("ole/ppt/table-options.ppt"));
+    let span = ("ColSpan", "2");
+    let text_edit = ("text", "Updated");
+    for keys in [[span, text_edit], [text_edit, span]] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(FIRST.into());
+        item.props = Some(Props::from_wire(keys));
+        for mode in MODES {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = file.batch_with([&item], &options).unwrap();
+            let [ItemResult::Applied(done)] = result.value() else {
+                panic!("cell edit failed")
+            };
+            assert_eq!(done.warnings[0].property_wire(), Some(span.0));
+            assert_eq!(text(result.file(), FIRST), "Updated");
+            assert!(prop(result.file(), FIRST, "colspan").is_none());
+        }
+    }
+}

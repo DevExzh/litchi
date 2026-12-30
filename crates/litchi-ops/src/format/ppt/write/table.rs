@@ -242,7 +242,7 @@ pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Resu
                 continue;
             },
         };
-        property.get_or_insert(entry.spec.name);
+        property.get_or_insert((entry.spec.name, key.as_str()));
         entry
             .prepare(Operation::Set, value, |_, scalar| {
                 let bad = || {
@@ -265,14 +265,14 @@ pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Resu
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    let property = property.ok_or_else(|| unsupported_target("select a cell span"))?;
+    let (property, spelling) = property.ok_or_else(|| unsupported_target("select a cell span"))?;
     if mixed {
         return Err(Error::new(
             Code::UnsupportedProperty,
             "set table cell spans separately from content and formatting",
         )
         .with_format(FileFormat::Ppt)
-        .with_property_wire(property));
+        .with_property_wire(spelling));
     }
     let change = TableChange::Merge {
         row: Position::new(*row),
