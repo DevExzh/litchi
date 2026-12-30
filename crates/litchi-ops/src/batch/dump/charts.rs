@@ -381,13 +381,15 @@ fn a_reference_line_beside_formatted_cells_needs_no_trial() {
     use super::trial;
     use crate::{Key, Props};
     let mut out = Out::new(litchi_core::FileFormat::Xlsx);
-    for row in 1..=1600 {
-        out.set(
-            &format!("/sheet[1]/A{row}"),
-            Props::new()
-                .with(Key::wire("font.bold"), true)
-                .with(Key::wire("value"), row),
-        );
+    for row in 1..=100 {
+        for col in 'A'..='P' {
+            out.set(
+                &format!("/sheet[1]/{col}{row}"),
+                Props::new()
+                    .with(Key::wire("font.bold"), true)
+                    .with(Key::wire("value"), row),
+            );
+        }
     }
     let mut charts = Charts {
         ordinary: 1,
