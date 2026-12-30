@@ -428,11 +428,12 @@ impl super::Transaction {
         let slide = reader.slide_at(index)?.ok_or_else(missing)?;
         let layout = slide.layout().ok_or_else(missing)?;
         let geometry = layout.geometry;
-        let at = if matches!(geometry, Geometry::TwoRowsColumn | Geometry::TwoColumnsRow) {
-            3
-        } else {
-            1
-        };
+        let body_slot = layout.placeholders.iter().position(|&hint| {
+            matches!(
+                P::try_from(hint),
+                Ok(P::Body | P::VerticalBody | P::SubTitle)
+            )
+        });
         let mut target = None;
         drawing(
             &persisted_record(&self.working, persist)?,
@@ -443,16 +444,38 @@ impl super::Transaction {
                     return Ok(());
                 };
                 if matches!(ph.kind, P::Body | P::VerticalBody | P::SubTitle)
-                    && (ph.position == at || ph.position == -1)
+                    && (ph.position == -1 || usize::try_from(ph.position).ok() == body_slot)
                 {
                     order::placeholder(shape.bytes)?;
                     if shape.depth != 2 || target.replace(shape.id).is_some() {
                         return Err(missing());
                     }
-                    if let Some(reference) =
-                        blank::find_nested(shape.bytes, &[0xf00d, T::OutlineTextRefAtom.as_u16()])?
-                        && read_payload_u32(reference, 8)? != 1
-                    {
+                    // Outline indices count text headers, independently of
+                    // the layout slots occupied by non-text objects.
+                    let textbox =
+                        blank::find_nested(shape.bytes, &[0xf00d])?.ok_or_else(missing)?;
+                    let payload = wire::payload(textbox)?;
+                    order::text(payload)?;
+                    let role = match crate::odraw::textbox_text_records(
+                        payload,
+                        slide.outline_text_bodies(),
+                        crate::odraw::limits_for_source(self.working.limits).max_records,
+                    )? {
+                        crate::odraw::TextRecords::Outline { body, .. } => body.text_type(),
+                        crate::odraw::TextRecords::Inline(bytes) => {
+                            TextType::parse(read_payload_u32(wire::payload(bytes)?, 0)?)
+                                .map_err(|_| missing())?
+                        },
+                        crate::odraw::TextRecords::Unresolved(_) => return Err(missing()),
+                    };
+                    if !matches!(
+                        (ph.kind, role),
+                        (P::SubTitle, TextType::CenterBody)
+                            | (
+                                P::Body | P::VerticalBody,
+                                TextType::Body | TextType::HalfBody | TextType::QuarterBody
+                            )
+                    ) {
                         return Err(missing());
                     }
                 }
@@ -469,7 +492,12 @@ impl super::Transaction {
         }
         // A title-only or blank source has no body outline. Use the same
         // unpositioned body that a new title-only slide would receive.
-        if slide.outline_text_bodies().len() > 1 || geometry == Geometry::BigObject {
+        if slide
+            .outline_text_bodies()
+            .iter()
+            .any(|body| !matches!(body.text_type(), TextType::Title | TextType::CenterTitle))
+            || geometry == Geometry::BigObject
+        {
             return Err(missing());
         }
         let id = layout.master_id;
@@ -484,7 +512,7 @@ impl super::Transaction {
             _ => (P::Body, TextType::Body),
         };
         let mut ph = PlaceholderAtom {
-            position: at,
+            position: body_slot.unwrap_or(1) as i32,
             kind,
             size: AtomPlaceholderSize::Full,
             unused: [0; 2],
