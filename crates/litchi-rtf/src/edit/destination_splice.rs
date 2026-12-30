@@ -358,6 +358,8 @@ fn formatting(
             // Leave the original tokens, including every Unicode fallback,
             // inside their deletion. A visible replacement goes beside them.
             Token::Control(crate::lexer::ControlWord::Deleted(_)) => keep = true,
+            // Word can put the note number inside the first text group.
+            Token::Control(crate::lexer::ControlWord::FootnoteNumber(_)) => keep = true,
             Token::Control(_) | Token::Text(_) if hidden.get(i).is_some_and(|v| v.deleted) => {
                 keep = true
             },

@@ -325,3 +325,24 @@ fn word_deletion_markers_end_at_the_group_boundary() {
     assert_eq!(p.notes()[0].content, p.text());
     assert_eq!(p.to_bytes().unwrap(), input.as_bytes());
 }
+
+#[test]
+fn remeasure_deletion_positions_after_replacing_visible_cell_and_note_text() {
+    use litchi_rtf::{Package, TableCellPath};
+    let input = br"{\rtf1 A{\footnote{\chftn One}{\deleted Old}{Two}}\par\trowd\cellx2000\pard\intbl A{\deleted Former}B\cell\row}";
+    let mut p = Package::from_bytes(input).unwrap();
+    for visible in ["Longer text", "X", "AB"] {
+        let mut edit = p.edit();
+        edit.set_table_cell_text(TableCellPath::outer(0, 0, 0), visible)
+            .unwrap();
+        edit.set_note_text(0, visible).unwrap();
+        p = edit.commit().unwrap().package().clone();
+        assert_eq!(p.notes()[0].content, visible);
+        assert_eq!(p.tables()[0].rows()[0].cells()[0].text(), visible);
+        let bytes = p.to_bytes().unwrap();
+        let saved = std::str::from_utf8(&bytes).unwrap();
+        for group in [r"{\deleted Old}", r"{\deleted Former}", r"\chftn"] {
+            assert!(saved.contains(group), "{saved}");
+        }
+    }
+}

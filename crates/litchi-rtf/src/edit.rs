@@ -4048,6 +4048,17 @@ impl Edit {
 
         // Exercise the retained model's dependency validation before staging.
         let mut candidate = table_cell(&self.source, &path)?.clone();
+        // Outer-cell splicing keeps deleted tokens in place. Their offsets
+        // are measured again in the edited cell when the source is reparsed.
+        if path.nested.is_empty()
+            && !candidate.story_events().is_empty()
+            && candidate
+                .story_events()
+                .iter()
+                .all(|event| matches!(event, crate::CellStoryEvent::RevisionDeletion(_)))
+        {
+            candidate.clear_revision_references();
+        }
         candidate.set_text(Cow::Owned(after.clone()))?;
         self.charge_replacement(after.len())?;
         self.operations.push(Operation::TableCellText {
