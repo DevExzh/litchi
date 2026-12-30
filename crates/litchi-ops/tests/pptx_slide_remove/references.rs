@@ -186,7 +186,7 @@ fn jumps_in_design_parts_and_notes_are_redirected() {
                 .as_str(),
             "/ppt/slides/slide3.xml"
         );
-        let result = source.apply(&batch_remove("/slide[2]")).unwrap();
+        let result = source.apply(batch_remove("/slide[2]")).unwrap();
         assert!(
             result
                 .value()
@@ -247,7 +247,7 @@ fn shared_jump_warns_once_per_named_drawing() {
     let file = linked()
         .set("/slide[1]/shape[1]", props! {Key::wire("name")=>"Arrow"})
         .unwrap();
-    let result = file.apply(&batch_remove("/slide[2]")).unwrap();
+    let result = file.apply(batch_remove("/slide[2]")).unwrap();
     let warnings = &result.value().warnings;
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].message().contains("Arrow"));
