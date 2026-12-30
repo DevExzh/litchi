@@ -318,10 +318,28 @@ impl Summary {
             props.push(Key::wire("invertIfNeg"), value.to_string());
         }
         // Reapplying the inherited fill explicitly would turn off inversion
-        // on a negative column with a new outline.
-        if series.invert_if_negative {
-            for point in &series.data_points {
-                if point.invert_if_negative && point.index < u32::from(SERIES / 4) {
+        // on a negative column with a new outline. A missing flag means that
+        // Office inverts the column, so it needs the same care as a set one.
+        let inverting = self
+            .chart
+            .as_ref()
+            .and_then(|c| c.plot_area.type_groups.first())
+            .is_some_and(|g| {
+                matches!(
+                    g,
+                    TypeGroup::Bar(_) | TypeGroup::Bar3D(_) | TypeGroup::Bubble(_)
+                )
+            });
+        if inverting {
+            let tail = &xml[start..];
+            for (point, at) in series
+                .data_points
+                .iter()
+                .zip(memchr::memmem::find_iter(tail, b"<c:dPt>"))
+            {
+                let end = find(&tail[at..], b"</c:dPt>").map_or(tail.len(), |n| at + n);
+                let missing = find(&tail[at..end], b"<c:invertIfNegative").is_none();
+                if (missing || point.invert_if_negative) && point.index < u32::from(SERIES / 4) {
                     let slot = point.index as usize * 4;
                     if props.get(Key::wire(NAMES[slot + 1])).is_some()
                         && props.get(Key::wire(NAMES[slot])).and_then(|v| v.as_text())

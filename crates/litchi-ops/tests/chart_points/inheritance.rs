@@ -102,15 +102,59 @@ fn an_outline_keeps_the_fill_and_inversion() {
             kind,
             &[("series1.color", "00AA00")],
             ("point2.line", "FF0000"),
-            &["00AA00", "FF0000", r#"<c:invertIfNegative val="0"/>"#],
+            &["00AA00", "FF0000"],
         );
     }
-    verify(
-        "column",
-        &[("invertIfNeg", "true")],
-        ("point2.line", "FF0000"),
-        &[r#"<c:invertIfNegative val="1"/>"#],
-    );
+    for (setting, flag) in [
+        ("true", r#"<c:invertIfNegative val="1"/>"#),
+        ("false", r#"<c:invertIfNegative val="0"/>"#),
+    ] {
+        verify(
+            "column",
+            &[("invertIfNeg", setting)],
+            ("point2.line", "FF0000"),
+            &[flag],
+        );
+    }
+}
+
+fn negative_point(file: &File) -> String {
+    let part = xml(file);
+    let (_, point) = part.split_once("<c:dPt>").unwrap();
+    point.split_once("</c:dPt>").unwrap().0.into()
+}
+
+#[test]
+fn an_outline_leaves_a_missing_inversion_missing_until_a_fill_is_set() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        for kind in ["column", "columnStacked", "column3d", "bar", "bubble"] {
+            let blank = create(format).unwrap();
+            let source = build(&blank, kind, &[("series1.color", "00AA00")]);
+            assert!(!xml(&source).contains("<c:invertIfNegative"));
+            let outlined = source
+                .apply(set(PATH, &[("point2.line", "FF0000")]))
+                .unwrap();
+            let point = negative_point(outlined.file());
+            assert!(
+                !point.contains("invertIfNegative"),
+                "{format:?} {kind}: {point}"
+            );
+            let filled = outlined
+                .file()
+                .apply(set(PATH, &[("point2.color", "0000FF")]))
+                .unwrap();
+            let point = negative_point(filled.file());
+            assert!(
+                point.contains(r#"<c:invertIfNegative val="0"/>"#),
+                "{format:?} {kind}: {point}"
+            );
+            assert!(point.contains("0000FF") && point.contains("FF0000"));
+            let dump = filled.file().dump().unwrap();
+            assert!(dump.warnings().is_empty());
+            let replayed = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+            assert_eq!(negative_point(replayed.file()), point);
+        }
+    }
 }
 
 #[test]

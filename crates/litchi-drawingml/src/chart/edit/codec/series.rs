@@ -337,7 +337,13 @@ impl Update<'_> {
                         && self.find(parent, root, Chart).is_none())
                 {
                     let invert = if matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart") {
-                        Some(!negative_fill && self.switch(ser, "invertIfNegative")?)
+                        if self.find(ser, "invertIfNegative", Chart).is_some() {
+                            Some(!negative_fill && self.switch(ser, "invertIfNegative")?)
+                        } else {
+                            // Office inverts negative values when the flag is
+                            // missing, so an outline must not write one.
+                            (!matches!(change, F::PointLine(..))).then_some(false)
+                        }
                     } else {
                         None
                     };
