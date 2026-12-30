@@ -8,16 +8,18 @@ use crate::format::ppt::node::length;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_ooxml_common::embedded::{PLACEHOLDER, is_prog_id};
 use litchi_ppt::embedded::object::{ContainerKind, ExternalObject, ObjectSubtype};
-use litchi_ppt::shapes::PictureFrameKind;
 use std::collections::HashMap;
 
-#[derive(Default)]
-pub(super) struct Objects(Vec<(usize, u32, Option<u32>, Props<'static>)>);
+pub(super) struct Frame {
+    id: u32,
+    slot: Option<u32>,
+    props: Props<'static>,
+}
 
-fn frame(
-    shape: &ShapeEnum<'static>,
-    losses: &mut Losses,
-) -> Option<(u32, Option<u32>, Props<'static>)> {
+#[derive(Default)]
+pub(super) struct Objects(Vec<(usize, usize, usize, Frame)>);
+
+pub(super) fn frame(shape: &ShapeEnum<'static>, losses: &mut Losses) -> Option<Frame> {
     let picture = shape.as_picture()?;
     let p = picture.properties();
     if p.width <= 0 || p.height <= 0 || p.hidden {
@@ -33,25 +35,22 @@ fn frame(
     push(&mut props, "height", shown(length(p.height)).into());
     placeholder::label(&mut props, "name", shape.name(), losses);
     placeholder::label(&mut props, "alt", shape.description(), losses);
-    Some((
-        picture.external_object_id()?,
-        picture.blip_id().map(u32::from),
+    Some(Frame {
+        id: picture.external_object_id()?,
+        slot: picture.blip_id().map(u32::from),
         props,
-    ))
+    })
 }
 
 impl Objects {
     pub(super) fn collect(
         &mut self,
         slide: usize,
-        shape: &ShapeEnum<'static>,
-        losses: &mut Losses,
+        source_slide: usize,
+        ordinal: usize,
+        frame: Frame,
     ) {
-        if let Some((id, slot, props)) = frame(shape, losses) {
-            self.0.push((slide, id, slot, props));
-        } else {
-            losses.add(Loss::Objects);
-        }
+        self.0.push((slide, source_slide, ordinal, frame));
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -91,9 +90,25 @@ impl Objects {
         let required = out.items.len();
         let metadata = required > before_metadata;
         let maximum = SemanticLimits::default().max_staged_bytes();
-        for (slide, id, slot, mut props) in self.0 {
+        for (
+            slide,
+            source_slide,
+            picture,
+            Frame {
+                id,
+                slot,
+                mut props,
+            },
+        ) in self.0
+        {
             let Some(&(persist, name)) = files.get(&id) else {
-                losses.add(Loss::Objects);
+                super::losses::warning(
+                    out,
+                    super::Code::UnsupportedElement,
+                    format!(
+                        "PPT dump leaves out /slide[{source_slide}]/picture[{picture}] because it is a linked or unsupported object"
+                    ),
+                );
                 continue;
             };
             if history.retained() >= SemanticLimits::default().max_snapshot_bytes() {
@@ -212,10 +227,4 @@ fn a_file_among_many_paragraphs_needs_no_trial_replay() {
             .iter()
             .any(|i| i.kind.as_deref() == Some("ole"))
     );
-}
-
-pub(super) fn is_object(shape: &ShapeEnum<'static>) -> bool {
-    shape
-        .as_picture()
-        .is_some_and(|p| p.frame_kind() == PictureFrameKind::OleObject)
 }

@@ -69,7 +69,6 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let mut placed = Vec::new();
     let mut commands = Vec::new();
     let mut drawings = None;
-    let mut objects = ole::Objects::default();
     let mut tables = tables::Tables::default();
     let mut pictures = pictures::Pictures::default();
     for index in 0..reader.slide_count() {
@@ -132,9 +131,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         let mut has_drawings = false;
         let mut front = pictures.on_slide(replayed).then(Vec::new);
         for (at, shape) in page.shapes()?.iter().enumerate() {
-            if ole::is_object(shape) {
-                objects.collect(replayed, shape, &mut losses);
-            } else if let ShapeEnum::Table(table) = shape {
+            if let ShapeEnum::Table(table) = shape {
                 if tables.collect(replayed, table, &mut losses)
                     && let Some(order) = &mut front
                 {
@@ -238,7 +235,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     }
     let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
     let tables_complete = tables.write(out, &mut history, &mut losses);
-    pictures.write(
+    let objects = pictures.write(
         reader,
         out,
         &mut history,
@@ -342,7 +339,7 @@ fn bodies(
     let frames = std::cell::OnceCell::new();
     let mut defaults = std::collections::HashMap::new();
     for (source, shape) in page.shapes()?.iter().enumerate() {
-        if slide != 0 && shape.as_picture().is_some() && !ole::is_object(shape) {
+        if slide != 0 && shape.as_picture().is_some() {
             let native = frames.get_or_init(|| {
                 drawing
                     .iter()
@@ -357,14 +354,11 @@ fn bodies(
                     .or_insert_with(|| reader.drawing_defaults(page, frame.props()).ok());
                 defaults.as_ref().map(|d| (frame, d))
             });
-            pictures.collect((slide, index + 1, source), shape, style);
+            pictures.collect((slide, index + 1, source), shape, style, losses);
             continue;
         }
         let ShapeEnum::Placeholder(p) = shape else {
-            if !matches!(shape, ShapeEnum::Table(_))
-                && !drawings::supported(shape)
-                && !ole::is_object(shape)
-            {
+            if !matches!(shape, ShapeEnum::Table(_)) && !drawings::supported(shape) {
                 losses.add(Loss::Shapes);
             }
             continue;
