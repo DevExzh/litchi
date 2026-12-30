@@ -33,13 +33,23 @@ pub(crate) fn image_type(
         return Ok(raster);
     }
     litchi_ooxml_common::picture::svg_type(data).ok_or_else(|| {
-        let (code,message)=if memchr::memmem::find(data,b"<!DOCTYPE").is_some() {
+        use memchr::memmem::find;
+        let (code, message) = if find(data, b"<!DOCTYPE").is_some() {
             (Code::InvalidValue, "SVG images with a DTD are not accepted")
-        } else if format == FileFormat::Docx {
-            (Code::InvalidValue,"the picture source is neither a recognized image nor well-formed SVG without a DTD")
+        } else if format == FileFormat::Docx
+            || find(data, b"<svg").is_some()
+            || find(data, b":svg").is_some()
+        {
+            (
+                Code::InvalidValue,
+                "the picture source is neither a recognized image nor well-formed SVG without a DTD",
+            )
         } else {
-            (Code::UnsupportedCapability,"the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image")
+            (
+                Code::UnsupportedCapability,
+                "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+            )
         };
-        Error::new(code,message).with_format(format).with_property_wire(key)
+        Error::new(code, message).with_format(format).with_property_wire(key)
     })
 }

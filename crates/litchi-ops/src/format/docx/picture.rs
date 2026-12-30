@@ -77,7 +77,7 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
 
 #[derive(Default)]
 struct PictureProps {
-    src: Option<String>,
+    src: Option<(String, String)>,
     width: Option<i64>,
     height: Option<i64>,
     alt: Option<String>,
@@ -231,7 +231,9 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
             .prepare(operation, value, |setter, value| {
                 let invalid = || Error::new(Code::InvalidValue, "invalid picture property value");
                 match (setter, value.ok_or_else(invalid)?) {
-                    (Setter::PictureSrc, Scalar::Text(s)) => p.src = Some(s.to_owned()),
+                    (Setter::PictureSrc, Scalar::Text(s)) => {
+                        p.src = Some((key.as_str().to_owned(), s.to_owned()))
+                    },
                     (Setter::PictureWidth, Scalar::Length(n)) => p.width = Some(n.emu()),
                     (Setter::PictureHeight, Scalar::Length(n)) => p.height = Some(n.emu()),
                     (Setter::PictureAlt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
@@ -371,13 +373,13 @@ fn not_an_image(key: &str) -> Error {
 /// A new picture from its add properties.
 pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
     let p = prepare(props, Operation::Add)?;
-    let src = p.src.ok_or_else(|| {
+    let (key, src) = p.src.ok_or_else(|| {
         error(
             Code::MissingProperty,
             "a new DOCX picture needs its image source",
         )
     })?;
-    let data = source("src", &src)?;
+    let data = source(&key, &src)?;
     let raster = litchi_docx::ImageFormat::detect_from_bytes(&data).is_some();
     if let Some((key, _)) = p.fallback.as_ref().filter(|_| raster) {
         return Err(Error::new(
@@ -388,7 +390,7 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
         .with_property_wire(key.as_str()));
     }
     if !raster {
-        crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, "src")?;
+        crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, &key)?;
     }
     let mut picture = NewPicture::new(data)
         .with_size(p.width, p.height)
@@ -454,10 +456,10 @@ impl Docx {
         if let Some(decorative) = p.decorative {
             change = change.with_decorative(decorative);
         }
-        if let Some(src) = p.src {
-            let data = source("src", &src)?;
+        if let Some((key, src)) = p.src {
+            let data = source(&key, &src)?;
             if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
-                crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, "src")?;
+                crate::format::ooxml_picture::image_type(&data, FileFormat::Docx, &key)?;
             }
             change = change.with_image(data);
         }

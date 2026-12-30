@@ -40,8 +40,7 @@ fn long_path_and_data_attributes_are_regular_svg_sources() {
 }
 
 #[test]
-fn a_doctype_is_named_when_refusing_a_source() {
-    let data = src(&[b"<!DOCTYPE svg>".as_slice(), SVG].concat());
+fn invalid_svg_reports_the_supplied_key() {
     for (format, parent) in [
         (FileFormat::Xlsx, "/sheet[1]"),
         (FileFormat::Xlsb, "/sheet[1]"),
@@ -64,27 +63,32 @@ fn a_doctype_is_named_when_refusing_a_source() {
             _ => blank,
         };
         let picture = |source: &str| {
-            super::NewNode::wire("picture").prop(Key::wire("src"), source.to_owned())
+            super::NewNode::wire("picture").prop(Key::wire("SrC"), source.to_owned())
         };
-        let err = file.add(parent, picture(&data)).unwrap_err();
-        assert_eq!(
-            err.message(),
-            "SVG images with a DTD are not accepted",
-            "{format:?} {err}"
-        );
-        assert_eq!(err.property_wire(), Some("src"));
         let added = file.add(parent, picture(&src(PNG))).unwrap().into_file();
-        let err = added
-            .set(
-                &format!("{parent}/picture[1]"),
-                props! {Key::wire("src")=>data.clone()},
-            )
-            .unwrap_err();
-        assert_eq!(
-            err.message(),
-            "SVG images with a DTD are not accepted",
-            "{format:?} {err}"
-        );
-        assert_eq!(err.property_wire(), Some("src"));
+        for (data, message) in [
+            (
+                src(&[b"<!DOCTYPE svg>".as_slice(), SVG].concat()),
+                "SVG images with a DTD are not accepted",
+            ),
+            (
+                src(br#"<svg xmlns="http://www.w3.org/2000/svg"><text>&unknown;</text></svg>"#),
+                "the picture source is neither a recognized image nor well-formed SVG without a DTD",
+            ),
+        ] {
+            for err in [
+                file.add(parent, picture(&data)).unwrap_err(),
+                added
+                    .set(
+                        &format!("{parent}/picture[1]"),
+                        props! {Key::wire("SrC")=>data, Key::wire("alt")=>"new"},
+                    )
+                    .unwrap_err(),
+            ] {
+                assert_eq!(err.code(), litchi_ops::Code::InvalidValue, "{format:?}");
+                assert_eq!(err.message(), message, "{format:?} {err}");
+                assert_eq!(err.property_wire(), Some("SrC"), "{format:?}");
+            }
+        }
     }
 }
