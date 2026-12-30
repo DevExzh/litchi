@@ -66,9 +66,14 @@ impl Edit {
         )
     }
 
-    pub(crate) fn move_table(&mut self, table: &Table, before: Option<&StoryBlock>) -> Result<()> {
+    pub(crate) fn move_table(
+        &mut self,
+        table: &Table,
+        before: Option<&StoryBlock>,
+        after_previous: bool,
+    ) -> Result<()> {
         let source = self.table_range(table)?;
-        let at = self.block_start(before)?;
+        let at = self.block_start(before, after_previous)?;
         if at == source.start || at == source.end {
             return Ok(());
         }
@@ -80,11 +85,16 @@ impl Edit {
         )
     }
 
-    fn block_start(&self, before: Option<&StoryBlock>) -> Result<u32> {
+    fn block_start(&self, before: Option<&StoryBlock>, after_previous: bool) -> Result<u32> {
         let Some(block) = before else {
             return Ok(self.editor.main_story_cp_len());
         };
         let range = block.cp_range();
+        // Blocks tile the story. After the previous block is its exact
+        // end, before any section marks leading this paragraph.
+        if after_previous {
+            return Ok(range.start);
+        }
         let at = self
             .editor
             .after_section_breaks(range.start, range.end)
@@ -121,13 +131,14 @@ impl Edit {
         &mut self,
         block: &StoryBlock,
         before: Option<&StoryBlock>,
+        after_previous: bool,
     ) -> Result<()> {
         self.ensure_structural_capacity()?;
         if block.cp_range().end > self.editor.main_story_cp_len() {
             return Err(COMPLEX);
         }
         let mut source = block.cp_range();
-        let at = self.block_start(before)?;
+        let at = self.block_start(before, after_previous)?;
         let gap = CpRange { start: at, end: at };
         let separator = if block.kind() == StoryBlockKind::Table {
             external::row_mark(&self.editor, source.end.checked_sub(1).ok_or(COMPLEX)?)?;

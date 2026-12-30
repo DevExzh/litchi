@@ -56,3 +56,158 @@ fn moving_the_same_ordinal_across_a_table_preserves_the_endnote() {
         &back,
     );
 }
+
+#[test]
+fn tables_and_paragraphs_paste_on_the_chosen_side_of_section_breaks() {
+    use litchi_ops::{NewNode, Props};
+    let table = "/body/tbl[1]";
+    for kind in [
+        "nextPage",
+        "continuous",
+        "nextColumn",
+        "oddPage",
+        "evenPage",
+    ] {
+        let file = open_bytes(LAYOUT.to_vec())
+            .unwrap()
+            .set("/section[1]", Props::from_wire([("type", kind)]))
+            .unwrap();
+        for (side, path) in [("after", "/body/p[6]"), ("before", "/body/p[7]")] {
+            let placement = || {
+                if side == "after" {
+                    Placement::after(path).unwrap()
+                } else {
+                    Placement::before(path).unwrap()
+                }
+            };
+            for copy in [false, true] {
+                let changed = if copy {
+                    file.add("/body", NewNode::copy_from(table).at(placement()))
+                        .unwrap()
+                        .file
+                } else {
+                    file.move_to(table, placement()).unwrap()
+                };
+                let doc = document(&changed);
+                let range = doc.tables().unwrap()[usize::from(copy)].cp_range().unwrap();
+                let start = doc.sections()[1].start_cp;
+                if side == "after" {
+                    assert_eq!(range.end() + 1, start, "{kind} {copy}");
+                } else {
+                    assert_eq!(range.start(), start);
+                }
+                let verb = if copy {
+                    r#""command":"add","parent":"/body","from""#
+                } else {
+                    r#""command":"move","path""#
+                };
+                check_batch(
+                    &file,
+                    &format!(r#"[{{{verb}:"{table}","{side}":"{path}"}}]"#),
+                    &changed,
+                );
+                let changed = if copy {
+                    file.add("/body", NewNode::copy_from("/body/p[11]").at(placement()))
+                        .unwrap()
+                        .file
+                } else {
+                    file.move_to("/body/p[11]", placement()).unwrap()
+                };
+                let doc = document(&changed);
+                let note = doc.endnotes().unwrap()[0].reference_position;
+                assert_eq!(note < doc.sections()[1].start_cp, side == "after");
+            }
+        }
+        let indexed = document(&file.move_to(table, 6usize).unwrap());
+        assert_eq!(
+            indexed.tables().unwrap()[0].cp_range().unwrap().start(),
+            indexed.sections()[1].start_cp
+        );
+    }
+}
+
+#[test]
+fn rows_and_tables_keep_both_sections_when_crossing_in_either_direction() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{NewNode, Props, create};
+    for kind in [
+        "nextPage",
+        "continuous",
+        "nextColumn",
+        "oddPage",
+        "evenPage",
+    ] {
+        let add = |file: File, kind: &str, key: &str, value: &str| {
+            file.add(
+                "/body",
+                NewNode::wire(kind)
+                    .with_props(Props::from_wire([(key, value)]))
+                    .unwrap(),
+            )
+            .unwrap()
+            .file
+        };
+        let file = add(create(FileFormat::Doc).unwrap(), "table", "data", "Left;L");
+        let file = add(file, "section", "type", kind);
+        let file = add(file, "paragraph", "text", "Right side");
+        let file = add(file, "table", "data", "Right;R");
+        let tables = ["/body/tbl[1]", "/body/tbl[2]"];
+        let row = |i: usize| format!("{}/tr[1]", tables[i]);
+        for (i, j) in [(0, 1), (1, 0)] {
+            let src = row(i);
+            let moved = file
+                .move_to(src.as_str(), Placement::before(row(j).as_str()).unwrap())
+                .unwrap();
+            let copied = file
+                .add(tables[j], NewNode::copy_from(&src).at(Placement::Start))
+                .unwrap()
+                .file;
+            let swapped = file.swap(src.as_str(), row(j).as_str()).unwrap();
+            for result in [&moved, &copied, &swapped] {
+                let doc = document(result);
+                let tables = doc.tables().unwrap();
+                assert_eq!(tables.len(), 2);
+                assert!(tables[0].cp_range().unwrap().end() < doc.sections()[1].start_cp);
+                assert!(tables[1].cp_range().unwrap().start() >= doc.sections()[1].start_cp);
+                assert_eq!(
+                    tables[j].rows().unwrap()[0].cells().unwrap()[0]
+                        .text()
+                        .unwrap(),
+                    ["Left", "Right"][i]
+                );
+            }
+            for (expected_left, action) in [
+                (
+                    2 * i,
+                    file.move_to(tables[i], Placement::before(tables[j]).unwrap())
+                        .unwrap(),
+                ),
+                (
+                    1 + i,
+                    file.add(
+                        "/body",
+                        NewNode::copy_from(tables[i]).at(Placement::after(tables[j]).unwrap()),
+                    )
+                    .unwrap()
+                    .file,
+                ),
+                (1, file.swap(tables[i], tables[j]).unwrap()),
+            ] {
+                let doc = document(&action);
+                let gap = doc.sections()[1].start_cp;
+                let all = doc.tables().unwrap();
+                let count = all
+                    .iter()
+                    .filter(|t| t.cp_range().unwrap().start() < gap)
+                    .count();
+                assert_eq!(count, expected_left);
+                assert!(
+                    all.iter()
+                        .any(|t| (t.cp_range().unwrap().start() < gap) == (j == 0)
+                            && t.rows().unwrap()[0].cells().unwrap()[0].text().unwrap()
+                                == ["Left", "Right"][i])
+                );
+            }
+        }
+    }
+}

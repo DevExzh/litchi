@@ -141,8 +141,12 @@ pub(in crate::format::doc) fn move_table(
     let gap = body_gap(doc, &blocks, placement, Some(from))?;
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     let mut edit = doc.native_edit(limits)?;
-    edit.move_table(table, blocks.get(Position::new(gap)).as_ref())
-        .map_err(rows::failure)?;
+    edit.move_table_at_gap(
+        table,
+        blocks.get(Position::new(gap)).as_ref(),
+        matches!(placement, Placement::After(_)),
+    )
+    .map_err(rows::failure)?;
     doc.publish(edit, 1, limits)
 }
 
@@ -243,8 +247,12 @@ pub(super) fn copy_body(
     let index = blocks.iter().take(gap).filter(|b| b.kind() == kind).count();
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     let mut edit = doc.native_edit(limits)?;
-    edit.copy_body_block(&source, blocks.get(Position::new(gap)).as_ref())
-        .map_err(rows::failure)?;
+    edit.copy_body_block_at_gap(
+        &source,
+        blocks.get(Position::new(gap)).as_ref(),
+        matches!(placement, Placement::After(_)),
+    )
+    .map_err(rows::failure)?;
     let commit = doc.publish(edit, 1, limits)?;
     if commit.after.reader()?.body_blocks()?.count(kind) != blocks.count(kind) + 1 {
         return Err(unsupported(

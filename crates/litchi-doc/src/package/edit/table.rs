@@ -192,8 +192,19 @@ impl<S: DeferredOpenState> Edit<'_, S> {
         source: &crate::StoryBlock,
         before: Option<&crate::StoryBlock>,
     ) -> Result<()> {
+        self.copy_body_block_at_gap(source, before, false)
+    }
+
+    /// Place at a body gap, retaining whether the previous block was the anchor.
+    #[doc(hidden)]
+    pub fn copy_body_block_at_gap(
+        &mut self,
+        source: &crate::StoryBlock,
+        before: Option<&crate::StoryBlock>,
+        after_previous: bool,
+    ) -> Result<()> {
         self.inner_mut()?
-            .copy_body_block(source, before)
+            .copy_body_block(source, before, after_previous)
             .map_err(Error::from)
     }
 
@@ -209,8 +220,19 @@ impl<S: DeferredOpenState> Edit<'_, S> {
         table: &crate::Table,
         before: Option<&crate::StoryBlock>,
     ) -> Result<()> {
+        self.move_table_at_gap(table, before, false)
+    }
+
+    /// Place at a body gap, retaining whether the previous block was the anchor.
+    #[doc(hidden)]
+    pub fn move_table_at_gap(
+        &mut self,
+        table: &crate::Table,
+        before: Option<&crate::StoryBlock>,
+        after_previous: bool,
+    ) -> Result<()> {
         self.inner_mut()?
-            .move_table(table, before)
+            .move_table(table, before, after_previous)
             .map_err(Error::from)
     }
 
