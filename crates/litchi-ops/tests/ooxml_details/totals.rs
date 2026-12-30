@@ -275,3 +275,29 @@ fn totals_with_doubled_brackets_are_recognised_and_replayed() {
         .unwrap_err();
     assert_eq!(error.property_wire(), Some("totalFunction"));
 }
+
+#[test]
+fn explicit_data_totals_match_only_the_named_column() {
+    for (section, name, matches) in [
+        ("#Data", "'#Items", true),
+        ("#data", "'#Items", true),
+        ("#Data", "Bob''s", false),
+        ("#Totals", "'#Items", false),
+    ] {
+        let formula = format!("SUBTOTAL(109,Sales[[{section}],[{name}]])");
+        let file = sales()
+            .set("/Sheet1/C6", props! {Key::wire("formula")=>formula})
+            .unwrap();
+        let edit = file.apply(set(TABLE, &[("totalFunction", "none,sum,max,sum")]));
+        if matches {
+            unchanged(&file, &set(TABLE, &[("totalFunction", "none,sum,sum,sum")]));
+            assert!(
+                prop(edit.unwrap().file(), "/Sheet1/C6", "formula")
+                    .unwrap()
+                    .contains("104,C2:C5")
+            );
+        } else {
+            assert_eq!(edit.unwrap_err().property_wire(), Some("totalFunction"));
+        }
+    }
+}

@@ -233,7 +233,14 @@ pub(super) fn matches_subtotal(
                 || field
                     .strip_prefix('[')
                     .and_then(|field| field.strip_suffix(']'))
-                    .is_some_and(|field| field.eq_ignore_ascii_case(&escaped))
+                    .is_some_and(|field| {
+                        // An explicit #Data selects the same cells as the plain heading.
+                        let name = match field.split_once("],[") {
+                            Some((section, name)) if section.eq_ignore_ascii_case("#Data") => name,
+                            _ => field,
+                        };
+                        name.eq_ignore_ascii_case(&escaped)
+                    })
         },
         Expr::Reference(r) => {
             if !matches!(&r.scope, SheetScope::Local)
