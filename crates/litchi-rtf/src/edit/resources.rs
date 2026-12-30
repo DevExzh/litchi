@@ -3,6 +3,7 @@
 mod lists;
 use super::{Commit, Edit, Error, Package, RunFormatPatch, header, slot};
 use crate::color::Value;
+pub use lists::ListEntry;
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::num::NonZeroU16;
@@ -19,7 +20,7 @@ pub struct RunTables {
     names: Vec<u8>,
     palette: Vec<u8>,
     note_styles: [Option<(u16, u16)>; 2],
-    styles: Vec<u8>,
+    pub(super) styles: Vec<u8>,
 }
 
 fn index(n: usize) -> Result<NonZeroU16, Error> {
@@ -57,7 +58,7 @@ impl RunTables {
         }
     }
 
-    fn layout(&mut self) -> Result<&mut header::InfoLayout, Error> {
+    pub(super) fn layout(&mut self) -> Result<&mut header::InfoLayout, Error> {
         if self.layout.is_none() {
             let bytes = self
                 .source
@@ -174,10 +175,13 @@ impl RunTables {
         let number = layout.next_font;
         let id = index(number)?;
         layout.next_font += 1;
-        let _ = write!(self.names, "{{\\f{number}\\fnil\\uc1 ");
+        let _ = write!(self.names, "{{\\f{number}\\fnil");
+        if name.is_ascii() {
+            self.names.extend_from_slice(br"\uc1 ");
+        }
         super::Writer::new(&mut self.names)
             .shared()
-            .write_text(name)
+            .write_table_name(name)
             .map_err(|error| Error::Write(error.to_string()))?;
         self.names.extend_from_slice(b";}");
         self.fonts.insert(name.to_owned(), Some(id));
