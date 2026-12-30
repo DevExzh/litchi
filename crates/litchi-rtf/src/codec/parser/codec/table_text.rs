@@ -2,7 +2,35 @@
 
 use super::{ControlWord, DeferredText, Parser, Token, ceiling, control_symbol_text};
 
+/// A scoped run in a Word table name or label. Require plain text throughout
+/// so an edit never consumes an extension destination along with the run.
+pub(crate) fn unicode_text_group(tokens: &[Token<'_>], open: usize) -> bool {
+    use ControlWord::{Unicode, UnicodeSkip};
+    if !matches!(
+        tokens.get(open + 1),
+        Some(Token::Control(UnicodeSkip(_) | Unicode(_)))
+    ) {
+        return false;
+    }
+    for token in tokens.iter().skip(open + 2) {
+        match token {
+            Token::CloseBrace => return true,
+            Token::Text(_) | Token::Control(UnicodeSkip(_) | Unicode(_)) => {},
+            Token::Control(c) if control_symbol_text(c).is_some() => {},
+            _ => return false,
+        }
+    }
+    false
+}
+
 impl<'a> Parser<'a> {
+    pub(super) fn scoped_table_text(&mut self, skip: i32) -> crate::Result<String> {
+        self.pos += 1;
+        let mut value = DeferredText::default();
+        self.read_table_name(&mut value, skip)?;
+        value.decode_with(self.current_state()?.encoding, "table text", true)
+    }
+
     pub(super) fn parse_font_name_destination(
         &mut self,
         expected: ControlWord<'a>,
@@ -20,17 +48,25 @@ impl<'a> Parser<'a> {
         }
         self.pos += 3;
         let mut value = DeferredText::default();
-        let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
+        self.read_table_name(&mut value, self.current_state()?.unicode_skip.max(0))?;
+        Ok(value)
+    }
+
+    pub(super) fn read_table_name(
+        &mut self,
+        value: &mut DeferredText,
+        mut unicode_skip: i32,
+    ) -> crate::Result<()> {
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
                     ceiling::TRANSPORT_TEXT.check(value.source_len())?;
-                    return Ok(value);
+                    return Ok(());
                 },
                 Some(Token::Text(text)) => value.push_transport(text)?,
                 Some(Token::Control(ControlWord::Unicode(first))) => {
-                    self.append_deferred_unicode(&mut value, *first, unicode_skip)?;
+                    self.append_deferred_unicode(value, *first, unicode_skip)?;
                     continue;
                 },
                 Some(Token::Control(ControlWord::UnicodeSkip(count))) => {
@@ -38,6 +74,10 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
                     value.push_unicode(control_symbol_text(control).unwrap_or_default());
+                },
+                Some(Token::OpenBrace) if unicode_text_group(self.tokens, self.pos) => {
+                    self.pos += 1;
+                    self.read_table_name(value, unicode_skip)?;
                 },
                 Some(Token::OpenBrace | Token::Control(_) | Token::Binary(_)) => {
                     return Err(crate::Error::MalformedDocument(
@@ -87,6 +127,11 @@ impl<'a> Parser<'a> {
                         }
                     }
                     return Ok(stripped.to_string());
+                },
+                Some(Token::OpenBrace) if super::unicode_text_group(self.tokens, self.pos) => {
+                    value.push_str(&self.scoped_table_text(unicode_skip)?);
+                    ceiling::LIST_TEXT.check(value.len())?;
+                    continue;
                 },
                 Some(Token::OpenBrace) => {
                     self.skip_group()?;
@@ -140,6 +185,11 @@ impl<'a> Parser<'a> {
                         .unwrap_or(author.trim_end_matches(['\r', '\n', ' ']))
                         .trim()
                         .to_string());
+                },
+                Some(Token::OpenBrace) if super::unicode_text_group(self.tokens, self.pos) => {
+                    author.push_str(&self.scoped_table_text(unicode_skip)?);
+                    ceiling::REVISION_AUTHOR.check(author.len())?;
+                    continue;
                 },
                 Some(Token::OpenBrace) => {
                     return Err(crate::Error::MalformedDocument(

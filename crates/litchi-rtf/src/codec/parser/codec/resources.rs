@@ -7,7 +7,7 @@ use super::{
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_file_table(&mut self) -> crate::Result<crate::FileTable<'a>> {
-        if !self.in_root_child_group() || self.has_flushed_body_text() {
+        if !self.in_root_table() || self.has_flushed_body_text() {
             return Err(crate::Error::MalformedDocument(
                 "RTF filetbl must occur at document scope before body text".to_string(),
             ));
@@ -95,6 +95,11 @@ impl<'a> Parser<'a> {
                     entry.location = location;
                     entry.validate()?;
                     return Ok(entry);
+                },
+                Some(Token::OpenBrace) if super::unicode_text_group(self.tokens, self.pos) => {
+                    name.push_str(&self.scoped_table_text(unicode_skip)?);
+                    ceiling::TRANSPORT_TEXT.check(name.len())?;
+                    continue;
                 },
                 Some(Token::OpenBrace | Token::Binary(_)) => {
                     return Err(crate::Error::MalformedDocument(
@@ -340,6 +345,10 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     embedded = Some(self.parse_font_embedded_destination()?);
+                },
+                Token::OpenBrace if super::unicode_text_group(self.tokens, self.pos) => {
+                    self.pos += 1;
+                    self.read_table_name(&mut name, unicode_skip)?;
                 },
                 Token::OpenBrace => {
                     if matches!(

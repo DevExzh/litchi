@@ -1198,7 +1198,7 @@ impl<'a> Parser<'a> {
                 "RTF document contains multiple list tables".to_string(),
             ));
         }
-        if !self.in_root_child_group() || self.has_flushed_body_text() {
+        if !self.in_root_table() || self.has_flushed_body_text() {
             return Err(crate::Error::MalformedDocument(
                 "RTF list table must occur in the root header".to_string(),
             ));
@@ -1627,7 +1627,7 @@ impl<'a> Parser<'a> {
             ));
         }
         if !self.header_items.has(HeaderItem::ListTable)
-            || !self.in_root_child_group()
+            || !self.in_root_table()
             || self.has_flushed_body_text()
         {
             return Err(crate::Error::MalformedDocument(
@@ -2193,7 +2193,7 @@ impl<'a> Parser<'a> {
                 "RTF document contains multiple stylesheet destinations".to_string(),
             ));
         }
-        if !self.in_root_child_group() || self.has_flushed_body_text() {
+        if !self.in_root_table() || self.has_flushed_body_text() {
             return Err(crate::Error::MalformedDocument(
                 "RTF stylesheet must occur in the root document header".to_string(),
             ));
@@ -2275,6 +2275,15 @@ impl<'a> Parser<'a> {
                     return Err(crate::Error::MalformedDocument(
                         "RTF page is not permitted in a stylesheet".to_string(),
                     ));
+                },
+                Some(Token::OpenBrace)
+                    if !name_complete && super::unicode_text_group(self.tokens, self.pos) =>
+                {
+                    let text = self.scoped_table_text(state.unicode_skip)?;
+                    saw_content_before_selector = true;
+                    Self::append_style_name(&mut name, &text, &mut name_complete);
+                    ceiling::STYLE_NAME.check(name.len())?;
+                    continue;
                 },
                 Some(Token::OpenBrace) => {
                     // Nested extension groups do not form part of the style name.
