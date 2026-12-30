@@ -329,3 +329,6 @@ fn word_body_edits_keep_the_property_parts_visible() {
 #[cfg(feature = "numbers")]
 #[path = "metadata_read/sheets.rs"]
 mod sheets;
+
+#[path = "metadata_read/selection.rs"]
+mod selection;

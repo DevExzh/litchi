@@ -160,6 +160,8 @@ impl MetadataNode {
                         )
                 )
             {
+                // Application and summary fields need no user-defined properties.
+                custom.skip = key.is_some() && !fields.is_empty();
                 super::properties::read(file, &mut data, &mut custom)?;
             }
             if let Some(key) = key

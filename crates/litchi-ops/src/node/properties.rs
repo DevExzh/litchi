@@ -7,6 +7,7 @@ use crate::{File, Result};
 
 #[derive(Default)]
 pub(crate) struct Custom {
+    pub(crate) skip: bool,
     pub(super) values: Vec<(String, Value<'static>)>,
     pub(crate) unsupported: Vec<String>,
 }
@@ -61,7 +62,9 @@ pub(crate) fn ole_fields(data: &mut Metadata, custom: &mut Custom, bytes: &[u8])
         data.content_type = text(doc::CONTENT_TYPE);
         data.content_status = text(doc::CONTENT_STATUS);
     }
-    if let Some(section) = stream.section(ps::USER_DEFINED_PROPERTIES_FMTID) {
+    if !custom.skip
+        && let Some(section) = stream.section(ps::USER_DEFINED_PROPERTIES_FMTID)
+    {
         for (name, value) in section.named_properties() {
             if name.starts_with('_') {
                 continue;

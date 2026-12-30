@@ -306,7 +306,9 @@ impl Docx {
                 if let Some(app) = self.app_props()? {
                     app.project_into(data);
                 }
-                properties::ooxml(custom, package.custom_props());
+                if !custom.skip {
+                    properties::ooxml(custom, package.custom_props());
+                }
             },
             DocxOwner::Source(package) => {
                 let source = match self.0.property_source.as_deref() {
@@ -314,7 +316,9 @@ impl Docx {
                     None => package.source_backed_package()?,
                 };
                 *data = metadata::with_source_app_props(std::mem::take(data), source);
-                metadata::source_custom(source, FileFormat::Docx, custom)?;
+                if !custom.skip {
+                    metadata::source_custom(source, FileFormat::Docx, custom)?;
+                }
             },
         }
         self.owner().check_source()
