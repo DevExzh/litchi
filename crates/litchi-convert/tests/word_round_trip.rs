@@ -46,16 +46,6 @@ const ROUND_TRIP_DIFFERENCES: &[(&str, &str, &str)] = &[
         "nested field shape differs between the formats",
     ),
     (
-        "word-tracked-moves",
-        "body",
-        "revisions are flattened to hidden deleted text in DOC",
-    ),
-    (
-        "word-review-controls",
-        "body",
-        "revisions are flattened to hidden deleted text in DOC",
-    ),
-    (
         "word-layout-extensions",
         "*",
         "content controls are flattened in DOC",

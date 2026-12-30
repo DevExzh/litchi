@@ -26,7 +26,9 @@
 //! ```
 
 pub(crate) mod defaults;
+mod notes;
 pub use defaults::{Defaults, DefaultsUpdate};
+pub use notes::NoteNumbering;
 
 /// The family error: typed limits plus the common-core payload.
 pub use litchi_odf_common::Error;

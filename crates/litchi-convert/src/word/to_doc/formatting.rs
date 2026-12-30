@@ -11,7 +11,7 @@ use litchi_doc::writer::{CharacterFormatting, LineSpacing as DocLineSpacing, Par
 
 use super::{MAX_TABS, Writer, tables};
 use crate::error::Result;
-use crate::report::{Category, Location, Reason};
+use crate::report::{Category, Location};
 use crate::word::model::{
     Alignment, Border, BorderStyle, Emphasis, FontHint, Highlight, LineSpacing, ParaProps,
     RunProps, StyleKind, TabAlignment, TabLeader, TabStop, Underline, VerticalAlign,
@@ -198,10 +198,7 @@ impl Writer<'_, '_, '_> {
         direct: &RunProps,
         location: Location,
     ) -> Result<CharacterFormatting> {
-        let props = self.cascade.run(paragraph_style, direct);
-        if props.revision.is_some() {
-            self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
-        }
+        let mut props = self.cascade.run(paragraph_style, direct);
         self.lost.note_all(
             Category::CharacterFormatting,
             &[
@@ -213,19 +210,12 @@ impl Writer<'_, '_, '_> {
                 ),
             ],
         );
-        if props
-            .revision
-            .as_ref()
-            .is_some_and(|revision| revision.kind == crate::word::model::RevisionKind::Deleted)
-        {
-            // Deleted text is kept, hidden, so its words survive.
-            return Ok(CharacterFormatting {
-                hidden: Some(true),
-                strike: Some(true),
-                ..CharacterFormatting::default()
-            });
+        let revision = props.revision.take();
+        let mut format = self.character_values(props);
+        if let Some(revision) = revision {
+            self.track(&mut format, revision, location)?;
         }
-        Ok(self.character_values(props))
+        Ok(format)
     }
 
     /// The writer's form of resolved run properties.
