@@ -34,8 +34,13 @@ pub(super) fn after_structure(
     new: Package,
     order: &[Slot<'_>],
 ) -> Result<Package, Error> {
+    if new.list_overrides().is_empty() {
+        return Ok(new);
+    }
     let bytes = new.source_bytes().ok_or(Error::PatchConflict)?;
-    let input = std::str::from_utf8(bytes).map_err(|_| Error::PatchConflict)?;
+    // Use the same byte-preserving syntax view as the paragraph cut.
+    let view = super::syntax(bytes);
+    let input = view.as_ref();
     let mut lists = counters(&new, input);
     if lists.is_empty() {
         return Ok(new);

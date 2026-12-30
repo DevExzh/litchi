@@ -266,3 +266,24 @@ fn a_preceding_literal_belongs_to_its_original_row() {
     let removed = file.remove("/body/tbl[1]/tr[1]").unwrap();
     assert_eq!(removed.view(Mode::Text).unwrap(), "B\nEnd\n");
 }
+
+#[test]
+fn a_legacy_byte_before_a_table_does_not_require_utf8_for_list_labels() {
+    let src = b"{\\rtf1\\ansi\\ansicpg1252\\pard caf\xe9\\par\\trowd\\cellx1800\\pard\\intbl Cell\\cell\\row\\pard End\\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    let insert = NewNode::wire("p")
+        .prop(Key::wire("text"), "New")
+        .at(Placement::after("/body/p[1]").unwrap());
+    let added = file.add("/body", insert).unwrap();
+    assert_eq!(
+        added.file.view(Mode::Text).unwrap(),
+        "café\nNew\nCell\nEnd\n"
+    );
+    assert!(
+        added
+            .file
+            .to_bytes()
+            .unwrap()
+            .starts_with(b"{\\rtf1\\ansi\\ansicpg1252\\pard caf\xe9\\par")
+    );
+}
