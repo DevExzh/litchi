@@ -827,3 +827,31 @@ fn surviving_charts_forget_deleted_values_categories_and_linked_text() {
         );
     }
 }
+
+#[test]
+fn an_inactive_revision_log_can_store_a_unicode_user_without_blocking_removal() {
+    let bytes = fixture("WithCustomViews.xls");
+    let mut ole = litchi_cfb::OleFile::open_slice(&bytes, OleFileLimits::default()).unwrap();
+    let mut log = ole.open_stream(&[crate::REVISION_LOG_STREAM_NAME]).unwrap();
+    // Expand the fixed 147-character field of UsrExcl without moving
+    // the end of the padded stream.
+    assert_eq!(&log[220..224], &[0x94, 1, 162, 0]);
+    log[222..224].copy_from_slice(&309u16.to_le_bytes());
+    log[238] = 1;
+    let wide: Vec<_> = log[239..386].iter().flat_map(|&v| [v, 0]).collect();
+    log[239..533].copy_from_slice(&wide);
+    log[533..537].copy_from_slice(&[10, 0, 0, 0]);
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer
+        .create_stream(&["Workbook"], &ole.open_stream(&["Workbook"]).unwrap())
+        .unwrap();
+    writer
+        .create_stream(&[crate::REVISION_LOG_STREAM_NAME], &log)
+        .unwrap();
+    let mut file = Cursor::new(Vec::new());
+    writer.write_to(&mut file).unwrap();
+    let source = Snapshot::from_bytes(file.into_inner(), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    edit.commit().unwrap();
+}
