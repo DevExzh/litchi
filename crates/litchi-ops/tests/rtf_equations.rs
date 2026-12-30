@@ -309,6 +309,23 @@ fn a_nested_equation_is_not_a_corrupt_outer_cell() {
     assert_eq!(err.property_wire(), Some("TeXt"));
     assert!(err.to_string().contains("equation"), "{err}");
     assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, ItemResult, Key};
+    let mut cmd = BatchItem::new("set");
+    cmd.path = Some("/body/tbl[1]/tr[1]/tc[1]".into());
+    cmd.props = Some([(Key::wire("TeXt"), "a")].into_iter().collect());
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let single = file.apply_with(&cmd, &warn).unwrap();
+    assert_eq!(single.value().warnings[0].property_wire(), Some("TeXt"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch_with([&cmd], &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(ok) = &result.value()[0] else {
+            panic!("expected a warning")
+        };
+        assert_eq!(ok.warnings[0].property_wire(), Some("TeXt"));
+        assert_eq!(result.file().to_bytes().unwrap(), input.as_bytes());
+    }
 }
 
 #[cfg(all(feature = "markdown", feature = "markdown-equations"))]
