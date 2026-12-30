@@ -241,12 +241,9 @@ fn a_local_solid_background_preserves_other_master_inheritance() {
     }
     let sample = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
     let file = litchi_ops::open_bytes(sample.to_vec()).unwrap();
-    assert_eq!(
-        file.set(SLIDE, wire_entries(&["background=#123456"][..]))
-            .unwrap_err()
-            .code(),
-        Code::UnsupportedProperty
-    );
+    let updated = change(&file, &["background=#123456"]);
+    assert_eq!(prop(&updated, "background"), "#123456");
+    assert_eq!(updated.text().unwrap(), file.text().unwrap());
     assert!(file.to_bytes().unwrap() == sample);
 }
 
