@@ -51,8 +51,26 @@ impl Segments {
     // Removing the only intervening paragraph must not turn the outer
     // rows of two tables into one grid. A deleted or hidden mark between
     // the rows already separates them and needs no additional mark.
-    pub(super) fn joins_tables(&self, source: &Package, left: usize, right: usize) -> bool {
-        source.tables().windows(2).enumerate().any(|(i, pair)| {
+    pub(super) fn joins_tables(
+        &self,
+        source: &Package,
+        bytes: &[u8],
+        left: usize,
+        right: usize,
+    ) -> Result<bool, Error> {
+        if source.tables().len() < 2 || self.blocks.get(left).is_none_or(|b| b.paragraph) {
+            return Ok(false);
+        }
+        // A paragraph cut without structural marks can reuse the original
+        // package. Only removing a paragraph between rows needs cell offsets.
+        let normalized;
+        let source = if source.source_bytes() == Some(bytes) {
+            source
+        } else {
+            normalized = Package::from_bytes_with_options(bytes, source.options())?;
+            &normalized
+        };
+        Ok(source.tables().windows(2).enumerate().any(|(i, pair)| {
             self.row(
                 source,
                 i,
@@ -61,7 +79,7 @@ impl Segments {
             .ok()
                 == Some(left)
                 && self.row(source, i + 1, 0).ok() == Some(right)
-        })
+        }))
     }
 
     pub(super) fn before_table(&self, source: &Package, table: usize) -> Result<usize, Error> {
@@ -352,4 +370,16 @@ pub(super) fn check_bookmarks(
         *n -= 1;
     }
     Ok(())
+}
+
+#[test]
+fn splitting_paragraph_groups_reuses_unneeded_cell_anchors() {
+    let source = Package::from_bytes(
+        br"{\rtf1\ansi\pard {\b A\par B\par}\trowd\cellx2000\pard\intbl X\cell\row\pard C\par}",
+    )
+    .unwrap();
+    let (bytes, cut, anchors) = super::cut_source(&source, super::Cut::Paragraph).unwrap();
+    assert!(matches!(bytes, std::borrow::Cow::Owned(_)));
+    assert_eq!(cut.ranges.len(), 3);
+    assert!(std::ptr::eq(source.model(), anchors.model()));
 }

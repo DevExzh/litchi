@@ -182,10 +182,15 @@ fn cut_source(source: &Package, mode: Cut) -> Result<(Cow<'_, [u8]>, Segments, P
             let normalized = split_paragraph_groups(source, input)?.ok_or(error)?;
             // Splitting a group shifts the token indices of later hidden
             // and deleted marks as well as the byte offsets of cells.
-            let anchors = if source.tables().is_empty() {
-                source.clone()
-            } else {
+            let provenance = source.model().text_provenance();
+            let anchors = if !source.tables().is_empty()
+                && (mode == Cut::Body
+                    || !provenance.deleted_table_marks.is_empty()
+                    || provenance.table_starts.iter().any(|t| t.separator.is_some()))
+            {
                 Package::from_bytes_with_options(normalized.as_bytes(), source.options())?
+            } else {
+                source.clone()
             };
             let cut = segments_with(&anchors, &normalized, mode)?;
             (Cow::Owned(normalized.into_bytes()), cut, anchors)
@@ -3145,7 +3150,8 @@ fn splice(
                 let range = &current.range;
                 if (replay_state || !current.paragraph) && previous != block.checked_sub(1) {
                     if matches!(operation, Operation::RemoveParagraph { .. })
-                        && previous.is_some_and(|prev| cut.joins_tables(package, prev, *block))
+                        && let Some(prev) = previous
+                        && cut.joins_tables(package, source, prev, *block)?
                     {
                         output.extend_from_slice(br"{\pard\v\par }");
                     } else {
