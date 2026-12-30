@@ -1,9 +1,14 @@
 //! Emit each stored picture once. Further frames refer to the first added
 //! frame, so removing an optional tail never changes a retained path.
+#[cfg(test)]
+use super::FileFormat;
 use super::{
-    ElementKind, FileFormat, History, Loss, Losses, Out, Props, SemanticLimits, push, shown,
+    Code, ElementKind, History, Loss, Losses, Out, Props, SemanticLimits, losses::warning, push,
+    shown,
 };
-use crate::{batch::dump::trial, format::ppt::node::length};
+#[cfg(test)]
+use crate::batch::dump::trial;
+use crate::format::ppt::node::length;
 use base64::Engine as _;
 use litchi_ppt::{
     Presentation, odraw,
@@ -11,23 +16,29 @@ use litchi_ppt::{
     writer::{PictureId, PictureKind, blip},
 };
 
+struct Frame {
+    slide: usize,
+    source_slide: usize,
+    // Keep the original position even for an unreadable or unsupported picture.
+    picture: Option<(PictureId, Props<'static>)>,
+}
+
 #[derive(Default)]
-pub(super) struct Pictures(Vec<(usize, PictureId, Props<'static>)>);
+pub(super) struct Pictures(Vec<Frame>);
 
 impl Pictures {
     pub(super) fn collect(
         &mut self,
-        slide: usize,
+        (slide, source_slide): (usize, usize),
         shape: &ShapeEnum<'static>,
         native: Option<&odraw::Shape<'_>>,
         losses: &mut Losses,
     ) {
-        let Some((slot, props)) = frame(shape, native, losses) else {
-            losses.add(Loss::Shapes);
-            return;
-        };
-        self.0.push((slide, slot, props));
-        losses.add(Loss::Pictures);
+        self.0.push(Frame {
+            slide,
+            source_slide,
+            picture: frame(shape, native, losses),
+        });
     }
 
     pub(super) fn write(
@@ -40,71 +51,86 @@ impl Pictures {
         if self.0.is_empty() {
             return;
         }
-        let Ok(images) = reader.picture_slots() else {
-            losses.add(Loss::Shapes);
-            return;
-        };
+        let limits = SemanticLimits::default();
+        let images = reader.picture_slots().unwrap_or_default();
         let mut paths = vec![None::<String>; images.len()];
-        let (mut previous, mut n) = (0, 0);
-        let required = out.items.len();
-        let mut weights = vec![history.retained()];
-        for (slide, slot, mut props) in self.0 {
+        let (mut previous, mut ordinal, mut kept) = (0, 0, 0);
+        let mut full = history.retained() >= limits.max_snapshot_bytes();
+        for Frame {
+            slide,
+            source_slide,
+            picture,
+        } in self.0
+        {
+            if previous != slide {
+                previous = slide;
+                ordinal = 0;
+                kept = 0;
+            }
+            ordinal += 1;
+            let omitted = |out: &mut Out, code| {
+                let reason = if code == Code::LimitExceeded {
+                    "to stay within replay limits"
+                } else {
+                    "because its image or properties cannot be restored"
+                };
+                warning(
+                    out,
+                    code,
+                    format!(
+                        "PPT dump leaves out /slide[{source_slide}]/picture[{ordinal}] {reason}"
+                    ),
+                );
+            };
+            if full || out.items.len() >= limits.max_operations() {
+                omitted(out, Code::LimitExceeded);
+                continue;
+            }
+            let Some((slot, mut props)) = picture else {
+                omitted(out, Code::UnsupportedElement);
+                continue;
+            };
             let id = usize::from(slot.get() - 1);
-            let (src, size) = if let Some(path) = paths.get(id).and_then(Option::as_ref) {
+            let Some(path) = paths.get_mut(id) else {
+                omitted(out, Code::UnsupportedElement);
+                continue;
+            };
+            let (src, size) = if let Some(path) = path.as_ref() {
                 (path.clone(), 0)
             } else {
-                let Some(Some(image)) = images.get(id) else {
-                    losses.add(Loss::Shapes);
-                    continue;
-                };
-                let Some(data) = image
-                    .file_data_within(SemanticLimits::default().max_staged_bytes() as u64)
-                    .ok()
-                    .flatten()
-                else {
-                    losses.add(Loss::Shapes);
-                    continue;
-                };
-                let Some((extension, bytes)) = standalone(image.kind(), data) else {
-                    losses.add(Loss::Shapes);
+                let Some((extension, bytes)) = images[id].as_ref().and_then(|image| {
+                    let data = image
+                        .file_data_within(limits.max_staged_bytes() as u64)
+                        .ok()??;
+                    standalone(image.kind(), data)
+                }) else {
+                    omitted(out, Code::UnsupportedElement);
                     continue;
                 };
                 if blip::picture_payload(&bytes).is_err()
-                    || bytes.len().div_ceil(3) * 4 + 65536
-                        > SemanticLimits::default().max_staged_bytes()
+                    || bytes.len().div_ceil(3) * 4 + 65536 > limits.max_staged_bytes()
                 {
-                    losses.add(Loss::Shapes);
+                    omitted(out, Code::UnsupportedElement);
                     continue;
                 }
                 let mut src = format!("data:image/{extension};base64,");
                 base64::engine::general_purpose::STANDARD.encode_string(&bytes, &mut src);
                 (src, bytes.len())
             };
-            let extra = 512 + 2 * super::placeholder::text_bytes(&props);
+            // The frame, anchor, generated name and up to 22 six-byte
+            // properties, plus the requested labels in UTF-16.
+            let extra = 240 + 2 * super::placeholder::text_bytes(&props);
             if !history.picture(slide, extra, size) {
-                losses.add(Loss::Shapes);
-                break;
+                full = true;
+                omitted(out, Code::LimitExceeded);
+                continue;
             }
-            if previous != slide {
-                previous = slide;
-                n = 0;
-            }
-            n += 1;
-            paths[id].get_or_insert_with(|| format!("ppt:/slide[{slide}]/picture[{n}]"));
+            kept += 1;
+            path.get_or_insert_with(|| format!("ppt:/slide[{slide}]/picture[{kept}]"));
             push(&mut props, "src", src.into());
-            weights.push(history.retained());
             out.add(&format!("/slide[{slide}]"), ElementKind::Picture, props);
+            losses.add(Loss::Pictures);
         }
-        let mut ranks = vec![0; required];
-        ranks.extend(1..weights.len() as u32);
-        trial::settle(
-            FileFormat::Ppt,
-            &mut out.items,
-            &mut ranks,
-            history.retained() > SemanticLimits::default().max_snapshot_bytes() / 2,
-            &|items, _| weights[items.count().saturating_sub(required)],
-            &mut |_, _, _| losses.add(Loss::Shapes),
-        );
     }
 }
 
@@ -230,8 +256,52 @@ fn a_picture_on_the_first_rejected_slide_has_no_replay_command() {
     let required = out.items.len();
     let mut pictures = Pictures::default();
     let mut losses = Losses::default();
-    pictures.collect(required, picture, None, &mut losses);
+    pictures.collect((required, required), picture, None, &mut losses);
     assert_eq!(pictures.0.len(), 1);
     pictures.write(&reader, &mut out, &mut history, &mut losses);
     assert_eq!(out.items.len(), required);
+}
+
+#[test]
+fn pictures_stop_at_the_history_limit_without_trying_the_dump() {
+    let package = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../../../../test-data/ole/ppt/ppt_with_png.ppt"
+    ))
+    .unwrap();
+    let reader = package.presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let picture = page
+        .shapes()
+        .unwrap()
+        .iter()
+        .find(|s| s.as_picture().is_some())
+        .unwrap();
+    let drawing = page.officeart_drawing().unwrap().unwrap();
+    let native = drawing.shapes().iter().find(|s| s.id() == picture.id());
+    let mut out = Out::new(FileFormat::Ppt);
+    out.items.push(super::super::meta());
+    let mut history = History::default();
+    assert!(history.admits(&Props::new()));
+    out.add("/", ElementKind::Slide, Props::new());
+    // Earlier commands have already placed a large drawing on this slide.
+    assert!(history.revision(&[1], 30 * 1024 * 1024, None));
+    let mut pictures = Pictures::default();
+    let mut losses = Losses::default();
+    for _ in 0..3 {
+        pictures.collect((1, 1), picture, native, &mut losses);
+    }
+    trial::REPLAYS.set(0);
+    pictures.write(&reader, &mut out, &mut history, &mut losses);
+    losses.warn(&mut out);
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert_eq!(out.items.len(), 3);
+    for i in [2, 3] {
+        let path = format!("/slide[1]/picture[{i}]");
+        assert!(
+            out.warnings
+                .iter()
+                .any(|warning| warning.message().contains(&path)),
+            "{path}"
+        );
+    }
 }

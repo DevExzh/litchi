@@ -272,7 +272,12 @@ fn bodies(
                     .map(|s| (s.id(), s))
                     .collect::<std::collections::HashMap<_, _>>()
             });
-            pictures.collect(slide, shape, native.get(&shape.id()).copied(), losses);
+            pictures.collect(
+                (slide, index + 1),
+                shape,
+                native.get(&shape.id()).copied(),
+                losses,
+            );
             continue;
         }
         let ShapeEnum::Placeholder(p) = shape else {

@@ -28,7 +28,7 @@ pub(super) enum Loss {
 
 /// In the order of [`Loss`].
 static MESSAGES: [&str; 18] = [
-    "PPT dump leaves out pictures, tables, charts, groups, further placeholders and shapes that cannot be added",
+    "PPT dump leaves out tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
     "PPT dump leaves out text beyond the first title and body of a slide, and text that is too long to add",

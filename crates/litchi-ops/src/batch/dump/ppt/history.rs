@@ -110,9 +110,7 @@ impl History {
         self.list += 64;
         self.file += bytes + bytes.div_ceil(64) + 4096 + 2 * self.sizes[slide - 1] + 3 * self.list;
         self.past = self.past.saturating_add(2 * self.file);
-        // Bound the file here. Let the shared replay trial decide how much
-        // history actually fits, especially for many frames of one image.
-        self.file <= SemanticLimits::default().max_snapshot_bytes() / 2
+        self.retained() <= SemanticLimits::default().max_snapshot_bytes()
     }
 
     /// Like [`Self::revision`], with the bytes added to each slide.
