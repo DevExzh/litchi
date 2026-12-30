@@ -869,7 +869,7 @@ impl<W: Write + ?Sized> Writer<W> {
         }
         let revision = &record.revision;
         if let Some(value) = revision.author {
-            self.write_control_word("pnrauth", Some(i32::from(value)))?;
+            self.write_control_word("pnrauth", Some(i32::from(value) + self.author_offset))?;
         }
         if let Some(value) = revision.date {
             self.write_control_word("pnrdate", Some(value))?;
@@ -924,7 +924,10 @@ impl<W: Write + ?Sized> Writer<W> {
             .validate()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
         if let Some(author) = metadata.author {
-            self.write_control_word(author_control, Some(author))?;
+            self.write_control_word(
+                author_control,
+                Some(author.saturating_add(self.author_offset)),
+            )?;
         }
         if let Some(date) = metadata.date {
             self.write_control_word(date_control, Some(date))?;
