@@ -9,9 +9,11 @@ pub(crate) const MAX_ANNOTATIONS: usize = 65_536;
 pub(crate) const MAX_ANNOTATION_METADATA_BYTES: usize = 65_536;
 pub(crate) const MAX_ANNOTATION_BODY_BYTES: usize = 4 * 1_048_576;
 pub(crate) const MAX_ANNOTATION_TEXT_TOTAL_BYTES: usize = 16 * 1_048_576;
-pub(crate) const MAX_REVISION_AUTHORS: usize = 65_536;
+/// Maximum number of entries in a revision author table.
+pub const MAX_REVISION_AUTHORS: usize = 65_536;
 pub(crate) const MAX_REVISION_AUTHOR_BYTES: usize = 65_536;
-pub(crate) const MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES: usize = 16 * 1_048_576;
+/// Aggregate byte budget for revision author names.
+pub const MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES: usize = 16 * 1_048_576;
 pub(crate) const MAX_REVISIONS: usize = 65_536;
 pub(crate) const MAX_REVISION_TEXT_BYTES: usize = 4 * 1_048_576;
 pub(crate) const MAX_REVISION_TEXT_TOTAL_BYTES: usize = 16 * 1_048_576;
