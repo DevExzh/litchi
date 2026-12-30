@@ -510,7 +510,7 @@ fn removing_a_frame_preserves_an_undercounted_shared_blip() {
 }
 
 #[test]
-fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
+fn embedded_internal_links_survive_sheet_removal_but_block_renaming() {
     let book = workbook()
         .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
         .unwrap()
@@ -570,12 +570,18 @@ fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
         assert_eq!(e.code(), litchi_ops::Code::UnsupportedProperty);
         assert_eq!(e.property_wire(), Some("NaMe"));
         assert!(e.message().contains("hyperlink"));
-        assert!(
-            file.remove("/Sheet1")
-                .unwrap_err()
-                .message()
-                .contains("hyperlink")
-        );
+        let removed = file.remove("/Sheet1").unwrap();
+        let address = if picture {
+            "Sheet1!$A$1:$A$10"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        } else {
+            b"#Sheet1!B2".to_vec()
+        };
+        let data = stream(&removed);
+        assert!(data.windows(address.len()).any(|part| part == address));
+        assert!(removed.get("/Sheet1").is_err());
         for props in [
             props! {Key::wire("NaMe")=>"Renamed",Key::wire("hidden")=>true},
             props! {Key::wire("hidden")=>true,Key::wire("NaMe")=>"Renamed"},

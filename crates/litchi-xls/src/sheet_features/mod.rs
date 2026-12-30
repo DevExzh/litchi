@@ -22,7 +22,9 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod detach;
 mod drawing;
+pub(crate) use detach::detach_drawings;
 pub mod edit;
 mod encode;
 mod equation;

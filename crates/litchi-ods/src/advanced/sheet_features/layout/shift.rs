@@ -15,6 +15,9 @@ pub(in crate::advanced) mod charts;
 mod columns;
 mod database;
 mod insert;
+mod merges;
+mod notes;
+mod padding;
 mod parts;
 mod pictures;
 mod references;
@@ -118,7 +121,42 @@ pub(in crate::advanced) struct Grid<'a> {
     pub(in crate::advanced) sheet: &'a str,
 }
 
+#[derive(Default)]
+struct Inserts {
+    covered: merges::Covered,
+    notes: Option<notes::Offsets>,
+}
+
+impl Inserts {
+    fn style(&self, at: u32) -> Option<&str> {
+        self.notes.as_ref()?.style(at)
+    }
+
+    fn row(&self, at: u32, mut data: String) -> Result<String> {
+        if let Some(name) = self.style(at)
+            && let Some(end) = data.find('>')
+        {
+            data = set_attr(&data[..=end], "table:style-name", Some(name))? + &data[end + 1..];
+        }
+        self.covered.row(at, data)
+    }
+}
+
 impl Grid<'_> {
+    fn cell_position(
+        &self,
+        index: usize,
+        positions: &mut Option<std::collections::BTreeMap<usize, (u32, u32)>>,
+    ) -> Result<(u32, u32)> {
+        if positions.is_none() {
+            *positions = Some(sf::cell_positions(self.xml, self.spans, self.table)?);
+        }
+        positions
+            .as_ref()
+            .and_then(|p| p.get(&index).copied())
+            .ok_or_else(|| sf::invalid_error("missing ODS anchor cell"))
+    }
+
     /// A workbook without Calc views can have the same dependencies as one
     /// with settings.xml. Use the reference planner for either layout.
     pub(in crate::advanced) fn has_references(xml: &str, spans: &[Span]) -> bool {
@@ -137,10 +175,14 @@ impl Grid<'_> {
 
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
-        self.plan_with_rows(change, &[])
+        self.plan_with_rows(change, &[]).map(|(edits, _)| edits)
     }
 
-    fn plan_with_rows(&self, change: Change<'_>, added: &[crate::Row]) -> Result<Vec<Splice>> {
+    fn plan_with_rows(
+        &self,
+        change: Change<'_>,
+        added: &[crate::Row],
+    ) -> Result<(Vec<Splice>, Inserts)> {
         if !matches!(change, Change::Drop)
             && self.spans.iter().any(sf::drawing::grid_object)
             && !self.package.standard_drawing_prefixes()
@@ -157,9 +199,10 @@ impl Grid<'_> {
             return invalid("ODS sheet edit cannot update scripts or event listeners");
         }
         let mut edits = Vec::new();
-        if matches!(change, Change::Drop) {
+        let inserts = if matches!(change, Change::Drop) {
             self.databases(change, &mut edits, None)?;
             self.removal(&mut edits)?;
+            Inserts::default()
         } else {
             let parent = self.spans[self.table]
                 .parent
@@ -171,10 +214,10 @@ impl Grid<'_> {
                 Some(parent),
                 &mut edits,
                 added,
-            )?;
-        }
+            )?
+        };
         sf::sort_edits(&mut edits);
-        Ok(edits)
+        Ok((edits, inserts))
     }
 
     #[inline(never)]
@@ -186,7 +229,8 @@ impl Grid<'_> {
         parent: Option<usize>,
         edits: &mut Vec<Splice>,
         added: &[crate::Row],
-    ) -> Result<()> {
+    ) -> Result<Inserts> {
+        let mut inserts = Inserts::default();
         let sheet = &self.spans[self.table];
         let mut database_end = 0;
         let mut row = 0u32;
@@ -287,10 +331,32 @@ impl Grid<'_> {
                 );
             let named = sf::is_element(s, TABLE, "named-range")
                 || sf::is_element(s, TABLE, "named-expression");
-            if !sheet_copy_element_supported(s) && !named && !map && !validation && !conditional {
+            let note = change.rows().is_some() && cell_note(spans, s);
+            if !sheet_copy_element_supported(s)
+                && !named
+                && !map
+                && !validation
+                && !conditional
+                && !note
+            {
+                if sf::is_element(s, OFFICE, "annotation")
+                    && s.parent
+                        .is_some_and(|p| sf::is_element(&spans[p], TABLE, "covered-table-cell"))
+                {
+                    return invalid(
+                        "a merged cell covers an ODS note. Unmerge the cells before editing",
+                    );
+                }
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
+            if selected
+                && s.local == "table-cell"
+                && original.contains("-spanned")
+                && let Some(rows) = change.rows()
+            {
+                tag = self.merge(index, rows, change, &mut positions, &mut inserts.covered)?;
+            }
             let attrs = tag_parts(original)?.1;
             let attr = |name: &str| {
                 attrs
@@ -339,6 +405,8 @@ impl Grid<'_> {
                 local: selected,
                 fixed_offsets: named,
                 planes: results.is_some() && (s.local == "table-cell" || named),
+                deleted: None,
+                owner: parent.and((named || validation || conditional || map).then_some(index)),
             };
             if map || validation || conditional || named {
                 let base = attrs
@@ -373,6 +441,16 @@ impl Grid<'_> {
                     "style:apply-style-name" if map => continue,
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,
+                    "office:name" | "office:display" | "drawooo:display" | "draw:style-name" | "draw:text-style-name"
+                    | "draw:caption-point-x" | "draw:caption-point-y"
+                    | "svg:width" | "svg:height" if note => continue,
+                    "svg:x" | "svg:y" if note => {
+                        let rows = key == "svg:y";
+                        if !selected || change.rows() != Some(rows) { continue; }
+                        let cell = s.parent.ok_or_else(|| sf::invalid_error("missing ODS note cell"))?;
+                        let (row, col) = self.cell_position(cell, &mut positions)?;
+                        notes::shift(&mut inserts.notes,self,change,rows,if rows {row} else {col},&value)?
+                    },
                     _ if validation && includes_name(
                         b"table:allow-empty-cell table:display-list table:title table:message-type table:display",
                         key.as_bytes(),
@@ -407,8 +485,13 @@ impl Grid<'_> {
                         self.addresses(&value, change, origin, false)?
                     },
                     "table:formula" | "table:condition" | "calcext:value" | "style:condition" | "table:expression" => {
+                        let mut origin = origin;
+                        if key == "table:formula" && results.as_ref().is_some_and(|r| r.single_cell(index)) {
+                            origin.deleted = Some("#REF!");
+                        }
                         self.formula(&value, change, origin)?
                     },
+                    "table:number-rows-spanned" | "table:number-columns-spanned" if s.local == "table-cell" => continue,
                     _ if key.ends_with("-spanned")
                         && (!selected || change.rows().is_none()) =>
                     {
@@ -436,11 +519,28 @@ impl Grid<'_> {
         if let Some(results) = results {
             results.finish(self, change, edits, added)?;
         }
-        Ok(())
+        inserts.covered.sort()?;
+        Ok(inserts)
     }
 }
 
 pub(crate) use columns::column;
+
+// Cell notes travel with their owning cell. Continue auditing the body
+// so an embedded reference or a separate end marker still stops the edit.
+fn cell_note(spans: &[Span], s: &Span) -> bool {
+    use litchi_odf_common::namespace::{DCNS, METANS};
+    let Some(p) = s.parent else {
+        return false;
+    };
+    if sf::is_element(s, OFFICE, "annotation") {
+        return sf::is_element(&spans[p], TABLE, "table-cell");
+    }
+    matches!(
+        (s.namespace.as_deref(), s.local.as_str()),
+        (Some(DCNS), "creator" | "date") | (Some(METANS), "date-string")
+    ) && sf::is_element(&spans[p], OFFICE, "annotation")
+}
 
 fn movable(key: &str, s: &Span) -> bool {
     let Some((prefix, name)) = key.split_once(':') else {
@@ -517,18 +617,27 @@ pub(in crate::advanced) fn shift(
     } else {
         Action::Remove(at)
     };
-    let mut edits = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    let (mut edits, inserts) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    let refs = edits.len();
+    if let [row] = added
+        && row.repeat() == 1
+    {
+        grid.reserve(&rows, MAX_ROWS - 1, at, &mut edits)?;
+    }
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     // A database may extend far beyond the last materialized row.
     if at >= total && (at > total || insert.is_none()) {
         if edits.is_empty() || at >= MAX_ROWS {
-            return invalid("invalid row position");
+            return invalid(
+                "the position is beyond the last stored row. Choose an existing row or append a row first",
+            );
         }
         if insert.is_none() {
             return grid.publish(source, Change::Line { rows: true, action }, edits, max);
         }
     }
     if let Some(data) = &insert
+        && inserts.style(at).is_none()
         && data == &sf::row_markup(1, &[], "", None)
         && let Some(prev) = rows.iter().find(|r| r.first.saturating_add(r.repeat) == at)
         && let s = &spans[prev.span]
@@ -562,7 +671,7 @@ pub(in crate::advanced) fn shift(
                     && super::is_element(prev, crate::advanced::TEXT, "soft-page-break")
             })
             .map_or(s.start, |prev| prev.start);
-        let inner = columns::nested(s, &mut edits);
+        let inner = columns::nested(s, &mut edits[..refs]);
         let repeat = |n, keep| grid.fragment(run, n, "table:number-rows-repeated", inner, keep);
         if let Some(mut data) = insert {
             if filtered(xml, s)? && data == sf::row_markup(1, &[], "", None) {
@@ -572,7 +681,8 @@ pub(in crate::advanced) fn shift(
                     1,
                 );
             }
-            if run.repeat < MAX_ROWS && data == repeat(1, true)? {
+            data = inserts.row(at, data)?;
+            if run.first + run.repeat < MAX_ROWS && data == repeat(1, true)? {
                 markup = repeat(run.repeat + 1, true)?;
                 columns::consume(inner);
                 s.start..s.end
@@ -582,7 +692,10 @@ pub(in crate::advanced) fn shift(
             } else {
                 markup = repeat(at - run.first, true)?;
                 markup.push_str(&data);
-                markup.push_str(&repeat(run.repeat - (at - run.first), false)?);
+                let end = (run.first + run.repeat).min(MAX_ROWS - 1);
+                if at < end {
+                    markup.push_str(&repeat(end - at, false)?);
+                }
                 columns::consume(inner);
                 s.start..s.end
             }

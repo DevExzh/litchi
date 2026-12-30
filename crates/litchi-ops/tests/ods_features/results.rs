@@ -930,3 +930,55 @@ fn moving_a_sheet_can_change_which_part_of_a_cycle_calc_evaluates_first() {
     }
     assert_eq!(cache(&moved, "/Refs/C1").as_deref(), Some("5"));
 }
+
+#[test]
+fn deleting_the_last_input_preserves_the_formula_and_invalidates_its_readers() {
+    let refs = format!(
+        "<table:table-row>{}{}{}{}{}</table:table-row>",
+        cell("IFERROR([$Data.$A$2];7)", 2),
+        cell("[.A1]+1", 3),
+        cell("LOG10 (Data.A2)", 1),
+        cell("SUM([Data.A2:.B2])", 22),
+        cell("SUM([Data.A2:.A4])", 9),
+    );
+    let file = sheet(&refs, "");
+    for (path, row) in [("/Data/row[2]", true), ("/Data/col[A]", false)] {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.into());
+        let single = file.remove(path).must();
+        let xml = part(&single, "content.xml");
+        assert!(xml.contains("IFERROR([.#REF!];7)"));
+        assert!(xml.contains("LOG10 (#REF!)"));
+        assert!(xml.contains("SUM([.#REF!])"));
+        assert!(xml.contains(if row {
+            "SUM([Data.A2:.A3])"
+        } else {
+            "SUM([Data.A2:.A2])"
+        }));
+        for addr in ["A1", "B1", "C1", "D1", "E1"] {
+            assert_eq!(
+                cache(&single, &format!("/Refs/{addr}")),
+                None,
+                "{path} {addr}"
+            );
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch([item.clone()], mode).must();
+            assert_eq!(part(edit.file(), "content.xml"), xml);
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+        let next = single
+            .add("/Data", NewNode::wire("row").at(pos(0)))
+            .must()
+            .file;
+        assert!(part(&next, "content.xml").contains("IFERROR([.#REF!];7)"));
+    }
+}
