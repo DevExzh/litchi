@@ -252,16 +252,21 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     exact
 }
 
-// Body children expose paragraphs first. Merge the two ordered streams,
-// keeping delimiter-bearing cell assignments after all the adds.
+// Keep cells containing delimiters after every body add. A set between
+// tables would close the group and cost a new snapshot on each replay.
 pub(super) fn order(out: &mut Out, first: usize) {
     let mut pending = std::mem::take(&mut out.rtf_tables.pending)
         .into_iter()
         .peekable();
     let mut paragraphs = 0;
+    let mut cells = Vec::new();
     for item in out.items.split_off(first) {
+        if item.command.as_str() == "set" {
+            cells.push(item);
+            continue;
+        }
         let paragraph = item.kind.as_deref() == Some("paragraph");
-        if paragraph || item.command.as_str() == "set" {
+        if paragraph {
             while let Some((_, table)) = pending.next_if(|(n, _)| *n <= paragraphs) {
                 out.items.push(table);
             }
@@ -272,6 +277,7 @@ pub(super) fn order(out: &mut Out, first: usize) {
     for (_, table) in pending {
         out.items.push(table);
     }
+    out.items.extend(cells);
 }
 
 /// Replay the first use of each list with a new definition. Later uses

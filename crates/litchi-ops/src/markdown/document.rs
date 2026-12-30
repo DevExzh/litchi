@@ -68,8 +68,7 @@ fn convert_in_format(
         #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
         _ => None,
     };
-    // The RTF hyperlinks and notes, placed by body paragraph; RTF elements
-    // list the body paragraphs first, in order.
+    // RTF hyperlinks and notes use paragraph indices independent of tables.
     #[cfg(feature = "rtf")]
     let rtf_context = match view.inner() {
         Inner::Rtf(rtf) => Some(super::rtf::RtfContext::new(
