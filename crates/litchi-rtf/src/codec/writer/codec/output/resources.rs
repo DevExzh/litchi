@@ -936,6 +936,7 @@ impl<W: Write + ?Sized> Writer<W> {
         authors: &[RevisionAuthor<'_>],
         revisions: &[Revision<'_>],
     ) -> io::Result<()> {
+        self.author_offset = 0;
         if authors.is_empty() && revisions.is_empty() {
             return Ok(());
         }
@@ -987,6 +988,14 @@ impl<W: Write + ?Sized> Writer<W> {
         }
 
         self.write_str("{\\*\\revtbl")?;
+        // Keep a saturated imported table readable without displacing a name.
+        if authors.first().is_some_and(|a| a.name != "Unknown")
+            && authors.len() < annotation::MAX_REVISION_AUTHORS
+            && author_bytes + "Unknown".len() <= annotation::MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES
+        {
+            self.write_str("{Unknown;}")?;
+            self.author_offset = 1;
+        }
         for author in authors {
             self.write_str("{")?;
             self.write_table_name(author.name.as_ref())?;
