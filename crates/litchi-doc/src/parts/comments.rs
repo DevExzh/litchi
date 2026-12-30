@@ -637,7 +637,7 @@ fn required_table_slice<'a>(
         .ok_or_else(|| PackageError::Corrupted(format!("{name} extends beyond the table stream")))
 }
 
-fn parse_owners(data: &[u8]) -> Result<Vec<String>> {
+pub(crate) fn parse_owners(data: &[u8]) -> Result<Vec<String>> {
     let mut owners = Vec::new();
     let mut offset = 0usize;
     while offset < data.len() {

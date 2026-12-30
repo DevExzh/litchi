@@ -400,6 +400,18 @@ pub(super) fn fits(
     stories: usize,
     selection: Selection,
 ) -> bool {
+    fits_with_optional(items, ordinary, stories, selection, items.len() - 1)
+}
+
+/// Only the named command may be dropped. A language edit, for example,
+/// can sit immediately before an already admitted story import.
+pub(super) fn fits_with_optional(
+    items: &mut Vec<BatchItem<'static>>,
+    ordinary: usize,
+    stories: usize,
+    selection: Selection,
+    optional: usize,
+) -> bool {
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if ceiling(items, ordinary, stories) <= limit {
         return true;
@@ -429,15 +441,15 @@ pub(super) fn fits(
         return false;
     }
     let mut ranks = vec![0; count];
-    ranks[count - 1] = 1;
+    ranks[optional] = 1;
     trial::settle(
         FileFormat::Docx,
         items,
         &mut ranks,
         near,
         &|items, replay| {
-            // Only the final import is optional. Every subset weighed by
-            // the trial is a prefix, possibly ending with the setting.
+            // The ordinary prefix is required. Only the trailing
+            // settings and import need the additional history bound.
             let len = items.count();
             let spent = if len < ordinary {
                 match replay.mode {
@@ -450,7 +462,7 @@ pub(super) fn fits(
                     BatchMode::BestEffort => alone,
                 }
             };
-            if !replay.stopped && len == count {
+            if !replay.stopped && (len == count || (optional + 1 < count && len > ordinary)) {
                 spent.saturating_add(extra)
             } else if len > ordinary {
                 spent.saturating_add(import(main, len - ordinary, 0))

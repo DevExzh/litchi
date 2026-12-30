@@ -42,6 +42,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | Command | Does |
 |---|---|
 | `create FILE [--type T \| --from TEMPLATE] [--force]` | Create a blank document or [template](#office-templates), or start a document from an Office XML template. Use `--force` to replace an existing file. |
+| `save FILE [--out F] [--new-password-env NAME \| --remove-password]` | Save a copy or change the password of an unlocked OOXML file. |
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
 | `markdown FILE [-o PATH] [--hard-breaks] [--keep-equation-previews]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
@@ -81,6 +82,40 @@ has a snake_case `category` and `severity`. Its `location` and `reason` objects
 have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
+
+## Password-protected files
+
+Use `--password-env NAME` to unlock an input. Supply the name of an
+environment variable containing the password. Keep the value out of command
+arguments and batch JSON. A literal password typed in an `export` command
+can remain in shell history. In Bash, read each password without echoing it
+and export only the variable name. Unset both variables when finished.
+
+```bash
+printf 'Current password? '
+IFS= read -rs INPUT_KEY
+printf '\nNew password? '
+IFS= read -rs OUTPUT_KEY
+printf '\n'
+export INPUT_KEY
+export OUTPUT_KEY
+litchi --password-env INPUT_KEY set budget.xlsx /Sheet1/A1 --prop value=Updated
+litchi --password-env INPUT_KEY save budget.xlsx --new-password-env OUTPUT_KEY --out revised.xlsx
+litchi --password-env INPUT_KEY save budget.xlsx --remove-password --out clear.xlsx
+unset INPUT_KEY OUTPUT_KEY
+```
+
+DOCX, XLSX, XLSB and PPTX edits keep the password and encryption settings,
+including when you use `--out`.
+Without `--out`, `save` replaces the input. Only `--remove-password` saves
+an unencrypted copy. That copy contains only the inner package and omits
+all outer compound-file streams and storages. A dump contains readable
+document content and omits the password. Protect it as you would a plaintext copy.
+
+Some older LibreOffice files omit the DataSpaces storage. The CLI cannot
+unlock those files. Open the file in LibreOffice and save it again with
+a password. Rust callers can opt into this compatibility mode with
+`OpenOptions::ooxml_encryption_limits` and `allow_missing_data_spaces`.
 
 ## Office templates
 
@@ -472,6 +507,29 @@ node view, and writes and batches print a result object with one entry per
 item and a summary. Errors go to standard error, as `error[<code>]: <message>`
 followed by any suggestion, or as a JSON object with `--json`, so standard
 output carries only results.
+
+A batch can mix writes with `get`, `query`, `view`, `raw`, `validate` and `dump`.
+For example, this batch reads a cell between two changes.
+
+```sh
+litchi batch book.xlsx --json --commands '[
+  {"op":"set","path":"/Sheet1/A1","props":{"value":"Draft"}},
+  {"op":"get","path":"/Sheet1/A1","depth":0},
+  {"op":"set","path":"/Sheet1/A1","props":{"value":"Final"}}
+]'
+```
+
+The item at zero-based `index` 1 has `output.text` equal to `"Draft"`. Each
+`output` holds the standalone command's JSON value. `query` accepts `selector`
+or its alias `path`. `get` and `query` default to depth 1. `view` defaults to
+`mode` `text`. `raw` lists parts unless you name a text part with `part`.
+`validate` returns the report, including any findings. `dump` covers the
+whole file. Even a read-only batch requires an editable file. For signed
+files or read-only formats, run the individual read commands instead.
+
+A failed read rolls back an atomic batch. With `--best-effort`, a failed read
+gets its own error entry, later items run, and the command exits with status 9.
+Protection, I/O and resource limits still abort both modes.
 
 ## Exit statuses
 

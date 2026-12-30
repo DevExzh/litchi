@@ -427,6 +427,7 @@ dependencies = [
  "base64",
  "bitflags",
  "caseless",
+ "litchi-cfb",
  "litchi-core",
  "litchi-drawingml",
  "litchi-ooxml-common",

@@ -617,11 +617,22 @@ pub(super) fn stage_cells(
     edit: &mut Edit,
     changes: BTreeMap<u32, BTreeMap<(u32, u32), Cell>>,
 ) -> Result<()> {
+    stage_ordered_cells(edit, changes, None)
+}
+
+fn stage_ordered_cells(
+    edit: &mut Edit,
+    changes: BTreeMap<u32, BTreeMap<(u32, u32), Cell>>,
+    order: Option<&BTreeMap<(u32, u32, u32), usize>>,
+) -> Result<()> {
     edit.worksheets(|worksheets| {
         for (sheet, cells) in changes {
             let mut batch = Vec::new();
             for ((row, column), cell) in cells {
-                batch.push(CellChange::new(row as usize, column as usize, cell));
+                let position = order.map_or(0, |items| items[&(sheet, row, column)]);
+                batch.push(
+                    CellChange::new(row as usize, column as usize, cell).with_order(position),
+                );
                 if batch.len() == litchi_ods::worksheet::MAX_CELL_CHANGES {
                     worksheets.set_cells(
                         Selector::Position(Position::new(sheet as usize)),
