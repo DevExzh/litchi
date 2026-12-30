@@ -268,6 +268,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
 }
 
 /// Recover a native attachment's extension without copying its archive.
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
 pub(crate) fn archive_extension(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static str>) {
     let (bytes, ty) = office_archive(bytes);
     (bytes, ty.map(|office| office.0))

@@ -158,7 +158,7 @@ with `src`. Ordinary files use Windows Package.
 
 ```sh
 litchi add deck.ppt "/slide[1]" --type ole --prop src=sales.xlsx --prop name=Sales --prop preview=sales.png --prop width=10cm --prop height=6cm
-litchi get deck.ppt "/slide[1]/ole[1]"
+litchi get deck.ppt "/slide[1]/ole[1]" --save copy.xlsx
 litchi set deck.ppt "/slide[1]/ole[1]" --prop src=summary.docx --prop preview=summary.png
 litchi remove deck.ppt "/slide[1]/ole[1]"
 ```

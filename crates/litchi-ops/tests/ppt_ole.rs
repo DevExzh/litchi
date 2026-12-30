@@ -329,7 +329,6 @@ fn an_unknown_class_with_a_package_stream_keeps_its_program() {
     assert_eq!(storage(replay.file()).1, storage_bytes);
 }
 
-#[cfg(feature = "images")]
 #[test]
 fn a_stored_bitmap_regains_its_file_header_on_replay() {
     let bitmap = "data:image/bmp;base64,Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAQIDAA==";

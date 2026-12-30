@@ -177,18 +177,10 @@ pub(crate) fn preview(
     data: &[u8],
 ) -> Option<std::borrow::Cow<'_, [u8]>> {
     use std::borrow::Cow;
-    let bytes = Cow::Borrowed(data);
-    #[cfg(feature = "images")]
     let bytes = if kind == litchi_ppt::writer::PictureKind::Dib {
-        Cow::Owned(
-            litchi_imgconv::dib::Dib::parse(data, Default::default())
-                .ok()?
-                .to_bmp()
-                .ok()?
-                .into_bytes(),
-        )
+        Cow::Owned(crate::format::bitmap::bmp(data)?)
     } else {
-        bytes
+        Cow::Borrowed(data)
     };
     (litchi_ppt::writer::blip::replacement_kind(&bytes).ok()? == kind).then_some(bytes)
 }
