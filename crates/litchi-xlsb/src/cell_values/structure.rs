@@ -4366,29 +4366,36 @@ fn sheet_xml_replacements(
             &content_type,
             package.get_part(part.partname())?.blob(),
         )?;
-        let refers = |bytes: &[u8]| {
-            litchi_ooxml_common::xml::sheet_name::rewrite(bytes, &renames, &[], excel_name_eq)
-                .map(|change| change.is_some())
-                .map_err(|error| match error {
-                    litchi_ooxml_common::xml::sheet_name::Error::Blocked(_) => children::unsupported(
-                        "a sheet reference is inside unsupported XML. Redirect the reference in Excel first",
-                    ),
-                    other => other.into(),
-                })
-        };
-        let affected = refers(&xml)?;
+        use litchi_ooxml_common::xml::sheet_name::{BlockReason, Error as XmlError, rewrite};
         let chart = content_type == litchi_opc::constants::content_type::DML_CHART;
-        // The shared formula scan covers c:f. Filtered titles use c15:sqref.
-        let filtered = chart && memchr::memmem::find(&xml, b"formulaRef").is_some();
-        if !affected && !filtered {
+        let refers = |bytes: &[u8], filtered: bool| {
+            match rewrite(bytes, &renames, &[], excel_name_eq) {
+                Ok(change) => Ok(change.is_some()),
+                // Filtered titles wrap their range inside c15:formulaRef.
+                // The shared scanner treats this as unknown markup. Recheck
+                // the whole output below without the exception.
+                Err(XmlError::Blocked(BlockReason::UnmodeledReference))
+                    if filtered
+                        && chart
+                        && bytes.len() <= 8 * 1024 * 1024
+                        && memchr::memmem::find(bytes, b"formulaRef").is_some()
+                        && memchr::memmem::find(bytes, b"AlternateContent").is_none() =>
+                {
+                    Ok(true)
+                },
+                Err(XmlError::Blocked(_)) => Err(children::unsupported(
+                    "a sheet reference is inside unsupported XML. Redirect the reference in Excel first",
+                )),
+                Err(other) => Err(other.into()),
+            }
+        };
+        if !refers(&xml, true)? {
             continue;
         }
         if chart && matches!(xml, std::borrow::Cow::Borrowed(_)) {
             let output = charts::remove_sources(&xml, &renames)?;
-            if !affected || !refers(&output)? {
-                if output != xml.as_ref() {
-                    replacements.push((part.partname().clone(), output));
-                }
+            if !refers(&output, false)? {
+                replacements.push((part.partname().clone(), output));
                 continue;
             }
         }

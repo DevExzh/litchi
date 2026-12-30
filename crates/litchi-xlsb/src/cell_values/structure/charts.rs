@@ -98,8 +98,7 @@ fn skip_cache(reader: &mut NsReader<&[u8]>) -> Result<()> {
     Ok(())
 }
 
-/// The shared XML dependency scan has already bounded depth and formula
-/// text. Splice just the formula text and adjacent cache at their source offsets.
+/// Splice just the formula text and adjacent cache at their source offsets.
 pub(super) fn remove_sources(xml: &[u8], removed: &[Rename<'_>]) -> Result<Vec<u8>> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -186,6 +185,9 @@ pub(super) fn remove_sources(xml: &[u8], removed: &[Rename<'_>]) -> Result<Vec<u
                         replaced = Some((depth, cache(*role, prefix)));
                     }
                     continue;
+                }
+                if stack.len() >= 256 {
+                    return Err(unsupported());
                 }
                 stack.push(match (tag, stack.last()) {
                     (b"tx", _) => Node::Field(Role::Text),
