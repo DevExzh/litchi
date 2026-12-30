@@ -419,6 +419,7 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     cell_text(RUN_PROPS[9]),
     write("value", ValueType::Scalar),
     write("formula", ValueType::Text),
+    prop("type", ValueType::Text, false, true, false),
 ];
 
 const fn cell_text(mut spec: PropSpec) -> PropSpec {

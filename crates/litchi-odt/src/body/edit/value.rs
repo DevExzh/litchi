@@ -141,6 +141,12 @@ impl CellValue {
         })
     }
 
+    /// The stored OpenDocument type of this result.
+    #[must_use]
+    pub fn value_type(&self) -> &'static str {
+        self.format.name()
+    }
+
     /// The visible text for the default number style.
     #[must_use]
     pub fn display(&self) -> &str {

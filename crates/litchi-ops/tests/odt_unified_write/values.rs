@@ -1,7 +1,7 @@
 //! Cached values, display text and formulas in Writer tables.
 use super::{
     CELL, FileFormat, flat_xml,
-    marks::{add, check, set},
+    marks::{add, check},
     one_cell, open, prop, reopen, text,
 };
 use litchi_ops::{
@@ -11,6 +11,19 @@ use litchi_ops::{
 };
 
 const SECOND: &str = "/body/tbl[1]/tr[1]/tc[2]";
+fn cli<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Props<'static> {
+    let args = pairs
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>();
+    Props::from_cli(&args).unwrap().into_owned()
+}
+fn set<'a>(path: &'a str, pairs: &[(&str, &str)]) -> litchi_ops::BatchItem<'a> {
+    let mut item = super::marks::set(path, &[]);
+    item.props = Some(cli(pairs.iter().copied()));
+    item
+}
+
 const MODES: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
 
 #[test]
@@ -29,7 +42,7 @@ fn values_round_trip_in_new_and_existing_writer_tables() {
             ("USD 101.01", "currency", "$101.01"),
         ] {
             let pairs = [("value", wire), ("fill", "#334455")];
-            let edited = reopen(&file.set(CELL, Props::from_wire(pairs)).unwrap());
+            let edited = reopen(&file.set(CELL, cli(pairs)).unwrap());
             check(
                 &edited,
                 CELL,
@@ -41,15 +54,8 @@ fn values_round_trip_in_new_and_existing_writer_tables() {
                 ],
             );
             assert_eq!(text(&edited, SECOND), other);
-            for key in ["value", "text"] {
-                let same = edited
-                    .set(
-                        CELL,
-                        Props::from_wire([(key, if key == "value" { wire } else { display })]),
-                    )
-                    .unwrap();
-                assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
-            }
+            let same = edited.set(CELL, cli([("value", wire)])).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
             for mode in MODES {
                 let batch = file.batch([set(CELL, &pairs)], mode).unwrap();
                 assert_eq!(batch.file().to_bytes().unwrap(), edited.to_bytes().unwrap());
@@ -76,17 +82,17 @@ fn values_round_trip_in_new_and_existing_writer_tables() {
 fn formula_cache_and_plain_text_do_not_leave_competing_values() {
     let file = one_cell("", "<text:p>old</text:p>");
     let formula = [("formula", "SUM <A2:B2>"), ("value", "3")];
-    let edited = reopen(&file.set(CELL, Props::from_wire(formula)).unwrap());
+    let edited = reopen(&file.set(CELL, cli(formula)).unwrap());
     let xml = flat_xml(&edited);
     assert!(xml.contains(r#"table:formula="ooow:SUM &lt;A2:B2&gt;""#));
     assert!(xml.contains(r#"office:value="3""#));
     assert!(xml.contains("style:data-style-name="));
     check(&edited, CELL, &formula);
-    for same in [("text", "3"), ("value", "3"), formula[0]] {
-        let result = edited.set(CELL, Props::from_wire([same])).unwrap();
+    for same in [("value", "3"), formula[0]] {
+        let result = edited.set(CELL, cli([same])).unwrap();
         assert_eq!(result.to_bytes().unwrap(), edited.to_bytes().unwrap());
     }
-    let reverse = Props::from_wire(formula.into_iter().rev());
+    let reverse = cli(formula.into_iter().rev());
     assert_eq!(
         edited.set(CELL, reverse).unwrap().to_bytes().unwrap(),
         edited.to_bytes().unwrap()
@@ -147,14 +153,12 @@ fn typed_value_never_replaces_an_unrelated_field() {
         }
     }
     for bad in ["NaN", "2023-02-29", "24:00:00", "invalid", "USD NaN"] {
-        let err = file
-            .set(CELL, props! {Key::wire("value")=>bad})
-            .unwrap_err();
+        let err = file.set(CELL, cli([("value", bad)])).unwrap_err();
         assert_eq!(err.code(), Code::InvalidValue);
     }
     let pairs = [("value", "2"), ("text", "label")];
     for p in [pairs, [pairs[1], pairs[0]], [pairs[0], pairs[0]]] {
-        assert!(file.set(CELL, Props::from_wire(p)).is_err());
+        assert!(file.set(CELL, cli(p)).is_err());
     }
 }
 
@@ -257,5 +261,32 @@ fn writer_rounds_decimal_digits_and_shares_equal_precision_styles() {
     assert!(
         super::list_regressions::part(&changed, "content.xml")
             .contains(r#"number:decimal-places="8""#)
+    );
+}
+
+#[test]
+fn writer_string_assignment_clears_the_numeric_type_in_either_order() {
+    let file = one_cell("", "<text:p/>")
+        .set(CELL, props! {Key::wire("value")=>3})
+        .unwrap();
+    for pairs in [
+        vec![("text", "3")],
+        vec![("type", "string"), ("value", "01234")],
+        vec![("value", "01234"), ("type", "string")],
+    ] {
+        let expected = pairs.iter().find(|(k, _)| *k != "type").unwrap().1;
+        let edited = file.set(CELL, Props::from_wire(pairs)).unwrap();
+        check(
+            &edited,
+            CELL,
+            &[("text", expected), ("valueType", "string")],
+        );
+        assert!(prop(&edited, CELL, "value").is_none());
+    }
+    let json: Props<'_> = serde_json::from_str(r#"{"value":"3"}"#).unwrap();
+    check(
+        &file.set(CELL, json).unwrap(),
+        CELL,
+        &[("valueType", "string")],
     );
 }

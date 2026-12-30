@@ -904,7 +904,15 @@ breaking and `overflowPunct` for hanging punctuation.
 
 Set `value` on a cell such as `/body/tbl[1]/tr[1]/tc[1]`. Writer stores the
 value separately from its displayed text. Read `valueType` to see the type
-and `text` to see the display. Use `text` alone for a label.
+and `text` to see the display. Setting `text` always writes a label, even
+when it matches a number or formula result. Use `type=string` with
+`value=01234` to keep the leading zero.
+
+The CLI recognizes the following `--prop` spellings. JSON and Rust strings
+stay text unless you specify `type`. Use a JSON number for a numeric cell,
+or pass `type` with the value, for example
+`{"type":"date","value":"2024-02-29"}`. The accepted types are `string`,
+`number` (also `float`), `date`, `time`, `currency` and `percentage`.
 
 | Assignment | Display | `valueType` |
 |---|---|---|
@@ -915,7 +923,13 @@ and `text` to see the display. Use `text` alone for a label.
 | `value=EUR 8.5` | EUR 8.50 | `currency` |
 | `value=USD 101.01` | $101.01 | `currency` |
 
-Use a three-letter uppercase currency code. To write a formula, supply
+Use dates from 1582-10-15 onwards, clock times below 24 hours and
+three-letter uppercase currency codes. Durations of 24 hours or more
+are unsupported. Move footnotes and endnotes outside a cell before writing
+a typed value because Writer drops those notes when it opens the file.
+
+Writer formula results must be numeric, including dates, times, percentages
+or currency amounts. To write a formula, supply
 its cached result in the same command. Litchi stores the Writer expression
 without calculating it. For example, if A1 and B1 total 15, use
 

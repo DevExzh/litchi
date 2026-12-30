@@ -3141,7 +3141,7 @@ pub mod cell {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `type` (enum | string), scoped to the `cell` element.
-    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
+    /// Declared by numbers, odm, ods, odt, oth, pages, xls, xlsb, xlsx.
     pub const TYPE: PropKey<tokens::cell::Type> = PropKey::new("type");
 
     /// `underline` (bool | enum), scoped to the `cell` element.
@@ -15427,6 +15427,9 @@ pub mod odm {
         /// `size` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
+        /// `type` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
         /// `underline` in `odm`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
@@ -15721,6 +15724,9 @@ pub mod odt {
         /// `size` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
+        /// `type` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
         /// `underline` in `odt`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
@@ -15835,6 +15841,9 @@ pub mod oth {
         /// `size` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const SIZE: PropKey<Length> = PropKey::new("size");
+        /// `type` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
         /// `underline` in `oth`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");

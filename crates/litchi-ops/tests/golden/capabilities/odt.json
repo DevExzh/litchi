@@ -2447,6 +2447,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

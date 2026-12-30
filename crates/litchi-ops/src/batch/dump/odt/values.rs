@@ -33,6 +33,9 @@ pub(in crate::batch::dump) fn collect(
         return Ok(());
     };
     let mut props = Props::new().with(Key::wire("value"), raw.into_owned());
+    if let Some(kind) = cell.attribute(litchi_odt::body::Attribute::ValueType) {
+        props.push(Key::wire("type"), kind.into_owned());
+    }
     if cell.has_cell_formula() {
         if let Some(formula) = cell
             .cell_formula()

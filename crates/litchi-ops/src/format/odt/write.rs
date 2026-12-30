@@ -428,7 +428,7 @@ fn translate(
         }
         let supplied = key.as_str();
         let key = spec.name;
-        if kind == Kind::Cell && matches!(index, 29 | 30) {
+        if kind == Kind::Cell && (29..=31).contains(&index) {
             continue;
         }
         if let Some(assignments) = &mut paragraph
@@ -585,8 +585,8 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     }
     if let Some(text) = &staged.text {
         edit.set_text(id, text.clone()).map_err(|err| {
-            if staged.comment_text
-                && let Some(wire) = &staged.wire_name
+            if let Some(wire) = &staged.wire_name
+                && (staged.comment_text || wire.eq_ignore_ascii_case("value"))
                 && matches!(
                     &err,
                     litchi_odf_common::Error::Core(
@@ -596,7 +596,11 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
             {
                 return refusal(
                     Code::UnsupportedProperty,
-                    "cannot replace this ODT comment text",
+                    if staged.comment_text {
+                        "cannot replace this ODT comment text"
+                    } else {
+                        "this Writer cell contains fields or nested content that a label cannot replace"
+                    },
                 )
                 .with_property_wire(wire.as_ref());
             }
