@@ -5079,7 +5079,7 @@ fn border_side_opaque(input: &[u8], document: &Document, side: usize) -> bool {
         {
             return true;
         }
-        if border_color_opaque(input, document, child_index) {
+        if color_has_extensions(input, document, child_index) {
             return true;
         }
         cursor = child.end;
@@ -5088,7 +5088,7 @@ fn border_side_opaque(input: &[u8], document: &Document, side: usize) -> bool {
     !is_xml_whitespace(&input[cursor..end])
 }
 
-fn border_color_opaque(input: &[u8], document: &Document, color: usize) -> bool {
+fn color_has_extensions(input: &[u8], document: &Document, color: usize) -> bool {
     let element = &document.elements[color];
     if element.attributes.iter().any(|attribute| {
         !matches!(
@@ -5229,6 +5229,20 @@ fn rewrite_border_side(
                 .and_then(|properties| properties.sides[edge].color)
             {
                 let color_element_ref = &document.elements[color_element];
+                // Reset the line's color attributes without removing an
+                // extension-bearing element from the cloned side.
+                let requested = if requested.is_none()
+                    && color_has_extensions(input, document, color_element)
+                {
+                    if line != Some(None) {
+                        return Err(Error::Unsupported {
+                            feature: "border color clear would discard opaque markup",
+                        });
+                    }
+                    Some(BorderColor::default_base())
+                } else {
+                    requested
+                };
                 if let Some(value) = requested {
                     let replacement = rewrite_border_color_opening(
                         &input[color_element_ref.start..color_element_ref.open_end],
@@ -5241,11 +5255,6 @@ fn rewrite_border_side(
                         replacement,
                     });
                 } else {
-                    if border_color_opaque(input, document, color_element) {
-                        return Err(Error::Unsupported {
-                            feature: "border color clear would discard opaque markup",
-                        });
-                    }
                     edits.push(ByteEdit {
                         start: color_element_ref.start - element.start,
                         end: color_element_ref.end - element.start,
@@ -5952,6 +5961,8 @@ fn apply_fill_color_change(
     };
     if let Some(child) = child {
         let element = &document.elements[child];
+        let change = change
+            .or_else(|| color_has_extensions(input, document, child).then(FillColor::default_base));
         match change {
             None => edits.push(ByteEdit {
                 start: element.start,
@@ -8360,9 +8371,12 @@ mod tests {
         .unwrap();
         let output = String::from_utf8(result.bytes).unwrap();
         assert_eq!(output.matches(r#"patternType='solid'"#).count(), 1);
-        assert_eq!(output.matches(r#"<x:fgColor"#).count(), 1);
+        assert_eq!(output.matches(r#"rgb='FFFF0000'"#).count(), 1);
+        assert_eq!(output.matches(r#"f:keep="fg""#).count(), 2);
         assert_eq!(output.matches(r#"<x:bgColor"#).count(), 1);
-        assert!(output.contains(r#"<x:patternFill f:pattern="yes"><f:future/></x:patternFill>"#));
+        assert!(output.contains(
+            r#"<x:patternFill f:pattern="yes"><x:fgColor f:keep="fg"/><f:future/></x:patternFill>"#
+        ));
         let cloned = output
             .rsplit_once(r#"<x:fill"#)
             .map_or("", |(_, tail)| tail);
