@@ -348,7 +348,7 @@ fn missing_layout(master: u32, position: u32) -> Error {
 }
 
 /// The scene container owning a shape-tree element.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum TreeContainer {
     Slide(u32),
     Master(u32),
@@ -527,7 +527,7 @@ impl TreeItem {
     }
 
     /// A chart frame's chart, read from its chart part on first use; `None`
-    /// for another element, a master or layout chart, or a frame that names
+    /// for another element or a frame that names
     /// no chart part.
     pub(super) fn chart(&self, file: &Pptx) -> Result<Option<Arc<Summary>>> {
         if self.kind != Kind::Chart {

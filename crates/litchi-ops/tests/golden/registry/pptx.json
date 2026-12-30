@@ -10118,15 +10118,6 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "shape",
-      "context": "non-slide-parent",
-      "code": "unsupported_type",
-      "followUp": "PPTX group/master/layout shape creation",
-      "reason": "A shape cannot be inserted into a group, master or layout, so add it directly to a slide."
-    },
-    {
-      "subject": "operation",
       "verb": "move",
       "element": "slide",
       "context": "positional-owner",
@@ -10160,24 +10151,6 @@
       "code": "unsupported_capability",
       "followUp": "PPTX equivalent relationship-target spellings",
       "reason": "A slide with nonstandard relationship paths cannot be removed reversibly, so resave the presentation in PowerPoint first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "shape",
-      "context": "dependency-topology",
-      "code": "unsupported_type",
-      "followUp": "PPTX dependency-aware shape removal",
-      "reason": "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "shape",
-      "context": "master-or-layout",
-      "code": "unsupported_capability",
-      "followUp": "PPTX master and layout shape removal",
-      "reason": "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint."
     },
     {
       "subject": "operation",

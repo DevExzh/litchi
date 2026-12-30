@@ -5,12 +5,14 @@
 //! editor remains the authority for relationship ownership, dependency checks,
 //! and the immutable publication proof.
 
+mod dependencies;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use litchi_core::{FileFormat, Position};
 
-use super::node::Item;
+use super::node::{Item, TreeContainer};
 use super::structure::{bound, error};
 use super::write::{
     Commit, Proof, native_snapshot_budget, opened_edit_options, source_edit_options,
@@ -29,7 +31,10 @@ const REMOVE_TARGET_BYTES: usize = size_of::<Target>();
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Target {
     Slide(usize),
-    Shape { slide: usize, position: usize },
+    Shape {
+        owner: TreeContainer,
+        position: usize,
+    },
 }
 
 impl Pptx {
@@ -97,8 +102,14 @@ impl Pptx {
         let operations = positions.len();
         let source = self.editable_owner()?;
         let native_limit = native_snapshot_budget(limits);
+        let plan = dependencies::Dependencies::collect(self, &positions)?;
         let (target, proof, changed) = match &source {
-            Editable::Source(package) => {
+            Editable::Source(package)
+                if plan.connectors.is_empty()
+                    && positions.iter().all(
+                        |t| !matches!(t, Target::Shape {owner,..} if owner.slide().is_none()),
+                    ) =>
+            {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
@@ -107,7 +118,10 @@ impl Pptx {
                         Target::Slide(slide) => {
                             edit.remove_slide(Position::new(slide))?;
                         },
-                        Target::Shape { slide, position } => {
+                        Target::Shape { owner, position } => {
+                            let slide = owner.slide().ok_or_else(|| {
+                                error(Code::UnsupportedType, "expected a slide drawing")
+                            })? as usize;
                             if let Err(err) = edit.remove_shape(Position::new(slide), position) {
                                 // Dropping an animated picture can require a relationship
                                 // edit beyond the source-local slide operation.
@@ -128,7 +142,9 @@ impl Pptx {
                                         .eager_base(&source)?
                                         .edit_with_options(opened_edit_options(native_limit))?;
                                     native.remove_shape(Position::new(slide), position)?;
-                                    return self.commit_native(source, native);
+                                    let mut commit = self.commit_native(source, native)?;
+                                    commit.warnings = plan.warnings.into_boxed_slice();
+                                    return Ok(commit);
                                 }
                                 return Err(err.into());
                             }
@@ -139,17 +155,31 @@ impl Pptx {
                 let changed = !patch.is_noop();
                 (Editable::Source(target), Proof::Source(patch), changed)
             },
-            Editable::Eager(package) => {
-                let mut edit = package
-                    .edit_with_options(opened_edit_options(native_limit))
-                    .map_err(super::write::native_error)?;
+            _ => {
+                let mut edit = self.native_edit(&source, limits)?;
+                for (owner, ends) in plan.connectors {
+                    let selected = owner.select(&mut edit)?;
+                    edit.detach_connectors(selected, &ends)?;
+                }
                 for position in positions.iter().rev().copied() {
                     match position {
                         Target::Slide(slide) => {
                             edit.remove_slide(Position::new(slide))?;
                         },
-                        Target::Shape { slide, position } => {
-                            edit.remove_shape(Position::new(slide), position)?;
+                        Target::Shape { owner, position } => {
+                            let selected = owner.select(&mut edit)?;
+                            if owner.slide().is_none() {
+                                let users = edit.placeholder_users(position)?;
+                                if !users.is_empty() {
+                                    return Err(Error::new(
+                                        Code::UnsupportedCapability,
+                                        format!(
+                                            "Slides {users:?} use this placeholder. Change their placeholders or layouts before removing it."
+                                        ),
+                                    ));
+                                }
+                            }
+                            edit.remove_shape(Position::new(selected), position)?;
                         },
                     }
                 }
@@ -170,7 +200,9 @@ impl Pptx {
         } else {
             self.clone()
         };
-        Ok(Commit::new(after, source, target, proof, operations))
+        let mut commit = Commit::new(after, source, target, proof, operations);
+        commit.warnings = plan.warnings.into_boxed_slice();
+        Ok(commit)
     }
 
     // Keep the native patch and the already edited package. After the last
@@ -260,14 +292,14 @@ fn append_target(
     let position = match node.item() {
         Item::Slide(slide) => Target::Slide(slide.position as usize),
         Item::Tree(tree) => {
-            let Some(slide) = tree.container.slide() else {
+            if matches!(tree.container, TreeContainer::Notes(_)) {
                 return Err(error(
                     Code::UnsupportedCapability,
-                    "master and layout shape removal is not integrated",
+                    "remove speaker notes through the notes path",
                 ));
-            };
+            }
             Target::Shape {
-                slide: slide as usize,
+                owner: tree.container,
                 position: tree.handle.position().get(),
             }
         },
@@ -315,7 +347,7 @@ fn reject_overlaps(targets: &[Target]) -> Result<()> {
     }
     if targets.iter().any(|target| {
         matches!(target,
-        Target::Shape { slide, .. } if slides.contains(slide))
+        Target::Shape { owner:TreeContainer::Slide(slide), .. } if slides.contains(&(*slide as usize)))
     }) {
         return Err(error(
             Code::InvalidArgument,

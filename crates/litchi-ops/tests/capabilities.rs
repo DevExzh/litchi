@@ -1025,9 +1025,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         }
         for property in element.properties() {
             // The display key reads the formatted cell and can set a hyperlink label.
-            let link_write = (element.name() == "cell"
-                && matches!(property.name(), "link" | "tooltip" | "display"))
-                || (element.name() == "sheet" && property.name() == "autoFilter");
+            let link_write = element.name() == "cell"
+                && matches!(property.name(), "link" | "tooltip" | "display");
             // Sheet view, protection and print settings read and write.
             let sheet_setting = element.name() == "sheet"
                 && matches!(
@@ -1035,6 +1034,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     "freeze"
                         | "zoom"
                         | "tabColor"
+                        | "autoFilter"
                         | "protect"
                         | "printArea"
                         | "header"
@@ -1131,7 +1131,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 (element.name(), property.name()),
                 ("row", "height" | "hidden" | "cols") | ("column", "width" | "hidden" | "name")
             );
-            let write_only = (dimension_add && matches!(property.name(), "cols" | "name"))
+            let sheet_option =
+                element.name() == "sheet" && matches!(property.name(), "position" | "ifExists");
+            let write_only = sheet_option
+                || (dimension_add && matches!(property.name(), "cols" | "name"))
                 || (sort && property.name() == "sortHeader")
                 || layout_write
                 || autofit
@@ -1171,19 +1174,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 "{}",
                 property.name()
             );
-            // An added cell takes the cell setters; an added sheet takes its
-            // tab color, auto-filter and page dimensions.
             let cell_add = element.name() == "cell" && (cell_write || link_write);
-            let sheet_add = element.name() == "sheet"
-                && matches!(
-                    property.name(),
-                    "tabColor" | "autoFilter" | "paperSize" | "fitToPage"
-                );
             assert_eq!(
                 property.add(),
-                (sheet_write && property.name() != "visibility")
+                sheet_write
+                    || sheet_setting
+                    || layout_write
+                    || sheet_option
                     || cell_add
-                    || sheet_add
                     || dimension_add,
                 "{}",
                 property.name()
@@ -1937,6 +1935,9 @@ fn pptx_reports_selection_and_structural_writes() {
     );
     for (verb, element, context) in [
         ("add", "shape", "non-append-placement"),
+        ("remove", "shape", "dependency-topology"),
+        ("remove", "shape", "master-or-layout"),
+        ("add", "shape", "non-slide-parent"),
         ("set", "table", "merged-table-dividers"),
     ] {
         assert!(!caps.gaps().any(|gap| {
@@ -2003,40 +2004,6 @@ fn pptx_reports_selection_and_structural_writes() {
             })
             .unwrap_or_else(|| panic!("slide removal gap {context} is missing"));
         assert_eq!(gap.code(), Code::UnsupportedCapability);
-        assert_eq!(gap.follow_up(), follow_up);
-        assert_eq!(gap.reason(), reason);
-    }
-    for (context, follow_up, reason) in [
-        (
-            "dependency-topology",
-            "PPTX dependency-aware shape removal",
-            "A connector or a click trigger still targets this shape, so disconnect the connector or remove the trigger in PowerPoint first.",
-        ),
-        (
-            "master-or-layout",
-            "PPTX master and layout shape removal",
-            "A master or layout shape cannot be removed here, so edit the master or layout in PowerPoint.",
-        ),
-    ] {
-        let gap = caps
-            .gaps()
-            .find(|gap| {
-                gap.subject()
-                    == litchi_ops::capabilities::Subject::OperationWire {
-                        verb: "remove",
-                        element: "shape",
-                        context,
-                    }
-            })
-            .unwrap_or_else(|| panic!("shape removal gap {context} is missing"));
-        assert_eq!(
-            gap.code(),
-            if context == "dependency-topology" {
-                Code::UnsupportedType
-            } else {
-                Code::UnsupportedCapability
-            }
-        );
         assert_eq!(gap.follow_up(), follow_up);
         assert_eq!(gap.reason(), reason);
     }
