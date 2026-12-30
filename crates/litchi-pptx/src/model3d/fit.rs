@@ -130,8 +130,12 @@ impl Bounds {
             }
             local[i] = (low, high);
         }
-        // A point or line contributes no renderable surface to the camera fit.
-        if local.iter().filter(|(lo, hi)| lo < hi).count() < 2 {
+        // Even a line can span several world axes after rotation. Require
+        // two local dimensions that survive the node's scale as well.
+        let dimensions = (0..3)
+            .filter(|&j| lo[j] < hi[j] && world.iter().any(|row| row[j] != 0.))
+            .count();
+        if dimensions < 2 || local.iter().filter(|(lo, hi)| lo < hi).count() < 2 {
             return Ok(());
         }
         for (i, (low, high)) in local.into_iter().enumerate() {

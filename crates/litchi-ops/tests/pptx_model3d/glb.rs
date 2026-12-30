@@ -341,6 +341,7 @@ fn reject_scenes_whose_only_mesh_has_no_faces() {
         doc["meshes"][0]["primitives"][0]["mode"] = json!(mode);
         if mode == 4 {
             doc["nodes"][0]["scale"] = json!([1, 0, 0]);
+            doc["nodes"][0]["rotation"] = json!([0., 0., 0.6, 0.8]);
         }
         let data = source(&serde_json::to_vec(&doc).unwrap(), &b);
         let e = add_glb(&new(), &data).expect_err("no faces");
