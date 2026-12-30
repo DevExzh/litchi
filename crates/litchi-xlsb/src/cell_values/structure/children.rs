@@ -173,11 +173,12 @@ pub(super) fn check_sources(
                         ));
                     }
                     super::check_formula_targets(tokens, tabs, &book.formula_context, None)
-                        .map_err(|error| match error {
-                            Error::InvalidFormula(_) => unsupported(
-                                "a table formula has an unresolved sheet reference. Remove the sheet in Excel",
-                            ),
-                            other => other,
+                        .map_err(|error| {
+                            if matches!(error, Error::InvalidFormula(_)) {
+                                unsupported("a table formula has an unresolved sheet reference. Remove the sheet in Excel")
+                            } else {
+                                error
+                            }
                         })?;
                 }
             }

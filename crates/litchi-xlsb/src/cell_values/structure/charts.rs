@@ -2,6 +2,7 @@
 
 use super::{Error, Result, excel_name_eq};
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{is_drawingml_chart_name, sheet_name::Rename};
 use quick_xml::{
     events::Event,
@@ -81,7 +82,7 @@ fn skip_cache(reader: &mut NsReader<&[u8]>) -> Result<()> {
                         local.as_ref(),
                         b"formatCode" | b"ptCount" | b"pt" | b"v" | b"lvl"
                     )
-                    || e.attributes().any(|a| {
+                    || e.checked_attributes().any(|a| {
                         !a.is_ok_and(|a| matches!(a.key.as_ref(), b"idx" | b"val" | b"formatCode"))
                     })
                 {
@@ -129,7 +130,7 @@ pub(super) fn remove_sources(xml: &[u8], removed: &[Rename<'_>]) -> Result<Vec<u
                     .is_some_and(|(depth, _)| *depth == stack.len())
                     && matches!(tag, b"numCache" | b"strCache" | b"multiLvlStrCache")
                 {
-                    if e.attributes().next().is_some() {
+                    if e.checked_attributes().next().is_some() {
                         return Err(unsupported());
                     }
                     if !empty {
