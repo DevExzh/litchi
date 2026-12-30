@@ -504,3 +504,32 @@ fn a_field_immediately_before_a_row_belongs_to_the_first_cell() {
         assert!(String::from_utf8_lossy(&file.to_bytes().unwrap()).contains(&lead));
     }
 }
+
+#[test]
+fn numeric_positions_count_the_table_when_the_section_starts_with_one() {
+    let file =
+        row_after_lead(r"{SecA}{\rtlch\fcs1 \af31507 \ltrch\fcs0 \sect }\sectd \ltrsect\linex0 ");
+    let mut item = BatchItem::new("move");
+    item.path = Some("/body/p[2]".into());
+    item.index = Some(3);
+    let moved = file.apply(&item).unwrap();
+    assert!(
+        moved
+            .file()
+            .view(Mode::Text)
+            .unwrap()
+            .ends_with("Cell\nBeta\nDelta\n")
+    );
+    item.index = Some(2);
+    let result = file.apply(item);
+    match result {
+        Ok(change) => assert!(
+            change
+                .file()
+                .view(Mode::Text)
+                .unwrap()
+                .ends_with("Beta\nCell\nDelta\n")
+        ),
+        Err(error) => assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability),
+    }
+}

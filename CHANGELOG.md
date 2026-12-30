@@ -1005,7 +1005,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- RTF edits place paragraphs and tables in reading order and preserve tracked paragraph deletions after tables. Text views show leading cell text and tables in field results.
+- RTF edits follow reading order, so `--index` counts both paragraphs and tables. Edits preserve tracked paragraph deletions after tables, and text views show leading cell text and tables in field results.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.
