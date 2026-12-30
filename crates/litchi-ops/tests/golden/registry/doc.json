@@ -7953,6 +7953,147 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "doc",
+      "element": "metadata",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/metadata",
+          "/metadata/<property>"
+        ]
+      },
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "language": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "category": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "created": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "modified": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastPrinted": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "revisionNumber": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "version": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "template": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "application": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contentStatus": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -8057,15 +8198,6 @@
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (OLE property sets)",
       "reason": "Omit identifiers and hyperlink bases and include a time zone on dates because the binary properties cannot store these inputs."
-    },
-    {
-      "subject": "operation",
-      "verb": "get",
-      "element": "metadata",
-      "context": "path-read",
-      "code": "invalid_path",
-      "followUp": "File::metadata()",
-      "reason": "Read document properties with File::metadata() because /metadata is a write-only path."
     },
     {
       "subject": "view",

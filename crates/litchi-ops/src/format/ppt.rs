@@ -39,7 +39,7 @@ mod children;
 mod elements;
 pub(crate) mod layout;
 mod legacy;
-mod metadata;
+pub(crate) mod metadata;
 mod nav;
 pub(crate) mod node;
 mod spec;
@@ -167,19 +167,6 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     })
 }
 
-const fn stacking_gap(element: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element,
-            context: "stacking-order",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "Set zorder separately on one top-level drawing object",
-        reason: "Stacking order cannot be combined with other changes, so set zorder alone on one top-level object with an unambiguous drawing record.",
-    }
-}
-
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
@@ -202,17 +189,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         follow_up: "Use a direct fill on a page with a unique background rectangle",
         reason: "A slide without a unique background shape cannot accept a fill, so change its background in PowerPoint.",
     },
-    stacking_gap("shape"),
-    stacking_gap("placeholder"),
-    stacking_gap("picture"),
-    stacking_gap("table"),
-    stacking_gap("chart"),
-    stacking_gap("group"),
-    stacking_gap("connector"),
-    stacking_gap("ole"),
-    stacking_gap("video"),
-    stacking_gap("audio"),
-    stacking_gap("media"),
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
@@ -262,26 +238,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedProperty,
         follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
         reason: "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "presentation",
-            context: "print-options-creation",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Set all five properties together to create print settings",
-        reason: "A presentation without print settings needs all five print properties together, so supply what, colorMode, hiddenSlides, scaleToFitPaper and frameSlides under print.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "presentation",
-            context: "metadata-and-preferences",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Use separate set operations in one transaction",
-        reason: "Metadata cannot be combined with presentation preferences, so set them separately.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -402,16 +358,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
         reason: "A covered cell cannot hold independent text, so edit the first cell of the merged range.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "get",
-            element: "metadata",
-            context: "path-read",
-        },
-        code: Code::InvalidPath,
-        follow_up: "File::metadata()",
-        reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
     },
     GapSpec {
         subject: Subject::OperationWire {

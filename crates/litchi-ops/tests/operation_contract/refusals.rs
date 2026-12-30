@@ -15,14 +15,13 @@ fn creation(fmt: FileFormat, context: &str) -> Result<()> {
     let opts = match context {
         "template" => opts.flavor(Flavor::Template),
         "strict" | "strict-conformance" => opts.conformance(Conformance::Strict),
-        "initial-metadata" => opts.metadata(Metadata::default()),
-        "noncore-initial-metadata" => opts.metadata(Metadata {
+        "unrepresentable-initial-metadata" if fmt == Docx => opts.metadata(Metadata {
             page_count: Some(1),
             ..Default::default()
         }),
         "unrepresentable-initial-metadata" | "unrepresentable-metadata" => {
             opts.metadata(match fmt {
-                Xlsx | Xlsb | Pptx => Metadata {
+                Xlsx | Xlsb | Pptx | Rtf => Metadata {
                     content_type: Some("example".into()),
                     ..Default::default()
                 },
@@ -87,15 +86,6 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", _, "mixed-paragraph-run-fanout") => change(&b, "/body/p, r", &["align=center"]),
-        ("set", _, "wrapped-or-unproven-selection") => change(
-            &wrapped(),
-            if element == "run" {
-                "/body/p[1]/r[1]"
-            } else {
-                p
-            },
-            &["text=New"],
-        ),
         ("set", _, "complex-leaf-content") => {
             let file =
                 fixture("libreoffice-core/sw/qa/extras/layout/data/inline-textbox-position.docx");
@@ -120,18 +110,13 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
                 &["url=https://example.org", "text=Link"],
             );
             insert(&link, "/body/p[1]/hyperlink[1]", element, &["text=Nested"]).unwrap();
-            insert(&wrapped(), p, element, &["text=Nested"])
+            insert(&wrapped(), p, element, &["text=Nested"]).unwrap();
+            insert(&b, "/body", element, &["text=Nested"])
         },
         (_, _, "complex-leaf-content") => {
             let marked = add(&b, p, "bookmark", &["name=Start"]);
             let open = marked.remove("/bookmarkEnd[1]").unwrap();
             structural(&open, verb, p, "/body/p[2]")
-        },
-        ("move", "paragraph/run", "wrapped-or-unproven-selection") => {
-            wrapped().move_to(p, Placement::End).map(drop)
-        },
-        ("swap", "paragraph/run", "nested-or-unproven-selection") => {
-            structural(&wrapped(), verb, p, "/body/p[2]")
         },
         ("remove", "paragraph/run", "wrapped-or-unproven-selection") => {
             let table = add(
@@ -264,7 +249,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
     let deck = add(f, "/", "slide", &["layout=Blank"]);
     let table = "/slide[1]/table[1]";
     let shapes = || fixture("unified-ops/acceptance-fixtures/elements.ppt");
-    let text = || fixture("ole/ppt/text_shapes.ppt");
     let other = || fixture("poi/test-data/slideshow/bug61881.ppt");
     match (verb, context) {
         ("set", "background-fill") => change(
@@ -278,24 +262,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .map(drop)
         },
         ("set", "title-placeholder") => change(&deck, s, &["title=New"]),
-        ("set", "stacking-order") => {
-            let input = match element {
-                "shape" | "placeholder" => text(),
-                "picture" => fixture("ole/ppt/ppt_with_png.ppt"),
-                "table" | "chart" | "ole" => shapes(),
-                "connector" => fixture("unified-ops/acceptance-fixtures/connectors.ppt"),
-                "group" => other(),
-                "audio" | "media" => fixture("poi/test-data/slideshow/sound.ppt"),
-                "video" => fixture("unified-ops/acceptance-fixtures/video.ppt"),
-                _ => panic!("PPT {element} set {context}"),
-            };
-            let slide = if element == "group" { 3 } else { 1 };
-            change(
-                &input,
-                &format!("/slide[{slide}]/{element}[1]"),
-                &["zorder=1", "name=New"],
-            )
-        },
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
         ("add", "layout-placeholders") => {
@@ -310,8 +276,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             change(&a, "/slide[1]/shape[1]/p[1]", &["marginLeft=1cm"])
         },
-        ("set", "print-options-creation") => change(f, "/", &["print.what=notes"]),
-        ("set", "metadata-and-preferences") => change(f, "/", &["title=New", "rtl=true"]),
         ("add", "object-storage" | "media-objects") => insert(&deck, s, element, &[]),
         ("set", "object-storage") => change(&shapes(), "/slide[1]/ole[1]", &["src=object.bin"]),
         ("set", "media-objects") => change(
@@ -456,8 +420,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .get("/sheet[2]/A1")
                 .map(drop)
         },
-        ("remove", "cell", "native-dependency-closure") => {
-            set(f, a, &["formula=1+2"]).remove(a).map(drop)
+        ("remove", "cell", "formula-groups") if f.format() == Some(Xls) => {
+            fixture("microsoft-office/excel/excel-formula-owners.xls")
+                .remove("/sheet[1]/J5")
+                .map(drop)
         },
         ("set", "cell", "non-scalar-properties") => {
             change(&set(f, a, &["value=Hi"]), a, &["font.color=123456"])
@@ -468,8 +434,8 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             &["value=New"],
         ),
         ("set", "cell", "existing-formula-cells") => change(
-            &fixture("poi/test-data/spreadsheet/SharedFormulaTest.xls"),
-            "/sheet[1]/B2",
+            &fixture("microsoft-office/excel/excel-formula-owners.xls"),
+            "/sheet[1]/C5",
             &["value=New"],
         ),
         ("remove", "sheet", "native-dependency-closure") => {

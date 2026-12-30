@@ -11,8 +11,9 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 ## The document view
 
 The document view lists paragraphs and tables through `elements()`.
-DOC, DOCX and ODT keep them in body order. RTF and [Pages](iwork.md) list
-paragraphs first, then tables. The same ordering applies to `/body` in RTF.
+DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
+tables independently, so the first table is always `/body/tbl[1]`.
+[Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 
 ```rust
@@ -109,6 +110,19 @@ in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
+
+DOCX paths count paragraphs inside block-level custom XML alongside their
+neighbours. Adding a paragraph before or after a wrapped paragraph puts it
+inside the same wrapper. Moving or swapping paragraphs leaves their wrappers
+in place. For example, you can add a paragraph to
+`/body/tbl[1]/tr[1]/tc[2]` or edit its `p[1]/r[1]` even when a rich text
+control surrounds the row or cell. A cell must end with a paragraph.
+Adding or moving a table to the end of a cell adds an empty paragraph after
+it. To remove or move the paragraph that follows the last table, add another
+paragraph at the end of the cell first.
+
+Removing or moving the last block out of a DOCX content control leaves an
+empty paragraph in its place. Controls that were already empty stay unchanged.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. When the parent is the paragraph, adding

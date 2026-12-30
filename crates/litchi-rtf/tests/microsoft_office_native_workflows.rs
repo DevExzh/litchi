@@ -58,11 +58,11 @@ fn native_logical_tail_append_preserves_source_bytes_and_replays_durable_inverse
     for (name, count) in [
         ("word-rtf-minimal.rtf", 1),
         ("word-bidi-eastasia.rtf", 7),
-        ("word-rtf-table-grid.rtf", 2),
-        ("word-tables-layout.rtf", 10),
+        ("word-rtf-table-grid.rtf", 3),
+        ("word-tables-layout.rtf", 11),
         ("word-write-reservation.rtf", 5),
         ("word-tracked-moves.rtf", 6),
-        ("word-layout-extensions.rtf", 9),
+        ("word-layout-extensions.rtf", 10),
     ] {
         let original = native(name);
         let p = Package::from_bytes(&original).unwrap();

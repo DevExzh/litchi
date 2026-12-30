@@ -87,15 +87,16 @@ fn catalog(file: &File, fruit: &str) {
             .as_deref(),
         Some("Merged summary\nTABLE_END")
     );
-    // The source puts the table before AFTER_TABLE_MARKER. The RTF body
-    // returns both catalogs, with the paragraphs first.
+    // Word keeps a blank paragraph between the table and the marker.
     let body = file.get("/body").unwrap();
     let children = body.children().collect::<litchi::Result<Vec<_>>>().unwrap();
     assert_eq!(
-        children[3].view().text().unwrap().as_deref(),
+        children[5].view().text().unwrap().as_deref(),
         Some("AFTER_TABLE_MARKER")
     );
-    assert_eq!(children.last().unwrap().kind(), ElementKind::Table);
+    assert_eq!(children[3].kind(), ElementKind::Table);
+    assert_eq!(children[4].view().text().unwrap().as_deref(), Some(""));
+    assert_eq!(children[4].path().to_string(), "/body/p[4]");
     assert!(file.capabilities().gaps().any(|gap| gap.subject()
         == Subject::Operation {
             verb: Verb::Set,
