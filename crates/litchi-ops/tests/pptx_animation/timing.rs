@@ -151,7 +151,10 @@ fn removing_click_effects_releases_only_their_own_trigger() {
         Code::UnsupportedCapability
     );
     let trigger = "/slide[1]/shape[4]";
-    assert!(next.remove(trigger).is_err());
+    assert!(custom.remove(trigger).is_err());
+    let detached = next.remove(trigger).unwrap();
+    assert_eq!(get(&detached, FIRST, "shapeId"), "7");
+    assert_eq!(xml(&detached).matches("interactiveSeq").count(), 1);
     let single = next.remove(FIRST).unwrap();
     assert_eq!(get(&single, FIRST, "shapeId"), "7");
     assert_eq!(xml(&single).matches("interactiveSeq").count(), 1);
