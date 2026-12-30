@@ -334,3 +334,6 @@ mod selection;
 
 #[path = "metadata_read/privacy.rs"]
 mod privacy;
+
+#[path = "metadata_read/language.rs"]
+mod language;
