@@ -82,10 +82,16 @@ fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
                 .set("Sheet1!B2", props! {litchi_ops::Key::wire("value") => 4})
                 .unwrap();
             let before_eval = changed.to_bytes().unwrap();
+            // BIFF8 stores an empty string while Excel recalculates D2.
+            let expected = if extension == "xls" {
+                Value::Text(String::new())
+            } else {
+                Value::Number(3.75)
+            };
             let cached = changed.evaluate("Sheet1!D2", &Options::new()).unwrap();
             assert_eq!(
                 (cached.value(), cached.origin()),
-                (&Value::Number(3.75), Origin::Cached)
+                (&expected, Origin::Cached)
             );
             let computed = changed
                 .evaluate("Sheet1!D2", &Options::new().recalculate(true))
@@ -112,7 +118,7 @@ fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
                     .evaluate("Sheet1!D2", &Options::new())
                     .unwrap()
                     .value(),
-                &Value::Number(3.75)
+                &expected
             );
             assert_eq!(
                 reopened
