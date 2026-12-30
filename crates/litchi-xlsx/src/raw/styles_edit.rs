@@ -8371,9 +8371,12 @@ mod tests {
         .unwrap();
         let output = String::from_utf8(result.bytes).unwrap();
         assert_eq!(output.matches(r#"patternType='solid'"#).count(), 1);
-        assert_eq!(output.matches(r#"<x:fgColor"#).count(), 1);
+        assert_eq!(output.matches(r#"rgb='FFFF0000'"#).count(), 1);
+        assert_eq!(output.matches(r#"f:keep="fg""#).count(), 2);
         assert_eq!(output.matches(r#"<x:bgColor"#).count(), 1);
-        assert!(output.contains(r#"<x:patternFill f:pattern="yes"><f:future/></x:patternFill>"#));
+        assert!(output.contains(
+            r#"<x:patternFill f:pattern="yes"><x:fgColor f:keep="fg"/><f:future/></x:patternFill>"#
+        ));
         let cloned = output
             .rsplit_once(r#"<x:fill"#)
             .map_or("", |(_, tail)| tail);
