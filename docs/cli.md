@@ -375,8 +375,9 @@ and XLS cells, as in PPTX tables and cells, a named side such as
 `border.left` takes precedence over `border.all` in either order,
 including when you clear that side.
 
-On XLSX and XLSB cells and ranges, `--clear fill` removes a solid fill
-and leaves a non-solid pattern and both its colors intact.
+On XLSX and XLSB cells and ranges, `--clear fill` removes a solid fill.
+For a non-solid pattern, it resets the foreground color to automatic
+and keeps the pattern and its background color.
 
 ```sh
 litchi set report.docx '/body/p[1]/r[1]' --clear bold --prop italic=true

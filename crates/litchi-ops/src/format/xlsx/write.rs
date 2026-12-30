@@ -2815,7 +2815,7 @@ fn fill_change_for_target(
         } else if current == Some(xlsx::style::FillPattern::Solid) {
             // Excel paints a solid pattern with no foreground in automatic black.
             change = change.pattern(None).foreground(None).background(None);
-        } else if !non_solid {
+        } else {
             change = change.foreground(None);
         }
     }

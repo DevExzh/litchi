@@ -146,50 +146,55 @@ fn solid_fill_resets_to_no_pattern_in_stored_cells_and_ranges() {
 }
 
 #[test]
-fn mixed_fill_reset_preserves_the_pattern_and_its_two_colours() {
+fn mixed_fill_reset_removes_only_the_foreground_of_a_pattern() {
     for fmt in [FileFormat::Xlsb, FileFormat::Xlsx] {
-        let file = litchi_ops::create(fmt)
+        let original = litchi_ops::create(fmt)
             .unwrap()
             .set(
-                "/Sheet1/A1:B1",
+                "/Sheet1/A4:B4",
                 Props::new()
                     .with(Key::wire("value"), 42)
                     .with(Key::wire("fill"), "FF0000"),
             )
             .unwrap()
             .set(
-                "/Sheet1/B1",
-                Props::from_wire([
-                    ("fillPattern", "darkGray"),
-                    ("fill", "AA0022"),
-                    ("fillBg", "00AAFF"),
-                ]),
+                "/Sheet1/B4",
+                Props::from_wire([("fillPattern", "lightGrid"), ("fillBg", "00FF00")]),
             )
             .unwrap();
-        let before = package(&file);
-        let clear = Props::new().with(Key::wire("fill"), PropValue::Null);
-        assert_eq!(
-            file.set("/Sheet1/B1", &clear).unwrap().to_bytes().unwrap(),
-            file.to_bytes().unwrap(),
-            "{fmt:?}"
-        );
-        let changed = file.set("/Sheet1/A1:B1", clear).unwrap();
-        let after = package(&changed);
-        assert_unfilled(&after, fmt, 0);
-        if fmt == FileFormat::Xlsx {
-            let fill = resource(&before, 1, b"fillId", b"fills", b"fill");
+        let before = package(&original);
+        let painted = original
+            .set("/Sheet1/B4", Props::from_wire([("fill", "FF0000")]))
+            .unwrap();
+        let clear = Props::from_wire([("fill", PropValue::Null)]);
+        for path in ["/Sheet1/B4", "/Sheet1/A4:B4"] {
+            let changed = painted.set(path, &clear).unwrap();
+            let after = package(&changed);
+            if path == "/Sheet1/A4:B4" {
+                assert_unfilled(&after, fmt, 0);
+            }
+            // The workbook can retain old shared styles. Compare the bytes
+            // of the active fill with the original uncolored pattern.
+            if fmt == FileFormat::Xlsx {
+                let fill = resource(&after, 1, b"fillId", b"fills", b"fill");
+                assert!(fill.contains("lightGrid") && fill.contains("00FF00"));
+                assert!(!fill.contains("fgColor"), "{fill}");
+                assert_eq!(fill, resource(&before, 1, b"fillId", b"fills", b"fill"));
+            } else {
+                let fill = fill_record(&after, 1);
+                assert_eq!(&fill[4..12], &[0; 8]);
+                assert_eq!(fill, fill_record(&before, 1));
+            }
             assert!(
-                fill.contains("darkGray") && fill.contains("AA0022") && fill.contains("00AAFF")
+                changed.set(path, &clear).unwrap().to_bytes().unwrap()
+                    == changed.to_bytes().unwrap()
             );
-            assert_eq!(resource(&after, 1, b"fillId", b"fills", b"fill"), fill);
-        } else {
-            assert_eq!(fill_record(&after, 1), fill_record(&before, 1));
         }
     }
 }
 
 #[test]
-fn fill_resets_clear_the_solid_background_and_leave_explicit_patterns_alone() {
+fn fill_resets_clear_solid_backgrounds_and_preserve_pattern_backgrounds() {
     let sample = litchi_ops::create(FileFormat::Xlsx).unwrap();
     for fill in ["accent2+tint40", "FF0000-00FF00-45"] {
         let painted = sample
@@ -231,6 +236,16 @@ fn fill_resets_clear_the_solid_background_and_leave_explicit_patterns_alone() {
         assert!(
             fill.contains("darkGray") && fill.contains("00AAFF") && !fill.contains("AA0022"),
             "{fill}"
+        );
+        let tinted = updated
+            .set("/Sheet1/A1", Props::from_wire([("fill", "accent2+tint40")]))
+            .unwrap();
+        let reset = tinted
+            .set("/Sheet1/A1", Props::from_wire([("bg", PropValue::Null)]))
+            .unwrap();
+        assert_eq!(
+            resource(&package(&reset), 0, b"fillId", b"fills", b"fill"),
+            fill
         );
     }
 }

@@ -291,9 +291,9 @@ pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();
 /// and alignment. `border.all` sets the four outer sides.
 ///
 /// On a patterned cell, `fill` reads and sets the foreground color.
-/// `fill=null` alone keeps a non-solid pattern and both its colors.
-/// Repeat the pattern with a null foreground to reset that color to
-/// automatic. Use `fillPattern=none` to remove the pattern.
+/// `fill=null` resets that color to automatic and keeps the pattern and
+/// background. Repeating the current `fillPattern` keeps both colors unless
+/// replacements are supplied. Use `fillPattern=none` to remove the pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
     Value,
