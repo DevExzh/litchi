@@ -1,10 +1,28 @@
 use super::{Color, Length, Props, paragraph_frame};
 
+pub(super) fn revision_value(key: &str) -> Option<&'static str> {
+    match key {
+        "revision.author" => Some("Ada"),
+        "revision.date" => Some("2026-05-25T10:20:00Z"),
+        "revision.id" => Some("70"),
+        "revision.type" => Some("format"),
+        _ => None,
+    }
+}
+
 /// Every writable paragraph/run registry row gets a non-default value.  This
 /// keeps the capability report and the handler table coupled: adding a
 /// writable row without a working conversion makes this test fail at the
 /// named property instead of silently advertising an inert setter.
 pub(super) fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
+    if let Some(value) = revision_value(key) {
+        let change = if kind == "paragraph" {
+            ("align", "right")
+        } else {
+            ("bold", "true")
+        };
+        return Props::from_wire([change, (key, value)]);
+    }
     if kind == "paragraph" {
         return match key {
             "text" => Props::new().with(litchi_ops::Key::wire(key), "live paragraph"),

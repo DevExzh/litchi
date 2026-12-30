@@ -267,6 +267,14 @@ fn every_advertised_paragraph_and_run_setter_is_live_after_reopen() {
                 });
                 let reopened = litchi_ops::open_bytes(bytes)
                     .unwrap_or_else(|error| panic!("{mode} {kind} {key}: reopen failed: {error}"));
+                if let Some(expected) = samples::revision_value(key) {
+                    let field = key.strip_prefix("revision.").unwrap();
+                    let (_, fields) = snapshot(&reopened, "/revision[1]");
+                    assert!(
+                        fields.iter().any(|(k, v)| k == field && v == expected),
+                        "{mode} {kind} {key}: {fields:?}"
+                    );
+                }
                 assert_eq!(
                     snapshot(&reopened, view),
                     after,
