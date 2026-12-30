@@ -68,16 +68,30 @@ impl<'a> Parser<'a> {
                 if !text_buffer.is_empty() {
                     self.flush_text_buffer(text_buffer)?;
                 }
-                // With no intervening paragraph mark Word puts the break
-                // at the start of the following row's first cell.
-                if closed
-                    && matches!(control, ControlWord::Line)
+                // A leading break immediately before a row belongs to its
+                // first cell. A break inside body text stays with that text.
+                if matches!(control, ControlWord::Line)
                     && matches!(
                         self.tokens.get(self.pos),
                         Some(Token::Control(ControlWord::TableRowDefaults))
                     )
+                    && self.current_table.is_none()
+                    && (closed || self.body_text_len == self.body_after_last_paragraph_break)
+                    && self.current_state().is_ok_and(|s| {
+                        s.destination == Destination::DocumentBody
+                            && !s.in_table
+                            && s.revision_type.is_none()
+                    })
                 {
+                    self.start_table_if_needed();
                     self.append_table_text(b"\n", 1)?;
+                    self.current_cell_text_tokens = None;
+                    if let Some(table) = self.text_provenance.table_starts.last_mut() {
+                        table.leading_line = Some(crate::model::provenance::LeadingLine {
+                            token: self.pos - 1,
+                            separates_tables: closed,
+                        });
+                    }
                 } else if !structural_table_boundary {
                     let table_level = self.current_state().ok().and_then(|state| {
                         (state.in_table || state.table_nesting_level >= 2)

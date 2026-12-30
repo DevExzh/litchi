@@ -89,6 +89,9 @@ fn line_before_a_row_stays_before_its_text() {
     );
     let file = open_bytes(input.into_bytes()).unwrap();
     assert_eq!(file.view(Mode::Text).unwrap(), "First\n\nNext\nEnd\n");
+    let input = format!(r"{{\rtf1 Before\line{}}}", row("Next"));
+    let file = open_bytes(input.into_bytes()).unwrap();
+    assert_eq!(file.view(Mode::Text).unwrap(), "Before\n\nNext\n");
 }
 
 #[test]
@@ -147,5 +150,59 @@ fn story_text_stays_with_its_owner() {
     assert_eq!(
         text.split_whitespace().collect::<Vec<_>>(),
         ["Start", "Main", "Finish"]
+    );
+}
+
+#[test]
+fn a_leading_line_does_not_extend_cell_edits_across_the_row_definition() {
+    use litchi_ops::{Key, NewNode, Placement, Props};
+    let input = format!(
+        r"{{\rtf1 Before\par{}\pard\line{}\pard End\par}}",
+        row("First"),
+        row("Next")
+    );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let cell = "/body/tbl[2]/tr[1]/tc[1]";
+    let changed = file
+        .edit(|edit| edit.set(cell, Props::new().with(Key::wire("text"), "New")))
+        .unwrap();
+    assert_eq!(
+        changed.file().view(Mode::Text).unwrap(),
+        "Before\nFirst\nNew\nEnd\n"
+    );
+    assert_eq!(
+        changed
+            .patch()
+            .inverse()
+            .apply(changed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        input.as_bytes()
+    );
+    let same = file
+        .set(cell, Props::new().with(Key::wire("text"), "\nNext"))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), input.as_bytes());
+    let first = file.remove("/body/tbl[1]").unwrap();
+    assert_eq!(first.view(Mode::Text).unwrap(), "Before\n\nNext\nEnd\n");
+    let second = file.remove("/body/tbl[2]").unwrap();
+    assert_eq!(second.view(Mode::Text).unwrap(), "Before\nFirst\nEnd\n");
+    let inserted = file
+        .add(
+            "/body/tbl[2]",
+            NewNode::wire("tr").at(Placement::before("/body/tbl[2]/tr[1]").unwrap()),
+        )
+        .unwrap();
+    assert_eq!(
+        inserted
+            .file
+            .get("/body/tbl[2]/tr[2]/tc[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "\nNext"
     );
 }
