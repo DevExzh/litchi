@@ -19,12 +19,7 @@ pub(super) fn extra_columns(cell: &Node<'_>) -> usize {
         .saturating_sub(1)
 }
 
-pub(super) fn group(out: &mut Out, first: usize) {
-    if let Some(plan) = &out.marks.contents
-        && out.marks.comments.is_empty()
-    {
-        plan.reserve_headings(&mut out.items, &mut out.warnings);
-    }
+fn group(out: &mut Out, first: usize) {
     if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
     }
@@ -77,6 +72,37 @@ pub(super) fn group(out: &mut Out, first: usize) {
         }
         group_inlines(out, first);
     }
+}
+
+/// Group the commands of a complete body. Take it back when it must be written
+/// in another way: without the cached lines of an index, or without native
+/// lists. Returns whether the next body writes its lists. `start` holds the
+/// numbers of commands and warnings before the body.
+pub(super) fn complete(
+    out: &mut Out,
+    start: (usize, usize),
+    lists: bool,
+    native: bool,
+) -> Option<bool> {
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    let crowded = out.items.len() > limit;
+    group(out, start.0);
+    let plan = out.marks.contents.as_ref();
+    let next = plan.and_then(|plan| plan.next_cache(&out.items, out.marks.waiting(), crowded));
+    let lists = match next {
+        Some(_) => lists,
+        None if lists && native && out.items.len() > limit => false,
+        None => return None,
+    };
+    out.items.truncate(start.0);
+    out.warnings.truncate(start.1);
+    out.omitted_odt = 0;
+    out.omitted_odt_urls = false;
+    out.frames = Default::default();
+    out.list_counts = Default::default();
+    out.marks = Default::default();
+    out.marks.cache = next.unwrap_or_default();
+    Some(lists)
 }
 
 fn group_inlines(out: &mut Out, first: usize) {

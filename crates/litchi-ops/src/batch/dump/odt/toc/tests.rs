@@ -1,0 +1,428 @@
+//! What a dump with an outline keeps, and that no replay is tried for it.
+use super::{Cache, Plan, Props, item, room};
+use crate::batch::dump::trial::REPLAYS;
+use crate::batch::{Dump, ItemResult, SourceLimits, from_bytes};
+use crate::{BatchItem, BatchMode, File, create};
+use litchi_core::FileFormat;
+use serde_json::json;
+
+/// Replay in both modes and compare the retained history with the estimate.
+fn check_charge(blank: &File, items: &[BatchItem<'static>], name: &str) {
+    let bound = room::charge(items);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(items, mode).unwrap();
+        assert!(
+            replay
+                .value()
+                .iter()
+                .all(|r| !matches!(r, ItemResult::Failed(_))),
+            "{name}"
+        );
+        let actual = replay.diagnostics().snapshot_bytes();
+        assert!(actual <= bound, "{name} {mode:?}: {actual} > {bound}");
+    }
+}
+
+fn count(dump: &Dump, kind: &str) -> usize {
+    let items = dump.items().iter();
+    items.filter(|i| i.kind.as_deref() == Some(kind)).count()
+}
+
+#[test]
+fn a_table_of_contents_beside_plain_paragraphs_needs_no_trial() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut commands = vec![
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"Words"}});
+        700
+    ];
+    commands
+        .push(json!({"command":"add","parent":"/body","type":"toc","props":{"title":"Contents"}}));
+    let wire = serde_json::to_vec(&commands).unwrap();
+    let source = from_bytes(&wire, &SourceLimits::default()).unwrap();
+    let file = blank.batch(&source, BatchMode::Atomic).unwrap().into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("toc"));
+    let plain = dump.items().iter().filter(|item| {
+        item.kind.as_deref() == Some("paragraph")
+            && item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(crate::Key::wire("text")))
+                .and_then(crate::PropValue::as_text)
+                == Some("Words")
+    });
+    assert_eq!(plain.count(), 700);
+    check_charge(&blank, dump.items(), "toc");
+}
+
+#[test]
+fn outline_replay_charges_its_publications_without_trials() {
+    let blank = create(FileFormat::Odt).unwrap();
+    for (n, bold) in [(250, false), (600, true), (1500, false)] {
+        let mut xml = String::from(
+            r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles/><office:automatic-styles><style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:text>"#,
+        );
+        for i in 0..n {
+            xml.push_str(&format!(
+                r#"<text:h text:outline-level="1">Head {i}</text:h>"#
+            ));
+            if bold {
+                xml.push_str(&format!(
+                    r#"<text:p>t <text:span text:style-name="B">b{i}</text:span> u</text:p>"#
+                ));
+            } else {
+                xml.push_str(&format!("<text:p>text {i}</text:p>"));
+            }
+        }
+        xml.push_str("</office:text></office:body></office:document>");
+        let file = crate::open_bytes(xml.into_bytes()).unwrap();
+        let mut add = BatchItem::new("add");
+        add.kind = Some("toc".into());
+        add.parent = Some("/body".into());
+        add.index = Some(0);
+        let source = file.apply(add).unwrap();
+        REPLAYS.set(0);
+        let dump = source.file().dump().unwrap();
+        assert_eq!(REPLAYS.get(), 0, "{n} headings");
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("heading"))
+                .count(),
+            n
+        );
+        check_charge(&blank, dump.items(), "headings");
+    }
+}
+
+fn formatted_outline(n: usize, paragraph: &str) -> Dump {
+    let blocks = format!(r#"<text:h text:outline-level="1">Head</text:h>{paragraph}"#).repeat(n);
+    dump_outline(&blocks)
+}
+
+fn dump_outline(blocks: &str) -> Dump {
+    let xml = format!(
+        r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <office:styles/><office:automatic-styles>
+        <style:style style:name="C" style:family="text"><style:text-properties fo:color="#ff0000" fo:font-size="14pt"/></style:style>
+        <style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style>
+        </office:automatic-styles><office:body><office:text>{blocks}</office:text></office:body></office:document>"##
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    let mut add = BatchItem::new("add");
+    add.kind = Some("toc".into());
+    add.parent = Some("/body".into());
+    add.index = Some(0);
+    let source = file.apply(add).unwrap();
+    REPLAYS.set(0);
+    source.file().dump().unwrap()
+}
+
+#[test]
+fn formatted_outlines_share_the_replay_budget() {
+    let blank = create(FileFormat::Odt).unwrap();
+    for (n, paragraph, expected) in [
+        (
+            600,
+            r#"<text:p>t <text:span text:style-name="C">red</text:span> u</text:p>"#,
+            "run",
+        ),
+        (
+            600,
+            r#"<text:p>x<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>NT</text:p></text:note-body></text:note></text:p>"#,
+            "footnote",
+        ),
+        (
+            1500,
+            r#"<text:p text:style-name="P">c</text:p>"#,
+            "paragraph",
+        ),
+    ] {
+        let dump = formatted_outline(n, paragraph);
+        assert_eq!(REPLAYS.get(), 0, "{expected}");
+        assert_eq!(count(&dump, "heading"), n);
+        assert_eq!(count(&dump, "bookmark"), n);
+        assert!(count(&dump, expected) >= n);
+        assert_eq!(count(&dump, "toc"), 1);
+        check_charge(&blank, dump.items(), expected);
+    }
+}
+
+#[test]
+fn an_uncertain_comment_and_outline_share_the_trial_budget() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut commands = json!([
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Body"}},
+        {"command":"add","parent":"/body/p[1]","type":"comment","props":{"text":"&".repeat(80_000)}},
+        {"command":"add","parent":"/body","type":"heading","props":{"text":"Header","level":1}},
+        {"command":"add","parent":"/body","type":"toc","props":{"title":"Contents"}}
+    ]);
+    // More than a window of individual rewrites. The comment already
+    // needs a trial, so its two replays can check the outline too.
+    let p = json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"a".repeat(1030)}});
+    commands
+        .as_array_mut()
+        .unwrap()
+        .extend(std::iter::repeat_n(p, 130));
+    let wire = serde_json::to_vec(&commands).unwrap();
+    let items = from_bytes(&wire, &SourceLimits::default()).unwrap();
+    let file = blank.batch(&items, BatchMode::Atomic).unwrap().into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert!(REPLAYS.get() <= 2, "{} trials", REPLAYS.get());
+    for kind in ["comment", "heading", "toc"] {
+        assert!(
+            dump.items().iter().any(|i| i.kind.as_deref() == Some(kind)),
+            "{kind}"
+        );
+    }
+    check_charge(&blank, dump.items(), "combined");
+}
+
+#[test]
+fn styled_paragraphs_fit_even_without_cached_links() {
+    let body = r#"<text:p><text:span text:style-name="C">red</text:span></text:p>"#.repeat(1800);
+    let xml = format!(
+        r##"<office:document office:mimetype="application/vnd.oasis.opendocument.text" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <office:automatic-styles><style:style style:name="C" style:family="text"><style:text-properties fo:color="#ff0000"/></style:style></office:automatic-styles>
+        <office:body><office:text>{body}<text:h text:outline-level="1">Last</text:h><text:table-of-content text:name="Table of Contents1"><text:table-of-content-source text:outline-level="3"/><text:index-body/></text:table-of-content></office:text></office:body></office:document>"##
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("toc"))
+    );
+    assert_eq!(REPLAYS.get(), 0);
+    check_charge(
+        &create(FileFormat::Odt).unwrap(),
+        dump.items(),
+        "empty index",
+    );
+}
+
+#[test]
+fn a_full_batch_of_coloured_centred_text_needs_no_trial() {
+    let paragraph = r#"<text:p text:style-name="P">t <text:span text:style-name="C">red</text:span> u<text:note text:note-class="footnote"><text:note-body><text:p>NT</text:p></text:note-body></text:note></text:p>"#;
+    let dump = formatted_outline(3000, paragraph);
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(dump.items().len(), 10000);
+    check_charge(&create(FileFormat::Odt).unwrap(), dump.items(), "full");
+}
+
+fn table_report(sections: usize) -> Dump {
+    use std::fmt::Write;
+    let mut body = String::new();
+    let paragraph = format!("<text:p>{}</text:p>", "sample ".repeat(40)).repeat(5);
+    let row = format!(
+        "<table:table-row>{}</table:table-row>",
+        "<table:table-cell><text:p>ordinary cell value</text:p></table:table-cell>".repeat(3)
+    )
+    .repeat(5);
+    for i in 0..sections {
+        write!(body, r#"<text:h text:outline-level="1">Chapter {i}</text:h>{paragraph}<table:table table:name="T{i}"><table:table-column table:number-columns-repeated="3"/>{row}</table:table>"#).unwrap();
+    }
+    dump_outline(&body)
+}
+
+#[test]
+fn table_cell_runs_share_history_in_outline_reports() {
+    let dump = table_report(60);
+    assert_eq!(count(&dump, "heading"), 60);
+    assert_eq!(count(&dump, "toc"), 1);
+    assert_eq!(count(&dump, "table"), 60);
+    assert_eq!(count(&dump, "run"), 900);
+    assert_eq!(REPLAYS.get(), 0);
+    check_charge(&create(FileFormat::Odt).unwrap(), dump.items(), "tables");
+}
+
+#[test]
+fn a_large_table_report_keeps_its_outline() {
+    let dump = table_report(200);
+    assert_eq!(count(&dump, "heading"), 200);
+    assert_eq!(count(&dump, "toc"), 1);
+    assert_eq!(count(&dump, "table"), 200);
+    assert_eq!(REPLAYS.get(), 0);
+}
+
+/// Sections of a heading and a table with `rows` rows of three cells.
+fn cell_report(sections: usize, rows: usize, cell: &str) -> Dump {
+    let cell = format!("<table:table-cell>{cell}</table:table-cell>").repeat(3);
+    let rows = format!("<table:table-row>{cell}</table:table-row>").repeat(rows);
+    let blocks: String = (0..sections)
+        .map(|i| format!(r#"<text:h text:outline-level="1">Chapter {i}</text:h><text:p>Some words</text:p><table:table table:name="T{i}"><table:table-column table:number-columns-repeated="3"/>{rows}</table:table>"#))
+        .collect();
+    dump_outline(&blocks)
+}
+
+#[test]
+fn formatted_cells_and_many_small_tables_need_no_trial() {
+    for (sections, rows, cell) in [
+        (
+            60,
+            5,
+            r#"<text:p text:style-name="P">centred cell</text:p>"#,
+        ),
+        (
+            60,
+            5,
+            "<text:p>first line</text:p><text:p>second line</text:p>",
+        ),
+        (300, 1, "<text:p>value</text:p>"),
+    ] {
+        let dump = cell_report(sections, rows, cell);
+        assert_eq!(REPLAYS.get(), 0, "{cell}");
+        assert_eq!(count(&dump, "heading"), sections, "{cell}");
+        assert_eq!(count(&dump, "toc"), 1, "{cell}");
+        assert_eq!(count(&dump, "table"), sections, "{cell}");
+    }
+}
+
+/// Coloured paragraphs behind each of some headings.
+fn coloured(headings: usize, paragraphs: usize) -> Dump {
+    let blocks: String = (0..headings)
+        .map(|i| {
+            let n = paragraphs / headings + usize::from(i < paragraphs % headings);
+            format!(r#"<text:h text:outline-level="1">Head {i}</text:h>"#)
+                + &r#"<text:p><text:span text:style-name="C">red</text:span></text:p>"#.repeat(n)
+        })
+        .collect();
+    dump_outline(&blocks)
+}
+
+#[test]
+fn cached_lines_and_then_headings_give_way_to_formatting() {
+    for (headings, paragraphs, kept, indexes) in [
+        (150, 4800, 150, 1),
+        (600, 4350, 600, 1),
+        (40, 4950, 40, 1),
+        // The text and 60 headings need 10,021 commands.
+        (60, 4980, 39, 0),
+    ] {
+        let dump = coloured(headings, paragraphs);
+        assert_eq!(REPLAYS.get(), 0);
+        let colours = dump.items().iter().filter(|item| {
+            let props = item.props.as_ref();
+            props.is_some_and(|props| props.get(crate::Key::wire("color")).is_some())
+        });
+        assert_eq!(colours.count(), paragraphs);
+        assert_eq!(count(&dump, "heading"), kept);
+        assert_eq!(count(&dump, "toc"), indexes);
+        assert!(dump.items().len() <= 10_000);
+        let warned = |text: &str| dump.warnings().iter().any(|w| w.message().contains(text));
+        assert!(warned("cached entries of the toc at /toc[1]"));
+        assert_eq!(
+            warned(
+                "skipped 21 headings to stay within replay limits: /body/h[40], /body/h[41], /body/h[42], ..."
+            ),
+            kept < headings
+        );
+        if kept < headings {
+            check_charge(&create(FileFormat::Odt).unwrap(), dump.items(), "colours");
+        }
+    }
+}
+
+#[test]
+fn text_without_room_for_an_outline_keeps_the_cached_lines() {
+    let dump = coloured(100, 5000);
+    // As without an outline: a paragraph and a run for each coloured
+    // paragraph, and a paragraph and a link for each cached line.
+    assert_eq!(count(&dump, "paragraph"), 5100);
+    assert_eq!(count(&dump, "hyperlink"), 100);
+    assert_eq!(count(&dump, "heading") + count(&dump, "toc"), 0);
+    let warned = |text: &str| dump.warnings().iter().any(|w| w.message().contains(text));
+    assert!(warned("skipped 100 headings"));
+    assert!(warned("skipped the toc at /toc[1]"));
+    assert!(!warned("cached entries"));
+}
+
+#[test]
+fn cached_lines_stay_when_only_a_part_of_the_outline_would_replace_them() {
+    let mut plan = Plan {
+        cached: true,
+        ..Plan::default()
+    };
+    let heading = Props::new().with(crate::Key::wire("text"), "Head");
+    plan.pending = vec![item("heading", heading); 20];
+    let text = |n: usize| {
+        let props = Props::new().with(crate::Key::wire("text"), "Text");
+        vec![item("paragraph", props); n]
+    };
+    assert!(plan.next_cache(&text(9_980), 0, false).is_none());
+    // The text with its lines fits, so the outline must fit as a whole.
+    let next = plan.next_cache(&text(9_990), 0, false);
+    assert!(next == Some(Cache::Omit { all: true }));
+    plan.cache = Cache::Omit { all: true };
+    assert!(plan.next_cache(&text(9_990), 0, false) == Some(Cache::Only));
+    // The text with its lines does not fit, so some headings are better.
+    plan.cache = Cache::Keep;
+    let next = plan.next_cache(&text(10_010), 0, false);
+    assert!(next == Some(Cache::Omit { all: false }));
+    plan.cache = Cache::Omit { all: false };
+    assert!(plan.next_cache(&text(9_990), 0, false).is_none());
+    assert!(plan.next_cache(&text(10_000), 0, false) == Some(Cache::Only));
+}
+
+#[test]
+fn a_history_without_room_is_found_without_a_trial() {
+    let mut seed = 7_u32;
+    let mut word = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        format!("{seed:08x}")
+    };
+    let blocks: String = (0..100)
+        .map(|i| {
+            let text: String = (0..12_000).map(|_| word()).collect();
+            format!(r#"<text:h text:outline-level="1">Head {i}</text:h><text:p>{text}</text:p>"#)
+        })
+        .collect();
+    let dump = dump_outline(&blocks);
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(count(&dump, "heading") + count(&dump, "toc"), 0);
+    assert_eq!(count(&dump, "paragraph"), 200);
+}
+
+#[test]
+fn outline_headings_take_precedence_over_cached_links() {
+    let dump = formatted_outline(3330, "<text:p>Body text</text:p>");
+    assert_eq!(count(&dump, "heading"), 3330);
+    assert_eq!(count(&dump, "toc"), 1);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("cached entries") && w.message().contains("/toc[1]"))
+    );
+    assert!(dump.items().len() <= 10000);
+    check_charge(
+        &create(FileFormat::Odt).unwrap(),
+        dump.items(),
+        "near limit",
+    );
+}
+
+#[test]
+fn a_table_at_the_command_limit_leaves_room_for_headings() {
+    let plain = r#"<text:h text:outline-level="1">Header</text:h><text:p>Text</text:p>"#;
+    let mut body = plain.repeat(2499);
+    let cell = "<table:table-cell><text:p>Value</text:p></table:table-cell>";
+    body.push_str(&format!(
+        r#"<table:table table:name="Last"><table:table-row>{}</table:table-row></table:table>"#,
+        cell.repeat(5)
+    ));
+    let dump = dump_outline(&body);
+    assert_eq!(count(&dump, "heading"), 2499);
+    assert_eq!(count(&dump, "table"), 1);
+    assert_eq!(count(&dump, "run"), 5);
+    assert_eq!(count(&dump, "toc"), 1);
+    assert!(dump.items().len() <= 10_000);
+    check_charge(
+        &create(FileFormat::Odt).unwrap(),
+        dump.items(),
+        "cell boundary",
+    );
+}

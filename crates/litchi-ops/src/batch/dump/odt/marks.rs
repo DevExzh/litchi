@@ -11,10 +11,11 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
     pub(in crate::batch::dump) contents: Option<Box<super::toc::Plan>>,
+    pub(in crate::batch::dump) cache: super::toc::Cache,
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
-    pub(super) comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
+    comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
     // Source ends of additional replay runs, in document order.
     pub(super) extra_runs: Vec<usize>,
     // Path, trailing edge, column rather than page.
@@ -238,11 +239,18 @@ pub(in crate::batch::dump) fn defer_break(
     });
 }
 
+impl Marks {
+    /// The commands that wait until the text is complete.
+    pub(super) fn waiting(&self) -> usize {
+        self.comments.len() + self.breaks.len()
+    }
+}
+
 /// Append comments and breaks after all commands that reconstruct the document.
 /// Every reply depends only on an earlier comment, so any prefix is valid.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
-        return super::toc::finish(out, out.items.len());
+        return super::toc::finish(out);
     }
     // A flattened native list inserts paragraphs in the replay. Shift
     // absolute range endpoints past all list paragraphs preceding them.
@@ -277,21 +285,22 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         let kind = if column { "column" } else { "page" };
         out.set(&path, Props::new().with(crate::Key::wire(key), kind));
     }
-    super::toc::finish(out, before);
-    if requested > count && out.items.len().saturating_sub(before) < requested {
+    super::metadata::limits::settle_tail(out, before);
+    if requested > count && out.items.len() - before < requested {
         warn(
             out,
             8192,
             "dump skipped ODT breaks to stay within the replay limits",
         );
     }
-    if out.items.len().saturating_sub(before) < count {
+    if out.items.len() - before < count {
         warn(
             out,
             64,
             "dump skipped ODT comments to stay within the replay limits",
         );
     }
+    super::toc::finish(out);
 }
 
 #[inline(never)]

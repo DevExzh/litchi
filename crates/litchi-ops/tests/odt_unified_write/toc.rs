@@ -738,15 +738,20 @@ fn cached_links_and_rich_runs_count_towards_the_operation_limit() {
                 .iter()
                 .filter(|item| item.kind.as_deref() == Some("heading"))
                 .count(),
-            n
+            // The coloured text keeps its runs, and headings take what is left.
+            if n == 3400 { n } else { 999 }
         );
-        if n == 3000 {
-            assert!(
-                dump.warnings()
-                    .iter()
-                    .any(|w| w.property_wire() == Some("color"))
-            );
-        }
+        assert_eq!(
+            dump.warnings().iter().any(|w| w
+                .message()
+                .contains("skipped 2001 headings to stay within replay limits: /body/h[1000]")),
+            n == 3000
+        );
+        assert!(
+            dump.warnings()
+                .iter()
+                .all(|w| w.property_wire() != Some("color"))
+        );
         let expected = if n == 3400 { "plain" } else { "first red last" };
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let done = create(FileFormat::Odt)

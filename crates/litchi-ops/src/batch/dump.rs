@@ -1480,7 +1480,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut warned_layout = false;
     #[cfg(feature = "odt")]
     if out.format == FileFormat::Odt {
-        out.marks.contents = odt::toc::Plan::start(body, &mut out.warnings);
+        out.marks.contents = odt::toc::Plan::start(body, out.marks.cache, &mut out.warnings);
     }
     for child in children(body) {
         let child = child?;
@@ -1595,19 +1595,11 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         doc::limit_run_settings(out);
     }
     #[cfg(feature = "odt")]
-    odt::group(out, first_item);
-    #[cfg(feature = "odt")]
-    if _lists
-        && native
-        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-    {
-        out.items.truncate(first_item);
-        out.warnings.truncate(warnings);
-        out.omitted_odt = 0;
-        out.marks = Default::default();
-        out.list_counts.0.clear();
-        out.list_counts.1 = None;
-        return self::body(out, body, path, doc, false);
+    if out.format == FileFormat::Odt {
+        let start = (first_item, warnings);
+        if let Some(lists) = odt::complete(out, start, _lists, native) {
+            return self::body(out, body, path, doc, lists);
+        }
     }
     Ok(())
 }

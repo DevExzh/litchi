@@ -1,20 +1,39 @@
-//! Keep cached paragraphs as the required replay. After the text and its
-//! marks, restore headings and wrap those paragraphs in an outline index.
+//! Keep the text that a dump without an outline has as the required replay.
+//! After it and its marks, restore headings and wrap the cached paragraphs in
+//! an index, as far as an estimate shows room. Nothing is replayed for that.
+pub(super) mod room;
+#[cfg(test)]
+mod tests;
+
 use super::{BatchItem, Node, Out, Props, Result, metadata};
 use crate::{Code, Error, Key};
 use litchi_odt::body::{Attribute, Kind, Parts};
 use std::ops::Range;
+
+/// What happens to the lines that an index shows. A refresh makes them again,
+/// so they give way first when there is no room for the whole outline.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(in crate::batch::dump) enum Cache {
+    #[default]
+    Keep,
+    /// `all`: only if that makes room for the whole outline, because the text
+    /// with the lines fits. Otherwise any part of the outline is a gain.
+    Omit { all: bool },
+    /// Even without them the text leaves no room, so keep them as plain
+    /// text and leave the outline out.
+    Only,
+}
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Plan {
     indexes: Vec<(Range<usize>, Props<'static>, usize)>,
     pending: Vec<BatchItem<'static>>,
     bookmarks: Vec<BatchItem<'static>>,
-    // The optional document set and the number of its required keys.
-    pub(super) settings: Option<(usize, usize)>,
     headings: usize,
     anchor: usize,
-    omit_cache: bool,
+    cache: Cache,
+    /// Whether an index has lines that can be left out.
+    cached: bool,
     skip_until: usize,
     seen: usize,
     origins: Vec<(usize, usize)>,
@@ -28,75 +47,18 @@ fn item(kind: &'static str, props: Props<'static>) -> BatchItem<'static> {
     item
 }
 
-// Count the paragraph and its inline adds before assigning replay paths.
-// The first plain run can travel with its paragraph. Keep the cache if
-// omitting optional marks alone would fit the original body commands.
-fn needs_body_room(body: litchi_odt::body::Body<'_>, limit: usize) -> bool {
-    let mut packed = 1; // dump declaration
-    let mut required = 1;
-    let mut outline = 1 + body.contents_ranges().len();
-    for p in body.root().children() {
-        if p.kind() == Kind::Heading {
-            outline += 1;
-            continue;
-        }
-        if p.kind() == Kind::Table {
-            // The table add supplies one empty paragraph per cell.
-            // Populated cells still need at least one text command.
-            let mut cells = 0;
-            for row in p.children().filter(|r| r.kind() == Kind::Row) {
-                for cell in row.children().filter(|c| c.kind() == Kind::Cell) {
-                    if cell.children().any(|part| {
-                        part.kind() == Kind::Paragraph && part.children().any(|c| c.kind().is_run())
-                    }) {
-                        cells += 1;
-                    }
-                }
-            }
-            let commands = 1 + cells;
-            required += commands;
-            packed += commands;
-            outline += commands;
-            continue;
-        }
-        if p.kind() != Kind::Paragraph {
-            continue;
-        }
-        outline += 1;
-        packed += 1;
-        required += 1;
-        for (i, child) in p.children().enumerate() {
-            match child.kind() {
-                Kind::Hyperlink | Kind::Text | Kind::Span => {
-                    required += 1;
-                    outline += usize::from(child.kind() == Kind::Hyperlink);
-                    if i != 0 || child.kind() != Kind::Text {
-                        packed += 1;
-                    }
-                },
-                Kind::Footnote | Kind::Endnote | Kind::Bookmark => packed += 1,
-                _ => {},
-            }
-        }
-    }
-    // Keep room for the headings even when the cached links alone
-    // would leave just a handful of commands.
-    required > limit && packed.max(outline) > limit
-}
-
 impl Plan {
     pub(in crate::batch::dump) fn start(
         node: &Node<'_>,
+        cache: Cache,
         warnings: &mut Vec<Error>,
     ) -> Option<Box<Self>> {
         let body = node.as_odt()?.leaf()?.body();
         if body.contents_ranges().len() == 0 {
             return None;
         }
-        let limit = crate::transaction::SemanticLimits::default().max_operations();
-        let omit_cache = body.len() >= limit && needs_body_room(body, limit);
         let mut plan = Self {
-            omit_cache,
+            cache,
             ..Self::default()
         };
         let Ok(parts) = Parts::contents(body) else {
@@ -116,7 +78,7 @@ impl Plan {
                 .with(Key::wire("pageNumbers"), toc.page_numbers())
                 .with(Key::wire("hyperlinks"), toc.links());
             if let Some(title) = toc.title() {
-                if title.len() > super::marks::MAX_TEXT {
+                if !room::takes(&title) {
                     skipped(warnings, ordinal);
                     continue;
                 }
@@ -144,68 +106,34 @@ impl Plan {
         Some(Box::new(plan))
     }
 
-    // Spend fewer commands on short direct runs before sacrificing a
-    // heading. Never merge through a mark, a link or a comment endpoint.
-    pub(super) fn reserve_headings(
+    /// Whether the written body and the outline need another way to treat the
+    /// cached lines. `marks` commands follow the body before the outline.
+    /// A `crowded` body had too many commands and may have lost notes.
+    pub(super) fn next_cache(
         &self,
-        items: &mut Vec<BatchItem<'static>>,
-        warnings: &mut Vec<Error>,
-    ) {
-        let mut excess = (items.len() + self.pending.len() + self.indexes.len())
-            .saturating_sub(crate::transaction::SemanticLimits::default().max_operations());
-        if excess == 0 {
-            return;
+        items: &[BatchItem<'static>],
+        marks: usize,
+        crowded: bool,
+    ) -> Option<Cache> {
+        if !self.cached || self.cache == Cache::Only {
+            return None;
         }
-        let mut color = false;
-        let mut size = false;
-        items.dedup_by(|run, paragraph| {
-            if excess == 0
-                || run.kind.as_deref() != Some("run")
-                || paragraph.kind.as_deref() != Some("paragraph")
-                || paragraph.parent.as_deref() != Some("/body")
-                || !run
-                    .parent
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("/body/p["))
-            {
-                return false;
-            }
-            let Some(props) = &run.props else {
-                return false;
-            };
-            if props
-                .iter()
-                .any(|(k, _)| !matches!(k.as_str(), "text" | "color" | "size"))
-            {
-                return false;
-            }
-            let normalized = crate::batch::inline_text_props(props);
-            let Some(text) = normalized
-                .get(crate::keys::TEXT)
-                .and_then(crate::PropValue::as_text)
-            else {
-                return false;
-            };
-            let target = paragraph.props.get_or_insert_default();
-            let start = target
-                .get(crate::keys::TEXT)
-                .and_then(crate::PropValue::as_text)
-                .unwrap_or("");
-            if start.len() + text.len() > 1024 {
-                return false;
-            }
-            let joined = format!("{start}{text}");
-            target.retain(&mut |key, _| key != "text");
-            target.push(Key::wire("text"), joined);
-            color |= props.get(Key::wire("color")).is_some();
-            size |= props.get(Key::wire("size")).is_some();
-            excess -= 1;
-            true
-        });
-        for (lost, key) in [(color, "color"), (size, "size")] {
-            if lost {
-                warnings.push(Error::new(Code::UnsupportedProperty, format!("dump skipped some run {key} formatting to keep the headings within the replay limits")).with_property_wire(key));
-            }
+        let outline = self.pending.len() + self.indexes.len();
+        let wanted = match self.cache {
+            Cache::Omit { all: false } => outline.min(1),
+            _ => outline,
+        };
+        let settled = |wanted: usize, marks: usize| {
+            let added = &self.pending[..wanted.min(self.pending.len())];
+            items.len() + marks + wanted <= operations()
+                && room::fitting(items.iter().chain(added), marks) == items.len() + added.len()
+        };
+        match self.cache {
+            Cache::Keep if crowded || !settled(wanted, marks) => {
+                Some(Cache::Omit { all: settled(0, 0) })
+            },
+            Cache::Omit { .. } if !settled(wanted, marks) => Some(Cache::Only),
+            _ => None,
         }
     }
 
@@ -251,7 +179,8 @@ impl Plan {
                 skipped(warnings, ordinal);
                 continue;
             }
-            if self.omit_cache {
+            self.cached = true;
+            if matches!(self.cache, Cache::Omit { .. }) {
                 warnings.push(Error::new(Code::UnsupportedElement,
                     format!("dump skipped cached entries of the toc at /toc[{ordinal}] to stay within replay limits")));
                 self.skip_until = range.end;
@@ -278,7 +207,7 @@ impl Plan {
                 return Ok(true);
             };
             let text = super::super::text(node)?;
-            if text.len() > super::marks::MAX_TEXT {
+            if !room::takes(&text) {
                 warnings.push(Error::new(
                     Code::UnsupportedElement,
                     format!("dump skipped the heading at {}", node.positional_path()),
@@ -339,9 +268,34 @@ impl Plan {
     }
 }
 
-pub(super) fn finish(out: &mut Out, required: usize) {
+fn operations() -> usize {
+    crate::transaction::SemanticLimits::default().max_operations()
+}
+
+/// Whether the estimate for a document with an index settles that the commands
+/// so far replay. The shared packages of its body need no trial then.
+pub(super) fn fits(out: &Out) -> bool {
+    out.marks.contents.is_some()
+        && out.items.len() <= operations()
+        && !out.items.iter().any(large_comment)
+        && room::fitting(out.items.iter(), 0) == out.items.len()
+}
+
+/// A long field of a comment can reach the patch limit once it is escaped.
+fn large_comment(item: &BatchItem<'static>) -> bool {
+    let texts = item.props.iter().flat_map(|props| props.iter());
+    item.kind.as_deref() == Some("comment")
+        && texts
+            .filter_map(|(_, value)| value.as_text())
+            .map(str::len)
+            .sum::<usize>()
+            > 64 * 1024
+}
+
+/// Append the outline as far as the estimate shows room for it.
+pub(super) fn finish(out: &mut Out) {
     let Some(mut plan) = out.marks.contents.take() else {
-        return metadata::limits::settle_tail(out, required, out.items.len(), None);
+        return;
     };
     while let Some((_, props, ordinal)) = plan.indexes.pop() {
         if props.get(Key::wire("count")).is_some() {
@@ -352,11 +306,13 @@ pub(super) fn finish(out: &mut Out, required: usize) {
         }
     }
     let before = out.items.len();
-    let mut indexes = crate::transaction::SemanticLimits::default()
-        .max_operations()
-        .saturating_sub(before + plan.headings);
+    let room = match plan.cache {
+        Cache::Only => 0,
+        _ => operations().saturating_sub(before),
+    };
     // Keep wire order: an empty index and the following heading can
     // share an anchor. Spare slots go to indexes, then to bookmarks.
+    let mut indexes = room.saturating_sub(plan.headings);
     for (item, origin) in plan.pending.into_iter().zip(&mut plan.origins) {
         if origin.0 != 0 {
             if indexes == 0 {
@@ -369,23 +325,44 @@ pub(super) fn finish(out: &mut Out, required: usize) {
         out.items.push(item);
     }
     plan.origins.retain(|&pair| pair != (0, 0));
-    let count = plan.origins.len() + plan.bookmarks.len();
+    let outline = plan.origins.len();
+    let marks = plan.bookmarks.len();
     out.items.extend(plan.bookmarks);
-    metadata::limits::settle_tail(out, required, before, plan.settings);
-    let kept = out.items.len().saturating_sub(before);
+    let kept = match room.min(outline + marks) {
+        0 => 0,
+        room => room::fitting(out.items[..before + room].iter(), 0).saturating_sub(before),
+    };
+    out.items.truncate(before + kept);
+    let mut headings = Vec::new();
     for &(toc, heading) in plan.origins.iter().skip(kept) {
         if toc != 0 {
             skipped(&mut out.warnings, toc);
         } else {
-            out.warnings.push(Error::new(
-                Code::UnsupportedElement,
-                format!(
-                    "dump skipped the heading at /body/h[{heading}] to stay within replay limits"
-                ),
-            ));
+            headings.push(heading);
         }
     }
-    if kept < count && count > plan.origins.len() {
+    if !headings.is_empty() {
+        let mut places: Vec<_> = headings
+            .iter()
+            .take(3)
+            .map(|n| format!("/body/h[{n}]"))
+            .collect();
+        if headings.len() > places.len() {
+            places.push("...".into());
+        }
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!(
+                "dump skipped {} to stay within replay limits: {}",
+                match headings.len() {
+                    1 => "1 heading".into(),
+                    n => format!("{n} headings"),
+                },
+                places.join(", ")
+            ),
+        ));
+    }
+    if marks > 0 && kept < outline + marks {
         metadata::warn(
             out,
             "dump skipped ODT heading bookmarks to stay within replay limits",
