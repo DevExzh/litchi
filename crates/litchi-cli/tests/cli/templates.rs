@@ -110,3 +110,30 @@ fn copying_an_office_template_changes_only_the_main_content_type() {
         assert!(std::fs::read(&source).unwrap() == bytes);
     }
 }
+
+#[test]
+fn force_cannot_overwrite_the_template_through_an_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.docx");
+    let template = fixture("microsoft-office/word/word-layout-extensions.dotx");
+    std::fs::copy(&template, &source).unwrap();
+    let link = dir.path().join("link.docx");
+    std::fs::hard_link(&source, &link).unwrap();
+    let refuse = |path: &std::path::Path| {
+        let result = expect(4, ["create", arg(path), "--from", arg(&source), "--force"]);
+        assert!(result.stderr.contains("same file"), "{}", result.stderr);
+        assert!(
+            std::fs::read(&template).unwrap()
+                == std::fs::read(path.with_extension("docx")).unwrap()
+        );
+    };
+    refuse(&source);
+    refuse(&dir.path().join("source"));
+    refuse(&link);
+    #[cfg(unix)]
+    {
+        let symlink = dir.path().join("alias.docx");
+        std::os::unix::fs::symlink(&source, &symlink).unwrap();
+        refuse(&symlink);
+    }
+}

@@ -341,6 +341,15 @@ fn file_identity(file: &File) -> io::Result<TempIdentity> {
     }
 }
 
+#[doc(hidden)]
+pub fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    let id = |p: &Path| file_identity(&File::open(p)?);
+    #[cfg(not(windows))]
+    let id = |p: &Path| identity_from_metadata(&fs::metadata(p)?);
+    Ok(id(a)? == id(b)?)
+}
+
 fn path_identity(path: &Path) -> io::Result<TempIdentity> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.file_type().is_file() {

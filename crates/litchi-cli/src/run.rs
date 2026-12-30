@@ -359,6 +359,16 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     if path.extension().is_none() {
         path.set_extension(&kind);
     }
+    if let Some(source) = &args.from
+        && path.try_exists()?
+        && litchi_core::atomic::same_file(source, &path)?
+    {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "the template and destination refer to the same file",
+        )
+        .with_suggestion("choose a different destination for the new document"));
+    }
     let overwrite = if args.force {
         Overwrite::Replace
     } else {
