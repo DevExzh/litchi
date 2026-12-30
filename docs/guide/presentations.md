@@ -698,6 +698,39 @@ Speaker notes at `/slide[1]/notes` take `text`, `direction` (`ltr` or `rtl`)
 and `lang`, which apply to all of the notes. Read them back on the paragraphs
 and runs of the notes, such as `/slide[1]/notes/paragraph[1]`.
 
+## Audio and video in PPT
+
+Use `add` on a slide with `audio`, `video` or `media`. The last takes its kind
+from the file. Supply `src` (also `path`), an optional `poster` image and the
+usual `name`, `alt`, `x`, `y`, `width` and `height`. Use `set` on the same
+frame to change its source or poster. Keep the same kind of media when
+replacing a clip.
+
+A local WAV file or a base64 `data:audio/wav` URI embeds the samples.
+PPT stores movies and other sounds such as MP3 and MIDI as links. To link
+a WAV too, prefix its path with `link:`. Use a path that PowerPoint can
+open on the playback computer. Keep the linked files with the presentation.
+Litchi stores the path without opening it. A dump also keeps these links.
+Read `mediaType`, `linked` and, for a link, `target` on the media frame.
+
+```sh
+litchi add talk.ppt '/slide[1]' --type audio --prop src=intro.wav --prop autoPlay=true
+litchi add talk.ppt '/slide[1]' --type video --prop 'src=C:\Movies\tour.mp4' --prop poster=tour.png
+litchi set talk.ppt '/slide[1]/audio[1]' --prop volume=60 --prop loop=true --prop stopAfterSlides=3
+litchi remove talk.ppt '/slide[1]/video[1]'
+```
+
+Set `autoPlay` (also `autoStart`) to start on slide entry or leave it false
+to play on click. `loop` repeats the clip, `rewind` returns it to the start
+and `hide` hides the frame while stopped. `volume` uses the PPTX scale below.
+Use `playAcrossSlides=true` to continue across slides, or `stopAfterSlides`
+for an explicit count up to 999. Zero stops playback on slide advance.
+Use `/slide[1]/media[1]` for the first clip of either kind. Replacing the
+`src` of its `picture` instead converts the frame to an ordinary picture.
+
+Earlier incremental saves can keep replaced and removed media in the
+file. Save a fresh copy in PowerPoint before sharing it.
+
 ## Audio and video in PPTX
 
 Add a `video` or `audio` to a slide with `src` and a `poster` image. Set its
