@@ -445,14 +445,125 @@ fn sheet_and_name_renames_keep_qualified_links() {
 }
 
 #[test]
-fn sheet_removal_checks_only_surviving_links() {
+fn sheet_removal_keeps_surviving_links() {
     let book = link(&two_sheets(), "/Other", "A1", "#'Data'!A1");
-    let err = book.remove("/Data").unwrap_err();
-    assert!(err.message().contains("hyperlink"), "{err}");
+    let removed = book.remove("/Data").unwrap();
+    assert_eq!(
+        property(&removed, "/Other/A1", "link").as_deref(),
+        Some("#'Data'!A1")
+    );
     book.remove("/Other").unwrap();
     link(&two_sheets(), "/Data", "A1", "#Data!A1")
         .remove("/Data")
         .unwrap();
+}
+
+#[test]
+fn sheet_removal_reindexes_names_and_keeps_only_reachable_locals() {
+    let mut book = two_sheets();
+    for (name, scope) in [
+        ("Unused", "Data"),
+        ("Kept", "Data"),
+        ("GlobalValue", "workbook"),
+    ] {
+        book = book
+            .add(
+                "/",
+                NewNode::wire("namedrange")
+                    .prop(Key::wire("name"), name)
+                    .prop(Key::wire("scope"), scope)
+                    .prop(Key::wire("ref"), "Data!$A$1")
+                    .prop(Key::wire("comment"), name),
+            )
+            .unwrap()
+            .file;
+    }
+    for (path, formula) in [
+        ("/Data/B1", "Unused+1"),
+        ("/Other/A1", "Data!A1"),
+        ("/Other/A2", "Data!Kept+GlobalValue"),
+    ] {
+        book = book
+            .set(path, props! {Key::wire("formula")=>formula})
+            .unwrap();
+    }
+    let bytes = book.to_bytes().unwrap();
+    let commit = book.edit(|tx| tx.remove("/Data")).unwrap();
+    let output = commit.file().to_bytes().unwrap();
+    let saved = litchi_ops::open_bytes(output.clone()).unwrap();
+    assert_eq!(saved.query("namedrange").unwrap().count(), 2);
+    assert_eq!(
+        property(&saved, "/Other/A1", "formula").as_deref(),
+        Some("#REF!A1")
+    );
+    assert_eq!(
+        property(&saved, "/Other/A2", "formula").as_deref(),
+        Some("Kept+GlobalValue")
+    );
+    for name in ["Kept", "GlobalValue"] {
+        let path = format!("/namedrange[{name}]");
+        assert_eq!(
+            property(&saved, &path, "scope").as_deref(),
+            Some("workbook")
+        );
+        assert_eq!(property(&saved, &path, "ref").as_deref(), Some("#REF!$A$1"));
+        assert_eq!(property(&saved, &path, "comment").as_deref(), Some(name));
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let mut item = litchi_ops::BatchItem::new("remove");
+        item.path = Some("/Data".into());
+        assert_eq!(
+            book.batch(vec![item], mode)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            output
+        );
+    }
+}
+
+#[test]
+fn sheet_removal_uses_an_existing_workbook_name_on_collision() {
+    let mut book = two_sheets();
+    for (name, scope, value) in [("Rate", "Data", "10"), ("rate", "workbook", "17")] {
+        book = book
+            .add(
+                "/",
+                NewNode::wire("namedrange")
+                    .prop(Key::wire("name"), name)
+                    .prop(Key::wire("scope"), scope)
+                    .prop(Key::wire("ref"), value),
+            )
+            .unwrap()
+            .file;
+    }
+    let book = book
+        .set("/Other/A1", props! { Key::wire("formula")=>"Data!Rate+1" })
+        .unwrap();
+    let removed = book.remove("/Data").unwrap();
+    assert_eq!(removed.query("namedrange").unwrap().count(), 1);
+    assert_eq!(
+        property(&removed, "/namedrange[1]", "ref").as_deref(),
+        Some("17")
+    );
+    assert_eq!(
+        property(&removed, "/Other/A1", "formula").as_deref(),
+        Some("rate+1")
+    );
 }
 
 #[test]
@@ -702,7 +813,18 @@ fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
                 .set(path, props! {Key::wire("NaMe")=>"Renamed"})
                 .unwrap_err();
             assert_eq!(err.property_wire(), Some("NaMe"));
-            assert!(file.remove(path).is_err());
+            if path == "/Data" {
+                let after = file.remove(path).unwrap();
+                let (at, key) = if in_name {
+                    ("/namedrange[Jump]", "ref")
+                } else {
+                    ("/Other/A1", "formula")
+                };
+                assert_eq!(property(&after, at, key), property(&file, at, key));
+                assert!(property(&after, at, key).unwrap().contains(dest));
+            } else {
+                assert!(file.remove(path).is_err());
+            }
         }
     }
 }

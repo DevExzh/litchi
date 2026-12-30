@@ -36,15 +36,36 @@ fn object_tokens(data: &[u8]) -> Option<&[u8]> {
 
 /// None means a formula could not be framed and the name must be kept.
 pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Option<bool> {
+    visit(workbook, 0..0, &mut |_, ordinal, _| ordinal >= first)
+}
+
+/// Report the owning name (zero for other records), referenced ordinal
+/// and its position in the stream. An assembled object or table formula
+/// may be read from a separate buffer and has no writable position.
+pub(in crate::cell_values) fn visit(
+    workbook: &[u8],
+    skip: std::ops::Range<usize>,
+    accept: &mut dyn FnMut(usize, u32, Option<usize>) -> bool,
+) -> Option<bool> {
     let records = raw_records(workbook).ok()?;
     let links = extern_sheets(workbook, &records).ok()?;
     let mut tables = None;
+    let mut name = 0;
     for (i, record) in records.iter().enumerate() {
+        if skip.contains(&record.start) {
+            continue;
+        }
         let kind = record.kind;
+        let owner = if kind == LBL {
+            name += 1;
+            name
+        } else {
+            0
+        };
         let p = &workbook[record.start + 4..record.end];
         let mut used = false;
         let mut scan = |tokens: &[u8]| -> Option<()> {
-            visit_formula_names(tokens, kind, &mut |xti, ordinal| {
+            visit_formula_names(tokens, kind, &mut |xti, ordinal, offset| {
                 // External names use the external book's own ordinal space.
                 let local = xti.is_none_or(|index| {
                     links
@@ -52,7 +73,13 @@ pub(crate) fn references_name_from(workbook: &[u8], first: u32) -> Option<bool> 
                         .get(usize::from(index))
                         .is_none_or(|&(book, _, _)| Some(book) == links.self_book)
                 });
-                used |= local && ordinal >= first;
+                if local {
+                    let at = workbook
+                        .as_ptr_range()
+                        .contains(&tokens.as_ptr())
+                        .then(|| tokens.as_ptr().addr() - workbook.as_ptr().addr() + offset);
+                    used |= accept(owner, ordinal, at);
+                }
             })
             .ok()
         };

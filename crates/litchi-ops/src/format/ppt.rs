@@ -278,8 +278,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Insert at a grid edge outside merged cells",
-        reason: "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -288,8 +288,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Insert at a grid edge outside merged cells",
-        reason: "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To insert across merged cells, use an ungrouped native table without rotation or flips.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -298,8 +298,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Select a single row or column that leaves a visible grid",
-        reason: "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -308,8 +308,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Select a single row or column that leaves a visible grid",
-        reason: "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first.",
+        follow_up: "Use a top-level table with a visible grid",
+        reason: "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column.",
     },
     GapSpec {
         subject: Subject::OperationWire {

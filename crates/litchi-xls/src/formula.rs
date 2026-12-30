@@ -192,6 +192,14 @@ impl FormulaContext {
 
     fn sheet_prefix(&self, extern_sheet: u16) -> Option<String> {
         let reference = self.extern_sheets.get(usize::from(extern_sheet))?;
+        if (reference.first_sheet, reference.last_sheet) == (-1, -1)
+            && matches!(
+                self.sup_books.get(usize::from(reference.sup_book)),
+                Some(SupBookKind::Internal)
+            )
+        {
+            return Some("#REF!".into());
+        }
         let first = usize::try_from(reference.first_sheet).ok()?;
         let last = usize::try_from(reference.last_sheet).ok()?;
         match self.sup_books.get(usize::from(reference.sup_book))? {
