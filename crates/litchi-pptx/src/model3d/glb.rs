@@ -49,6 +49,43 @@ fn offset(obj: &Value) -> Result<usize> {
         .map(Option::unwrap_or_default)
 }
 
+// PowerPoint opens quantised geometry but can fail the entire PDF export.
+// An extension declaration alone does not tell us how vertices are stored.
+fn vertex_attributes(doc: &Value) -> Result<()> {
+    let accessors = list(doc, "accessors")?;
+    for mesh in list(doc, "meshes")? {
+        for primitive in list(mesh, "primitives")? {
+            for attributes in
+                std::iter::once(&primitive["attributes"]).chain(list(primitive, "targets")?)
+            {
+                let Some(map) = attributes.as_object() else {
+                    continue;
+                };
+                let mut rejected: Option<&str> = None;
+                for (name, id) in map {
+                    let vector = matches!(name.as_str(), "POSITION" | "NORMAL" | "TANGENT");
+                    if !vector && !name.starts_with("TEXCOORD_") {
+                        continue;
+                    }
+                    let accessor = accessors
+                        .get(index(id)?)
+                        .ok_or_else(|| invalid("missing GLB vertex accessor"))?;
+                    let component = index(&accessor["componentType"])?;
+                    if component != 5126 && (vector || matches!(component, 5120 | 5122)) {
+                        rejected = Some(rejected.map_or(name.as_str(), |s| s.min(name.as_str())));
+                    }
+                }
+                if let Some(name) = rejected {
+                    return Err(invalid(format!(
+                        "PowerPoint cannot render quantised {name} vertices. Export the GLB without mesh quantisation."
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn resources(doc: &Value, bin: usize) -> Result<()> {
     let buffers = list(doc, "buffers")?;
     for entry in buffers.iter().chain(list(doc, "images")?) {
@@ -142,7 +179,6 @@ pub(super) fn document(bytes: &[u8]) -> Result<Value> {
     if kind != b"JSON" {
         return Err(invalid("GLB must begin with a JSON chunk"));
     }
-    let text = std::str::from_utf8(json).map_err(|_| invalid("GLB JSON is not UTF-8"))?;
     // Bound the number of values and maps before allocating a JSON tree.
     // A long run of padding or an inline texture costs no extra entries.
     if json
@@ -154,7 +190,8 @@ pub(super) fn document(bytes: &[u8]) -> Result<Value> {
     {
         return Err(invalid("GLB JSON has too many entries"));
     }
-    let doc: Value = serde_json::from_str(text).map_err(|_| invalid("invalid GLB JSON"))?;
+    let doc: Value =
+        serde_json::from_slice(json).map_err(|_| invalid("invalid GLB JSON or UTF-8"))?;
     if doc["asset"]["version"] != "2.0" {
         return Err(invalid("GLB needs asset.version 2.0"));
     }
@@ -175,6 +212,7 @@ pub(super) fn document(bytes: &[u8]) -> Result<Value> {
             _ => {},
         }
     }
+    vertex_attributes(&doc)?;
     resources(&doc, bin.len())?;
     Ok(doc)
 }

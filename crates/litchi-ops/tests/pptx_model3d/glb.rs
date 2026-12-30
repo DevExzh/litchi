@@ -250,3 +250,53 @@ fn distant_rotated_mesh_keeps_translation_in_range() {
     let diagonal = 1.6_f64.hypot(1.4) * unit * 36_000_000.;
     assert!((distance - 0.5 * diagonal / std::f64::consts::FRAC_PI_8.sin()).abs() < 1.);
 }
+
+#[test]
+fn only_incompatible_vertex_encodings_prevent_export() {
+    let (model, b) = triangle();
+    let blank = new();
+    let file = add_glb(&blank, GLB).unwrap();
+    for (semantic, component, normalized, allowed) in [
+        ("POSITION", 5122, true, false),
+        ("POSITION", 5122, false, false),
+        ("NORMAL", 5120, true, false),
+        ("TANGENT", 5120, true, false),
+        ("TEXCOORD_0", 5122, true, false),
+        ("TEXCOORD_1", 5120, false, false),
+        ("TEXCOORD_0", 5121, true, true),
+        ("TEXCOORD_0", 5123, false, true),
+        ("COLOR_0", 5121, true, true),
+        ("POSITION", 5126, false, true),
+    ] {
+        let mut doc = model.clone();
+        doc["extensionsRequired"] = json!(["KHR_mesh_quantization"]);
+        let idx = if semantic == "POSITION" { 0 } else { 1 };
+        doc["meshes"][0]["primitives"][0]["attributes"][semantic] = json!(idx);
+        let accessor = &mut doc["accessors"][idx];
+        accessor["componentType"] = json!(component);
+        accessor["normalized"] = json!(normalized);
+        if semantic.starts_with("TEXCOORD") {
+            accessor["type"] = json!("VEC2");
+        }
+        let data = source(&serde_json::to_vec(&doc).unwrap(), &b);
+        for result in [
+            add_glb(&blank, &data),
+            file.set(
+                FIRST,
+                Props::from_wire([("PaTh", data.as_str()), ("name", "Changed")]),
+            ),
+        ] {
+            if allowed {
+                result.unwrap();
+            } else {
+                let err = result.expect_err(semantic);
+                assert_eq!(err.code(), Code::InvalidValue);
+                assert!(
+                    err.message().contains(semantic)
+                        && err.message().contains("without mesh quantisation"),
+                    "{err}"
+                );
+            }
+        }
+    }
+}
