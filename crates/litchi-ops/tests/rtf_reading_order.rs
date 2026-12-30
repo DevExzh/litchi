@@ -206,3 +206,30 @@ fn a_leading_line_does_not_extend_cell_edits_across_the_row_definition() {
         "\nNext"
     );
 }
+
+#[test]
+#[cfg(feature = "markdown")]
+fn deleted_mark_before_a_table_does_not_join_text_across_cells() {
+    use litchi_markdown::ToMarkdown;
+
+    let input = format!(
+        r"{{\rtf1\ansi Before{{\deleted\par}}{}\pard After\par}}",
+        row(r"C{\deleted Gone}ell")
+    );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    assert_eq!(file.view(Mode::Text).unwrap(), "Before\nCell\nAfter\n");
+    let md = file.to_markdown().unwrap();
+    assert!(md.starts_with("Before\n\n| Cell |"), "{md}");
+    assert!(md.trim_end().ends_with("After"));
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(
+            replay.file().view(Mode::Text).unwrap(),
+            "Before\nCell\nAfter\n"
+        );
+    }
+}

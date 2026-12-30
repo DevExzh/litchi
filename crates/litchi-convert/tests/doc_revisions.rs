@@ -543,3 +543,25 @@ fn deleted_cell_paragraph_keeps_its_break_but_not_the_cell_terminator() {
     let range = litchi_doc::CpRange::new(change.start_cp, change.end_cp).unwrap();
     assert_eq!(package.document().text_in_range(range), "Old\r");
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_cell_changes_stay_in_their_cell_on_rejection() {
+    let input = br"{\rtf1\ansi FIRST\par BEFORE{\deleted\par}\trowd\cellx2300\cellx4600\pard\intbl K{\deleted OLD}{\revised NEW}eep\cell B\cell\row\pard AFTER\par}";
+    let binary = doc(input);
+    let current = review(&binary, true);
+    assert!(current.contains("KNEWeep"), "{current:?}");
+    assert!(!current.contains("OLD"));
+    let original = review(&binary, false);
+    assert!(original.starts_with("FIRST"), "{original:?}");
+    assert!(original.contains("KOLDeep"), "{original:?}");
+    let output = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let zip = litchi_opc::OpcPackage::from_bytes(&output.output, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
+    let (body, table) = xml.split_once("<w:tbl>").unwrap();
+    assert!(!body.contains("OLD") && !body.contains("NEW"));
+    let cell = table.split_once("</w:tc>").unwrap().0;
+    assert!(cell.contains("<w:delText>OLD</w:delText>"), "{cell}");
+    assert!(cell.contains("<w:ins ") && cell.contains(">NEW<"), "{cell}");
+}
