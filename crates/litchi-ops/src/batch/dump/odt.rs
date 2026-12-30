@@ -393,26 +393,9 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
     // Replay starts with the built-in style. Omitted definitions must never
     // leave dangling references in paragraph assignments.
     if out.omitted_odt & 8 != 0 {
-        for item in &mut out.items {
-            if let Some(props) = &mut item.props {
-                props.retain(&mut |key, value| {
-                    if key != "numId" {
-                        return true;
-                    }
-                    let Some(index) = value
-                        .as_text()
-                        .and_then(|id| id.parse::<u32>().ok())
-                        .and_then(|id| originals.binary_search(&id).ok())
-                    else {
-                        skipped = true;
-                        return false;
-                    };
-                    *value = (index + 1).to_string().into();
-                    true
-                });
-            }
-        }
+        skipped |= remap(&mut out.items, &originals);
     }
+    out.marks.blocks.styles = originals;
     if skipped {
         metadata::warn(
             out,
@@ -421,4 +404,29 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
         );
     }
     Ok(())
+}
+
+fn remap(items: &mut [BatchItem<'static>], originals: &[u32]) -> bool {
+    let mut skipped = false;
+    for item in items {
+        if let Some(props) = &mut item.props {
+            props.retain(&mut |key, value| {
+                if key != "numId" {
+                    return true;
+                }
+                let Some(index) = value
+                    .as_text()
+                    .and_then(|id| id.parse::<u32>().ok())
+                    .and_then(|id| originals.binary_search(&id).ok())
+                else {
+                    skipped = true;
+                    return false;
+                };
+                *value = (index + 1).to_string().into();
+                true
+            });
+        }
+    }
+
+    skipped
 }

@@ -20,19 +20,33 @@ pub(in crate::batch::dump) struct Marks {
     // Path, trailing edge, column rather than page.
     breaks: Vec<(String, bool, bool)>,
     names: std::collections::HashMap<u32, i64>,
+    published: usize,
+    added_names: Vec<u32>,
     threaded: Option<bool>,
     /// Original body paragraph count and cumulative list paragraphs.
     pub(super) lists: Vec<(usize, usize)>,
 }
 
 impl Marks {
-    pub(super) fn checkpoint(&self) -> (usize, usize) {
-        (self.comments.len(), self.breaks.len())
+    pub(super) fn checkpoint(&self) -> (usize, usize, usize, usize) {
+        (
+            self.comments.len(),
+            self.breaks.len(),
+            self.added_names.len(),
+            self.extra_runs.len(),
+        )
     }
 
-    pub(super) fn rollback(&mut self, (comments, breaks): (usize, usize)) {
+    pub(super) fn rollback(
+        &mut self,
+        (comments, breaks, names, runs): (usize, usize, usize, usize),
+    ) {
         self.comments.truncate(comments);
         self.breaks.truncate(breaks);
+        self.extra_runs.truncate(runs);
+        for id in self.added_names.drain(names..) {
+            self.names.remove(&id);
+        }
     }
 }
 
@@ -311,6 +325,12 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         return;
     }
     super::metadata::limits::settle_tail(out, before);
+    out.marks.published = count.min(out.items.len() - before);
+    if out.marks.published < count {
+        out.marks
+            .names
+            .retain(|_, id| *id <= out.marks.published as i64);
+    }
     if requested > count && out.items.len() - before < requested {
         warn(
             out,
@@ -442,9 +462,13 @@ fn comment(
         .get_or_insert_with(|| leaf.body().root().xml().contains(":parent-name"))
         && let Some(id) = leaf.comment_id()
     {
-        out.marks
-            .names
-            .insert(id, out.marks.comments.len() as i64 + 1);
+        if out.marks.blocks.writing {
+            out.marks.added_names.push(id);
+        }
+        out.marks.names.insert(
+            id,
+            (out.marks.published + out.marks.comments.len()) as i64 + 1,
+        );
     }
     out.marks
         .comments

@@ -16,7 +16,7 @@ fn source(body: &str, header: &str) -> File {
     open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
         xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
         xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
-        xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
         {styles}{automatic}{header}
         <office:body><office:text>{body}</office:text></office:body></office:document>"#).into_bytes()).unwrap()
 }
@@ -376,6 +376,44 @@ fn promoted_paragraphs_cannot_retarget_later_fields_or_notes() {
         assert_eq!(
             text(copy, "/body/p[3]/footnote[1]/section[1]/p[1]"),
             "inside"
+        );
+    });
+}
+
+#[test]
+fn deferred_lists_reference_the_replayed_numbering_definition() {
+    let file = source(
+        r#"<text:section text:name="Items"><text:list text:style-name="litchi_Number1"><text:list-item><text:p>entry</text:p></text:list-item></text:list></text:section>"#,
+        r#"<office:automatic-styles><text:list-style style:name="litchi_Number1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:automatic-styles>"#,
+    );
+    check(&file, |copy| {
+        assert_eq!(text(copy, "/body/section[1]/p[1]"), "entry");
+        assert!(
+            copy.get("/body/section[1]/p[1]")
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "numId" && p.to_string() == "1")
+        );
+    });
+}
+
+#[test]
+fn section_replies_count_required_comments() {
+    let file = source(
+        r#"<text:p>b<office:annotation office:name="c1"><text:p>First</text:p></office:annotation></text:p>
+        <text:section text:name="Later"><text:p>a<office:annotation office:name="c2"><text:p>Parent</text:p></office:annotation><office:annotation office:name="reply" loext:parent-name="c2"><text:p>Reply</text:p></office:annotation></text:p></text:section>"#,
+        "",
+    );
+    check(&file, |copy| {
+        assert!(
+            copy.get("/body/section[1]/p[1]/comment[2]")
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "parentId" && p.to_string() == "2")
         );
     });
 }

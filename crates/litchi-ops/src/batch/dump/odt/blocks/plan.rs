@@ -8,6 +8,7 @@ pub(in crate::batch::dump::odt) struct Plan {
     pub(in crate::batch::dump::odt) writing: bool,
     pub(super) oversized: bool,
     pub(in crate::batch::dump::odt) discarded: bool,
+    pub(in crate::batch::dump::odt) styles: Vec<u32>,
     pending: Vec<Extra>,
 }
 
@@ -78,6 +79,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     let mut budget = super::super::metadata::limits::Estimate::default();
     let mut room = budget.take(&out.items);
     out.marks.blocks.writing = true;
+    out.marks.extra_runs.clear();
     let mut parents = std::collections::HashMap::<String, Blocks>::new();
     let mut compact = false;
     // Complete required paragraphs before adding new siblings that could
@@ -161,6 +163,15 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                     }
                 }
             },
+        }
+        if out.omitted_odt & 8 != 0
+            && super::super::remap(&mut out.items[start..], &out.marks.blocks.styles)
+        {
+            super::super::metadata::warn(
+                out,
+                "dump omitted an unavailable ODT list definition in an additional block",
+                Some("numId"),
+            );
         }
         let safe = !out.marks.blocks.oversized;
         let mut next = budget;
