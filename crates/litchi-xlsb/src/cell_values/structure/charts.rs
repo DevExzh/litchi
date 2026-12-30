@@ -147,6 +147,14 @@ pub(super) fn remove_sources(xml: &[u8], removed: &[Rename<'_>]) -> Result<Vec<u
                 if empty {
                     continue;
                 }
+                // Charts often use alternate content just for styles.
+                // Leave both branches intact for the final reference check.
+                if local.as_ref() == b"AlternateContent" {
+                    reader
+                        .read_to_end(e.name())
+                        .map_err(|_error| unsupported())?;
+                    continue;
+                }
                 // Excel puts filtered titles inside an extension. Their
                 // cache still belongs to the enclosing DrawingML reference.
                 let target = match (tag, stack.as_slice()) {
