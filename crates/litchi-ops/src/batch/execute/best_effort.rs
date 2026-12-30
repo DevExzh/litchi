@@ -1,27 +1,44 @@
 //! Publish compatible commands together. A retry always starts at the
 //! preceding successful revision and re-resolves paths in wire order.
 
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
 use super::{Applied, BatchOp, File, admit, report_changes};
 use super::{
     BatchItem, BatchMode, Code, Edit, FileFormat, ItemResult, Options, Result, TransactionError,
     Unsupported, Verb, apply_item, fatal,
 };
 
-#[cfg(any(feature = "doc", feature = "pptx"))]
-pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>) -> bool {
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
+pub(super) fn starts(
+    file: &File,
+    _edit: &Edit,
+    item: &BatchItem<'_>,
+    #[cfg(feature = "odt")] outline: &mut bool,
+) -> bool {
     // Standalone paragraph formatting gains nothing from a second savepoint.
     // Only a dump on the blank template needs to fold its trailing settings.
     #[cfg(feature = "doc")]
     if matches!(file, File::Doc(_)) && !_edit.doc_replay && Verb::of(item) != Verb::Add {
         return false;
     }
+    #[cfg(feature = "odt")]
+    if matches!(file, File::Odt(_)) {
+        if !_edit.odt_replay || !_edit.supports_coalesced_add() {
+            return false;
+        }
+        *outline = *outline || crate::format::odt::write::coalesce::starts_outline(item);
+        if !*outline {
+            return false;
+        }
+    }
     candidate(file, item)
 }
 
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
 pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
+        #[cfg(feature = "odt")]
+        File::Odt(_) => crate::format::odt::write::coalesce::replay_group(item).is_some(),
         #[cfg(feature = "pptx")]
         File::Pptx(_) => {
             Verb::of(item) == Verb::Set
@@ -76,12 +93,18 @@ pub(super) fn single(
     Ok(())
 }
 
-#[cfg(all(feature = "xlsx", any(feature = "doc", feature = "pptx")))]
+#[cfg(all(
+    feature = "xlsx",
+    any(feature = "odt", feature = "doc", feature = "pptx")
+))]
 use super::xlsx::Input;
-#[cfg(all(not(feature = "xlsx"), any(feature = "doc", feature = "pptx")))]
+#[cfg(all(
+    not(feature = "xlsx"),
+    any(feature = "odt", feature = "doc", feature = "pptx")
+))]
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
 pub(super) fn direct<'i>(
     file: &File,
     edit: &mut Edit,
@@ -99,6 +122,12 @@ pub(super) fn direct<'i>(
         (256, limits.max_staged_bytes().min(1 << 20))
     } else {
         (usize::MAX, limits.max_staged_bytes())
+    };
+    #[cfg(feature = "odt")]
+    let count = if matches!(file, File::Odt(_)) {
+        crate::format::odt::write::coalesce::REPLAY_WINDOW
+    } else {
+        count
     };
     let formatting = file.format() == Some(FileFormat::Doc) && Verb::of(&first) == Verb::Set;
     let mut items = vec![first];
@@ -169,7 +198,7 @@ pub(super) fn direct<'i>(
     )
 }
 
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
 fn stage(
     format: FileFormat,
     edit: &mut Edit,
@@ -218,9 +247,11 @@ fn stage(
         Ok(BatchOp::Set { props, .. }) if format == FileFormat::Doc => edit
             .coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
             .map(|changed| (changed, None)),
-        #[cfg(feature = "doc")]
+        #[cfg(any(feature = "doc", feature = "odt"))]
         Ok(BatchOp::Add { parent, node }) => {
-            if let Err(error) = node.check_doc_append()
+            #[cfg(feature = "doc")]
+            if format == FileFormat::Doc
+                && let Err(error) = node.check_doc_append()
                 && !fatal(&error)
                 && (unsupported == Unsupported::Refuse || error.code() != Code::UnsupportedProperty)
             {

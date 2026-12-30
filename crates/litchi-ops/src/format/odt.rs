@@ -100,6 +100,7 @@ struct OdtState {
     /// same projection to decide what the root edit can reproduce.
     page: OnceLock<Option<Box<document::Page>>>,
     defaults: OnceLock<Option<Box<write::defaults::Values>>>,
+    kept_index_entries: OnceLock<()>,
     origin: Option<Arc<Path>>,
     /// The flat single-XML document (`.fodt`) this handle reads, whose
     /// bytes it publishes; the package is its read projection.
@@ -233,6 +234,7 @@ impl Odt {
             parts: OnceLock::new(),
             page: OnceLock::new(),
             defaults: OnceLock::new(),
+            kept_index_entries: OnceLock::new(),
             origin,
             flat,
         })))
@@ -330,6 +332,7 @@ impl Odt {
             parts: OnceLock::new(),
             page: OnceLock::new(),
             defaults: OnceLock::new(),
+            kept_index_entries: OnceLock::new(),
             origin: None,
             flat: None,
         }))
