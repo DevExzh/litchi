@@ -63,7 +63,7 @@ pub(crate) fn detect_ole2_format_from_reader<R: Read + Seek>(
 /// The checks follow the stream names each legacy format's host stream
 /// carries.
 #[cfg(any(feature = "doc", feature = "ppt", feature = "xls"))]
-fn classify_host_stream(exists: impl Fn(&str) -> bool) -> Option<FileFormat> {
+pub(crate) fn classify_host_stream(exists: impl Fn(&str) -> bool) -> Option<FileFormat> {
     // An encrypted OOXML package is no legacy document, even beside the
     // stub `WordDocument` stream Word 2007 writes.
     if exists("EncryptionInfo") && exists("EncryptedPackage") {

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
 - RTF users can edit and reorder runs beside tables, fields and pictures, including in compressed documents. Oversized document properties are skipped with a warning.
+- Batches can run `get`, `query`, `view`, `raw`, `validate` and `dump` between edits. Each read sees earlier edits and returns the standalone JSON value in the indexed item’s `output` field.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
