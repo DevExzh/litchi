@@ -521,7 +521,16 @@ fn format_runs_keep_style_order_noops_and_failure_positions() {
                 "/sheet[1]/C4".into(),
                 props! {Key::wire("border.LEFT.color")=>"#FF0000",Key::wire("font.bold")=>true},
             );
-            compare(&book, &with_error, &options.unsupported(Unsupported::Warn));
+            let warn = options.unsupported(Unsupported::Warn);
+            compare(&book, &with_error, &warn);
+            with_error[2] = cell("C4", Props::from_wire([("NotAnXf", true), ("bold", true)]));
+            compare(&book, &with_error, &warn);
+            let commit = book.batch_with(&with_error, &warn).unwrap();
+            let ItemResult::Applied(applied) = &commit.value()[2] else {
+                panic!("the valid property should be applied");
+            };
+            assert!(applied.changed);
+            assert_eq!(applied.warnings[0].property_wire(), Some("NotAnXf"));
         }
     }
 }
