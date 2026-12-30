@@ -380,3 +380,34 @@ fn cell_pictures_use_the_addressed_column_and_padding() {
         }
     }
 }
+
+#[test]
+fn comments_keep_utf16_ranges_across_inline_pictures() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let input = format!(
+        r#"[
+        {{"command":"set","path":"/body/p[1]","props":{{"text":"A😀"}}}},
+        {{"command":"add","parent":"/body/p[1]","type":"picture","props":{{"src":"{PNG}"}}}},
+        {{"command":"add","parent":"/body/p[1]","type":"run","props":{{"text":"after"}}}},
+        {{"command":"add","parent":"/body/p[1]","type":"comment","props":{{"author":"Ann","text":"image","start":3,"end":4}}}},
+        {{"command":"add","parent":"/body/p[1]","type":"comment","props":{{"author":"Ben","text":"after","start":5,"end":10}}}}
+    ]"#
+    );
+    let items = batch::from_bytes(input.as_bytes(), &batch::SourceLimits::default()).unwrap();
+    let source = apply(&blank, &items, BatchMode::Atomic);
+    let dump = source.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = apply(&blank, dump.items(), mode);
+        let doc = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let comments = doc.document().comments().unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(
+            (comments[0].range_start, comments[0].range_end),
+            (Some(3), Some(4))
+        );
+        assert_eq!(
+            (comments[1].range_start, comments[1].range_end),
+            (Some(5), Some(10))
+        );
+    }
+}
