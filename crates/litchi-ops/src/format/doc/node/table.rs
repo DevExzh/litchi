@@ -11,26 +11,6 @@ impl Node<'_> {
         }
     }
 
-    /// Check the markers of an omitted table, including its nested cells,
-    /// without loading picture payloads or decoding any OfficeArt records.
-    pub(crate) fn table_has_picture(&self) -> bool {
-        let super::Item::Table(table) = self.item() else {
-            return false;
-        };
-        self.doc
-            .parsed()
-            .data_stream()
-            .is_some_and(|data| !data.is_empty())
-            && table.iter_rows().any(|row| {
-                row.cells().is_ok_and(|cells| {
-                    cells
-                        .iter()
-                        .flat_map(|cell| cell.paragraphs_including_nested())
-                        .any(|p| p.iter_runs().any(litchi_doc::Run::has_image))
-                })
-            })
-    }
-
     pub(crate) fn replay_widths(table: &litchi_doc::Table) -> Option<String> {
         grid(table, true)
     }

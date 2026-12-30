@@ -208,15 +208,6 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
         dump.doc_pictures = super::pictures::Plan::Retry;
         return None;
     }
-    if picture {
-        dump.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped DOC pictures to stay within replay limits",
-            )
-            .with_format(FileFormat::Doc),
-        );
-    }
     if lost {
         return Some(dump.items.len());
     }

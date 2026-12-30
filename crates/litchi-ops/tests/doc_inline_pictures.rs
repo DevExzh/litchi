@@ -293,12 +293,18 @@ fn omitted_tables_name_their_pictures_once() {
                 .warnings()
                 .iter()
                 .filter(|w| w.message().contains("picture"))
-                .count()
+                .map(|w| w.message().to_owned())
+                .collect::<Vec<_>>()
         };
-        assert_eq!(warnings(&doc), 0);
+        assert!(warnings(&doc).is_empty());
         let picture = add(PATHS[1], Props::from_wire([("src", PNG)]));
         let edited = apply(&doc, &[picture.clone(), picture], BatchMode::Atomic);
-        assert_eq!(warnings(&edited), 1);
+        let skipped = warnings(&edited);
+        assert_eq!(skipped.len(), 1);
+        assert!(
+            skipped[0].contains("2 inline DOC pictures") && skipped[0].contains("/body/tbl[1]"),
+            "{skipped:?}"
+        );
     }
 }
 
@@ -566,6 +572,9 @@ fn omitted_pictures_do_not_change_the_next_runs_formatting() {
             .iter()
             .any(|i| i.kind.as_deref() == Some("picture"))
     );
+    assert!(dump.warnings().iter().any(
+        |w| w.message().contains("2 inline DOC pictures") && w.message().contains("/body/p[2]")
+    ));
     let blank = create(FileFormat::Doc).unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let copy = apply(&blank, dump.items(), mode);
@@ -584,4 +593,24 @@ fn omitted_pictures_do_not_change_the_next_runs_formatting() {
         assert_eq!(prop("font").as_deref(), Some("Times New Roman"));
         assert_eq!(prop("italic").as_deref(), Some("true"));
     }
+}
+
+#[test]
+fn oversized_payloads_name_their_parent_in_the_warning() {
+    let picture = add(
+        PATHS[0],
+        Props::from_wire([("src", monochrome_bmp(8192, 4096))]),
+    );
+    let doc = apply(
+        &create(FileFormat::Doc).unwrap(),
+        &[picture],
+        BatchMode::Atomic,
+    );
+    let dump = doc.dump().unwrap();
+    let warning = dump
+        .warnings()
+        .iter()
+        .find(|w| w.message().contains("1 inline DOC picture"))
+        .unwrap();
+    assert!(warning.message().contains(PATHS[0]));
 }

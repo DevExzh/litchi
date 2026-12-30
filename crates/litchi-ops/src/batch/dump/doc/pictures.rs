@@ -6,6 +6,61 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_doc::{Document, Run, image::PictureFields};
 use std::collections::HashSet;
 
+/// Source parents in encounter order. A later trial can cut pictures in
+/// several passes, so the first cut need not be the first missing picture.
+#[derive(Clone, Default)]
+pub(in crate::batch::dump) struct Locations(pub(super) Vec<(String, usize)>);
+
+impl Locations {
+    pub(super) fn omitted(&mut self, node: &crate::format::doc::Node<'_>) {
+        let n = node.inline_picture_count();
+        if n != 0 {
+            self.record(&node.positional_path().to_string(), n);
+        }
+    }
+
+    pub(super) fn record(&mut self, parent: &str, count: usize) {
+        if count != 0 {
+            if let Some((last, n)) = self.0.last_mut()
+                && last == parent
+            {
+                *n += count;
+            } else {
+                self.0.push((parent.to_owned(), count));
+            }
+        }
+    }
+
+    pub(in crate::batch::dump) fn report(self, dump: &mut Dump) {
+        if self.0.is_empty() {
+            return;
+        }
+        let mut kept = std::collections::HashMap::new();
+        for item in &dump.items {
+            if item.kind.as_deref() == Some("picture")
+                && let Some(parent) = item.parent.as_deref()
+            {
+                *kept.entry(parent).or_insert(0usize) += 1;
+            }
+        }
+        let mut first = None;
+        let mut count = 0;
+        for (path, n) in self.0 {
+            let missing = n.saturating_sub(kept.remove(path.as_str()).unwrap_or(0));
+            if missing != 0 {
+                first.get_or_insert(path);
+                count += missing;
+            }
+        }
+        if let Some(path) = first {
+            let noun = if count == 1 { "picture" } else { "pictures" };
+            let message = format!("dump skipped {count} inline DOC {noun}, first at {path}");
+            dump.warnings
+                .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
+        }
+    }
+}
+
 /// Retry only if the full plan would displace another command. Count
 /// the markers left out on the second walk, without decoding them again.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -162,7 +217,6 @@ pub(in crate::batch::dump) fn retry(file: &File, mut full: Dump) -> Result<Dump>
     // marker is missing. Never append a picture after such a run.
     let mut later = HashSet::new();
     let mut pictures = Vec::new();
-    let mut first = None;
     for item in full.items.drain(..).rev() {
         let Some(parent) = item.parent.as_deref() else {
             continue;
@@ -170,8 +224,6 @@ pub(in crate::batch::dump) fn retry(file: &File, mut full: Dump) -> Result<Dump>
         if item.kind.as_deref() == Some("picture") && !parent.starts_with("/body/tbl[") {
             if !changes_positions && parent.starts_with("/body/p[") && !later.contains(parent) {
                 pictures.push(item);
-            } else {
-                first = item.parent;
             }
             continue;
         }
@@ -189,7 +241,6 @@ pub(in crate::batch::dump) fn retry(file: &File, mut full: Dump) -> Result<Dump>
     if count == 0 {
         return Ok(base);
     }
-    let start = base.items.len();
     if !pictures.is_empty() {
         let mut ranks = vec![0; base.items.len()];
         ranks.extend(1..=pictures.len() as u32);
@@ -201,25 +252,8 @@ pub(in crate::batch::dump) fn retry(file: &File, mut full: Dump) -> Result<Dump>
             true,
             true,
             &|items, _| super::limits::retained(items),
-            &mut |_, _, item| {
-                if first.is_none() {
-                    first = item.parent;
-                }
-            },
+            &mut |_, _, _| (),
         );
-    }
-    let omitted = count.saturating_sub(base.items.len() - start);
-    if omitted != 0 {
-        use std::fmt::Write;
-        let noun = if omitted == 1 { "picture" } else { "pictures" };
-        let mut message = format!(
-            "dump skipped {omitted} inline DOC {noun} to keep the other commands replayable"
-        );
-        if let Some(parent) = first {
-            let _ = write!(message, ", including one at {parent}");
-        }
-        base.warnings
-            .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
     }
     Ok(base)
 }

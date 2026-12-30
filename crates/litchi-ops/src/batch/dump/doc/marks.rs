@@ -35,7 +35,7 @@ const LOST: [(u8, &str); 6] = [
         LOOK,
         "dump skipped formatting of DOC fields that differs from the text before them",
     ),
-    (OBJECT, "dump skipped DOC pictures and drawings in the text"),
+    (OBJECT, "dump skipped DOC drawings in the text"),
     (
         NOTE,
         "dump skipped DOC notes with a mark of their own or outside the body paragraphs",
@@ -216,6 +216,10 @@ pub(in crate::batch::dump) fn covers(
         return Ok(false);
     }
     if out.doc_marks.skip {
+        out.doc_marks
+            .tables
+            .locations
+            .record(path, content.matches('\u{1}').count());
         let current = paragraph.paragraph_text()?.unwrap_or_default();
         let text = read::result_text(&current);
         out.doc_marks.lead = Some(Lead {
@@ -423,19 +427,22 @@ fn pieces(
                         pieces.push(Piece::Note(index));
                     }
                 },
-                '\u{1}' if nested.is_empty() => {
+                '\u{1}' if run.has_image() => {
+                    out.doc_marks.tables.locations.record(path, 1);
+                    if !nested.is_empty() {
+                        continue;
+                    }
                     if let Plan::Without(count) = &mut out.doc_marks.tables.plan {
                         *count += 1;
                         continue;
                     }
-                    match out
+                    if let Some(props) = out
                         .doc_marks
                         .tables
                         .pictures
                         .props(paragraph.doc().parsed(), run)
                     {
-                        Some(props) => pieces.push(Piece::Add("picture", props)),
-                        None => out.doc_marks.lost |= OBJECT,
+                        pieces.push(Piece::Add("picture", props));
                     }
                 },
                 '\u{5}' => {},
@@ -559,12 +566,13 @@ fn command(field: &FieldText, look: Props<'static>, before: &[Piece]) -> (Piece,
 
 /// Write a header, a footer or a note of the source.
 pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -> Result<()> {
-    if out.doc_marks.skip {
-        return Ok(());
-    }
     let Node::Doc(story) = node else {
         return Ok(());
     };
+    if out.doc_marks.skip {
+        out.doc_marks.tables.locations.omitted(story);
+        return Ok(());
+    }
     let kind = node.kind().as_str();
     let index = story.own_position().map_or(0, litchi_core::Position::get);
     let note = matches!(kind, "footnote" | "endnote");
@@ -581,6 +589,7 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
             Some(added) => added,
             None => {
                 out.doc_marks.lost |= NOTE;
+                out.doc_marks.tables.locations.omitted(story);
                 return Ok(());
             },
         }
@@ -594,10 +603,12 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
             )?),
         };
         let Some((section, name)) = slots.get(index) else {
+            out.doc_marks.tables.locations.omitted(story);
             return Ok(());
         };
         if *section > out.doc_marks.breaks {
             out.doc_marks.lost |= SECTION;
+            out.doc_marks.tables.locations.omitted(story);
             return Ok(());
         }
         let props = Props::new().with(Key::wire("type"), *name);
@@ -762,7 +773,8 @@ pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
 /// Add the commands to the dump. Without sections, return whether they fit in
 /// its replay. One with sections is tried by [`super::limits`] instead.
 pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Doc) -> bool {
-    let marks = std::mem::take(&mut out.doc_marks);
+    let mut marks = std::mem::take(&mut out.doc_marks);
+    out.doc_marks.tables.locations = std::mem::take(&mut marks.tables.locations);
     out.doc_marks.tables.plan = marks.tables.plan;
     if marks.skip {
         if doc.parsed().comment_count() != 0 {
@@ -775,7 +787,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, doc: &crate::format::doc::Do
         }
         warn(
             out,
-            "dump skipped DOC pictures, fields, links, notes, paragraph marks, breaks, headers and footers, which cannot replay with this body",
+            "dump skipped DOC fields, links, notes, paragraph marks, breaks, headers and footers, which cannot replay with this body",
         );
         return true;
     }

@@ -7,6 +7,7 @@ use litchi_doc::parts::{chp::CharacterProperties, pap::ParagraphProperties};
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Tables {
+    pub(in crate::batch::dump) locations: super::pictures::Locations,
     pub(super) pictures: super::pictures::Pictures,
     pub(in crate::batch::dump) plan: super::pictures::Plan,
     pending: Vec<BatchItem<'static>>,
@@ -27,12 +28,13 @@ impl Tables {
 
     pub(in crate::batch::dump) fn queue(&mut self, node: &Node<'_>, at: usize) {
         let before = self.pending.len();
+        let start = self.locations.0.len();
         self.queue_table(node, at);
-        if self.pending.len() == before
-            && !self.omitted.contains(&"cell picture")
-            && node.table_has_picture()
-        {
-            self.omit("cell picture");
+        if self.pending.len() == before {
+            // The whole table was skipped. Include nested cells, without
+            // counting a picture twice if an earlier cell was inspected.
+            self.locations.0.truncate(start);
+            self.locations.omitted(node);
         }
     }
 
@@ -313,7 +315,6 @@ impl Tables {
                 self.cell_edit(edits, r, c);
                 if pictures {
                     let [para] = cell.paragraphs_including_nested() else {
-                        self.omit("cell picture outside a single paragraph");
                         return None;
                     };
                     self.cell_pictures(node, para, r, c)?;
@@ -583,17 +584,21 @@ impl Tables {
                 text |= !content.is_empty();
                 continue;
             }
-            if run.properties().is_revision_deleted == Some(true)
-                || (text && remaining != 0)
-                || !Self::room(self.formatting.len())
-            {
-                self.omit("cell picture");
-                continue;
+            let usable = run.properties().is_revision_deleted != Some(true)
+                && (!text || remaining == 0)
+                && Self::room(self.formatting.len());
+            let props = usable
+                .then(|| self.pictures.props(node.doc().parsed(), run))
+                .flatten();
+            let n = content.matches('\u{1}').count();
+            let lost = n - usize::from(props.is_some());
+            if lost != 0 {
+                self.locations.record(
+                    &format!("{}/tr[{}]/tc[{}]", node.positional_path(), r + 1, c + 1),
+                    lost,
+                );
             }
-            let Some(props) = self.pictures.props(node.doc().parsed(), run) else {
-                self.omit("cell picture");
-                continue;
-            };
+            let Some(props) = props else { continue };
             let mut item = BatchItem::new("add");
             item.parent = Some(parent.clone().into());
             item.kind = Some("picture".into());

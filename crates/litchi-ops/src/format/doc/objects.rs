@@ -285,6 +285,37 @@ pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
 }
 
 impl Node<'_> {
+    /// Count markers in an omitted story or table, including nested
+    /// cells, without reading picture payloads or decoding OfficeArt.
+    pub(crate) fn inline_picture_count(&self) -> usize {
+        if self.doc.parsed().data_stream().is_none_or(<[u8]>::is_empty) {
+            return 0;
+        }
+        let count = |paragraphs: &[litchi_doc::Paragraph]| {
+            paragraphs
+                .iter()
+                .flat_map(|p| p.iter_runs())
+                .filter(|r| r.has_image())
+                .map(|r| r.text().map_or(0, |s| s.matches('\u{1}').count()))
+                .sum::<usize>()
+        };
+        match self.item() {
+            Item::Story { story, .. } => count(story.paragraphs()),
+            Item::Table(table) => {
+                let mut n = 0;
+                for row in table.iter_rows() {
+                    if let Ok(cells) = row.cells() {
+                        for cell in cells.iter() {
+                            n += count(cell.paragraphs_including_nested());
+                        }
+                    }
+                }
+                n
+            },
+            _ => 0,
+        }
+    }
+
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
         use crate::extract::damaged;
         let Item::Picture(pic) = &self.item else {

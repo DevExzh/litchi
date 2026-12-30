@@ -125,6 +125,8 @@ mod xls_pictures;
 pub struct Dump {
     #[cfg(feature = "doc")]
     doc_pictures: doc::pictures::Plan,
+    #[cfg(feature = "doc")]
+    doc_picture_locations: doc::pictures::Locations,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -229,6 +231,7 @@ impl File {
             if dump.doc_pictures == doc::pictures::Plan::Retry {
                 dump = doc::pictures::retry(self, dump)?;
             }
+            std::mem::take(&mut dump.doc_picture_locations).report(&mut dump);
         }
         if crate::create::template::has_vba(self)? {
             dump.warnings.push(Error::new(
@@ -402,6 +405,8 @@ impl File {
         Ok(Dump {
             #[cfg(feature = "doc")]
             doc_pictures: out.doc_marks.tables.plan,
+            #[cfg(feature = "doc")]
+            doc_picture_locations: out.doc_marks.tables.locations,
             items: out.items,
             warnings: out.warnings,
         })
