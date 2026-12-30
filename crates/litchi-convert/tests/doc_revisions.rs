@@ -356,3 +356,33 @@ fn commented_redlines_from_both_word_formats_reopen_as_rtf() {
         assert!(out.report.findings_in(Category::TrackedChanges).next().is_some());
     }
 }
+
+#[test]
+fn excess_text_changes_are_settled_before_writing_doc() {
+    use std::fmt::Write;
+    let mut xml = String::from(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+    );
+    for n in 0..32_769 {
+        write!(xml, r#"<w:del w:id="{}" w:author="A"><w:r><w:delText>X</w:delText></w:r></w:del><w:ins w:id="{}" w:author="B"><w:r><w:t>Y</w:t></w:r></w:ins>"#, n*2, n*2+1).unwrap();
+    }
+    xml.push_str("</w:p></w:body></w:document>");
+    let input = with_body_xml(xml);
+    let out = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
+    let package = Package::from_bytes(&out.output).unwrap();
+    assert_eq!(package.tracked_revisions().unwrap().len(), 65_536);
+    let text = package.document().text().unwrap();
+    assert_eq!(text.trim(), "Y".repeat(32_769));
+    assert_eq!(out.report.findings_in(Category::TrackedChanges).count(), 1);
+}
+
+fn with_body_xml(xml: String) -> Vec<u8> {
+    let mut source = litchi_opc::OpcPackage::from_bytes(REVIEW, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    source
+        .replace_part_payloads(vec![(uri, xml.into_bytes())])
+        .unwrap();
+    let mut bytes = Vec::new();
+    source.write_to(&mut bytes).unwrap();
+    bytes
+}

@@ -51,6 +51,7 @@ enum Story {
 struct Changes {
     authors: HashSet<String>,
     accepted: u32,
+    retained: usize,
 }
 
 impl Changes {
@@ -118,7 +119,7 @@ impl Changes {
             let Some(change) = &props.revision else {
                 return true;
             };
-            if native && self.fits(change) {
+            if native && self.reserve(change) {
                 return true;
             }
             self.accepted = self.accepted.saturating_add(1);
@@ -127,19 +128,29 @@ impl Changes {
             keep
         });
         if let Some(mark) = &p.mark.revision
-            && (story != Story::Body || !self.fits(mark) || p.inlines.iter().any(is_reference))
+            && (story != Story::Body || p.inlines.iter().any(is_reference) || !self.reserve(mark))
         {
             self.accepted = self.accepted.saturating_add(1);
             p.mark.revision = None;
         }
     }
 
-    fn fits(&mut self, change: &Revision) -> bool {
-        // SttbfRMark reserves index zero for Unknown and uses signed indices.
-        self.authors.contains(&change.author)
-            || (self.authors.len() < i16::MAX as usize
-                && change.author.encode_utf16().count() <= u16::MAX as usize
-                && self.authors.insert(change.author.clone()))
+    fn reserve(&mut self, change: &Revision) -> bool {
+        // Count each emitted run and paragraph mark before the reader
+        // merges adjacent changes. Unsupported items consume no slots.
+        if self.retained == litchi_doc::tracked_revision::MAX_REVISIONS {
+            return false;
+        }
+        if !self.authors.contains(&change.author) {
+            if self.authors.len() >= i16::MAX as usize
+                || change.author.encode_utf16().count() > u16::MAX as usize
+            {
+                return false;
+            }
+            self.authors.insert(change.author.clone());
+        }
+        self.retained += 1;
+        true
     }
 }
 
