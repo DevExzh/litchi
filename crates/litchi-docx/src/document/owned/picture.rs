@@ -522,7 +522,11 @@ impl Edit<Package> {
                 return Ok(changed);
             }
             let strict = self.is_strict()?;
-            let old = self.referenced_main_relationships()?;
+            // Raster-only replacements retain their previous media. A change
+            // involving an SVG releases the old picture and its preview together.
+            let old = (source.svg().is_some() || format.is_none())
+                .then(|| self.referenced_main_relationships())
+                .transpose()?;
             let (id, svg) = self.picture_parts(
                 raster,
                 format.unwrap_or(ImageFormat::Png),
@@ -531,7 +535,9 @@ impl Edit<Package> {
             let after = source.replace(&before, &id, svg.as_deref(), strict);
             self.inner_mut()?
                 .replace_element(paragraph, &before, &std::sync::Arc::new(after))?;
-            self.drop_released_relationships(&old)?;
+            if let Some(old) = old {
+                self.drop_released_relationships(&old)?;
+            }
             changed = true;
         }
         Ok(changed)
