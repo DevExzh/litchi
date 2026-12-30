@@ -1,15 +1,16 @@
 //! Publish compatible worksheet layout commands together.
 
 use super::{
-    Commit, DimensionKind, HashSet, SemanticLimits, Xlsx, admit_rows, apply_rows, check_target_count,
-    edit_with_snapshot_limit, resolve_targets, row_charge,
+    Commit, DimensionKind, HashSet, SemanticLimits, Xlsx, admit_columns, admit_rows, apply_columns,
+    apply_rows, check_target_count, column_charge, edit_with_snapshot_limit, resolve_targets,
+    row_charge,
 };
 use crate::format::xlsx::BatchWrite;
 
-/// Publish distinct row assignments before their cells. The cell writer
+/// Batch column properties or publish distinct rows before their cells. The cell writer
 /// expands an empty row by moving its coordinate after its attributes.
 /// Keeping these two edits separate preserves that spelling on replay.
-pub(crate) fn row_batch(
+pub(crate) fn layout_batch(
     file: &Xlsx,
     items: &[crate::BatchItem<'_>],
     limits: &SemanticLimits,
@@ -20,7 +21,7 @@ pub(crate) fn row_batch(
     let source = file.editor_for_write_with_snapshot_limit(budget).ok()?;
     let mut edit = edit_with_snapshot_limit(&source, budget).ok()?;
     let owner = file.adopt_workbook(source.clone());
-    let mut rows = std::collections::HashMap::new();
+    let mut positions = std::collections::HashMap::new();
     let mut cells = Vec::new();
     let mut populated = HashSet::new();
     let mut results = vec![(false, None); items.len()];
@@ -41,33 +42,47 @@ pub(crate) fn row_batch(
             continue;
         }
         let resolved = resolve_targets(&owner, &target, limits).ok()??;
-        if resolved.kind != DimensionKind::Row
-            || rows.len() + resolved.targets.len() > limits.max_expanded_targets()
-        {
+        if positions.len() + resolved.targets.len() > limits.max_expanded_targets() {
             return None;
         }
-        for row in &resolved.targets {
-            if sheet.replace(row.sheet).is_some_and(|s| s != row.sheet)
-                || populated.contains(&row.index)
-                || rows.insert(row.index, i).is_some()
+        for slot in &resolved.targets {
+            if sheet.replace(slot.sheet).is_some_and(|s| s != slot.sheet)
+                || populated.contains(&slot.index)
+                || positions.insert(slot.index, i).is_some()
             {
                 return None;
             }
         }
-        let assignments = admit_rows(&props).ok()?;
-        staged = staged.checked_add(
-            row_charge(&assignments, limits)
-                .ok()?
-                .checked_mul(resolved.targets.len())?,
-        )?;
-        check_target_count(1, staged, limits).ok()?;
-        apply_rows(&mut edit, &resolved.targets, &assignments).ok()?;
+        match resolved.kind {
+            DimensionKind::Row => {
+                let assignments = admit_rows(&props).ok()?;
+                staged = staged.checked_add(
+                    row_charge(&assignments, limits)
+                        .ok()?
+                        .checked_mul(resolved.targets.len())?,
+                )?;
+                check_target_count(1, staged, limits).ok()?;
+                apply_rows(&mut edit, &resolved.targets, &assignments).ok()?;
+            },
+            DimensionKind::Column => {
+                let assignments = admit_columns(&owner, &props, None).ok()?;
+                staged = staged.checked_add(
+                    column_charge(&assignments, limits)
+                        .ok()?
+                        .checked_mul(resolved.targets.len())?,
+                )?;
+                check_target_count(1, staged, limits).ok()?;
+                apply_columns(&source, &mut edit, &resolved.targets, &assignments).ok()?;
+            },
+        }
     }
     *at = items.len();
     let native = edit.commit().ok()?;
     for change in native.patch().changes() {
         if let Some((row, ..)) = change.row() {
-            results[*rows.get(&row.get())?].0 = true;
+            results[*positions.get(&row.get())?].0 = true;
+        } else if let Some((column, ..)) = change.column() {
+            results[*positions.get(&column.get())?].0 = true;
         }
     }
     let commit = Commit::from_native_with_limit(file, source, native, budget).ok()?;

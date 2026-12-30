@@ -3220,6 +3220,8 @@ mod numeric;
 #[cfg(feature = "eval")]
 pub(crate) mod refresh;
 
+pub(crate) mod styles;
+
 pub(crate) mod coalesce {
     use super::{
         CellOperation, CellTarget, Commit, Xlsx, edit_with_snapshot_limit, for_workbook,

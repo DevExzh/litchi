@@ -140,11 +140,13 @@ impl File {
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
                         || mode == BatchMode::BestEffort
+                        || verb == Verb::Set
+                            && item.props.as_ref().is_some_and(|p| !xlsx::scalar(p))
                         || item
                             .path
                             .as_deref()
                             .is_some_and(|p| p.ends_with(']') || p.contains(':')))
-                    && items.try_group(&mut item, edit, options, results)?
+                    && items.try_group(&mut item, edit, &mut history, options, results)?
                 {
                     continue;
                 }

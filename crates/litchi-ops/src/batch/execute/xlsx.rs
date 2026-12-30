@@ -113,6 +113,7 @@ impl<'a, 'i> Input<'a, 'i> {
         &mut self,
         first: &mut BatchItem<'i>,
         edit: &mut Edit,
+        history: &mut crate::transaction::ReadHistory,
         options: &Options,
         results: &mut Vec<ItemResult>,
     ) -> Result<bool> {
@@ -123,6 +124,11 @@ impl<'a, 'i> Input<'a, 'i> {
         let Some((run, sheet)) = candidate(first) else {
             return Ok(false);
         };
+        // Styles and column layouts can change the same coordinate many
+        // times. Release superseded endpoints at these publication boundaries.
+        if matches!(run, Run::Formats | Run::Columns) && results.len() > 1 {
+            edit.batch_revision(history)?;
+        }
         // An atomic batch streams plain cells. Best effort would keep a
         // snapshot for each of them.
         let cells = options.mode == BatchMode::BestEffort;
@@ -175,7 +181,7 @@ impl<'a, 'i> Input<'a, 'i> {
         results
             .try_reserve(group.len())
             .map_err(|source| TransactionError::Allocation { source })?;
-        apply(run, edit, &group, options, results)?;
+        apply(run, edit, history, &group, options, results)?;
         Ok(true)
     }
 }
@@ -183,6 +189,8 @@ impl<'a, 'i> Input<'a, 'i> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Run {
     Rows,
+    Columns,
+    Formats,
     Insert,
     DeleteRow,
     DeleteColumn,
@@ -191,6 +199,10 @@ enum Run {
     Drawing,
     Conditions,
     Cell,
+}
+
+pub(super) fn scalar(props: &crate::Props<'_>) -> bool {
+    matches!(props.as_slice(), [(key, _)] if matches!(key.as_str(), "value" | "formula" | "clear"))
 }
 
 fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
@@ -245,19 +257,33 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
             return Some((Run::Rows, sheet));
         }
         let Some((name, ordinal)) = last.split_once('[') else {
-            if verb == Verb::Set
-                && item.props.as_ref().is_some_and(|p| {
-                    p.len() == 1
-                        && p.iter()
-                            .all(|(k, _)| matches!(k.as_str(), "value" | "formula" | "clear"))
-                })
-                && litchi_sheet::Cell::from_a1(last).is_ok()
-            {
-                return Some((Run::Cell, sheet));
+            if verb == Verb::Set && litchi_sheet::Cell::from_a1(last).is_ok() {
+                let props = item.props.as_ref()?;
+                if scalar(props) {
+                    return Some((Run::Cell, sheet));
+                }
+                if !sheet.strip_prefix('/')?.contains('/')
+                    && xlsx::write::styles::only(props)
+                    && super::set_fields(item).is_ok()
+                {
+                    return Some((Run::Formats, sheet));
+                }
             }
             return None;
         };
         let n = ordinal.strip_suffix(']')?;
+        if verb == Verb::Set
+            && (name.eq_ignore_ascii_case("col") || name.eq_ignore_ascii_case("column"))
+            && (litchi_sheet::Column::from_a1(n).is_ok() || n.parse::<u32>().is_ok())
+            && super::set_fields(item).is_ok_and(|(_, props)| {
+                props.iter().all(|(key, value)| {
+                    !matches!(value, crate::PropValue::List(_))
+                        && xlsx::COLUMN_WRITE_TABLE.lookup(key.as_str()).is_some()
+                })
+            })
+        {
+            return Some((Run::Columns, sheet));
+        }
         if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -305,12 +331,14 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
 fn apply(
     run: Run,
     edit: &mut Edit,
+    history: &mut crate::transaction::ReadHistory,
     mut items: &[BatchItem<'_>],
     options: &Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     let stage: xlsx::BatchStage = match run {
-        Run::Rows => xlsx::row_batch,
+        Run::Rows | Run::Columns => xlsx::layout_batch,
+        Run::Formats => xlsx::write::styles::batch,
         Run::Insert => xlsx::insert_batch,
         Run::RemoveCell | Run::DeleteRow | Run::DeleteColumn => xlsx::remove_batch,
         Run::Shift(..) => xlsx::shift_batch,
@@ -360,6 +388,9 @@ fn apply(
         if refused && let Some((item, rest)) = items.split_first() {
             single(item, edit, options, results)?;
             items = rest;
+        }
+        if !items.is_empty() && matches!(run, Run::Formats | Run::Columns) {
+            edit.batch_revision(history)?;
         }
     }
     Ok(())

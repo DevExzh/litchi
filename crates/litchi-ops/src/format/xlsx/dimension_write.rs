@@ -9,7 +9,7 @@
 mod batch;
 mod normal;
 
-pub(crate) use batch::row_batch;
+pub(crate) use batch::layout_batch;
 
 use std::collections::HashSet;
 use std::collections::TryReserveError;
