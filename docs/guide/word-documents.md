@@ -681,6 +681,28 @@ table or merged cells. Edits that would split a vertical merge or detach a
 bookmark, note, comment, drawing or tracked change fail before the file is saved.
 A new row uses one paragraph per cell. Copy the row to keep all its paragraphs.
 
+Add a `cell` to a DOC row or a `column` to a table. The optional `text`
+goes into each new cell. The default width is one inch (1440 twips), or
+the space left before the row reaches the DOC width limit. For a fixed
+layout, an explicit table width in twips follows the widest row so Word
+preserves cell widths. AutoFit keeps its preferred table width.
+The new cell inherits the layout of the next cell, or the last cell when
+appending. `--index` starts at zero. Cell and column paths start at one.
+
+```sh
+litchi add report.doc '/body/tbl[1]/tr[2]' --type cell --index 1 --prop text=Tea --prop width=900
+litchi remove report.doc '/body/tbl[1]/tr[2]/tc[2]'
+litchi add report.doc '/body/tbl[1]' --type column --before '/body/tbl[1]/col[2]' --prop width=45pt
+litchi remove report.doc '/body/tbl[1]/col[2]'
+```
+
+Column edits require the same number of cells in every row. A column
+reports a width when the cells agree. In rows with merged cells or nested
+tables, resolve the merge or nesting in Word before changing the cell count.
+Removing the only cell removes its row. To create a table with different
+grids, separate the rows in both `data` and `colWidths` with semicolons,
+for example `data=Item,Qty;Total` and `colWidths=2400,3600;6000`.
+
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
 `bottom` and `border.left` to `single;8;336699` for a one-point blue
