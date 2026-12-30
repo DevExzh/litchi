@@ -167,13 +167,18 @@ pub(super) fn check_sources(
                     if tokens.iter().any(|token| {
                         matches!(token, super::Token::TableReference(r)
                         if r.list_index.is_some_and(|id| tables.contains(&id)))
-                    }) || super::check_formula_targets(tokens, tabs, &book.formula_context, None)
-                        .is_err()
-                    {
+                    }) {
                         return Err(unsupported(
-                            "a table formula may use a deleted table or name. Redirect the formula in Excel before deleting the sheet",
+                            "a table formula uses a column on this sheet. Redirect the formula in Excel before deleting the sheet",
                         ));
                     }
+                    super::check_formula_targets(tokens, tabs, &book.formula_context, None)
+                        .map_err(|error| match error {
+                            Error::InvalidFormula(_) => unsupported(
+                                "a table formula has an unresolved sheet reference. Remove the sheet in Excel",
+                            ),
+                            other => other,
+                        })?;
                 }
             }
         }

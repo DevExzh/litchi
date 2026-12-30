@@ -141,6 +141,25 @@ fn surviving_table_formulas_follow_the_sheet_and_name_indexes() {
         );
     }
     let source = builder.build().unwrap();
+    let mut opaque = source.opc_package().clone();
+    let table = opaque
+        .get_part_mut(&PackURI::new("/xl/tables/table1.bin").unwrap())
+        .unwrap();
+    let mut raw = table.blob().to_vec();
+    let at = raw
+        .windows(address.len())
+        .position(|w| w == address)
+        .unwrap();
+    raw[at] = 0x7f;
+    table.set_blob(raw);
+    let opaque = Package::from_opc(opaque).unwrap();
+    let mut edit = opaque.edit().unwrap();
+    assert!(matches!(
+        edit.remove_sheet("Old"),
+        Err(super::PackageError::Refused(_))
+    ));
+    assert!(edit.commit().unwrap().patch().is_noop());
+
     let mut edit = source.edit().unwrap();
     edit.remove_sheet("Old").unwrap();
     let commit = edit.commit().unwrap();

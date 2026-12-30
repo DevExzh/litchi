@@ -13,6 +13,11 @@ fn unresolved() -> Error {
     )
 }
 
+const BEGIN_QSI: u16 = 0x01bf;
+const QUERY_CONNECTION: usize = 6;
+const LIST_CONNECTION: usize = 60;
+const EXT_CONNECTION_ID: usize = 18;
+
 fn field(payload: &[u8], at: usize) -> Result<u32> {
     payload
         .get(at..at + 4)
@@ -21,13 +26,13 @@ fn field(payload: &[u8], at: usize) -> Result<u32> {
         .ok_or_else(unresolved)
 }
 
-// The connection ID is six bytes into BrtBeginQsi, or sixty bytes into
-// BrtBeginList for a table bound directly to an external connection.
+// Both BrtBeginQsi and BrtBeginList can bind directly to a connection.
+// Keep the field position with the ID for the final remapping.
 fn binding(data: &[u8], table: bool, limits: crate::raw::Limits) -> Result<(u32, usize)> {
     let (record, offset) = if table {
-        (kind::BEGIN_LIST.get(), 60)
+        (kind::BEGIN_LIST.get(), LIST_CONNECTION)
     } else {
-        (0x01bf, 6)
+        (BEGIN_QSI, QUERY_CONNECTION)
     };
     let mut records = Records::new(data, limits);
     while let Some(item) = records.next() {
@@ -165,8 +170,8 @@ fn compact(
                 output.extend_from_slice(&bytes[..start]);
             },
             kind::BEGIN_EXT_CONNECTION => {
-                let at = records.offset() - item.len() + 18;
-                let old = field(item.payload(), 18)?;
+                let at = records.offset() - item.len() + EXT_CONNECTION_ID;
+                let old = field(item.payload(), EXT_CONNECTION_ID)?;
                 id = Some((old, at));
             },
             kind::END_EXT_CONNECTION => {
