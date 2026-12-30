@@ -11,8 +11,9 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 ## The document view
 
 The document view lists paragraphs and tables through `elements()`.
-DOC, DOCX and ODT keep them in body order. RTF and [Pages](iwork.md) list
-paragraphs first, then tables. The same ordering applies to `/body` in RTF.
+DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
+tables independently, so the first table is always `/body/tbl[1]`.
+[Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 
 ```rust
@@ -109,6 +110,19 @@ in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`
 exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
+
+DOCX paths count paragraphs inside block-level custom XML alongside their
+neighbours. Adding a paragraph before or after a wrapped paragraph puts it
+inside the same wrapper. Moving or swapping paragraphs leaves their wrappers
+in place. For example, you can add a paragraph to
+`/body/tbl[1]/tr[1]/tc[2]` or edit its `p[1]/r[1]` even when a rich text
+control surrounds the row or cell. A cell must end with a paragraph.
+Adding or moving a table to the end of a cell adds an empty paragraph after
+it. To remove or move the paragraph that follows the last table, add another
+paragraph at the end of the cell first.
+
+Removing or moving the last block out of a DOCX content control leaves an
+empty paragraph in its place. Controls that were already empty stay unchanged.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
 position in the paragraph. When the parent is the paragraph, adding
@@ -306,7 +320,7 @@ the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
 direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracking is unavailable in cells,
+inside a smart tag. Tracked additions are unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -349,6 +363,30 @@ restore the original formatting. Changes by several authors at the end
 can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
 
+To track a text or formatting change, supply the same revision metadata
+on `set`. Target a paragraph or run in the main document. Use `find`
+with `replace` for just the matching text, or with formatting alone to
+change the appearance of each match.
+
+```sh
+litchi set draft.docx '/body/p[1]/r[1]' --prop text="Revised wording" --prop revision.author=Ada
+litchi set draft.docx /body --prop find=April --prop replace=May --prop revision.author=Ada
+litchi set draft.docx '/body/p[2]' --prop align=center --prop revision.type=format --prop revision.author=Ada
+```
+
+For replacement text, omit `revision.type`. Word can show the new text
+as an insertion and the previous text as a deletion. A single edit can
+create several markers where the text spans runs. An explicit ID goes
+to the first new marker. Read run paths again after replacing text.
+Formatting changes keep the previous properties for rejection.
+`revision.type=format` is optional for formatting alone.
+
+A search at `/` also examines other stories. If a match lies in a header,
+footer or note, use `/body` to track just the main document. Review another
+author's insertion or pending formatting change before editing it. With
+`--unsupported warn`, a skipped tracking property can leave an ordinary
+edit. Use strict mode when tracking is required.
+
 To track a removal, supply revision metadata on a direct body paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
 and list Ada's deletions.
@@ -364,6 +402,11 @@ removal is `del`. A lone empty author requests an untracked removal.
 An explicit ID goes to the first deletion. A paragraph
 can have separate revisions for its runs and its break. At the end of the
 document the preceding break is deleted and the final mark stays in place.
+If you remove the only paragraph, Word keeps the final mark and its
+formatting. Litchi marks only the text for deletion in that case, and
+when a table or a range boundary such as a bookmark separates the final
+paragraph from its predecessor. A break inserted by another author also
+stays in place when you mark a single paragraph for deletion.
 If the last two paragraphs have different formatting, Word 2024 can leave
 a formatting change pending after Accept All. Check the revisions again.
 A deletion inside your own pending insertion cancels the inserted text.

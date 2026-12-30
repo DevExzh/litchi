@@ -1168,12 +1168,19 @@ impl<'a> Tree<'a> {
     /// (or the last character for an unterminated final paragraph).
     #[must_use]
     pub fn paragraphs_with_content(&self) -> Vec<super::super::types::ParagraphContent<'_>> {
-        self.paragraph_contents().collect()
+        self.iter_paragraphs().collect()
     }
 
-    fn paragraph_contents(
+    /// Yield formatted body paragraphs lazily, excluding tables.
+    pub fn iter_paragraphs(
         &self,
     ) -> impl Iterator<Item = super::super::types::ParagraphContent<'_>> {
+        self.positioned_paragraphs().map(|(_, p)| p)
+    }
+
+    fn positioned_paragraphs(
+        &self,
+    ) -> impl Iterator<Item = (usize, super::super::types::ParagraphContent<'_>)> {
         let mut block_index = 0;
         let mut block_start = 0;
         self.paragraph_ranges().map(move |(range, properties)| {
@@ -1198,7 +1205,10 @@ impl<'a> Tree<'a> {
                 block_index += 1;
                 block_start = block_end;
             }
-            super::super::types::ParagraphContent::new(properties, runs)
+            (
+                range.end,
+                super::super::types::ParagraphContent::new(properties, runs),
+            )
         })
     }
 
@@ -1306,11 +1316,7 @@ impl<'a> Tree<'a> {
         Ok(cell)
     }
 
-    /// Get all document elements (paragraphs and tables) in approximate document order.
-    ///
-    /// Note: Due to RTF's structure, tables are extracted separately from paragraph flow.
-    /// This method returns paragraphs first, followed by tables. For most use cases this
-    /// is sufficient. If you need precise positional information, work with `blocks()` directly.
+    /// Get the body paragraphs and tables in document order.
     ///
     /// # Examples
     ///
@@ -1339,9 +1345,26 @@ impl<'a> Tree<'a> {
     /// the formatted runs of each paragraph only as it is consumed.
     pub fn iter_elements(&self) -> impl Iterator<Item = super::super::DocumentElement<'_>> {
         use super::super::DocumentElement;
-        self.paragraph_contents()
-            .map(DocumentElement::Paragraph)
-            .chain(self.tables.iter().cloned().map(DocumentElement::Table))
+        let mut paragraphs = self.positioned_paragraphs();
+        let mut tables = self
+            .tables
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| Some((self.text_provenance.table_start(i)?, t)))
+            .peekable();
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            if let Some((_, table)) = tables.next_if(|&(at, _)| at <= start) {
+                return Some(DocumentElement::Table(table.clone()));
+            }
+            if let Some((end, paragraph)) = paragraphs.next() {
+                start = end + 1;
+                return Some(DocumentElement::Paragraph(paragraph));
+            }
+            tables
+                .next()
+                .map(|(_, t)| DocumentElement::Table(t.clone()))
+        })
     }
 
     /// Get the font table.

@@ -69,7 +69,7 @@ const SERIES_PROPS: &[PropSpec] = &[
 
 const LEGEND_PROPS: &[PropSpec] = &[addable("position", ValueType::Text)];
 
-static OPERATION_GAPS: [GapSpec; 5] = [
+static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",
@@ -110,7 +110,6 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         follow_up: "none: a chart has at most one legend",
         reason: "the legend has no siblings to reorder; set its `position` instead",
     },
-    super::METADATA_PATH_GAP,
 ];
 
 /// The ODC spec table.

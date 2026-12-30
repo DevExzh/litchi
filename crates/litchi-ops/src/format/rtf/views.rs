@@ -3,6 +3,7 @@
 use std::fmt;
 
 use super::Rtf;
+use super::children::{Block, Body};
 use crate::error::{Code, Error, Result};
 use crate::view::Mode;
 use serde::Serialize;
@@ -67,17 +68,25 @@ pub(crate) fn view_json(doc: &Rtf, mode: Mode) -> Result<Json> {
     let paragraphs = doc.0.package.body().paragraphs();
     let count = doc.0.package.paragraph_count();
     match mode {
-        Mode::Text => Ok(Json::Text(TextJson {
-            total_elements: count,
-            elements: paragraphs
-                .enumerate()
-                .map(|(index, paragraph)| TextElement {
-                    path: format!("/body/p[{}]", index + 1),
+        Mode::Text => {
+            let mut elements = Vec::with_capacity(count + doc.package().tables().len());
+            elements.extend(Body::visible(doc).map(|block| match block {
+                Block::Paragraph(i, paragraph) => TextElement {
+                    path: format!("/body/p[{}]", i + 1),
                     kind: "paragraph",
                     text: paragraph.to_text(),
-                })
-                .collect(),
-        })),
+                },
+                Block::Table(i, table) => TextElement {
+                    path: format!("/body/tbl[{}]", i + 1),
+                    kind: "table",
+                    text: TableText(table).to_string(),
+                },
+            }));
+            Ok(Json::Text(TextJson {
+                total_elements: elements.len(),
+                elements,
+            }))
+        },
         Mode::Annotated => {
             let mut content = String::new();
             view_to(doc, mode, &mut content)?;
@@ -126,14 +135,22 @@ fn stats(doc: &Rtf) -> StatsJson {
 pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Result<()> {
     let paragraphs = doc.0.package.body().paragraphs();
     match mode {
-        Mode::Text => {
-            for paragraph in paragraphs {
-                writeln!(out, "{paragraph}").map_err(sink)?;
-            }
-        },
-        Mode::Annotated => {
-            for (index, paragraph) in paragraphs.enumerate() {
-                writeln!(out, "[/body/p[{}]] {paragraph}", index + 1).map_err(sink)?;
+        Mode::Text | Mode::Annotated => {
+            for block in Body::visible(doc) {
+                match block {
+                    Block::Paragraph(i, p) => {
+                        if mode == Mode::Annotated {
+                            write!(out, "[/body/p[{}]] ", i + 1).map_err(sink)?;
+                        }
+                        writeln!(out, "{p}").map_err(sink)?;
+                    },
+                    Block::Table(i, t) => {
+                        if mode == Mode::Annotated {
+                            write!(out, "[/body/tbl[{}]] ", i + 1).map_err(sink)?;
+                        }
+                        writeln!(out, "{}", TableText(t)).map_err(sink)?;
+                    },
+                }
             }
         },
         Mode::Outline => {
@@ -151,6 +168,39 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Resu
         _ => return Err(unsupported(mode)),
     }
     Ok(())
+}
+
+struct TableText<'a>(&'a litchi_rtf::Table<'a>);
+
+impl fmt::Display for TableText<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (r, row) in self.0.rows().iter().enumerate() {
+            if r != 0 {
+                f.write_str("\n")?;
+            }
+            for (c, cell) in row.cells().iter().enumerate() {
+                if c != 0 {
+                    f.write_str("\t")?;
+                }
+                let mut start = 0;
+                for nested in cell.nested_tables() {
+                    f.write_str(&cell.text()[start..nested.text_offset])?;
+                    if nested.text_offset > start
+                        && !cell.text()[..nested.text_offset].ends_with('\n')
+                    {
+                        f.write_str("\n")?;
+                    }
+                    TableText(&nested.table).fmt(f)?;
+                    start = nested.text_offset;
+                    if start < cell.text().len() && !cell.text()[start..].starts_with('\n') {
+                        f.write_str("\n")?;
+                    }
+                }
+                f.write_str(&cell.text()[start..])?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn unsupported(mode: Mode) -> Error {
