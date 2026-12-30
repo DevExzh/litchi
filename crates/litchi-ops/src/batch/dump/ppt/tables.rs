@@ -6,6 +6,10 @@ use crate::batch::dump::trial;
 use crate::format::ppt::{node::length, write::add_table::fits};
 use litchi_ppt::shapes::shape_enum::TableShape;
 
+// The replay writer's empty cell consists of a container header, shape,
+// child anchor, two OfficeArt options and an empty text box.
+const EMPTY_CELL: usize = 8 + 16 + 24 + 20 + 54;
+
 #[derive(Default)]
 pub(super) struct Tables {
     plain: Vec<Grid>,
@@ -66,7 +70,7 @@ impl Tables {
         let plain = std::mem::take(&mut self.plain);
         let planned = plain.len();
         let start = out.items.len();
-        self.write(plain, out, history, losses);
+        self.write(plain, out, history, losses, false);
         if out.items.len() - start != planned {
             // A cut can change the ordinal of every later table on the slide.
             self.merged.clear();
@@ -106,7 +110,7 @@ impl Tables {
             }
         }
         let merged = std::mem::take(&mut self.merged);
-        self.write(merged, out, history, losses);
+        self.write(merged, out, history, losses, true);
     }
 
     fn write(
@@ -115,12 +119,15 @@ impl Tables {
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
+        merged: bool,
     ) {
         if grids.is_empty() {
             return;
         }
         let required = out.items.len();
         let mut weights = vec![history.retained()];
+        let mut uncertain = false;
+        let limit = SemanticLimits::default().max_snapshot_bytes();
         for Grid {
             slide,
             props,
@@ -128,20 +135,24 @@ impl Tables {
             merges,
         } in grids
         {
-            if !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
-                losses.add(Loss::Shapes);
-                continue;
+            if !uncertain && !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
+                if !merged {
+                    losses.add(Loss::Shapes);
+                    continue;
+                }
+                uncertain = true;
             }
-            weights.push(history.retained());
+            if !merged {
+                weights.push(history.retained());
+            }
             out.add(&format!("/slide[{slide}]"), ElementKind::Table, props);
             let Some(number) = self.numbers.get_mut(slide - 1) else {
                 continue;
             };
             *number += 1;
             for [r, c, w, h] in merges {
-                if !history.revision(&[slide], 0, Some(0)) {
-                    losses.add(Loss::Merges);
-                    break;
+                if !uncertain {
+                    uncertain = !history.merge(slide, (w * h - 1) * EMPTY_CELL);
                 }
                 let mut span = Props::new();
                 push(&mut span, "rowspan", h.to_string().into());
@@ -150,12 +161,26 @@ impl Tables {
                     &format!("/slide[{slide}]/table[{number}]/tr[{r}]/tc[{c}]"),
                     span,
                 );
-                weights.push(history.retained());
             }
+        }
+        // Merged grids form an independent suffix. Both batch modes
+        // publish each table edit as its own revision. Leave headroom
+        // for compound-file sector and allocation-table rounding.
+        if merged {
+            let near = uncertain || history.retained() > limit - limit / 8;
+            let keep = trial::settle_prefix(FileFormat::Ppt, &out.items, required, near);
+            for item in out.items.drain(keep..) {
+                losses.add(if item.path.is_some() {
+                    Loss::Merges
+                } else {
+                    Loss::Shapes
+                });
+            }
+            return;
         }
         let mut ranks = vec![0; required];
         ranks.extend(1..weights.len() as u32);
-        let near = history.retained() > SemanticLimits::default().max_snapshot_bytes() / 2;
+        let near = history.retained() > limit / 2;
         trial::settle(
             FileFormat::Ppt,
             &mut out.items,
@@ -255,6 +280,14 @@ fn grid(slide: usize, table: &TableShape) -> Option<Grid> {
     if extra + 64 * 1024 > SemanticLimits::default().max_staged_bytes() {
         return None;
     }
+    // The staging limit above charges work, while the history retains
+    // serialized bytes. A plain table has a 98-byte group and one
+    // four-byte height per row. UTF-16 needs at most twice the UTF-8 size.
+    let extra = if merges.is_empty() {
+        extra
+    } else {
+        98 + 4 * table.rows() + cells * EMPTY_CELL + 2 * data.len()
+    };
     push(&mut props, "data", data.into());
     Some(Grid {
         slide,
@@ -435,5 +468,58 @@ fn a_free_connector_does_not_block_merged_cell_replay() {
             "2"
         );
         assert_eq!(saved.file().query("connector").unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn shrinking_grids_retain_every_merge_within_the_replay_budget() {
+    use litchi_ppt::writer::{Builder, Table};
+    for (n, count) in [(20, 36), (20, 55), (30, 35), (20, 80)] {
+        let mut writer = Builder::new();
+        let page = writer.add_slide().unwrap();
+        let mut t = Table::new(n, n).unwrap();
+        for i in 0..n {
+            t.set_column_width(i, 22).unwrap();
+            t.set_row_height(i, 20).unwrap();
+        }
+        for i in 0..n * n {
+            if i < 2 * count {
+                if i % 2 == 1 {
+                    continue;
+                }
+                t.merge_cells(i / n, i % n, 1, 2).unwrap();
+            }
+            t.set_cell_text(i / n, i % n, "M").unwrap();
+        }
+        writer.add_table(page, 3, 3, t).unwrap();
+        let bytes = writer.build().unwrap().to_bytes().unwrap();
+        let file = crate::open_bytes(bytes).unwrap();
+        trial::REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        let retained = dump
+            .items()
+            .iter()
+            .filter(|i| i.path.as_deref().is_some_and(|p| p.contains("/tc[")))
+            .count();
+        let trials = trial::REPLAYS.get();
+        if count < 80 {
+            assert_eq!(retained, count, "{n} by {n}");
+            assert_eq!(trials, 0, "{n} by {n}, {count} merges");
+        } else {
+            assert!(trials <= 1, "{trials} trials");
+            assert!((72..80).contains(&retained), "{retained} merges");
+        }
+        for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+            let saved = crate::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert!(
+                saved
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, crate::ItemResult::Applied(_)))
+            );
+        }
     }
 }

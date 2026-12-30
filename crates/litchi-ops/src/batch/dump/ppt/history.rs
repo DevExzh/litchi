@@ -98,6 +98,13 @@ impl History {
         self.rewrite(&slides, text)
     }
 
+    /// Merges remove the covered cells from this and every later copy
+    /// of the slide. The containing document still changes its shape count.
+    pub(super) fn merge(&mut self, slide: usize, removed_bytes: usize) -> bool {
+        self.sizes[slide - 1] -= removed_bytes;
+        self.revision(&[slide], 0, Some(0))
+    }
+
     /// A new picture extends the delayed stream once. Its frame, optional
     /// drawing properties and slide-list flags can each add a revision.
     pub(super) fn picture(
