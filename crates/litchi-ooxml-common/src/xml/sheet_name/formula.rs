@@ -17,7 +17,11 @@ pub(super) struct FormulaRenameResult {
 /// String constants, structured-reference brackets, and nonzero/external
 /// workbook prefixes remain exact. All mappings observe the source formula,
 /// so swaps such as `One <-> Two` do not cascade.
-pub(super) fn rename_formula_sheets(formula: &str, mapping: &Mapping<'_>) -> FormulaRenameResult {
+pub(super) fn rename_formula_sheets(
+    formula: &str,
+    mapping: &Mapping<'_>,
+    rule: bool,
+) -> FormulaRenameResult {
     if !formula.contains('!') || (mapping.renames.is_empty() && !formula.contains(':')) {
         return FormulaRenameResult {
             text: None,
@@ -46,7 +50,7 @@ pub(super) fn rename_formula_sheets(formula: &str, mapping: &Mapping<'_>) -> For
         if let Some((end, quoted)) = candidate {
             let prefix_end = end - 1;
             let raw = &formula[index..prefix_end];
-            if let Some(rewritten) = rewrite_sheet_prefix(raw, quoted, mapping) {
+            if let Some(rewritten) = rewrite_sheet_prefix(raw, quoted, mapping, rule) {
                 matched = true;
                 if rewritten != raw {
                     let target = output.get_or_insert_with(|| {
@@ -132,7 +136,12 @@ fn is_prefix_byte(byte: u8) -> bool {
         || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
 }
 
-fn rewrite_sheet_prefix(raw: &str, quoted: bool, mapping: &Mapping<'_>) -> Option<String> {
+fn rewrite_sheet_prefix(
+    raw: &str,
+    quoted: bool,
+    mapping: &Mapping<'_>,
+    rule: bool,
+) -> Option<String> {
     let decoded;
     let prefix = if quoted {
         let inner = raw.strip_prefix('\'')?.strip_suffix('\'')?;
@@ -161,8 +170,11 @@ fn rewrite_sheet_prefix(raw: &str, quoted: bool, mapping: &Mapping<'_>) -> Optio
         (Some(order), Some(end)) => match order.adjust(first, end) {
             Span::Deleted => return Some("#REF".into()),
             Span::Changed(a, b) => {
+                // Excel reads relative 3-D operands in rules from A1, but
+                // single-sheet ones from the start of sqref. An equal pair
+                // retains the original base and Excel displays one tab.
                 matched = true;
-                (a, b)
+                (a, b.or_else(|| rule.then_some(a)))
             },
             Span::Unchanged => (first, last),
         },

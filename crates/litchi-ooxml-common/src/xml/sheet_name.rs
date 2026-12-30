@@ -162,6 +162,7 @@ enum Mode {
 #[derive(Debug)]
 struct Frame {
     mode: Mode,
+    rule: bool,
     inner_start: usize,
     text: String,
     has_markup: bool,
@@ -389,8 +390,12 @@ pub fn rewrite_with_order(
                     &mapping,
                     &mut replacements,
                 )?;
+                let rule = stack.last().is_some_and(|parent| parent.rule)
+                    || (matches!(local, "conditionalFormatting" | "dataValidation")
+                        && is_namespace(&namespace, &[SML, STRICT_SML, X14]));
                 stack.push(Frame {
                     mode: element_mode,
+                    rule,
                     inner_start: event_end,
                     text: String::new(),
                     has_markup: false,
@@ -448,6 +453,7 @@ pub fn rewrite_with_order(
                     finish_frame(
                         Frame {
                             mode: element_mode,
+                            rule: false,
                             inner_start: event_end,
                             text: String::new(),
                             has_markup: false,
@@ -2623,7 +2629,7 @@ fn attribute_replacement(
         }
         let suspicious_formula = formula_like(element_local) || formula_like(local);
         if known_formula || suspicious_formula {
-            let result = rename_formula_sheets(&value, mapping);
+            let result = rename_formula_sheets(&value, mapping, element_local == "cfvo");
             if known_formula {
                 if let Some(text) = result.text {
                     ensure_direct(alternate)?;
@@ -2665,11 +2671,11 @@ fn finish_frame(
     }
     let (text, matched) = match frame.mode {
         Mode::Formula => {
-            let result = rename_formula_sheets(&frame.text, mapping);
+            let result = rename_formula_sheets(&frame.text, mapping, frame.rule);
             (result.text, result.matched)
         },
         Mode::Suspicious => {
-            let result = rename_formula_sheets(&frame.text, mapping);
+            let result = rename_formula_sheets(&frame.text, mapping, frame.rule);
             if result.matched {
                 return Err(unsupported(frame.alternate));
             }
@@ -2688,7 +2694,7 @@ fn finish_frame(
             (direct, matched)
         },
         Mode::NamedRangeTitle => {
-            let result = rename_formula_sheets(&frame.text, mapping);
+            let result = rename_formula_sheets(&frame.text, mapping, frame.rule);
             (result.text, result.matched)
         },
         Mode::Other => (None, false),

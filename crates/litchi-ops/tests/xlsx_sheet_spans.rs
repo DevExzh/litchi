@@ -78,9 +78,15 @@ fn crossing_depends_on_the_moved_tab_and_reaches_all_formula_owners() {
         }
         let result = check(item);
         let sheet = xml(&result, CALC);
-        for address in ["$A1", "B1", "C1"] {
+        assert!(sheet.contains(&format!("SUM({short}!$A1)")));
+        let rule = if short.contains(':') {
+            short.to_owned()
+        } else {
+            format!("{short}:{short}")
+        };
+        for address in ["B1", "C1"] {
             assert!(
-                sheet.contains(&format!("SUM({short}!{address})")),
+                sheet.contains(&format!("SUM({rule}!{address})")),
                 "{verb} {path}: {sheet}"
             );
         }
