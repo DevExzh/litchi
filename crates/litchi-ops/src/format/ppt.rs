@@ -39,6 +39,7 @@ mod children;
 mod elements;
 pub(crate) mod layout;
 mod legacy;
+mod media;
 pub(crate) mod metadata;
 mod nav;
 pub(crate) mod node;
@@ -65,6 +66,7 @@ pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] = &spec::TABLE_FRAME.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
+pub(crate) static MEDIA_ALIASES: &[crate::registry::PropAlias] = &spec::MEDIA_FRAME.prop_aliases();
 pub(crate) static OLE_ALIASES: &[crate::registry::PropAlias] = &spec::OLE_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
@@ -98,6 +100,9 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "audio",
+    "video",
+    "media",
     "ole",
     "linebreak",
     "picture",
@@ -243,26 +248,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "add",
-            element: "media",
-            context: "media-objects",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPT media writes",
-        reason: "Movies and sounds cannot be added to PPT, so insert the media in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "media",
-            context: "media-objects",
-        },
-        code: Code::UnsupportedProperty,
-        follow_up: "PPT media writes",
-        reason: "Playback settings cannot be changed through the media frame, so edit playback in PowerPoint.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "set",
             element: "theme",
             context: "theme-package",
@@ -387,6 +372,7 @@ pub(crate) use write::WriteCommit;
 pub struct Ppt(Arc<Opened<PptState>>);
 
 struct PptState {
+    media: std::sync::OnceLock<Result<Option<litchi_ppt::external_media::Collection>>>,
     theme: std::sync::OnceLock<Result<Option<Arc<litchi_ppt::theme::Theme>>>>,
     styles: node::visual::SlideStyles,
     /// The reader every read goes through, built at open exactly as the
@@ -505,6 +491,7 @@ impl Ppt {
         let encrypted = package.is_encrypted();
         Ok(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -944,6 +931,7 @@ impl Ppt {
         };
         Ok(Self(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -963,6 +951,7 @@ impl Ppt {
     ) -> Result<Self> {
         Ok(Self(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::PowerPoint95(presentation),
             metadata: Ok(None),
@@ -1068,6 +1057,7 @@ impl Ppt {
         };
         Ok(LegacyOpen::Opened(Self(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(presentation),
             metadata,
@@ -1627,6 +1617,7 @@ mod tests {
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
             theme: Default::default(),
+            media: Default::default(),
             styles: Default::default(),
             presentation: PptReader::Native(package.presentation().unwrap()),
             metadata: Ok(None),

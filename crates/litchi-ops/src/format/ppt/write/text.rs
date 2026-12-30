@@ -82,6 +82,7 @@ pub(super) fn authored_key(error: Error, props: &crate::Props<'_>) -> Error {
             k.eq_ignore_ascii_case(name)
                 || (name == "direction" && k.eq_ignore_ascii_case("dir"))
                 || (name == "src" && k.eq_ignore_ascii_case("path"))
+                || (name == "autoPlay" && k.eq_ignore_ascii_case("autoStart"))
         })
         && key.as_str() != name
     {
