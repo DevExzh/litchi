@@ -492,3 +492,43 @@ fn replay_keeps_a_picture_behind_a_shape() {
         },
     );
 }
+
+#[test]
+fn removal_reports_inconsistent_drawing_ids() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/slideshow/42520.ppt").to_vec(),
+    )
+    .unwrap();
+    for path in [
+        "/slide[2]/picture[1]",
+        "/slide[12]/group[1]",
+        "/slide[14]/table[1]",
+    ] {
+        let msg = file.remove(path).unwrap_err().message().to_owned();
+        assert!(
+            msg.contains("inconsistent") && msg.contains("PowerPoint"),
+            "{msg}"
+        );
+        assert!(
+            !msg.contains("available") && !msg.contains("table edit"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn removal_explains_where_to_clear_animations() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/unified-ops/ppt-lazy-native-fixture.ppt").to_vec(),
+    )
+    .unwrap();
+    let msg = file
+        .remove("/slide[1]/shape[2]")
+        .unwrap_err()
+        .message()
+        .to_owned();
+    assert!(
+        msg.contains("animation") && msg.contains("PowerPoint"),
+        "{msg}"
+    );
+}

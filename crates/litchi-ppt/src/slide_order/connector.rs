@@ -46,12 +46,12 @@ fn unsupported() -> Error {
 
 fn fixed(reason: &'static str) -> Error {
     Error::Refused(Refusal::UnsupportedElement {
-        element: "drawing removal",
+        element: "drawing",
         reason,
     })
 }
 
-const ANIMATED: &str = "remove the animations and links of this shape first";
+const ANIMATED: &str = "remove the animations or links targeting this drawing in PowerPoint first";
 
 fn drawing(slide: &[u8]) -> Result<&[u8]> {
     blank::find_nested(slide, DRAWING)?.ok_or_else(unsupported)
