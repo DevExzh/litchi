@@ -713,9 +713,15 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
-    let wrapped = package
-        .styles_xml()
-        .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
+    let wrapped = xml[spans[table].start..spans[table].tag_end].starts_with("<table:table")
+        && (package.package().has_file("settings.xml")?
+            || package.package().has_file("styles.xml")?
+            || spans
+                .iter()
+                .any(|s| is_element(s, OFFICE, "automatic-styles")))
+        || package
+            .styles_xml()
+            .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
                 || sheet_features::drawing::grid_object(s)
