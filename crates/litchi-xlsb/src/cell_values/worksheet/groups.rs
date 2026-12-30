@@ -220,10 +220,10 @@ impl Draft {
 
     /// Give the grid shifter ordinary references for the surviving members
     /// when a line deletion cuts a shared range or removes its anchor.
-    pub(crate) fn expand_shared(mut self) -> Result<Vec<u8>> {
+    pub(crate) fn expand_shared(mut self, offsets: &[usize]) -> Result<Vec<u8>> {
         for i in 0..self.source_metadata()?.formula_groups.len() {
             let group = self.source_metadata()?.formula_groups[i];
-            if group.kind == Kind::Shared {
+            if group.kind == Kind::Shared && offsets.binary_search(&group.offset).is_ok() {
                 let payload = group.payload(&self.source, self.limits.raw)?;
                 let definition = Group::parse_shared(payload, self.limits.raw)?.formula;
                 self.unshare(group, &definition)?;

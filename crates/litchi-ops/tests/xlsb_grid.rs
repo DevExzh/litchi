@@ -824,6 +824,21 @@ fn deleting_lines_respects_whole_array_and_what_if_ranges() {
         "{err}"
     );
     let changed = file.remove("/sheet[1]/M:P").unwrap();
+    // Deleting the table must not expand the unrelated shared column D.
+    let worksheet = |data: &[u8]| {
+        litchi_xlsb::Package::from_bytes(data)
+            .unwrap()
+            .workbook()
+            .unwrap()
+            .cell_values(0)
+            .unwrap()
+    };
+    let old = worksheet(bytes);
+    let new = worksheet(&changed.to_bytes().unwrap());
+    for row in [4, 5, 67, 68, 102] {
+        let at = litchi_xlsb::cell_values::Reference::new(row, 3).unwrap();
+        assert_eq!(old.cell(at).unwrap(), new.cell(at).unwrap());
+    }
     assert_eq!(text(&changed, "/sheet[1]/M4").as_deref(), Some("(empty)"));
     assert_eq!(text(&changed, "/sheet[1]/J5").as_deref(), Some("9"));
 }

@@ -396,6 +396,9 @@ impl Shift<'_> {
             let offset = out.len() - p.len();
             let bytes = &mut out[offset..];
             let still = !local
+                || (self.action == Action::Delete
+                    && matches!(k, kind::SHR_FMLA | kind::ARR_FMLA)
+                    && get(p, if self.rows { 4 } else { 12 })? < self.at)
                 || is_cell_kind(k)
                     && if self.rows {
                         row_stays

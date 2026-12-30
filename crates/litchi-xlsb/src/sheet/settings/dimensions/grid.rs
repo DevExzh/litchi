@@ -204,7 +204,7 @@ impl Edit {
             let uri = self.staged.worksheet(sheet)?;
             let (blank, expand) = shift.deletion(self.staged.blob(&uri)?)?;
             shift.blank = blank;
-            if expand {
+            if !expand.is_empty() {
                 let cells = crate::cell_values::workbook::read_with_limits_and_leniency(
                     self.staged.opc(),
                     &uri,
@@ -213,7 +213,7 @@ impl Edit {
                 )?;
                 candidate
                     .staged
-                    .replace_worksheet(&uri, cells.into_draft().expand_shared()?)?;
+                    .replace_worksheet(&uri, cells.into_draft().expand_shared(&expand)?)?;
             }
         }
         let changed = shift.apply(&mut candidate, lines)?;
@@ -247,10 +247,10 @@ impl Shift<'_> {
 
     // Check the requested band before a formula on any sheet can mask
     // the range that the caller must include.
-    fn deletion(&self, data: &[u8]) -> Result<(bool, bool)> {
+    fn deletion(&self, data: &[u8]) -> Result<(bool, Vec<usize>)> {
         let mut row = 0;
         let mut blank = true;
-        let mut shared = false;
+        let mut expand = Vec::new();
         let mut touches_group = false;
         for record in Records::new(data, self.limits) {
             let r = record?;
@@ -269,8 +269,24 @@ impl Shift<'_> {
                     } else {
                         (area.col_first, area.col_last)
                     };
-                    shared |= k == kind::SHR_FMLA;
-                    if a < self.at + self.count && b >= self.at {
+                    let overlaps = a < self.at + self.count && b >= self.at;
+                    // Keep unrelated templates verbatim. The ordinary grid
+                    // shifter cannot translate offsets relative to each member.
+                    if k == kind::SHR_FMLA
+                        && (overlaps
+                            || self
+                                .formulas(
+                                    k,
+                                    &mut r.payload().to_vec(),
+                                    true,
+                                    b < self.at,
+                                    &Effects::default(),
+                                )
+                                .map_or(true, |impact| impact.changed))
+                    {
+                        expand.push(r.offset());
+                    }
+                    if overlaps {
                         if k != kind::SHR_FMLA && !(self.removed(a) && self.removed(b)) {
                             return Err(crate::cell_values::worksheet::partial_result_group(
                                 area,
@@ -283,7 +299,10 @@ impl Shift<'_> {
                 _ => {},
             }
         }
-        Ok((blank, shared && touches_group))
+        if !touches_group {
+            expand.clear();
+        }
+        Ok((blank, expand))
     }
 
     #[inline(never)]
