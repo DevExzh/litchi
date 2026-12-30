@@ -375,6 +375,7 @@ fn revision_scope(
 /// - Enums and smaller types
 #[derive(Debug, Clone)]
 pub struct Revision {
+    touches_text_box: bool,
     historical: bool,
     native_path: Option<Box<str>>,
     previous_formatting: bool,
@@ -419,6 +420,7 @@ impl Revision {
         id: String,
     ) -> Self {
         Self {
+            touches_text_box: false,
             historical: false,
             native_path: None,
             previous_formatting: false,
@@ -671,6 +673,7 @@ pub(crate) fn parse_revisions_tolerant(
     // annotation retains its own metadata and contributes text to its parents.
     let mut active: SmallVec<[(usize, usize); 4]> = SmallVec::new();
     let mut text_element_depth = None;
+    let mut box_depth = None;
     let mut scopes: SmallVec<[RevisionScope; 16]> = SmallVec::new();
     let mut element_depth = 0usize;
     let mut history_depth = None;
@@ -951,6 +954,7 @@ pub(crate) fn parse_revisions_tolerant(
             Error::InvalidFormat("tracked revision requires a Word ID attribute".into())
         })?;
         Ok(Revision {
+            touches_text_box: false,
             historical: false,
             native_path: None,
             previous_formatting: false,
@@ -1036,6 +1040,14 @@ pub(crate) fn parse_revisions_tolerant(
                         "revision metadata marker must be childless".into(),
                     ));
                 }
+                if is_word_element && local_name == b"txbxContent" {
+                    for &(index, _) in &active {
+                        revisions[index].touches_text_box = true;
+                    }
+                    if !empty && box_depth.is_none() {
+                        box_depth = Some(depth);
+                    }
+                }
                 let kind = revision_type(local_name, parent, is_word_element)?;
                 let scope = revision_scope(local_name, parent, is_word_element, kind);
                 if empty {
@@ -1073,6 +1085,7 @@ pub(crate) fn parse_revisions_tolerant(
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
+                    revision.touches_text_box = box_depth.is_some();
                     if !revision.historical {
                         revision.native_path = locations.path(depth);
                     }
@@ -1231,6 +1244,9 @@ pub(crate) fn parse_revisions_tolerant(
                     .is_some_and(|(_, depth)| *depth == element_depth)
                 {
                     active.pop();
+                }
+                if box_depth == Some(element_depth) {
+                    box_depth = None;
                 }
                 if history_depth == Some(element_depth) {
                     history_depth = None;

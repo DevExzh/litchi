@@ -16,6 +16,7 @@ pub(super) struct Trial {
 pub(super) struct Review<'a> {
     pub(super) doc: &'a Docx,
     pub(super) hidden: Vec<usize>,
+    pub(super) boxes: bool,
     key: &'a str,
     warnings: Option<(&'a mut Vec<Error>, usize)>,
 }
@@ -30,6 +31,7 @@ impl<'a> Review<'a> {
         Self {
             doc,
             hidden: Vec::new(),
+            boxes: false,
             key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
             warnings: warnings.filter(|_| all),
         }

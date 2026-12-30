@@ -85,7 +85,8 @@ impl Docx {
                     let mut raw = Reader::new(limits.revisions_value()).main_xml(before)?;
                     raw.retain(|r| !r.is_historical());
                     let visible = super::objects::revisions(self)?;
-                    if raw.len() != visible.len() && boxes::possible(before) {
+                    bulk.boxes = boxes::possible(before, &raw);
+                    if raw.len() != visible.len() && bulk.boxes {
                         let active = boxes::active(before, &raw)?;
                         raw.retain(|r| {
                             let Some(at) = r.source_offset().and_then(|n| origin.offset(n as u64))

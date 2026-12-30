@@ -13,9 +13,9 @@ use quick_xml::{
     name::ResolveResult,
 };
 
-pub(super) fn possible(xml: &[u8]) -> bool {
-    memchr::memmem::find(xml, b"AlternateContent").is_some()
-        && memchr::memmem::find(xml, b"txbxContent").is_some()
+pub(super) fn possible(xml: &[u8], records: &[Revision]) -> bool {
+    records.iter().any(Revision::touches_text_box)
+        && memchr::memmem::find(xml, b"AlternateContent").is_some()
 }
 
 // Use the same branch selection as get/query. Even identical revision IDs
@@ -326,7 +326,7 @@ pub(super) fn settle(
         ordinals: HashMap::new(),
     };
     let hidden = std::mem::take(&mut review.hidden);
-    if selected.is_empty() && hidden.is_empty() || !possible(source) {
+    if selected.is_empty() && hidden.is_empty() || !review.boxes {
         return Ok(prepared);
     }
     let mut edits = Vec::new();
@@ -404,4 +404,25 @@ pub(super) fn settle(
         prepared.xml = splice(source, edits, trial.budget)?;
     }
     Ok(prepared)
+}
+
+#[test]
+fn a_revision_beside_an_unchanged_box_needs_no_pairing() {
+    let change = r#"<w:ins w:id="1" w:author="A"><w:r><w:t>outside</w:t></w:r></w:ins>"#;
+    for root in ["hdr", "document"] {
+        for (before, inside, after, needed) in [
+            (change, "", "", false),
+            ("", "", change, false),
+            ("", change, "", true),
+            (r#"<w:ins w:id="2" w:author="B">"#, "", "</w:ins>", true),
+        ] {
+            let xml = format!(
+                r#"<w:{root} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><w:p>{before}<w:r><m:AlternateContent><m:Fallback><w:pict><w:txbxContent><w:p>{inside}</w:p></w:txbxContent></w:pict></m:Fallback></m:AlternateContent></w:r>{after}</w:p></w:{root}>"#
+            );
+            let raw = litchi_docx::revision::Reader::new(Default::default())
+                .main_xml(xml.as_bytes())
+                .unwrap();
+            assert_eq!(possible(xml.as_bytes(), &raw), needed, "{xml}");
+        }
+    }
 }
