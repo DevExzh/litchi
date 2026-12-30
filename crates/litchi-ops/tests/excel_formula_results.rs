@@ -564,3 +564,6 @@ mod lookup;
 
 #[path = "excel_formula_results/binary.rs"]
 mod binary_results;
+
+#[path = "excel_formula_results/pivots.rs"]
+mod pivots;

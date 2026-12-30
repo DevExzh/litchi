@@ -21,6 +21,15 @@ struct Inputs<'a> {
 
 impl crate::Workbook {
     pub(crate) fn invalidate_readers(&mut self, index: usize, changes: &[Change]) -> Result<()> {
+        let outdated = self.cell_readers(index, changes)?;
+        self.discard_results(outdated)
+    }
+
+    pub(in crate::sheet::settings) fn cell_readers(
+        &self,
+        index: usize,
+        changes: &[Change],
+    ) -> Result<Vec<OutdatedResult>> {
         let mut effects = Effects::default();
         let mut authored = BTreeSet::new();
         let sheet = self.catalog_position_for_worksheet(index)?;
@@ -43,10 +52,9 @@ impl crate::Workbook {
             }
         }
         if effects.cells.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let outdated = self.readers(effects, &Inputs::default(), &authored)?;
-        self.discard_results(outdated)
+        self.readers(effects, &Inputs::default(), &authored)
     }
 
     // Ordinals belong to the final catalog. A name may itself be an
@@ -383,7 +391,11 @@ impl Edit {
         Ok(())
     }
 
-    fn discard(&mut self, outdated: Vec<OutdatedResult>, book: &crate::Workbook) -> Result<()> {
+    pub(in crate::sheet::settings) fn discard(
+        &mut self,
+        outdated: Vec<OutdatedResult>,
+        book: &crate::Workbook,
+    ) -> Result<()> {
         let calc = book
             .calc()
             .clone()
