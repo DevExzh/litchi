@@ -132,7 +132,7 @@ pub(crate) fn mark_standard_widths(
 ) {
     let standard = Width::sheet_default(None, None);
     let is_standard = |defaults: &crate::layout::Defaults| {
-        defaults.width().is_none() && defaults.base_width() == 8
+        defaults.width().is_none() && matches!(defaults.base_width(), 0 | 8)
     };
     if !defaults.is_none_or(is_standard) {
         return;
@@ -201,8 +201,9 @@ impl<'a> Column<'a> {
 
     /// Width the column has of its own.
     ///
-    /// `None` also where the record only states the standard width that the
-    /// columns without a record have, which [`Self::width`] returns.
+    /// `None` also where the record only states the standard width of 8
+    /// characters, which [`Self::width`] returns. On a sheet with a default
+    /// width of its own, the stored width always counts as the column's own.
     #[must_use]
     pub const fn own_width(self) -> Option<Width> {
         match self.stored {

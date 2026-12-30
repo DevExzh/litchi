@@ -40,9 +40,11 @@ impl Width {
     /// columns of a record without a width.
     pub(crate) fn sheet_default(base: Option<u8>, default: Option<f64>) -> Self {
         default.and_then(Self::clamped).unwrap_or_else(|| {
-            // Excel adds 5 pixels of padding to the digits, 7 pixels each,
-            // and rounds the sum up to a multiple of 8 pixels.
-            let digits = u32::from(base.unwrap_or(8));
+            // Excel adds 5 pixels of padding to the digits and rounds the sum
+            // up to a multiple of 8 pixels. The digits of Calibri 11, Arial 10
+            // and Aptos Narrow 11 are 7 pixels wide; larger default fonts get
+            // a slightly wider column than in Excel. Excel reads 0 as 8.
+            let digits = u32::from(base.filter(|digits| *digits > 0).unwrap_or(8));
             let pixels = (digits * 7 + 5).next_multiple_of(8);
             let width = (f64::from(pixels) / 7.0 * 256.0).floor() / 256.0;
             Self(width.min(255.0).to_bits())
@@ -110,3 +112,18 @@ macro_rules! width_inputs {
 }
 
 width_inputs!(f32, u8, u16, u32, i8, i16, i32);
+
+#[cfg(test)]
+mod tests {
+    use super::Width;
+
+    #[test]
+    fn a_base_width_of_zero_counts_as_the_standard_one() {
+        let standard = Width::sheet_default(None, None);
+        assert_eq!(standard.get(), 9.140625);
+        assert_eq!(Width::sheet_default(Some(0), None), standard);
+        assert_eq!(Width::sheet_default(Some(8), None), standard);
+        assert!(Width::sheet_default(Some(10), None).get() > standard.get());
+        assert_eq!(Width::sheet_default(Some(0), Some(20.5)).get(), 20.5);
+    }
+}
