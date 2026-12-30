@@ -27,6 +27,8 @@ pub struct ParagraphAppearance {
     pub style: Option<Option<u16>>,
     /// List override and level, or an explicit request to detach the list.
     pub numbering: Option<Option<(i32, u8)>>,
+    /// Use the selected list level's left indent on a new binding.
+    pub use_level_indent: bool,
     /// Explicit alignment override.
     pub alignment: Option<crate::Alignment>,
     /// Explicit spacing, indent and pagination overrides.
@@ -132,19 +134,36 @@ impl ParagraphAppearance {
             }
             p.paragraph_style = style;
         }
+        let mut list_indent = None;
         if let Some(binding) = self.numbering {
             if let Some((id, level)) = binding {
                 let doc = source.model();
-                let list = doc
-                    .list_override_table()
-                    .get(id)
-                    .and_then(|entry| doc.list_table().get(entry.list_id));
-                if level > 8 || list.and_then(|l| l.get_level(level)).is_none() {
+                let at = |id, level| {
+                    doc.list_override_table()
+                        .get(id)
+                        .and_then(|entry| doc.list_table().get(entry.list_id))
+                        .and_then(|list| list.get_level(level))
+                };
+                let Some(selected) = at(id, level).filter(|_| level <= 8) else {
                     return Err(Error::unsupported_source(
                         "the list does not define that RTF level",
                     ));
-                }
+                };
                 if p.list_override != Some(id) || p.list_level.unwrap_or(0) != level {
+                    // Word needs the indent on the paragraph as well as the
+                    // level. Preserve an independent paragraph override.
+                    if self.use_level_indent
+                        && p.logical_indentation
+                            .start
+                            .is_none_or(|start| start == p.indentation.left)
+                        && (p.indentation.left == 0
+                            || p.list_override
+                                .and_then(|old| at(old, p.list_level.unwrap_or(0)))
+                                .and_then(|old| old.left_indent)
+                                == Some(p.indentation.left))
+                    {
+                        list_indent = selected.left_indent;
+                    }
                     p.list_override = Some(id);
                     p.list_level = Some(level);
                 }
@@ -155,6 +174,15 @@ impl ParagraphAppearance {
         }
         let before = ParagraphLayout::from_raw(&p);
         let mut after = before;
+        if let Some(left) = list_indent.filter(|n| (-31680..=31680).contains(n)) {
+            ParagraphLayoutPatch::new()
+                .with_left_indent(left)
+                .apply(&mut after);
+            if super::check_layout_change(&p, before, after).is_err() {
+                // Keep mirrored and character-unit indents intact.
+                after = before;
+            }
+        }
         self.layout.apply(&mut after);
         super::check_layout_change(&p, before, after)?;
         if before != after {

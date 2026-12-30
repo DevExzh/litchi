@@ -1309,7 +1309,10 @@ Use `format` for the number format, `text` for the first label, `start`
 for its starting value and `indent` for the left indent in twips.
 A new `num` takes the definition’s `id` as `abstractNumId`. Its own
 `id` is the `numId` to use on paragraphs. These IDs can differ from the
-one-based positions in paths.
+one-based positions in paths. Selecting a list with `numId` copies the
+level’s left indent to the paragraph. A separate paragraph indent takes
+precedence, including an explicit `indent=0pt` in the same command.
+Changing the level later leaves existing paragraph indents in place.
 
 ```sh
 litchi add report.rtf /numbering --type abstractNum --prop id=12 --prop format=upperRoman --prop 'text=%1)'

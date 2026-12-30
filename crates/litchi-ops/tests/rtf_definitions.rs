@@ -525,3 +525,62 @@ fn clearing_a_run_style_keeps_explicit_formatting_in_either_order() {
             .unwrap()
     );
 }
+
+#[test]
+fn explicit_numbering_uses_level_indent_unless_overridden() {
+    let f = create(FileFormat::Rtf)
+        .unwrap()
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("indent"), 1440),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/numbering",
+            NewNode::wire("num").prop(Key::wire("abstractNumId"), 1),
+        )
+        .unwrap()
+        .file;
+    let f = f
+        .add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("text"), "First")
+                .prop(Key::wire("numId"), 1),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(value(&f, "/body/p[1]", "indent"), "72pt");
+    let f = f
+        .add(
+            "/body",
+            NewNode::wire("p").prop(Key::wire("text"), "Second"),
+        )
+        .unwrap()
+        .file;
+    for props in [
+        props! {Key::wire("indent")=>"0pt",Key::wire("numId")=>1},
+        props! {Key::wire("numId")=>1,Key::wire("indent")=>"0pt"},
+    ] {
+        let g = f.set("/body/p[2]", props).unwrap();
+        assert_eq!(value(&g, "/body/p[2]", "indent"), "0pt");
+        assert_eq!(value(&replay(&g), "/body/p[2]", "indent"), "0pt");
+    }
+    let g = f
+        .set("/body/p[2]", Props::from_wire([("numId", 1)]))
+        .unwrap();
+    let other = g
+        .set("/body/p[2]", Props::from_wire([("numLevel", 2)]))
+        .unwrap();
+    assert_eq!(value(&other, "/body/p[2]", "indent"), "108pt");
+    assert_eq!(value(&other, "/body/p[1]", "indent"), "72pt");
+    let local = f
+        .set("/body/p[2]", Props::from_wire([("indent", "11pt")]))
+        .unwrap();
+    let numbered = local
+        .set("/body/p[2]", Props::from_wire([("numId", 1)]))
+        .unwrap();
+    assert_eq!(value(&numbered, "/body/p[2]", "indent"), "11pt");
+    assert_eq!(value(&g, "/body/p[2]", "indent"), "72pt");
+}
