@@ -143,5 +143,5 @@ pub(super) fn shift(
     if !new.is_finite() {
         return Err(unknown());
     }
-    Ok(sf::cm(new))
+    Ok(sf::cm(new.max(0.0)))
 }

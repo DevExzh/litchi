@@ -432,7 +432,7 @@ impl Grid<'_> {
                     "style:apply-style-name" if map => continue,
                     "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,
-                    "office:name" | "office:display" | "draw:style-name" | "draw:text-style-name"
+                    "office:name" | "office:display" | "drawooo:display" | "draw:style-name" | "draw:text-style-name"
                     | "draw:caption-point-x" | "draw:caption-point-y"
                     | "svg:width" | "svg:height" if note => continue,
                     "svg:x" | "svg:y" if note => {

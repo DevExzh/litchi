@@ -231,3 +231,63 @@ fn positioned_notes_use_the_physical_size_of_changed_lines() {
     let cut = file.remove("/S/row[1]").must().remove("/S/col[A]").must();
     assert!(part(&cut, "content.xml").contains(r#"svg:x="0.54cm" svg:y="1.73cm" svg:width="2cm""#));
 }
+
+#[test]
+fn a_shifted_caption_stops_at_the_sheet_edge() {
+    use super::structure::{input, packed};
+    let styles = r#"<style:style style:family="table-row" style:name="tall"><style:table-row-properties style:row-height="9mm"/></style:style><style:style style:family="table-column" style:name="wide"><style:table-column-properties style:column-width="20mm"/></style:style>"#;
+    let rows = r#"<table:table-row table:style-name="tall"><table:table-cell/></table:table-row><table:table-row><table:table-cell/><table:table-cell><office:annotation xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:x="0.2in" svg:y="2mm"/></table:table-cell></table:table-row>"#;
+    let xml = super::part(&input(styles, "", rows, "", ""), "content.xml").replace(
+        "<table:table-column ",
+        r#"<table:table-column table:style-name="wide" "#,
+    );
+    let cut = packed(&xml)
+        .must()
+        .remove("/S/row[1]")
+        .must()
+        .remove("/S/col[A]")
+        .must();
+    assert!(super::part(&cut, "content.xml").contains(r#"svg:x="0cm" svg:y="0cm""#));
+}
+
+#[test]
+fn printer_only_notes_in_hidden_rows_keep_their_display_flag() {
+    let note = r#"<office:annotation xmlns:drawooo="http://openoffice.org/2010/draw" drawooo:display="printer" office:display="true"/>"#;
+    let rows = format!(
+        r#"<table:table-row table:visibility="collapse"><table:table-cell>{note}</table:table-cell></table:table-row>"#
+    );
+    let file = super::structure::input("", "", &rows, "", "");
+    let after = file
+        .add(
+            "/S",
+            NewNode::wire("row").at(litchi_ops::Placement::Position(litchi_core::Position::new(
+                0,
+            ))),
+        )
+        .must()
+        .file;
+    assert!(super::part(&after, "content.xml").contains(note));
+}
+
+#[test]
+fn moving_a_line_repositions_both_its_note_and_the_displaced_note() {
+    let styles = r#"<style:style style:family="table-row" style:name="a"><style:table-row-properties style:row-height="1cm"/></style:style><style:style style:family="table-row" style:name="b"><style:table-row-properties style:row-height="2cm"/></style:style>"#;
+    let row = |style, y| {
+        format!(
+            r#"<table:table-row table:style-name="{style}"><table:table-cell><office:annotation xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:y="{y}cm"/></table:table-cell></table:table-row>"#
+        )
+    };
+    let file = super::structure::input(styles, "", &(row("a", 1) + &row("b", 4)), "", "");
+    let moved = file
+        .move_to(
+            "/S/row[1]",
+            litchi_ops::Placement::Position(litchi_core::Position::new(1)),
+        )
+        .must();
+    assert_eq!(
+        super::part(&moved, "content.xml")
+            .matches(r#"svg:y="3cm""#)
+            .count(),
+        2
+    );
+}

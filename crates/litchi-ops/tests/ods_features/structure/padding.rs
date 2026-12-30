@@ -55,3 +55,25 @@ fn the_last_cell_is_never_treated_as_padding_when_it_holds_data() {
         assert!(file.add("/S", NewNode::wire(kind).at(pos(0))).is_err());
     }
 }
+
+#[test]
+fn insert_inside_a_full_run_clips_the_right_fragment_once() {
+    let rows = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>"#;
+    let file = super::input("", "", rows, "", "");
+    let xml0 = xml(&file).replacen(
+        r#"table:number-columns-repeated="4""#,
+        r#"table:number-columns-repeated="16384""#,
+        1,
+    );
+    let file = super::packed(&xml0).must();
+    for (kind, expected) in [
+        ("row", r#"table:number-rows-repeated="1048568""#),
+        ("col", r#"table:number-columns-repeated="16376""#),
+    ] {
+        let edit = file.add("/S", NewNode::wire(kind).at(pos(7))).must();
+        assert_eq!(
+            xml(&edit.file).matches(expected).count(),
+            if kind == "col" { 2 } else { 1 }
+        );
+    }
+}
