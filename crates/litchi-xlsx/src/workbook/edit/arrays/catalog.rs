@@ -1,7 +1,7 @@
 //! Resolve worksheet, defined-name and table identities at the old coordinates.
 
 use super::{Action, Address, Edits, Rect, Staged, Workbook, WorksheetKind, writes};
-use crate::raw::DefinedName;
+use crate::raw::{DefinedName, reference_edit::SheetOrder};
 use crate::workbook::{SourceBackedWorkbook, name_use, worksheet::TablePart};
 use litchi_sheet::formula::results::Sources;
 use litchi_sheet::names::{NameScope, NameTable};
@@ -23,6 +23,7 @@ pub(super) struct Catalog<'a> {
     revised: OnceCell<NameTable>,
     tables: OnceCell<Option<Vec<(usize, TablePart)>>>,
     staged: Option<&'a Staged>,
+    order: Option<&'a SheetOrder<'a>>,
 }
 
 impl<'a> Catalog<'a> {
@@ -30,11 +31,13 @@ impl<'a> Catalog<'a> {
         book: Source<'a>,
         replacement: Option<&'a [DefinedName]>,
         staged: Option<&'a Staged>,
+        order: Option<&'a SheetOrder<'a>>,
     ) -> Self {
         Self {
             book,
             replacement,
             staged,
+            order,
             names: OnceCell::new(),
             revised: OnceCell::new(),
             tables: OnceCell::new(),
@@ -159,7 +162,45 @@ impl Sources for Catalog<'_> {
         Some((*tab, select(table, owner.1, selector).unwrap_or(area)))
     }
 
+    fn span_changed(&self, first: usize, last: usize) -> bool {
+        self.order.is_some_and(|order| order.affects(first, last))
+    }
+
     fn text_changed(&self, sheet: usize, area: Rect) -> bool {
+        // Adding a tab inside a span changes the sum but leaves its
+        // expression intact. Only inspect formulas whose text is read.
+        if let (Some(order), Source::Package(book, _)) = (self.order, &self.book) {
+            let Ok(Some(tab)) = book.sheet(sheet) else {
+                return true;
+            };
+            let Ok(store) = tab.store() else { return true };
+            for entry in store.entries_in(area) {
+                use litchi_sheet::formula::{Expr, SheetScope, text};
+                let super::Cell::Formula(f) = &entry.cell else {
+                    continue;
+                };
+                if !f.text().contains(':') || !f.text().contains('!') {
+                    continue;
+                }
+                let Ok(expr) = text::parse(f.text()) else {
+                    return true;
+                };
+                let mut changed = false;
+                expr.walk(&mut |node| {
+                    if let Expr::Reference(r) = node
+                        && let SheetScope::Span(first, last) = &r.scope
+                    {
+                        changed |= self
+                            .sheet(first)
+                            .zip(self.sheet(last))
+                            .is_none_or(|(a, b)| order.rewrites(a, b));
+                    }
+                });
+                if changed {
+                    return true;
+                }
+            }
+        }
         let changes = match self.book {
             Source::Package(_, edits) => edits.get(&sheet).map(|actions| &actions.cells),
             Source::Stream(_, plans) => plans.get(&sheet),

@@ -335,11 +335,36 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         Default::default()
     };
     let (reachable, sheet_parts) = package.remove_detached_parts(previous, BrokenTarget::Report)?;
-    scan_removal_dependencies(&base, &mut parts, &removed, reachable)?;
+    let catalog = base
+        .inner
+        .sheets
+        .iter()
+        .map(|sheet| sheet.name.as_str())
+        .collect::<Vec<_>>();
+    let positions = (0..catalog.len())
+        .map(|i| if removed.contains(&i) { usize::MAX } else { i })
+        .collect::<Vec<_>>();
+    let order = raw::reference_edit::SheetOrder::new(&catalog, &positions, None)
+        .map_err(Error::SheetNameDependency)?;
+    scan_removal_dependencies(
+        &base,
+        &mut parts,
+        &removed,
+        reachable,
+        &catalog,
+        order.as_ref(),
+    )?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
     let mut sort_keys = base.sort_keys();
-    super::arrays::remove_tabs(&base, &removed, &mut parts, &mut strings, &mut sort_keys)?;
+    super::arrays::remove_tabs(
+        &base,
+        &removed,
+        &mut parts,
+        &mut strings,
+        &mut sort_keys,
+        order.as_ref(),
+    )?;
     for position in &removed {
         let sheet = &base.inner.sheets[*position];
         strings.worksheet(
@@ -469,13 +494,9 @@ fn scan_removal_dependencies(
     parts: &mut Vec<PartChange>,
     removed: &BTreeSet<usize>,
     live: std::collections::HashSet<PackURI>,
+    catalog: &[&str],
+    order: Option<&raw::reference_edit::SheetOrder<'_>>,
 ) -> Result<()> {
-    let catalog = workbook
-        .inner
-        .sheets
-        .iter()
-        .map(|sheet| sheet.name.as_str())
-        .collect::<Vec<_>>();
     let targets = removed
         .iter()
         .map(|position| {
@@ -487,15 +508,10 @@ fn scan_removal_dependencies(
                 name: &sheet.name,
                 position: *position,
                 native_id: sheet.native_id,
-                catalog: &catalog,
+                catalog,
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let positions = (0..catalog.len())
-        .map(|i| if removed.contains(&i) { usize::MAX } else { i })
-        .collect::<Vec<_>>();
-    let order = raw::reference_edit::SheetOrder::new(&catalog, &positions, None)
-        .map_err(Error::SheetNameDependency)?;
     let mut reachable: Vec<_> = live.into_iter().collect();
     reachable.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     for uri in &reachable {
@@ -507,7 +523,7 @@ fn scan_removal_dependencies(
             .iter()
             .find(|change| &change.uri == uri)
             .map_or(part.blob(), |change| change.after.as_slice());
-        let mut edits = raw::reference_scan::Rewrites::new(content, order.as_ref());
+        let mut edits = raw::reference_scan::Rewrites::new(content, order);
         let Some(hit) = raw::reference_scan::scan(&mut edits, &targets)? else {
             if let Some(after) = edits.finish() {
                 compose_part(parts, workbook, uri, |_| Ok(after))?;

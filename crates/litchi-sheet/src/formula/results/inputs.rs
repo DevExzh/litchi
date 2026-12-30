@@ -13,6 +13,10 @@ pub trait Sources {
     fn definition(&self, scope: NameScope, name: &str, global: bool) -> Option<(NameScope, &str)>;
     fn table(&self, owner: Key, reference: &str) -> Option<(usize, Rect)>;
     fn text_changed(&self, sheet: usize, area: Rect) -> bool;
+    /// Whether this span covers a different sequence of original tab identities.
+    fn span_changed(&self, _first: usize, _last: usize) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -183,14 +187,16 @@ impl Scan<'_> {
                         (i, i)
                     },
                     SheetScope::Span(first, last) => {
-                        if matches!(self.event, Event::Sheets { .. }) {
-                            return true;
-                        }
                         let (Some(a), Some(b)) =
                             (self.source.sheet(first), self.source.sheet(last))
                         else {
                             return true;
                         };
+                        if matches!(self.event, Event::Sheets { .. })
+                            && self.source.span_changed(a, b)
+                        {
+                            return true;
+                        }
                         (a.min(b), a.max(b))
                     },
                     SheetScope::External { .. } | SheetScope::Deleted => return false,

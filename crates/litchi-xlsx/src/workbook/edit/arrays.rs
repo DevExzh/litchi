@@ -7,6 +7,7 @@ use super::{
 use crate::cell::{Store, Value};
 use crate::formula::{Cache, Kind};
 use crate::part_edit::Staged;
+use crate::raw::reference_edit::SheetOrder;
 use litchi_sheet::formula::results::Dependencies;
 use std::collections::BTreeMap;
 
@@ -36,6 +37,7 @@ pub(super) fn invalidate(
     keys: &mut BatchKeys,
     edits: &mut Edits,
     catalog: bool,
+    order: Option<&SheetOrder<'_>>,
     names: Option<&[crate::raw::DefinedName]>,
 ) -> Result<bool> {
     let mut hidden = Vec::new();
@@ -63,7 +65,7 @@ pub(super) fn invalidate(
     } else {
         Event::Values
     };
-    let stale = stale(book, edits, event, &hidden, names, None)?;
+    let stale = stale(book, edits, event, &hidden, names, None, order)?;
     keys.update(book, &stale, edits, event, None)?;
     let mut changed = false;
     for (position, cells) in stale.sheets {
@@ -115,10 +117,11 @@ fn stale(
     hidden: &[(usize, u32)],
     names: Option<&[crate::raw::DefinedName]>,
     staged: Option<&Staged>,
+    order: Option<&SheetOrder<'_>>,
 ) -> Result<Stale> {
     let mut graph = Dependencies::default();
     let mut found = false;
-    let resolve = Catalog::new(Source::Package(book, edits), names, staged);
+    let resolve = Catalog::new(Source::Package(book, edits), names, staged, order);
     for sheet in book.sheets() {
         if sheet.kind() != WorksheetKind::Worksheet || sheet.data.has_formulas.get() == Some(&false)
         {
@@ -351,6 +354,7 @@ pub(crate) fn invalidate_parts(
         &[],
         names.as_deref(),
         Some(staged),
+        None,
     )?;
     staged
         .sort_keys
@@ -407,7 +411,7 @@ pub(crate) fn source_edits(
     plans: &mut BTreeMap<usize, BTreeMap<Address, Action>>,
 ) {
     let mut graph = Dependencies::default();
-    let resolve = Catalog::new(Source::Stream(book, plans), None, None);
+    let resolve = Catalog::new(Source::Stream(book, plans), None, None, None);
     for sheet in snapshots {
         if has_formula(sheet.source_xml()) {
             Scan {
@@ -445,9 +449,10 @@ pub(super) fn remove_tabs(
     parts: &mut Vec<super::PartChange>,
     strings: &mut super::strings::SharedStrings<'_>,
     keys: &mut BatchKeys,
+    order: Option<&SheetOrder<'_>>,
 ) -> Result<()> {
-    let event = Event::Sheets { rewrites: true };
-    let stale = stale(book, &Edits::new(), event, &[], None, None)?;
+    let event = Event::Sheets { rewrites: false };
+    let stale = stale(book, &Edits::new(), event, &[], None, None, order)?;
     keys.update(book, &stale, &Edits::new(), event, Some(removed))?;
     for (position, cells) in stale.sheets {
         if removed.contains(&position) {

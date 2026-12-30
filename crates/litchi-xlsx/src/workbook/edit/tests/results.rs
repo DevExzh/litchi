@@ -370,3 +370,71 @@ fn editing_notes_leaves_the_other_formula_store_unloaded() {
         assert!(cached(result.package(), 1, "B1"));
     }
 }
+
+#[test]
+fn tab_ranges_distinguish_membership_changes_from_formula_rewrites() {
+    use super::support::part_text;
+    let package = Package::new().unwrap();
+    let mut create = package.edit().unwrap();
+    for name in ["One", "Two", "Three"] {
+        create.add(name).unwrap();
+    }
+    let book = create.commit().unwrap().into_package();
+    let mut opc = book.inner.package.clone();
+    let uri = &book.inner.sheets[0].part_uri;
+    opc.get_part_mut(uri).unwrap().set_blob(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+    <row r="1"><c r="A1"><f>SUM(One:Two!$A$1)</f><v>3</v></c></row>
+    <row r="2"><c r="A2" t="str"><f>_xlfn.FORMULATEXT(A1)</f><v>=SUM(One:Two!$A$1)</v></c></row>
+    <row r="3"><c r="A3"><f>A1*2</f><v>6</v></c></row>
+    </sheetData></worksheet>"#.to_vec());
+    let source = Package::from_opc(opc).unwrap();
+    let mut actual = Vec::new();
+    for case in 0..6 {
+        let mut edit = source.edit().unwrap();
+        match case {
+            0 => {
+                edit.move_after("One", "Two").unwrap().unwrap();
+            },
+            1 => {
+                edit.move_before("Three", "One").unwrap().unwrap();
+            },
+            2 => {
+                edit.add_before("New", "Two").unwrap().unwrap();
+            },
+            3 => {
+                edit.swap_tabs(1, 2).unwrap().unwrap();
+            },
+            4 => {
+                edit.remove("Three").unwrap().unwrap();
+            },
+            _ => {
+                edit.remove("One").unwrap().unwrap();
+            },
+        }
+        let commit = edit.commit().unwrap();
+        let after = commit.package();
+        actual.push((
+            cached(after, 0, "A1"),
+            cached(after, 0, "A2"),
+            cached(after, 0, "A3"),
+        ));
+        let restored = after.apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            restored.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+        if case == 1 {
+            assert_eq!(
+                part_text(after, uri.as_str()),
+                part_text(&source, uri.as_str())
+            );
+            assert!(!part_text(after, "/xl/workbook.xml").contains("fullCalcOnLoad=\"1\""));
+        }
+    }
+    let kept = (true, true, true);
+    let cleared = (false, false, false);
+    assert_eq!(
+        actual,
+        [cleared, kept, (false, true, false), cleared, kept, cleared]
+    );
+}
