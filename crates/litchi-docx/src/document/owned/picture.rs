@@ -513,12 +513,11 @@ impl Edit<Package> {
                     .part_payload(name)?
                     .is_some_and(|part| part.as_slice() == bytes))
             };
-            if same(source.raster(), raster)?
-                && match format {
-                    Some(_) => source.svg().is_none(),
-                    None => same(source.svg(), data)?,
-                }
-            {
+            // An unchanged vector keeps the preview made by the producer.
+            if match format {
+                Some(_) => source.svg().is_none() && same(source.raster(), data)?,
+                None => same(source.svg(), data)?,
+            } {
                 return Ok(changed);
             }
             let strict = self.is_strict()?;

@@ -196,7 +196,6 @@ impl Edit {
         let svg = resource.content_type == litchi_ooxml_common::picture::SVG;
         if if svg {
             same(blip.svg(), resource.data.as_slice())
-                && same(blip.raster(), litchi_ooxml_common::picture::TRANSPARENT_PNG)
         } else {
             blip.svg().is_none() && same(blip.raster(), resource.data.as_slice())
         } {

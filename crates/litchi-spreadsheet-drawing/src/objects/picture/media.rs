@@ -113,9 +113,7 @@ fn replace(
             .is_ok_and(|p| p.content_type() == mime && p.blob() == bytes)
     };
     if match (&vector, &preview) {
-        (Some(old), Some(_)) => {
-            same(old, media.blob(), SVG) && same(&raster, TRANSPARENT_PNG, "image/png")
-        },
+        (Some(old), Some(_)) => same(old, media.blob(), SVG),
         (None, None) => same(&raster, media.blob(), media.content_type()),
         _ => false,
     } {

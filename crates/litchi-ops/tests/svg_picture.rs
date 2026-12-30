@@ -10,7 +10,11 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\nreplacement";
 const SHEET: &str = "/sheet[8]/picture[1]";
 
 fn src(data: &[u8]) -> String {
-    let kind = if data == SVG { "svg+xml" } else { "png" };
+    let kind = if data.starts_with(b"<") {
+        "svg+xml"
+    } else {
+        "png"
+    };
     format!("data:image/{kind};base64,{}", STANDARD.encode(data))
 }
 
@@ -54,6 +58,16 @@ fn replace_the_visible_source_and_release_unused_media() {
         let bytes = file.to_bytes().unwrap();
         let old = image(&file, path);
         assert!(old.windows(4).any(|w| w == b"<svg"), "{name}");
+        let unchanged = file
+            .set(path, props! {Key::wire("src")=>src(&old)})
+            .unwrap();
+        assert!(unchanged.to_bytes().unwrap() == bytes, "{name}");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file
+                .batch([set(path, &old), set(path, &old)], mode)
+                .unwrap();
+            assert!(batch.file().to_bytes().unwrap() == bytes, "{name} {mode:?}");
+        }
         for data in [PNG, SVG] {
             let changed = file
                 .set(path, props! {Key::wire("src") => src(data)})
