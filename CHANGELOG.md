@@ -1009,7 +1009,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX and XLSB edits clear outdated results and ask Excel to recalculate on open. XLSX batches keep saved sort keys with their cells and warn when they use them.
+- XLSX and XLSB edits clear outdated results and ask Excel to recalculate on open. When an XLSX batch sorts by a cleared result, it uses that cell’s last saved value and warns you.
 - Removing XLSX worksheets, spreadsheet charts or PPTX layouts now removes parts they used exclusively. XLSX sheet removal reads UTF-16 Power Query data. DOCX removes unused pictures, charts and embedded files when their enclosing content is deleted, and also unused notes when a tracked deletion is accepted.
 - DOC conversions keep tracked text edits within Word’s limits and warn when changes are accepted. DOCX text and ODT Markdown omit deleted text. RTF exports preserve reviewer names and omit deleted comment ranges. Conversions and Markdown warn when RTF fields or secondary stories may expose deleted text.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
