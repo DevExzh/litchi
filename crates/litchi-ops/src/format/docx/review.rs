@@ -60,7 +60,12 @@ impl Docx {
             }
         }
         let review = accept.is_some() && !nodes.is_empty();
-        let mut bulk = bulk::Review::new(self, props, all, warnings);
+        let mut bulk = bulk::Review::new(
+            self,
+            props,
+            all,
+            warnings.filter(|_| all || nodes.len() > 1),
+        );
         self.publish_stories(
             editor,
             budget,

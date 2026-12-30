@@ -18,6 +18,7 @@ pub(super) struct Review<'a> {
     pub(super) doc: &'a Docx,
     pub(super) hidden: Vec<usize>,
     pub(super) boxes: bool,
+    pub(super) all: bool,
     key: &'a str,
     warnings: Option<(&'a mut Vec<Error>, usize)>,
 }
@@ -34,7 +35,8 @@ impl<'a> Review<'a> {
             hidden: Vec::new(),
             boxes: false,
             key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
-            warnings: warnings.filter(|_| all),
+            all,
+            warnings,
         }
     }
 
@@ -72,7 +74,13 @@ impl<'a> Review<'a> {
             doc.review_xml(before, limits, selection, accept, trial)
         };
         let original = match plan(&selected, &mut trial) {
-            Err(e) if e.code() == Code::UnsupportedCapability && self.warnings.is_some() => e,
+            Err(e)
+                if self.all
+                    && self.warnings.is_some()
+                    && e.code() == Code::UnsupportedCapability =>
+            {
+                e
+            },
             result => return result,
         };
         // Probe disjoint groups on the immutable source. Never renumber the

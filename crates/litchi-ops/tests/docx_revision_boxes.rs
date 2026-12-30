@@ -232,3 +232,26 @@ fn a_conflict_inside_a_tracked_box_preserves_the_wrapper() {
         assert!(result.value().warnings[0].message().contains("text box 1"));
     }
 }
+
+#[test]
+fn filters_can_review_other_matches_beside_a_conflicting_box() {
+    let file = fixture("group");
+    let before = xml(&file, "document");
+    let fallback = before.split_once("<mc:Fallback>").unwrap().1;
+    let changed = replace(&file, fallback, &fallback.replace(">G2<", ">other<"));
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let result = changed
+            .batch(&[action("/revision[@author=Ada]", "accept")], mode)
+            .unwrap();
+        let x = xml(result.file(), "document");
+        assert!(!x.contains(">OLD<"));
+        assert_eq!(x.matches(r#"w:author="Agent""#).count(), 4);
+        let litchi_ops::ItemResult::Applied(item) = &result.value()[0] else {
+            panic!()
+        };
+        assert!(item.changed && item.warnings[0].message().contains("text box 2"));
+    }
+}

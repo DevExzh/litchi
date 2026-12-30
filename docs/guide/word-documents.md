@@ -431,9 +431,14 @@ shared by several sections is reviewed once. Indexed and filtered paths
 still address the main story.
 
 Word can store a text box twice, once as a DrawingML shape and once as a
-VML fallback. Reviewing a change updates both copies. If their changes
-disagree, the bulk command identifies the box in a warning, leaves both
-copies untouched and continues with other changes.
+VML fallback. Review updates both copies, including boxes in a group.
+Accepting an inserted box or rejecting a deleted box keeps the box.
+Rejecting an insertion or accepting a deletion removes the box.
+
+If the copies disagree, a bulk command or a filter matching several
+changes identifies the box in a warning and continues with the other
+matches. A command targeting just one conflicting change leaves the file
+unchanged and reports the reason.
 
 If a change cannot be reviewed safely, a bulk command leaves it in place
 and reports its original position and the reason in a warning. The same

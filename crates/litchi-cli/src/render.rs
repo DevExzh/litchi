@@ -509,6 +509,8 @@ pub(crate) fn review_action(item: &BatchItem<'_>) -> Option<&'static str> {
         .path
         .as_deref()?
         .trim_start_matches('/')
+        .split('[')
+        .next()?
         .eq_ignore_ascii_case("revision")
     {
         return None;

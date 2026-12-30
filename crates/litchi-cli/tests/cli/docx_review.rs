@@ -36,3 +36,37 @@ fn partial_review_distinguishes_pending_changes_from_skipped_properties() {
         );
     }
 }
+
+#[test]
+fn a_filtered_review_reports_the_conflicting_box_and_other_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let story = |text: &str| {
+        format!(
+            r#"<w:txbxContent><w:p><w:ins w:id="9" w:author="Ada"><w:r><w:t>{text}</w:t></w:r></w:ins></w:p></w:txbxContent>"#
+        )
+    };
+    let body = format!(
+        r#"<w:p><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><mc:Choice Requires="wps"><w:drawing><wps:wsp><wps:txbx>{}</wps:txbx></wps:wsp></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox>{}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r><w:ins w:id="2" w:author="Ada"><w:r><w:t>other</w:t></w:r></w:ins></w:p>"#,
+        story("A"),
+        story("B")
+    );
+    let file = super::markdown_docx(dir.path(), &body, "png", &[]);
+    let output = expect(
+        9,
+        [
+            "set",
+            arg(&file),
+            "/revision[@author=Ada]",
+            "--prop",
+            "action=reject",
+        ],
+    );
+    assert!(
+        output
+            .stdout
+            .contains("partial (pending at 1 location, other changes rejected)"),
+        "{}",
+        output.stdout
+    );
+    assert!(output.stderr.contains("text box 1"));
+}
