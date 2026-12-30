@@ -68,3 +68,46 @@ pub(crate) fn has_formula(xml: &[u8]) -> bool {
         }
     }
 }
+
+// Prove that every formula is a reference to a local cell, optionally
+// followed by arithmetic on an integer. Limit this shortcut to one or two
+// column letters and at most six row digits so even unbound names that
+// resemble out-of-grid addresses take the full binder path.
+pub(super) fn local_only(mut xml: &[u8]) -> bool {
+    while let Some(at) = memchr::memchr(b'f', xml) {
+        match xml[..at].last() {
+            Some(b'<') => {},
+            Some(b':') => return false,
+            _ => {
+                xml = &xml[at + 1..];
+                continue;
+            },
+        }
+        let Some(mut text) = xml[at + 1..].strip_prefix(b">") else {
+            return false;
+        };
+        if !text.first().is_some_and(u8::is_ascii_uppercase) {
+            return false;
+        }
+        text = &text[1..];
+        if text.first().is_some_and(u8::is_ascii_uppercase) {
+            text = &text[1..];
+        }
+        let [b'1'..=b'9', rest @ ..] = text else {
+            return false;
+        };
+        let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 5 {
+            return false;
+        }
+        let mut rest = &rest[digits..];
+        if let [b'+' | b'-' | b'*' | b'/' | b'^', b'0'..=b'9', suffix @ ..] = rest {
+            rest = &suffix[suffix.iter().take_while(|c| c.is_ascii_digit()).count()..];
+        }
+        let Some(tail) = rest.strip_prefix(b"</f>") else {
+            return false;
+        };
+        xml = tail;
+    }
+    true
+}

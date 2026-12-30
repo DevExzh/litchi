@@ -78,11 +78,15 @@ impl Event<'_> {
         hidden: &[(usize, u32)],
     ) {
         // The common local arithmetic case has one input and no other
-        // dependency. Structural edits still need the absolute flags.
-        if matches!(self, Self::Values)
+        // dependency. Only sorts need its absolute flags.
+        if !matches!(self, Self::Sort(..))
             && let Some(at) = arithmetic(formula)
         {
-            graph.reads(owner, owner.0, Rect::single(at));
+            let input = Rect::single(at);
+            if self.translation(owner.0, input).is_none() {
+                graph.change(owner);
+            }
+            graph.reads(owner, owner.0, input);
             return;
         }
         let mut scan = Scan {

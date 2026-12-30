@@ -331,3 +331,22 @@ fn what_if_tables_follow_their_headers_and_the_formula_under_test() {
         }
     }
 }
+
+#[test]
+fn editing_notes_leaves_the_other_formula_store_unloaded() {
+    for formula in ["A1*2", "SUM(A1:A5)", "Sheet1!Z5*2"] {
+        let source = book(
+            r#"<row r="1"><c r="A1"><v>3</v></c></row>"#,
+            &format!(
+                r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>{formula}</f><v>4</v></c></row>"#
+            ),
+        );
+        let other = source.sheet(1usize).unwrap().unwrap();
+        assert!(other.data.cells.get().is_none());
+        let mut edit = source.edit().unwrap();
+        edit.sheet(0usize).unwrap().unwrap().set("A1", 4).unwrap();
+        let result = edit.commit().unwrap();
+        assert!(other.data.cells.get().is_none(), "{formula}");
+        assert!(cached(result.package(), 1, "B1"));
+    }
+}

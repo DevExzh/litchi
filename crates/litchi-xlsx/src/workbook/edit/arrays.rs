@@ -116,22 +116,45 @@ fn stale(
     let mut found = false;
     let resolve = Catalog::new(Source::Package(book, edits), names, staged);
     for sheet in book.sheets() {
-        if !has_formulas(&sheet, book) {
+        if sheet.kind() != WorksheetKind::Worksheet || sheet.data.has_formulas.get() == Some(&false)
+        {
             continue;
         }
-        let Ok(store) = sheet.store() else {
-            // Keep an unreadable, unrelated worksheet intact.
-            continue;
-        };
-        found = true;
-        scan(
-            &mut graph,
-            &event,
-            store,
-            sheet.position(),
-            &resolve,
+        let position = sheet.position();
+        let mut scan = Scan {
+            graph: &mut graph,
+            event,
+            position,
+            resolve: &resolve,
             hidden,
-        );
+        };
+        if let Some(store) = sheet.data.cells.get() {
+            if !has_formulas(&sheet, book) {
+                continue;
+            }
+            scan.store(store);
+        } else {
+            let Ok(part) = book.inner.package.get_part(sheet.part_uri()) else {
+                continue;
+            };
+            let xml = part.blob();
+            let local_change = match event {
+                Event::Sort(tab, ..) | Event::Region(tab, ..) | Event::Shift { sheet: tab, .. } => {
+                    tab == position
+                },
+                _ => edits.get(&position).is_some_and(|actions| {
+                    actions.array_edit.is_some() || actions.cells.values().any(input)
+                }),
+            };
+            if (!local_change && presence::local_only(xml)) || !has_formulas(&sheet, book) {
+                continue;
+            }
+            if !scan.stream(xml) {
+                let Ok(store) = sheet.store() else { continue };
+                scan.store(store);
+            }
+        }
+        found = true;
     }
     let mut result = Stale::default();
     if !found {
@@ -161,28 +184,87 @@ fn stale(
     Ok(result)
 }
 
-fn scan(
-    graph: &mut Dependencies,
-    event: &Event<'_>,
-    store: &Store,
+struct Scan<'a> {
+    graph: &'a mut Dependencies,
+    event: Event<'a>,
     position: usize,
-    resolve: &Catalog<'_>,
-    hidden: &[(usize, u32)],
-) {
-    for entry in store.entries() {
-        let Cell::Formula(formula) = &entry.cell else {
-            continue;
-        };
-        if let Some(area) = formula.kind().result_range() {
+    resolve: &'a Catalog<'a>,
+    hidden: &'a [(usize, u32)],
+}
+
+impl Scan<'_> {
+    fn store(&mut self, store: &Store) {
+        for entry in store.entries() {
+            if let Cell::Formula(formula) = &entry.cell {
+                self.record(entry.address, formula.text(), formula.kind());
+            }
+        }
+    }
+
+    // Visit just the formulas of unopened worksheets. Fall back to the
+    // typed reader for out-of-order shared masters and compatibility XML.
+    fn stream(&mut self, xml: &[u8]) -> bool {
+        if memchr::memmem::find(xml, b"AlternateContent").is_some() {
+            return false;
+        }
+        let mut masters = std::collections::HashMap::<String, (Address, String)>::new();
+        crate::workbook::cell_search::inputs(xml, &mut |at, text, attrs| {
+            use crate::cell::Text;
+            let translated;
+            let mut body = text;
+            let kind = match attrs.kind.as_deref() {
+                None | Some("normal") => Kind::Scalar,
+                Some("array") => Kind::Array {
+                    range: attrs.range.map(Text::new),
+                },
+                Some("dataTable") => Kind::DataTable {
+                    range: attrs.range.map(Text::new),
+                },
+                Some("shared") => {
+                    let Some(group) = attrs.group else {
+                        return true;
+                    };
+                    if text.is_empty() {
+                        let Some((from, master)) = masters.get(&group) else {
+                            return true;
+                        };
+                        translated = crate::formula::shared::translate_formula(
+                            master,
+                            from.row().get(),
+                            from.column().get(),
+                            at.row().get(),
+                            at.column().get(),
+                        );
+                        body = &translated;
+                    } else {
+                        masters.insert(group, (at, text.to_owned()));
+                    }
+                    Kind::Scalar
+                },
+                _ => return true,
+            };
+            self.record(at, body, &kind);
+            false
+        })
+        .unwrap_or(false)
+    }
+
+    fn record(&mut self, address: Address, text: &str, kind: &Kind) {
+        let position = self.position;
+        let graph = &mut *self.graph;
+        let event = self.event;
+        let resolve = self.resolve;
+        let hidden = self.hidden;
+        if let Some(area) = kind.result_range() {
             graph.array(position, area);
         }
-        if matches!(formula.kind(), Kind::DataTable { .. }) && matches!(event, Event::Values) {
+        if matches!(kind, Kind::DataTable { .. }) && matches!(event, Event::Values) {
             // The top and left edges contain the trial values and the
             // formulas under test, including the corner for two inputs.
             // Follow those formulas through the ordinary graph.
-            let inputs = formula.kind().result_range().and_then(|range| {
+            let inputs = kind.result_range().and_then(|range| {
                 let start = range.start();
-                if start != entry.address {
+                if start != address {
                     return None;
                 }
                 Rect::at(
@@ -193,24 +275,14 @@ fn scan(
                 )
                 .ok()
             });
-            graph.reads(
-                (position, entry.address),
-                position,
-                inputs.unwrap_or(Rect::ALL),
-            );
-            continue;
+            graph.reads((position, address), position, inputs.unwrap_or(Rect::ALL));
+            return;
         }
-        if matches!(formula.kind(), Kind::Unknown(_) | Kind::DataTable { .. }) {
-            graph.change((position, entry.address));
-            continue;
+        if matches!(kind, Kind::Unknown(_) | Kind::DataTable { .. }) {
+            graph.change((position, address));
+            return;
         }
-        event.trace(
-            graph,
-            (position, entry.address),
-            formula.text(),
-            resolve,
-            hidden,
-        );
+        event.trace(graph, (position, address), text, resolve, hidden);
     }
 }
 
@@ -322,14 +394,14 @@ pub(crate) fn source_edits(
     let resolve = Catalog::new(Source::Stream(book, plans), None, None);
     for sheet in snapshots {
         if has_formula(sheet.source_xml()) {
-            scan(
-                &mut graph,
-                &Event::Values,
-                &sheet.cells,
-                sheet.sheet_position(),
-                &resolve,
-                &[],
-            );
+            Scan {
+                graph: &mut graph,
+                event: Event::Values,
+                position: sheet.sheet_position(),
+                resolve: &resolve,
+                hidden: &[],
+            }
+            .store(&sheet.cells);
         }
     }
     for (&sheet, actions) in plans.iter() {
