@@ -7,6 +7,7 @@ use litchi_odf_common::namespace::TABLENS;
 
 /// Which siblings a table edit addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GridAxis {
     /// Whole rows.
     Row,
@@ -18,6 +19,7 @@ pub enum GridAxis {
 
 /// A structural edit of a framed table.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GridEdit {
     /// Insert a blank row or column, or a cell holding this text.
     Insert(String),
@@ -75,7 +77,7 @@ impl Planner<'_> {
         let horizontal = axis != GridAxis::Row;
         let n = if horizontal { width } else { height };
         edit.check(index, n)?;
-        if matches!(axis,GridAxis::Cell(r) if r>=height) {
+        if matches!(axis, GridAxis::Cell(r) if r >= height) {
             return Err(missing("row"));
         }
         if matches!(edit, GridEdit::Remove) && n == 1 && !matches!(axis, GridAxis::Cell(_)) {

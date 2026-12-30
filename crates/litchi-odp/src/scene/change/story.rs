@@ -19,6 +19,7 @@ pub struct TextPosition {
 
 /// How to place an existing paragraph or run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextAction {
     /// Move to a final position.
     Move,

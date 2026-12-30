@@ -31,6 +31,7 @@ impl<'a> Line<'a> {
             GridAxis::Row => grid.rows().len(),
             GridAxis::Column => grid.columns(),
             GridAxis::Cell(r) => grid.rows()[r].cells().len(),
+            _ => return Err(unsupported_target("choose an ODP row, column or cell")),
         };
         Ok(Self { table, axis, count })
     }
