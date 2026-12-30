@@ -92,7 +92,7 @@ pub(super) fn complete(
     let lists = if let toc::Cache::Main { rival } = cache
         && rival != usize::MAX
         && !drawing::gives_way(out)
-        && (crowded || body_charge(&out.items) >= rival)
+        && (crowded || least_charge(out, start.0) >= rival)
     {
         cache = toc::Cache::Only { last: true };
         true
@@ -116,11 +116,17 @@ pub(super) fn complete(
     Some(lists)
 }
 
-/// What a replay of the body takes at least, in either order of its text.
-fn body_charge(items: &[BatchItem<'static>]) -> usize {
-    let blocks = items.iter().filter(|item| !body_inline(item));
-    let inlines = items.iter().filter(|item| body_inline(item));
-    toc::room::charge(items).min(toc::room::charge(blocks.chain(inlines)))
+/// Bring the text of a body without frames into the order that takes the least
+/// room, either in place or after all blocks. Returns the charge for it.
+fn least_charge(out: &mut Out, first: usize) -> usize {
+    let in_place = toc::room::charge(&out.items);
+    let blocks = out.items.iter().filter(|item| !body_inline(item));
+    let inlines = out.items.iter().filter(|item| body_inline(item));
+    let after = toc::room::charge(blocks.chain(inlines));
+    if after < in_place {
+        group_inlines(out, first);
+    }
+    after.min(in_place)
 }
 
 fn group_inlines(out: &mut Out, first: usize) {
