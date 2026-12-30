@@ -862,7 +862,9 @@ litchi set report.odt '/body/tbl[1]/tr[1]/tc[3]' --prop 'formula=SUM <A1:B1>' --
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
 with a custom number format or when flattening merges prevents replay
-of a formula.
+of a formula. If the existing commands already use the estimated replay
+history budget, the dump keeps the displayed text and warns that it
+omitted the extra value commands.
 
 Word 2024 keeps the displayed text when it resaves an ODT table but drops
 the typed values and formulas.
