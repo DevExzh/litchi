@@ -239,3 +239,20 @@ fn frame_labels_follow_content_and_preserve_opaque_children() {
         }
     }
 }
+
+#[test]
+fn both_replay_modes_publish_consecutive_labels_together() {
+    let shapes = format!(
+        r#"<d:custom-shape svg:x="1cm" svg:y="1cm" svg:width="3cm" svg:height="2cm">{LABELS}{GEOMETRY}</d:custom-shape>"#
+    ).repeat(100);
+    let source = FLAT.replacen("<d:frame ", &format!("{shapes}<d:frame "), 1);
+    let file = &presentations(&source)[0];
+    let dump = file.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    let atomic = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let best = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+    for result in [&atomic, &best] {
+        check(result.file(), "/slide[1]/shape[100]", "title", "Title");
+    }
+    assert!(best.diagnostics().snapshot_bytes() <= 2 * atomic.diagnostics().snapshot_bytes());
+}
