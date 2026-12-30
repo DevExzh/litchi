@@ -197,30 +197,65 @@ impl ReferenceLine {
         )?;
         let open = b"<c:lineChart".len();
         bytes.splice(open..open, binding.bytes());
-        // The model stores axis identifiers as u32, but Office also compares
-        // their spelling. A negative identifier must stay negative here.
-        let axis = axis_ids(xml, doc)?;
-        if axis.iter().any(|v| v.starts_with(b"-")) {
-            let mut text = String::from_utf8(bytes).map_err(|_| unsupported())?;
-            for (id, raw) in first.common().axis_ids.iter().zip(axis) {
-                let signed = std::str::from_utf8(&raw).map_err(|_| unsupported())?;
-                if signed.starts_with('-') {
-                    text = text.replace(
-                        &format!(r#"<c:axId val="{id}"/>"#),
-                        &format!(r#"<c:axId val="{signed}"/>"#),
-                    );
-                }
+        // The editor resolves names against the root of the source part.
+        // Keep its prefixes, and preserve the lexical axis IDs Office uses
+        // even when their unsigned model values have different spellings.
+        let chart = doc.prefix(doc.root);
+        let drawing = doc.namespace_prefix(super::NamespaceKind::Drawing);
+        let axes = axis_ids(xml, doc)?;
+        let standard = chart == b"c" && drawing.as_deref().is_none_or(|p| p == b"a");
+        if standard
+            && !axes
+                .iter()
+                .any(|v| v.starts_with(b"-") || v.starts_with(b"0"))
+        {
+            return Ok(bytes);
+        }
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut axes = axes.iter();
+        // Only the freshly serialized fragment is rewritten. '<' in a
+        // literal label is always escaped by the writer.
+        for tag in bytes.split(|&b| b == b'<').skip(1) {
+            out.push(b'<');
+            let tag = if let Some(end) = tag.strip_prefix(b"/") {
+                out.push(b'/');
+                end
+            } else {
+                tag
+            };
+            let (prefix, body) = if let Some(body) = tag.strip_prefix(b"c:") {
+                (chart.as_slice(), body)
+            } else if let Some(body) = tag.strip_prefix(b"a:") {
+                (drawing.as_deref().unwrap_or(b"a"), body)
+            } else {
+                out.extend_from_slice(tag);
+                continue;
+            };
+            if !prefix.is_empty() {
+                out.extend_from_slice(prefix);
+                out.push(b':');
             }
-            bytes = text.into_bytes();
-            if bytes.len() > room {
-                return Err(Error::limit(
-                    crate::LimitKind::OutputBytes,
-                    bytes.len(),
-                    room,
-                ));
+            if body.starts_with(b"axId ") {
+                out.extend_from_slice(b"axId val=\"");
+                out.extend_from_slice(axes.next().ok_or_else(unsupported)?);
+                out.extend_from_slice(b"\"/>");
+            } else if !standard
+                && drawing.is_some()
+                && (body.starts_with(b"spPr ")
+                    || body.starts_with(b"extLst ")
+                    || body.starts_with(b"lineChart "))
+            {
+                let name = body.split(|&b| b == b' ').next().ok_or_else(unsupported)?;
+                out.extend_from_slice(name);
+                out.push(b'>');
+            } else {
+                out.extend_from_slice(body);
+            }
+            if out.len() > room {
+                return Err(Error::limit(crate::LimitKind::OutputBytes, out.len(), room));
             }
         }
-        Ok(bytes)
+        Ok(out)
     }
 
     /// Insert the auxiliary group immediately after the data plots.

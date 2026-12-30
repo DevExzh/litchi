@@ -677,3 +677,27 @@ fn fewer_series_keep_a_replayable_target() {
         }
     }
 }
+
+#[test]
+fn a_line_inserted_under_other_namespace_prefixes_remains_editable() {
+    let (plain, path) = column(FileFormat::Xlsx);
+    let source = replace_xml(&plain, |s| {
+        s.replace("xmlns:c=", "xmlns:plot=")
+            .replace("<c:", "<plot:")
+            .replace("</c:", "</plot:")
+            .replace("xmlns:a=", "xmlns:art=")
+            .replace("<a:", "<art:")
+            .replace("</a:", "</art:")
+    });
+    let added = source.apply(set(&path, &[("refline", "5")])).unwrap();
+    let changed = added
+        .file()
+        .apply(set(&path, &[("targetline", "7:FF0000:2:dot:Test")]))
+        .unwrap();
+    assert_eq!(read_line(changed.file(), &path), "7:FF0000:2:dot:Test");
+    let removed = changed
+        .file()
+        .apply(set(&path, &[("refline", "none")]))
+        .unwrap();
+    assert_eq!(xml(removed.file()), xml(&source));
+}
