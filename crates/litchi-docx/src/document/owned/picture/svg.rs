@@ -1,13 +1,7 @@
 //! What a new SVG picture needs from its image: whether the bytes are one,
 //! its size, and the raster image older readers show.
 
-use quick_xml::NsReader;
-use quick_xml::events::Event;
-use quick_xml::name::{Namespace, ResolveResult};
-
 use super::EMUS_PER_PIXEL;
-
-const NAMESPACE: &[u8] = b"http://www.w3.org/2000/svg";
 
 /// A transparent PNG of one pixel.
 pub(super) use litchi_ooxml_common::picture::TRANSPARENT_PNG;
@@ -16,42 +10,24 @@ pub(super) use litchi_ooxml_common::picture::TRANSPARENT_PNG;
 /// or its `viewBox`; `None` for bytes that are not an SVG image a package can
 /// hold, and `Some(None)` for one that states no size.
 pub(super) fn size(data: &[u8]) -> Option<Option<(i64, i64)>> {
-    // The package takes only well-formed XML without a DTD.
-    let limits = xml_minifier::audit::Limits::default();
-    let _report = xml_minifier::audit::verify_source(data, limits).ok()?;
-    let mut reader = NsReader::from_reader(data);
-    loop {
-        let (namespace, event) = reader.read_resolved_event().ok()?;
-        match event {
-            Event::Start(root) | Event::Empty(root) => {
-                if namespace != ResolveResult::Bound(Namespace(NAMESPACE))
-                    || root.local_name().as_ref() != b"svg"
-                {
-                    return None;
-                }
-                let read = |name: &str| {
-                    let value = root.try_get_attribute(name).ok()??.value;
-                    String::from_utf8(value.into_owned()).ok()
-                };
-                let side = |name| length(&read(name)?);
-                if let (Some(width), Some(height)) = (side("width"), side("height")) {
-                    return Some(Some((width, height)));
-                }
-                let view = read("viewBox").and_then(|view| {
-                    let mut sides = view
-                        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                        .filter(|part| !part.is_empty())
-                        .skip(2)
-                        .map(length);
-                    Some((sides.next()??, sides.next()??))
-                });
-                return Some(view);
-            },
-            Event::Eof => return None,
-            Event::Text(text) if !text.as_ref().trim_ascii().is_empty() => return None,
-            _ => {},
-        }
+    let root = litchi_ooxml_common::picture::svg_root(data)?;
+    let read = |name: &str| {
+        let value = root.try_get_attribute(name).ok()??.value;
+        String::from_utf8(value.into_owned()).ok()
+    };
+    let side = |name| length(&read(name)?);
+    if let (Some(width), Some(height)) = (side("width"), side("height")) {
+        return Some(Some((width, height)));
     }
+    let view = read("viewBox").and_then(|view| {
+        let mut sides = view
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter(|part| !part.is_empty())
+            .skip(2)
+            .map(length);
+        Some((sides.next()??, sides.next()??))
+    });
+    Some(view)
 }
 
 /// An absolute SVG length in EMUs; `None` for a relative or invalid one.

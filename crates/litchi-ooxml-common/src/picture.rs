@@ -4,7 +4,6 @@
 use std::ops::Range;
 
 use litchi_core::xml::{ReaderOrigin, escape_xml};
-use litchi_opc::{PackURI, SourceLimits};
 use quick_xml::{NsReader, XmlVersion, events::Event, name::ResolveResult};
 
 use crate::{relationships, xml::attributes::BytesStartExt as _};
@@ -16,6 +15,14 @@ pub const TRANSPARENT_PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR
 
 /// Only accept an SVG root in a complete, bounded XML document without a DTD.
 pub fn svg_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
+    svg_root(data).map(|_| (SVG, "svg"))
+}
+
+/// Return the root for hosts that use the SVG's intrinsic size. The
+/// publication audit bounds the entire source, including long path data.
+/// Neither the audit nor the root reader resolves external resources.
+pub fn svg_root(data: &[u8]) -> Option<quick_xml::events::BytesStart<'_>> {
+    litchi_opc::source_backed::validate_imported_xml("image.svg", data).ok()?;
     let mut reader = NsReader::from_reader(data);
     loop {
         let (ns, event) = reader.read_resolved_event().ok()?;
@@ -26,9 +33,7 @@ pub fn svg_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
                 {
                     return None;
                 }
-                let name = PackURI::new("/image.svg").ok()?;
-                litchi_opc::validate_source_xml_bytes(&name, data, SourceLimits::default()).ok()?;
-                return Some((SVG, "svg"));
+                return Some(tag);
             },
             Event::DocType(_) | Event::Eof => return None,
             Event::Text(t) if !t.as_ref().trim_ascii().is_empty() => return None,

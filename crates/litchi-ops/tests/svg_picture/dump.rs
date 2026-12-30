@@ -110,3 +110,17 @@ fn only_a_replaced_preview_needs_a_warning() {
         None,
     );
 }
+
+#[test]
+fn a_long_path_can_replay_as_a_vector() {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0{}"/></svg>"#,
+        " L1 1".repeat(16_384)
+    );
+    check(
+        svg.as_bytes(),
+        PNG,
+        svg.as_bytes(),
+        Some("SVG raster fallback"),
+    );
+}

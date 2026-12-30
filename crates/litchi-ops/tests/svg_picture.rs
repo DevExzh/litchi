@@ -273,3 +273,6 @@ fn word_uses_the_last_source_for_add_and_set() {
 
 #[path = "svg_picture/dump.rs"]
 mod dump;
+
+#[path = "svg_picture/input.rs"]
+mod input;

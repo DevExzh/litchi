@@ -87,7 +87,7 @@ impl NewPicture {
     /// root is an `svg` element.
     #[must_use]
     pub fn is_svg(data: &[u8]) -> bool {
-        svg::size(data).is_some()
+        litchi_ooxml_common::picture::svg_root(data).is_some()
     }
 
     /// The raster image that stands for an SVG one.
