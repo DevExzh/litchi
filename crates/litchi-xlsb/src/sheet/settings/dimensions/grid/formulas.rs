@@ -68,17 +68,17 @@ impl Shift<'_> {
     }
 
     // Offsets in a shared definition are applied to every member. Keep
-    // the template when all the members and all their targets precede
-    // the edit, including the far end of each relative area.
-    fn before_edit(&self, data: &[u8], loc: usize, cols: usize, area: bool) -> Result<bool> {
-        let start = match self.action {
-            Action::Move(to) => self.at.min(to),
-            _ => self.at,
-        };
+    // the template when an insertion follows the members and all their
+    // targets. A deletion or move may invalidate other cells they read,
+    // so the result dependency walk needs the individual references.
+    fn before_insertion(&self, data: &[u8], loc: usize, cols: usize, area: bool) -> Result<bool> {
+        if self.action != Action::Insert {
+            return Ok(false);
+        }
         let axis = if self.rows { 0 } else { 8 };
         let first = get(data, axis)?;
         let last = get(data, axis + 4)?;
-        if first > last || last >= start {
+        if first > last || last >= self.at {
             return Ok(false);
         }
         for i in 0..=usize::from(area) {
@@ -94,7 +94,7 @@ impl Shift<'_> {
             } else {
                 offset
             };
-            if end >= start {
+            if end >= self.at {
                 return Ok(false);
             }
         }
@@ -205,7 +205,7 @@ impl Shift<'_> {
                     if k == kind::SHR_FMLA
                         && local
                         && matches!(data[start] & 0x1f, 12 | 13)
-                        && self.before_edit(data, loc, cols, area)?
+                        && self.before_insertion(data, loc, cols, area)?
                     {
                         if let Some(usage) = uses.last_mut() {
                             usage.applies = true;

@@ -59,6 +59,16 @@ fn cutting_a_shared_range_shifts_each_members_original_references() {
         records(later.file(), kind::SHR_FMLA),
         records(&file, kind::SHR_FMLA)
     );
+    #[cfg(feature = "eval")]
+    {
+        // Removing a line below the group changes a separate formula.
+        // A relative template must not be mistaken for its dependent.
+        let below = file
+            .set("/Sheet1/G10", props! {Key::wire("formula")=>"ROW()"})
+            .unwrap();
+        let shifted = below.remove("/Sheet1/row[8]").unwrap();
+        assert_eq!(text(&shifted, "/Sheet1/G9").as_deref(), Some("9"));
+    }
     let changed = file.remove("/Sheet1/col[B]").unwrap();
     assert_eq!(
         read(&changed, "/Sheet1/B4", "formula").as_deref(),
