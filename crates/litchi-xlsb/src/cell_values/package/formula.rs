@@ -3,6 +3,18 @@
 use super::CellFormula;
 use crate::formula::{Compiler, Parser, Token};
 
+impl CellFormula {
+    pub(in crate::cell_values) fn matches(
+        &self,
+        compiled: &Self,
+        text: &str,
+        limits: crate::raw::Limits,
+    ) -> bool {
+        (self.tokens() == compiled.tokens() && self.ancillary() == compiled.ancillary())
+            || matches_display(self, compiled, text.trim_start_matches('='), limits)
+    }
+}
+
 pub(super) fn matches_display(
     stored: &CellFormula,
     compiled: &CellFormula,

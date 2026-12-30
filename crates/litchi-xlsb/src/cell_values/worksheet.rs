@@ -6,6 +6,8 @@
 //! Source-bound worksheet-cell snapshots and structural edits.
 
 mod defaults;
+mod groups;
+pub(crate) use groups::Assignment;
 
 use crate::formula::Range;
 use crate::leniency::{
@@ -827,7 +829,8 @@ enum FormulaGroupKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FormulaGroupRange {
+pub(super) struct FormulaGroupRange {
+    offset: usize,
     kind: FormulaGroupKind,
     range: Range,
 }
@@ -840,6 +843,9 @@ impl FormulaGroupRange {
 
 #[derive(Debug, Clone)]
 struct SourceMetadata {
+    // A replacement payload at a definition's original offset, or empty to drop it.
+    definitions: BTreeMap<usize, Vec<u8>>,
+    expanded_bytes: usize,
     defaults: defaults::Defaults,
     source_cells: BTreeSet<Reference>,
     formula_groups: Vec<FormulaGroupRange>,
@@ -951,11 +957,11 @@ impl Draft {
         Ok(())
     }
 
-    fn source_metadata(&mut self) -> Result<&SourceMetadata> {
+    fn source_metadata(&mut self) -> Result<&mut SourceMetadata> {
         if self.metadata.is_none() {
             self.metadata = Some(scan_source_metadata(&self.source, self.limits)?);
         }
-        self.metadata.as_ref().ok_or(Error::InvalidFormat(
+        self.metadata.as_mut().ok_or(Error::InvalidFormat(
             "worksheet source metadata was not initialized",
         ))
     }
@@ -1399,7 +1405,8 @@ impl Draft {
                 maximum: self.limits.cells,
             });
         }
-        let changed = self.entries.iter().any(Entry::changed)
+        let changed = self.groups_changed()
+            || self.entries.iter().any(Entry::changed)
             || !self.inserted.is_empty()
             || !self.removed.is_empty();
         let after = if changed {
@@ -2183,7 +2190,11 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
                                 source: allocation_error,
                             }
                         })?;
-                        formula_groups.push(FormulaGroupRange { kind, range });
+                        formula_groups.push(FormulaGroupRange {
+                            kind,
+                            range,
+                            offset: record.offset(),
+                        });
                     },
                     _ => formula_group_metadata_invalid = true,
                 }
@@ -2197,6 +2208,8 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
         ));
     }
     Ok(SourceMetadata {
+        definitions: BTreeMap::new(),
+        expanded_bytes: 0,
         defaults,
         source_cells,
         formula_groups,
@@ -2804,6 +2817,18 @@ fn rebuild_stream(edit: &Draft) -> Result<Vec<u8>> {
                 // leaving them in the stream would retarget a different cell.
                 metadata_start = None;
                 metadata_flags = 0;
+            },
+            kind::SHR_FMLA | kind::ARR_FMLA | kind::TABLE => {
+                match edit
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.definitions.get(&record.offset()))
+                {
+                    None => copy_record(&edit.source, &record, edit.limits.raw, &mut output)?,
+                    Some(payload) if payload.is_empty() => {},
+                    Some(payload) => Encoder::new(&mut output, edit.limits.raw)
+                        .write_record(record.kind(), payload)?,
+                }
             },
             kind::WS_DIM if !edit.inserted.is_empty() => {
                 let payload = expanded_dimensions(
