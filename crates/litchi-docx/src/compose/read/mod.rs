@@ -7,6 +7,7 @@
 
 mod dom;
 mod props;
+mod revisions;
 mod table_look;
 mod text_boxes;
 pub(crate) mod theme;
@@ -778,6 +779,7 @@ impl<'p> Reader<'p, '_> {
                         self.body_blocks(content, context, blocks, sections)?;
                     }
                 },
+                "del" | "moveFrom" => self.accepted_deletion(),
                 "customXml" | "ins" | "moveTo" => {
                     self.body_blocks(node, context, blocks, sections)?;
                 },
@@ -879,7 +881,8 @@ impl<'p> Reader<'p, '_> {
                     .collect()
             })
             .unwrap_or_default();
-        let row_nodes = row_nodes(node);
+        let mut row_nodes = row_nodes(node);
+        row_nodes.retain(|row| !self.removed(*row));
         let mut rows = Vec::with_capacity(row_nodes.len());
         let mut layout = None;
         for &row in &row_nodes {
@@ -887,6 +890,9 @@ impl<'p> Reader<'p, '_> {
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
+                if self.removed(cell) {
+                    continue;
+                }
                 cells.push(Cell {
                     props: props::cell(cell.child("tcPr"), &self.ids),
                     blocks: self.blocks(cell, context)?,
@@ -905,7 +911,9 @@ impl<'p> Reader<'p, '_> {
         let location = self.location(context.story);
         let properties = node.child("pPr");
         let props = props::paragraph(properties, &self.ids);
-        let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
+        let rpr = properties.and_then(|ppr| ppr.child("rPr"));
+        let mut mark = props::run(rpr, &self.ids);
+        mark.revision = rpr.and_then(|r| r.elements().find_map(revisions::revision));
         // Count runs known to emit an inline. A host or the first note
         // paragraph often contains just text and a separate citation run.
         // Missing reference targets contribute nothing.
@@ -952,6 +960,7 @@ impl<'p> Reader<'p, '_> {
         for node in parent.elements() {
             match node.name() {
                 "r" => self.run(node, context, location, inlines)?,
+                "hyperlink" | "fldSimple" if context.deleted() => self.accepted_deletion(),
                 "hyperlink" => {
                     if node.attr("tooltip").is_some_and(|text| !text.is_empty()) {
                         self.ids
@@ -981,16 +990,7 @@ impl<'p> Reader<'p, '_> {
                     self.field(code, node, context, location, inlines)?;
                 },
                 "ins" | "moveTo" | "del" | "moveFrom" => {
-                    let kind = if matches!(node.name(), "ins" | "moveTo") {
-                        RevisionKind::Inserted
-                    } else {
-                        RevisionKind::Deleted
-                    };
-                    let revision = Revision {
-                        kind,
-                        author: node.attr("author").unwrap_or_default().to_owned(),
-                        date: node.attr("date").and_then(parse_date),
-                    };
+                    let revision = revisions::revision(node);
                     if node.name().starts_with("move") {
                         self.loss_once(
                             Aspect::TrackedChanges,
@@ -1000,7 +1000,11 @@ impl<'p> Reader<'p, '_> {
                         )?;
                     }
                     let inner = Context {
-                        revision: Some(&revision),
+                        revision: if context.deleted() {
+                            context.revision
+                        } else {
+                            revision.as_ref()
+                        },
                         ..context
                     };
                     self.inlines(node, inner, location, inlines)?;
@@ -1049,6 +1053,7 @@ impl<'p> Reader<'p, '_> {
                         });
                     }
                 },
+                "oMath" | "oMathPara" if context.deleted() => self.accepted_deletion(),
                 "oMath" | "oMathPara" => {
                     self.math(node, location, inlines)?;
                 },
@@ -1142,6 +1147,13 @@ impl<'p> Reader<'p, '_> {
                 std::mem::take(&mut props)
             };
             match child.name() {
+                "drawing" | "pict" | "object" | "footnoteReference" | "endnoteReference"
+                | "commentReference" | "fldChar" | "instrText" | "delInstrText"
+                    if context.deleted() =>
+                {
+                    self.accepted_deletion()
+                },
+                "delText" | "delInstrText" if !context.deleted() => self.accepted_deletion(),
                 "t" | "delText" => {
                     let text = child.text();
                     if !text.is_empty() {
@@ -1287,7 +1299,7 @@ impl<'p> Reader<'p, '_> {
             if let Some(textbox) = frame.find("txbxContent") {
                 self.box_references(frame, location)?;
                 inlines.push(Inline::TextBox {
-                    text: textbox.text(),
+                    text: textbox.text_except(&|node| self.removed(node)),
                     floating: anchored.then(|| anchor(frame)),
                     props: props.clone(),
                 });
