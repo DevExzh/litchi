@@ -20,13 +20,14 @@ pub(crate) mod write;
 
 pub(crate) use nav::Nav;
 pub use node::Node;
-pub(crate) use node::{Props, look};
+pub(crate) use node::{Props, look, number_format};
 pub(crate) use parts::section_value;
 pub use spec::Kind;
 pub(crate) use spec::{ADDABLE, NOTE_PROPS, REMOVABLE, SECTION_PROPS, SETTABLE, SPEC, WRITE_GAPS};
 pub(crate) use spec::{alignment_name, underline_name};
 pub(crate) use stories::{is_header, slot, story_type};
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -314,8 +315,6 @@ impl Rtf {
             Some("RTF template creation is not supported")
         } else if options.conformance_value() == Conformance::Strict {
             Some("RTF does not support OOXML Strict conformance")
-        } else if options.metadata_value().is_some() {
-            Some("initial RTF metadata authoring is not integrated")
         } else {
             None
         };
@@ -325,7 +324,7 @@ impl Rtf {
                 .with_suggestion("use default CreateOptions for an ordinary empty RTF document"));
         }
         let package = Package::new()?;
-        Ok(Self(Arc::new(RtfState {
+        let file = Self(Arc::new(RtfState {
             bookmark_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
@@ -333,7 +332,11 @@ impl Rtf {
             stories: Default::default(),
             package,
             origin: None,
-        })))
+        }));
+        if let Some(metadata) = options.metadata_value() {
+            return write::metadata::create(file, metadata.clone());
+        }
+        Ok(file)
     }
 
     /// Parses the RTF bytes detection retained (`DetectedFormat::Rtf`): plain,
@@ -476,6 +479,22 @@ fn metadata(document: &Tree<'_>) -> Metadata {
         security: None,
         codepage: None,
     }
+}
+
+pub(crate) fn level_text(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|b| b <= 8) {
+        return Cow::Borrowed(text);
+    }
+    let mut label = String::with_capacity(text.len() + 2);
+    for ch in text.chars() {
+        if ch <= '\x08' {
+            label.push('%');
+            label.push(char::from(b'1' + ch as u8));
+        } else {
+            label.push(ch);
+        }
+    }
+    Cow::Owned(label)
 }
 
 #[cfg(test)]

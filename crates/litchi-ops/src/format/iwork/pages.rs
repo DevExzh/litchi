@@ -194,24 +194,12 @@ const ENDNOTE_PROPS: &[PropSpec] = &[
     readable_add("scope", ValueType::Text),
 ];
 
-static GAPS: [GapSpec; 2] = [
-    GapSpec {
-        subject: Subject::ElementWire("r"),
-        code: Code::UnsupportedCapability,
-        follow_up: "follow-up: Pages run elements",
-        reason: "Pages body text has no run elements in the tree yet; character properties are written on a whole paragraph (`font.*` on `p`) through the leaf's section::text_style family, and Package::section_text_runs reads the runs",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "get",
-            element: "metadata",
-            context: "path-read",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Pages metadata node",
-        reason: "`set(\"/metadata\", ..)` writes the document properties through the leaf metadata family; the path is set-only, and reads go through File::metadata()",
-    },
-];
+static GAPS: [GapSpec; 1] = [GapSpec {
+    subject: Subject::ElementWire("r"),
+    code: Code::UnsupportedCapability,
+    follow_up: "follow-up: Pages run elements",
+    reason: "Pages body text has no run elements in the tree yet; character properties are written on a whole paragraph (`font.*` on `p`) through the leaf's section::text_style family, and Package::section_text_runs reads the runs",
+}];
 
 static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {

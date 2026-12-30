@@ -7,6 +7,8 @@
 
 #[path = "docx_unified_nested/add_paths.rs"]
 mod add_paths;
+#[path = "docx_unified_nested/blocks.rs"]
+mod blocks;
 #[path = "docx_unified_nested/controls.rs"]
 mod controls;
 #[path = "docx_unified_nested/execution.rs"]

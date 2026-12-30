@@ -97,6 +97,8 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "linebreak",
+    "picture",
     "table",
     "paragraph",
     "run",
@@ -114,6 +116,11 @@ pub(crate) const ADDABLE: &[&str] = &[
 
 /// PPT elements the unified `remove` verb deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "linebreak",
+    "run",
+    "picture",
+    "table",
+    "group",
     "connector",
     "ole",
     "chart",
@@ -338,26 +345,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "remove",
-            element: "run",
-            context: "text-positions",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPT run and line-break insertion and removal",
-        reason: "Runs cannot be removed individually, so replace the paragraph text.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "add",
-            element: "linebreak",
-            context: "text-positions",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "PPT run and line-break insertion and removal",
-        reason: "A line break cannot be inserted as a separate object, so include it in the text.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "add",
             element: "tr",
             context: "table-layout",
@@ -415,16 +402,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
         reason: "A covered cell cannot hold independent text, so edit the first cell of the merged range.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "get",
-            element: "metadata",
-            context: "path-read",
-        },
-        code: Code::InvalidPath,
-        follow_up: "File::metadata()",
-        reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
     },
     GapSpec {
         subject: Subject::OperationWire {
