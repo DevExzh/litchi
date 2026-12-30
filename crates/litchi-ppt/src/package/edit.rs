@@ -663,18 +663,15 @@ impl Edit {
         self.stage(1, |inner| inner.insert_transfer(position, &plan))
     }
 
-    /// Replace the single title of an existing slide.
-    ///
-    /// A change requires the unique title placeholder in slot zero to
-    /// reference the first outline body. The layout, master, text roles
-    /// and header instances must agree. Inline titles are read-only.
+    /// Replace a slide's outline or inline title, restoring a missing
+    /// placeholder from the slide master. Line breaks become manual breaks.
+    /// Outer whitespace is preserved.
     /// A title can use up to 65,534 bytes in a byte text atom or 32,767
     /// UTF-16 code units in a Unicode text atom.
     ///
     /// # Errors
     ///
-    /// Refuses ambiguous owners, protected text and values other than a
-    /// nonempty single line without surrounding whitespace.
+    /// Refuses ambiguous owners, protected text, and empty replacements.
     pub fn set_slide_title(&mut self, position: Position, value: &str) -> Result<()> {
         self.stage_with(1, true, |inner| inner.set_slide_title(position, value))
     }
