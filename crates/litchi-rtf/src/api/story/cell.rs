@@ -60,6 +60,12 @@ impl<'a> CellParagraph<'a> {
         self.layout
     }
 
+    /// Whether both marks carry the same paragraph properties.
+    #[must_use]
+    pub fn same_format(self, other: CellParagraph<'_>) -> bool {
+        self.layout.raw() == other.layout.raw()
+    }
+
     /// Number of addressable text runs.
     #[must_use]
     pub const fn run_count(self) -> usize {

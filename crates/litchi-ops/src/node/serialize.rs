@@ -21,6 +21,11 @@ use std::fmt;
 
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, SerializeStruct, Serializer};
 
+#[cfg(feature = "rtf")]
+mod rtf;
+#[cfg(feature = "rtf")]
+pub use rtf::RtfTableFormats;
+
 use super::Node;
 use super::view::{Project, View, ViewOptions};
 use crate::error::{Code, Error};
@@ -90,17 +95,7 @@ impl View<'_, '_> {
         &self,
         serializer: S,
     ) -> Result<S::Ok, SerializeError<S::Error>> {
-        let walk = Walk::new(self.options());
-        match walk
-            .node(self.node(), self.options().depth)
-            .serialize(serializer)
-        {
-            Ok(ok) => Ok(ok),
-            Err(error) => Err(match walk.error.take() {
-                Some(view) => SerializeError::View(view),
-                None => SerializeError::Serializer(error),
-            }),
-        }
+        Walk::new(&self.options()).write(self.node(), serializer)
     }
 }
 
@@ -110,7 +105,8 @@ impl View<'_, '_> {
 /// [`View::serialize_into`] to keep it typed.
 impl Serialize for View<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let walk = Walk::new(self.options());
+        let options = self.options();
+        let walk = Walk::new(&options);
         walk.node(self.node(), self.options().depth)
             .serialize(serializer)
     }
@@ -118,15 +114,33 @@ impl Serialize for View<'_, '_> {
 
 /// State shared by one serialization: the node budget and the first view
 /// error, kept typed for [`View::serialize_into`].
-struct Walk {
-    options: ViewOptions,
+struct Walk<'a> {
+    options: &'a ViewOptions,
+    #[cfg(feature = "rtf")]
+    formats: Option<&'a RtfTableFormats<'a>>,
     emitted: Cell<u32>,
     error: Cell<Option<Error>>,
 }
 
-impl Walk {
-    fn new(options: ViewOptions) -> Self {
+impl<'a> Walk<'a> {
+    fn write<S: Serializer>(
+        &self,
+        node: &Node<'_>,
+        serializer: S,
+    ) -> Result<S::Ok, SerializeError<S::Error>> {
+        match self.node(node, self.options.depth).serialize(serializer) {
+            Ok(ok) => Ok(ok),
+            Err(error) => Err(match self.error.take() {
+                Some(view) => SerializeError::View(view),
+                None => SerializeError::Serializer(error),
+            }),
+        }
+    }
+
+    fn new(options: &'a ViewOptions) -> Self {
         Self {
+            #[cfg(feature = "rtf")]
+            formats: None,
             options,
             emitted: Cell::new(0),
             error: Cell::new(None),
@@ -178,7 +192,7 @@ impl Walk {
 
 /// One node of the walk, serialized as a `DocumentNode` object.
 struct NodeOut<'w, 'n, 'f> {
-    walk: &'w Walk,
+    walk: &'w Walk<'w>,
     node: &'n Node<'f>,
     depth: u32,
 }
@@ -249,12 +263,18 @@ impl Serialize for NodeOut<'_, '_, '_> {
 /// A node's `format` member, streamed as a map in property-table order.
 struct FormatOut<'w, 'n, 'f> {
     options: ViewOptions,
-    walk: &'w Walk,
+    walk: &'w Walk<'w>,
     node: &'n Node<'f>,
 }
 
 impl Serialize for FormatOut<'_, '_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[cfg(feature = "rtf")]
+        if let Some(cache) = self.walk.formats
+            && let Some(json) = cache.get(self.node, self.options.depth)
+        {
+            return json.serialize(serializer);
+        }
         let format = self
             .node
             .view_with(self.options)
@@ -280,7 +300,7 @@ impl Serialize for FormatOut<'_, '_, '_> {
 
 /// A node's `children` member, streamed one child at a time.
 struct ChildrenOut<'w, 'n, 'f> {
-    walk: &'w Walk,
+    walk: &'w Walk<'w>,
     node: &'n Node<'f>,
     /// The parent's options, whose depth is the levels left below it.
     options: ViewOptions,

@@ -127,3 +127,36 @@ impl<'f> Node<'f> {
         })
     }
 }
+
+impl Node<'_> {
+    /// Compare the inputs of the table and paragraph format maps.
+    pub(crate) fn same_table_format(&self, other: &Node<'_>) -> bool {
+        if !std::ptr::eq(self.doc, other.doc) {
+            return false;
+        }
+        match (self.item, other.item) {
+            (Item::CellParagraph(a, _), Item::CellParagraph(b, _)) => a.same_format(b),
+            (
+                Item::Cell {
+                    value: a,
+                    parent: x,
+                    cell: i,
+                    ..
+                },
+                Item::Cell {
+                    value: b,
+                    parent: y,
+                    cell: j,
+                    ..
+                },
+            ) => {
+                a.layout() == b.layout()
+                    && a.shading() == b.shading()
+                    && a.merge() == b.merge()
+                    && a.padding() == b.padding()
+                    && super::properties::cell_width(x, i) == super::properties::cell_width(y, j)
+            },
+            _ => false,
+        }
+    }
+}
