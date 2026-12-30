@@ -23,6 +23,8 @@ mod table_format;
 mod table_merge_replay;
 #[path = "docx_batches/tracked.rs"]
 mod tracked;
+#[path = "docx_batches/transfers.rs"]
+mod transfers;
 
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 
@@ -2006,8 +2008,8 @@ const MALFORMED: &[(&str, Code, &str)] = &[
     ),
     (
         r#"{"command":"move","props":{"bold":true}}"#,
-        Code::UnsupportedCapability,
-        "move-time property assignments are not integrated",
+        Code::MissingArgument,
+        "move requires path",
     ),
     (
         r#"{"command":"move","path":"/body/p[1]","type":"paragraph"}"#,
@@ -2015,9 +2017,9 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "this batch command does not accept the type field",
     ),
     (
-        r#"{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}"#,
-        Code::UnsupportedCapability,
-        "move to a parent combined with a relative anchor is not integrated",
+        r#"{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]/r[1]"}"#,
+        Code::InvalidArgument,
+        "choose a before or after anchor directly under the move parent",
     ),
     (
         r#"{"command":"move","path":"/body/p[1]","before":"/body/p[2]","after":"/body/p[2]"}"#,

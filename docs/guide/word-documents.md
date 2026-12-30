@@ -104,6 +104,14 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+In DOCX a move can set properties on the element it moves. If you specify
+`--to` with `--before` or `--after`, the anchor must be a child of that
+parent. For example, to move the first run to the start of the second
+paragraph and make it bold, use
+`litchi move report.docx '/body/p[1]/r[1]' --to '/body/p[2]' --before '/body/p[2]/r[1]' --prop bold=true`.
+A batch uses `to`, `before` or `after`, and `props`. A failed move leaves
+the element and its properties unchanged, even in a best-effort batch.
+
 In a DOCX, `swap` exchanges two paragraphs or two runs, including those
 in table cells and rich text content controls. For example, swapping
 `/body/tbl[1]/tr[1]/tc[1]/p[1]` with `/body/tbl[1]/tr[1]/tc[2]/p[1]`

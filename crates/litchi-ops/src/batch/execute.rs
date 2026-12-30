@@ -632,6 +632,11 @@ fn dispatch(
         edit.remove_docx(TargetArg::parse(path)?, props)?;
         return Ok(None);
     }
+    #[cfg(feature = "docx")]
+    if format == Some(FileFormat::Docx) && verb == Verb::Move && docx::extended_move(item) {
+        docx::move_item(edit, item)?;
+        return Ok(None);
+    }
     let op = admit_on(verb, item, format, Some(edit))?;
     edit.apply_reporting(op, Some(warnings))
 }

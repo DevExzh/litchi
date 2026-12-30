@@ -2,6 +2,7 @@
 //! transaction. Nested edits use physical paths or parser-proven fragments.
 
 mod fragments;
+mod overrides;
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};

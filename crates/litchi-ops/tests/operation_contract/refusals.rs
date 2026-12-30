@@ -67,12 +67,6 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
                 "read-and-extended-commands" => r#"[{"command":"get","path":"/"}]"#,
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
                 "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
-                "move-properties" => {
-                    r#"[{"command":"move","path":"/body/p[1]","index":1,"props":{"text":"New"}}]"#
-                },
-                "move-parent-and-relative-anchor" => {
-                    r#"[{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}]"#
-                },
                 _ => panic!("DOCX batch {context}"),
             },
         );

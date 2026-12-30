@@ -15028,24 +15028,6 @@
       "reason": "A batch cannot copy a DOCX element with from, so add a new element with explicit properties."
     },
     {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "move-properties",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "A move cannot set properties, so follow it with a separate set."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "move-parent-and-relative-anchor",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index."
-    },
-    {
       "subject": "view",
       "mode": "html",
       "code": "unsupported_capability",

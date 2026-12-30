@@ -2291,7 +2291,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 13] = [
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 5] = [
+static DOCX_BATCH_GAPS: [GapSpec; 3] = [
     batch_gap(
         "read-and-extended-commands",
         "Read commands have no batch results, so run get, query or view separately.",
@@ -2303,14 +2303,6 @@ static DOCX_BATCH_GAPS: [GapSpec; 5] = [
     batch_gap(
         "add-from",
         "A batch cannot copy a DOCX element with from, so add a new element with explicit properties.",
-    ),
-    batch_gap(
-        "move-properties",
-        "A move cannot set properties, so follow it with a separate set.",
-    ),
-    batch_gap(
-        "move-parent-and-relative-anchor",
-        "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index.",
     ),
 ];
 #[cfg(feature = "docx")]

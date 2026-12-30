@@ -396,6 +396,11 @@ pub(crate) struct Move {
     /// The new parent; without it the node moves among its siblings.
     #[arg(long, value_name = "PATH")]
     pub(crate) to: Option<String>,
+    /// In DOCX, set properties on the moved element in the same command.
+    #[arg(long = "prop", value_name = "KEY=VALUE")]
+    pub(crate) props: Vec<String>,
+    #[command(flatten)]
+    pub(crate) policy: Policy,
     #[command(flatten)]
     pub(crate) position: Position,
     #[command(flatten)]
