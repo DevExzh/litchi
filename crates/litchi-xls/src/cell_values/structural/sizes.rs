@@ -12,9 +12,29 @@
 
 use std::collections::BTreeMap;
 
-use super::{AxisShift, COL_INFO, ROW, RawRecord, Result, binary, patch_col_info, top_level};
+use super::super::layout;
+use super::{
+    AxisShift, COL_INFO, ROW, RawRecord, Result, RowData, binary, patch_col_info, top_level,
+};
 
 const DEFAULT_ROW_HEIGHT: u16 = 0x0225;
+
+/// A row that gains its first cell inherits the same layout as an
+/// absent row gaining an outline. The caller fills in the cell extents.
+pub(super) fn new_row(row: u16, defaults: Option<u32>) -> Result<RowData> {
+    Ok(RowData {
+        row_record: layout::new_row_record(row, layout::inherited_row(defaults))?,
+        cell_records: Vec::new(),
+        stored_extents: None,
+    })
+}
+
+pub(super) fn row_defaults(worksheet: &[u8], records: &[RawRecord]) -> Option<u32> {
+    let record = records
+        .iter()
+        .find(|record| record.kind == DEFAULT_ROW_HEIGHT && record.end - record.start == 8)?;
+    binary::read_u32_le_at(worksheet, record.start + 4).ok()
+}
 
 /// One row's height in twips or one column's `COLINFO` width, hidden as
 /// zero; `None` is the default size (no `ROW` or `COLINFO` record).

@@ -252,7 +252,8 @@ impl Edit {
             ));
         }
         fragment.push_str("<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>");
-        let position = self.append_checked_shape(slide, shape_id, fragment.as_bytes())?;
+        let position =
+            self.append_checked_shape(&slide.part_name, shape_id, fragment.as_bytes())?;
         if !text.is_empty() {
             self.set_placeholder_body(slide, position, text)?;
         }

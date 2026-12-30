@@ -222,7 +222,9 @@ pub(in crate::opened) fn remove(
     let (old, raw) = read(xml, limits)?;
     let mut next = old.clone();
     let len = next.len();
-    next.retain(|e| !ids.contains(&e.timing.shape_id));
+    next.retain(|e| !ids.contains(&e.timing.shape_id)
+        && !matches!(e.timing.sequence_context,
+            animations::SequenceContext::Interactive {trigger_shape_id, ..} if ids.contains(&trigger_shape_id)));
     if len == next.len() {
         return match detached {
             Some((_, candidate)) => Ok(candidate),

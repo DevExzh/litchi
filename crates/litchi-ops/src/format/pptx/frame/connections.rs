@@ -26,8 +26,9 @@ impl Connections {
     pub(super) fn resolve(
         &self,
         file: &Pptx,
-        slide: usize,
+        owner: super::super::node::TreeContainer,
         connector: Option<Position>,
+        group: Option<&Handle>,
     ) -> Result<Endpoints> {
         let mut endpoints = Endpoints::default();
         if self.targets.iter().all(Option::is_none)
@@ -37,9 +38,7 @@ impl Connections {
         {
             return Ok(endpoints);
         }
-        let scene = file
-            .slide_scene(slide)?
-            .ok_or_else(|| error(Code::PathNotFound, "connector slide is missing"))?;
+        let scene = owner.scene(file)?;
         let mut current = [None; 2];
         if let Some(shape) = connector {
             let handle = scene
@@ -71,14 +70,21 @@ impl Connections {
             .as_ref()
             .and_then(Handle::parent)
             .map(|h| h.position());
-        let available = |h: &Handle| h.parent().is_none_or(|p| Some(p.position()) == parent);
+        let available = |h: &Handle| match group {
+            Some(owner) => h.parent().is_some_and(|p| p.position() == owner.position()),
+            None => h.parent().is_none_or(|p| Some(p.position()) == parent),
+        };
         let mut ids = current.map(|end| end.map(|site| site.0));
         let mut retargeted = None;
         for (i, previous) in current.into_iter().enumerate() {
             let invalid = || {
                 error(
                     Code::InvalidValue,
-                    "expected a top-level drawing on the connector's slide",
+                    if group.is_some() {
+                        "expected a drawing in the connector's group"
+                    } else {
+                        "expected a top-level drawing on the connector's slide"
+                    },
                 )
                 .with_property_wire(["from", "to"][i])
             };
@@ -126,7 +132,11 @@ impl Connections {
                         }
                         // Only an unused ID can be a one-based frame position.
                         by_id
-                            .or_else(|| scene.roots().nth(n.checked_sub(1)? as usize))
+                            .or_else(|| {
+                                group
+                                    .map_or_else(|| scene.roots(), Handle::children)
+                                    .nth(n.checked_sub(1)? as usize)
+                            })
                             .ok_or_else(invalid)?
                     } else {
                         let path = crate::path::raw::path(reference)?;
@@ -134,9 +144,7 @@ impl Connections {
                         let Item::Tree(tree) = target.item() else {
                             return Err(invalid());
                         };
-                        if tree.container.slide().map(|s| s as usize) != Some(slide)
-                            || !available(&tree.handle)
-                        {
+                        if tree.container != owner || !available(&tree.handle) {
                             return Err(invalid());
                         }
                         tree.handle.clone()
