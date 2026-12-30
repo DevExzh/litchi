@@ -859,7 +859,7 @@ fn rejects_invalid_shape_hyperlinks_and_event_bindings() {
     let invalid = [
         r##"<d:a x:href="#p"><d:rect/></d:a>"##,
         r##"<d:a x:type="simple" x:href="#p"/>"##,
-        r##"<d:a x:type="simple" x:href="#p"><d:rect/><d:rect/></d:a>"##,
+        r##"<d:g><d:a x:type="simple" x:href="#p"><d:rect/><d:rect/></d:a></d:g>"##,
         r#"<p:event-listener sc:event-name="dom:click" p:action="next-page"/>"#,
         r#"<d:rect><o:event-listeners><sc:event-listener sc:event-name="dom:click" sc:language="ooo:script" sc:macro-name="M" x:type="simple" x:href="S"/></o:event-listeners></d:rect>"#,
         r#"<d:rect><o:event-listeners><p:event-listener sc:event-name="dom:click" p:action="sound"><p:sound x:href="a" x:type="extended"/></p:event-listener></o:event-listeners></d:rect>"#,
