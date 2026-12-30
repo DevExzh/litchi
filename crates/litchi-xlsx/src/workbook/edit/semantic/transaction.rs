@@ -44,7 +44,7 @@ use crate::web::{Binding as WebBinding, Bindings as WebBindings};
 
 use super::super::model::{
     ContentTypesChange, PartChange, PatchAuthority, RelationshipChange, StyleGuard, SvgPartChange,
-    defaults_after, ensure_merge_area, merge_conflicts, project_merges,
+    default_column_width, defaults_after, ensure_merge_area, merge_conflicts, project_merges,
     validate_svg_final_removals,
 };
 use super::super::svg_lifecycle as svg_plan;
@@ -4657,6 +4657,7 @@ impl Edit {
                 });
             }
             let mut effective_defaults = None;
+            let mut column_width = default_column_width(store.defaults());
             if let Some(action) = defaults {
                 let before = store.defaults().cloned();
                 let after = defaults_after(before.as_ref(), action).map_err(|reason| {
@@ -4666,6 +4667,7 @@ impl Edit {
                     }
                 })?;
                 if before != after {
+                    column_width = default_column_width(after.as_ref());
                     effective_defaults = Some(action);
                     changes.push(Change::Defaults {
                         sheet: data.name.clone().into_boxed_str(),
@@ -4723,6 +4725,12 @@ impl Edit {
             for (column, action) in columns {
                 let before = store.column_entry(column);
                 let before_state = ColumnState::read(before, &base);
+                if action.hidden != Some(false)
+                    && before_state == ColumnState::after(before, action, &base)
+                {
+                    continue;
+                }
+                let action = action.with_default_width(before, column_width);
                 let after_state = ColumnState::after(before, action, &base);
                 if before_state == after_state {
                     continue;

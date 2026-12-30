@@ -287,12 +287,12 @@ impl Sheets {
                 next.has_style() == col.has_style()
                     && next.best_fit() == col.best_fit()
                     && next.phonetic() == col.phonetic()
-                    && next.width() == col.width()
+                    && next.own_width() == col.own_width()
                     && next.hidden() == col.hidden()
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
             };
-            let styled = col.has_style() && col.width().is_some() && !out.xlsx_core;
+            let styled = col.has_style() && col.own_width().is_some() && !out.xlsx_core;
             let mut formats = Vec::with_capacity(usize::from(styled));
             if styled {
                 formats::push(&mut formats, index, col, last, code(col));
@@ -305,7 +305,7 @@ impl Sheets {
                     formats::push(&mut formats, index, next, last, code(next));
                 }
             }
-            if col.width().is_none()
+            if col.own_width().is_none()
                 && !col.hidden()
                 && !col.collapsed()
                 && col.outline().get() == 0

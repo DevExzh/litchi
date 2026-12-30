@@ -358,7 +358,7 @@ impl Band {
             sheet,
             first: col.index(),
             last,
-            width: col.width(),
+            width: col.own_width(),
             format,
             level: col.outline().get(),
             hidden: col.hidden(),

@@ -247,7 +247,7 @@ fn dimensions(count: usize, fields: Fields<'_>, rows: bool, page: &mut Page) -> 
             page.columns = true;
             13
         };
-        head + count * (r#"<col min="" max=""/>"#.len() + 10 + extra)
+        head + count * (r#"<col min="" max="" width="9.140625"/>"#.len() + 10 + extra)
     }
 }
 

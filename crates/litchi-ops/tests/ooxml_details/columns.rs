@@ -477,6 +477,17 @@ fn a_full_width_layout_can_keep_the_default_and_general_together() {
     };
     assert_eq!(code("/sheet[1]/col[B]"), Some("0.0%"));
     assert_eq!(code("/sheet[1]/B36"), Some("General"));
+    // The second sheet only repeats Excel's standard width. Replay
+    // keeps the percent cell without making that width a custom one.
+    let column = "/sheet[2]/col[B]";
+    assert_eq!(prop(&file, column, "width"), None);
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|i| i.path.as_deref() == Some(column))
+    );
+    assert_eq!(code("/sheet[2]/B6"), Some("0%"));
 }
 
 #[cfg(feature = "eval")]

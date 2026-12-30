@@ -4,106 +4,14 @@ mod bands;
 
 use bitflags::bitflags;
 use litchi_sheet::{COLUMNS, Column as Index};
-use thiserror::Error;
 
 use crate::error::{Result, allocation, invalid};
 pub use crate::outline::{Outline, OutlineAt, OutlineError};
 use crate::style::StyleState;
 
-/// Checked `SpreadsheetML` column width in character units.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Width(u64);
+mod width;
 
-impl Width {
-    /// Validate the Office column-width range `0..=255`.
-    pub const fn new(value: f64) -> std::result::Result<Self, WidthError> {
-        if !(value >= 0.0 && value <= 255.0) {
-            return Err(WidthError { value });
-        }
-        let normalized = if value == 0.0 { 0.0 } else { value };
-        Ok(Self(normalized.to_bits()))
-    }
-
-    /// Return the width in `SpreadsheetML` character units.
-    #[must_use]
-    pub const fn get(self) -> f64 {
-        f64::from_bits(self.0)
-    }
-
-    /// Repair an out-of-domain read value.
-    ///
-    /// A width past 255 characters (including `+inf`) clamps to 255, the
-    /// Office ceiling. A negative or `NaN` width yields `None`, so the
-    /// columns read with the sheet's default width — what LibreOffice does
-    /// with a non-positive `width`.
-    pub(crate) fn clamped(value: f64) -> Option<Self> {
-        if value.is_nan() || value < 0.0 {
-            return None;
-        }
-        Self::new(value.min(255.0)).ok()
-    }
-}
-
-/// Invalid `SpreadsheetML` column width.
-#[derive(Debug, Clone, Copy, PartialEq, Error)]
-#[error("column width {value} is outside the finite Office range 0..=255")]
-pub struct WidthError {
-    value: f64,
-}
-
-impl WidthError {
-    /// Rejected numeric value.
-    #[must_use]
-    pub const fn value(self) -> f64 {
-        self.value
-    }
-}
-
-/// Convenient checked-or-raw input for [`Width`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum WidthAt {
-    /// A width that has already been checked.
-    Checked(Width),
-    /// A raw width validated when resolved.
-    Value(f64),
-}
-
-impl WidthAt {
-    /// Resolve this input into a checked width.
-    pub const fn resolve(self) -> std::result::Result<Width, WidthError> {
-        match self {
-            Self::Checked(width) => Ok(width),
-            Self::Value(value) => Width::new(value),
-        }
-    }
-}
-
-impl From<Width> for WidthAt {
-    fn from(value: Width) -> Self {
-        Self::Checked(value)
-    }
-}
-
-impl From<f64> for WidthAt {
-    fn from(value: f64) -> Self {
-        Self::Value(value)
-    }
-}
-
-macro_rules! width_inputs {
-    ($($input:ty),+ $(,)?) => {
-        $(
-            impl From<$input> for WidthAt {
-                fn from(value: $input) -> Self {
-                    Self::Value(f64::from(value))
-                }
-            }
-        )+
-    };
-}
-
-width_inputs!(f32, u8, u16, u32, i8, i16, i32);
+pub use width::{Width, WidthAt, WidthError};
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,6 +21,9 @@ bitflags! {
         const CUSTOM_WIDTH = 1 << 2;
         const PHONETIC = 1 << 3;
         const COLLAPSED = 1 << 4;
+        /// The record only states the standard width that columns without a
+        /// record have too. Set by the reader, never part of [`Props`].
+        const STANDARD_WIDTH = 1 << 5;
     }
 }
 
@@ -216,6 +127,26 @@ impl State {
     }
 }
 
+/// Mark the ranges that only state the standard width of the sheet.
+pub(crate) fn mark_standard_widths(
+    ranges: &mut [Stored],
+    defaults: Option<&crate::layout::Defaults>,
+) {
+    let standard = Width::sheet_default(None, None);
+    let is_standard = |defaults: &crate::layout::Defaults| {
+        defaults.width().is_none() && matches!(defaults.base_width(), 0 | 8)
+    };
+    if !defaults.is_none_or(is_standard) {
+        return;
+    }
+    for range in ranges {
+        let properties = &mut range.properties;
+        if properties.width == Some(standard) && !properties.flags.contains(Flags::CUSTOM_WIDTH) {
+            properties.flags.insert(Flags::STANDARD_WIDTH);
+        }
+    }
+}
+
 /// One disjoint effective `SpreadsheetML` column-property range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stored {
@@ -267,6 +198,19 @@ impl<'a> Column<'a> {
         match self.stored {
             Some(column) => column.properties.flags.contains(Flags::HIDDEN),
             None => false,
+        }
+    }
+
+    /// Width the column has of its own.
+    ///
+    /// `None` also where the record only states the standard width of 8
+    /// characters, which [`Self::width`] returns. On a sheet with a default
+    /// width of its own, the stored width always counts as the column's own.
+    #[must_use]
+    pub const fn own_width(self) -> Option<Width> {
+        match self.stored {
+            Some(column) if column.properties.flags.contains(Flags::STANDARD_WIDTH) => None,
+            _ => self.width(),
         }
     }
 
