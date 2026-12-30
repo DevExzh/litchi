@@ -448,6 +448,9 @@ fn isolated_commands_release_superseded_snapshots_without_a_read() {
                 .batch_with_options(&items, mode, EditOptions::new().semantic_limits(limits))
                 .unwrap_or_else(|e| panic!("{:?} {mode:?}: {e}", file.format()));
             assert_eq!(result.diagnostics().operations(), items.len());
+            if file.format() == Some(FileFormat::Xlsb) {
+                assert_eq!(result.diagnostics().commits(), 1);
+            }
             let undo = result.patch().inverse().apply(result.file()).unwrap();
             assert_eq!(undo.to_bytes().unwrap(), original);
             assert_eq!(

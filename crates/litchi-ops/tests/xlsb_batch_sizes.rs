@@ -89,6 +89,11 @@ fn mixed_sizes_match_single_commands_including_splits_and_retries() {
         {"command":"set","path":"/Data/col[B]","props":{"width":11}},
         {"command":"set","path":"/Data/col[E]","props":{"width":13}},
         {"command":"set","path":"/Data/col[E]","props":{"width":13,"unknown":true}},
+        {"command":"set","path":"/Data/C5","props":{"font.bold":true}},
+        {"command":"set","path":"/Data/B5","props":{"font.size":-1}},
+        {"command":"set","path":"/Data/B2","props":{"border.all":"thin"}},
+        {"command":"set","path":"/Data/C4","props":{"numberformat":"0.000"}},
+        {"command":"set","path":"/Data/C5","props":{"font.bold":false}},
         {"command":"set","path":"/Data/row[7]","props":{"height":22}},
         {"command":"set","path":"/Data/row[7]","props":{"height":20}}
     ]"#,

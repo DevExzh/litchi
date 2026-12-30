@@ -10,7 +10,7 @@ use litchi_sheet::Cell;
 use std::collections::HashSet;
 
 fn scalar<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, Cell, usize)> {
-    let (sheet, bytes, address) = candidate(item)?;
+    let (sheet, bytes, address, _) = candidate(item, false)?;
     // The get repeats the same path, with no other variable-length field.
     Some((sheet, address?, bytes.saturating_mul(2)))
 }
