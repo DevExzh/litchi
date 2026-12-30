@@ -12,7 +12,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
 - In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
-- Binary PPT slides support adding and replaying pictures with crop, rotation, flips, brightness, contrast and alt text, removing pictures, tables, groups and runs, and inserting or removing soft line breaks.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
 - XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
@@ -23,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
 - RTF users can edit and reorder runs beside tables, fields and pictures, including in compressed documents. Oversized document properties are skipped with a warning.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
+- Binary PPT slides support adding and replaying pictures with crop, rotation, flips, brightness, contrast and alt text, removing pictures, tables, groups and runs, and inserting or removing soft line breaks.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
