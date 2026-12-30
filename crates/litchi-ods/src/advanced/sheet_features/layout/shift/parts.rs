@@ -59,6 +59,22 @@ impl Grid<'_> {
                     ..
                 }
         ) {
+            let bytes = if let Change::Line {
+                rows,
+                action: super::Action::Remove(at),
+            } = change
+            {
+                sf::drawing::anchor::reanchor(
+                    (self.xml, self.spans, self.table),
+                    self.sheet,
+                    rows,
+                    at,
+                    bytes,
+                    max,
+                )?
+            } else {
+                bytes
+            };
             self.release_images(bytes)
         } else {
             Ok(bytes)

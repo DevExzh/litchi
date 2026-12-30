@@ -821,8 +821,9 @@ fn picture_cell_and_far_edge_follow_sheet_and_line_edits() {
         .must()
         .file;
     assert_eq!(prop(&wider, PICTURE, "width").as_deref(), Some("3"));
-    let gone = book.remove("/Sheet1/row[2]").must();
-    assert!(!part(&gone, "META-INF/manifest.xml").contains("image/png"));
+    let kept = book.remove("/Sheet1/row[2]").must();
+    check(&kept, "1", "1");
+    assert!(part(&kept, "META-INF/manifest.xml").contains("image/png"));
     let mut copy = litchi_ops::BatchItem::new("add");
     copy.parent = Some("/".into());
     copy.from = Some("/Sheet1".into());
