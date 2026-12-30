@@ -924,9 +924,15 @@ impl Pptx {
         self.finish(|| {
             self.check_owner()?;
             if self.0.metadata.get().is_none() {
-                let PptxOwner::Source(presentation) = &self.0.owner else {
-                    // The eager owner fills this cell at open.
-                    return Ok(None);
+                let presentation = match &self.0.owner {
+                    PptxOwner::Source(presentation) => presentation,
+                    PptxOwner::Eager(package) => {
+                        // An edit can take over a file whose properties
+                        // nobody has read yet.
+                        let metadata = Self::package_metadata(package.opc()?)?;
+                        let metadata = self.0.metadata.get_or_init(|| metadata);
+                        return Ok(metadata.as_ref());
+                    },
                 };
                 let metadata = presentation
                     .properties_with_tolerance(&mut pptx::ToleranceReport::default())?

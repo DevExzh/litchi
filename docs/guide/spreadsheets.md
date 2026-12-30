@@ -83,9 +83,15 @@ You can write a formula in this syntax or the way Excel shows it:
   means the same.
 - References to tables, such as `Sales[Total]`, are not translated.
 
-After you insert, remove or move ODS rows or columns, litchi shows an empty
-value for each affected formula until a spreadsheet application recalculates
-and saves the file.
+When you change an ODS cell, import data, replace text or change the worksheet
+layout, litchi clears stored formula results that may be out of date. This
+includes formulas that read other formulas or named ranges. Affected cells
+show an empty value until a spreadsheet application recalculates and saves
+the file. To supply a known result when setting a formula, set `value` and
+`formula` together.
+When the inputs cannot be determined, litchi clears the stored result as a
+precaution. This can happen with unresolved names, including parameters of
+`LAMBDA` and `LET`, relative named expressions and calculated addresses.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};
@@ -134,6 +140,13 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 ```
 
 ## ODS and FODS worksheet layout
+
+In a packaged ODS workbook, set a sheet's `name` to update references in
+formulas, named ranges, validations and linked chart series, including
+charts on other sheets. Moving a sheet keeps these references. You can copy
+a sheet that supplies data to a chart on another sheet. To duplicate a sheet
+that contains a chart, copy the cells and add a separate chart. Before
+removing a sheet, retarget any references to it on the remaining sheets.
 
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
