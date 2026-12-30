@@ -141,3 +141,14 @@ pub(super) fn endpoints(
         (b, a)
     }
 }
+
+pub(super) fn title_error(error: litchi_ooxml_common::xml::sheet_name::Error) -> super::Error {
+    match error {
+        litchi_ooxml_common::xml::sheet_name::Error::Blocked(_) => super::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit_sheet_catalog",
+            "the workbook groups its sheet titles separately or uses alternate markup. Change the sheets in Excel",
+        ),
+        other => other.into(),
+    }
+}

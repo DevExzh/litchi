@@ -686,3 +686,24 @@ fn deleting_a_standalone_text_query_rebinds_the_surviving_table_query() {
         }
     }
 }
+
+#[test]
+fn sheet_dependency_refusals_explain_the_excel_operation() {
+    let macros =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-recorded-macro.xlsb");
+    let revisions =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsb");
+    for (bytes, obstacle) in [(&macros[..], "VBA"), (&revisions[..], "revision tracking")] {
+        let file = open_owner(bytes, false);
+        let error = file
+            .add("/", NewNode::wire("sheet").at(litchi_ops::Placement::Start))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains(obstacle), "{error}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+    let file = open_owner(revisions, false);
+    let error = file.remove(SECOND).unwrap_err();
+    assert!(error.message().contains("revision tracking"), "{error}");
+    assert_eq!(file.to_bytes().unwrap(), revisions);
+}

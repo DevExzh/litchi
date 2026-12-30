@@ -3437,7 +3437,7 @@ impl From<litchi_xlsb::package::PackageError> for Error {
         let class = error.classify();
         let message = match &error {
             litchi_xlsb::package::PackageError::Refused(reason)
-                if reason.operation() == "remove_sheet" =>
+                if matches!(reason.operation(), "remove_sheet" | "edit_sheet_catalog") =>
             {
                 Cow::Borrowed(reason.reason())
             },
