@@ -164,9 +164,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
         ("move" | "swap", "run", "native-run-edit") => {
             structural(&file, verb, run, "/body/p[2]/r[1]")
         },
-        ("get", "paragraph", "table-cell-paragraphs") => {
-            grid().get(format!("{cell}/p[1]").as_str()).map(drop)
-        },
         ("set", "cell", "nested-table-cells") => change(
             &grid(),
             &format!("{cell}/tbl[1]/tr[1]/tc[1]"),

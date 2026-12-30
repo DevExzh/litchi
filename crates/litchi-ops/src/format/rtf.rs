@@ -4,6 +4,7 @@
 //! borrow its advanced read-only model; unified editing can use the same owner.
 
 pub(crate) mod breaks;
+mod cell;
 pub(crate) mod children;
 mod document;
 pub(crate) mod links;
@@ -91,6 +92,8 @@ struct RtfState {
     style_names: Arc<std::sync::OnceLock<Vec<usize>>>,
     /// The documents of the headers, footers and notes that were read.
     stories: Arc<std::sync::OnceLock<stories::Documents>>,
+    cell: Option<Arc<cell::Paths>>,
+    cell_views: std::sync::OnceLock<Arc<cell::Views>>,
 }
 
 const fn assert_handle<T: Send + Sync + Clone>() {}
@@ -136,6 +139,8 @@ impl Rtf {
             lists: Default::default(),
             style_names: Arc::clone(&self.0.style_names),
             stories: Default::default(),
+            cell: None,
+            cell_views: Default::default(),
             origin: None,
             package,
         }))
@@ -153,6 +158,8 @@ impl Rtf {
             lists: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
+            cell: None,
+            cell_views: Default::default(),
             origin: self.0.origin.clone(),
             package,
         }))
@@ -331,6 +338,8 @@ impl Rtf {
             lists: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
+            cell: None,
+            cell_views: Default::default(),
             package,
             origin: None,
         })))
@@ -351,6 +360,8 @@ impl Rtf {
             lists: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
+            cell: None,
+            cell_views: Default::default(),
             package,
             origin: None,
         })))

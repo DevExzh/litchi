@@ -25,6 +25,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use super::paragraph::named as name_eq;
 mod appearance;
 pub(crate) mod append;
+mod cell;
 pub(crate) mod coalesce;
 mod comments;
 mod destination;
@@ -192,6 +193,17 @@ pub(crate) fn add_command(
         let mut sections = sections::Sections::default();
         let path = sections.push(file, &node, limits)?;
         return Ok((sections.commit(file, limits, 0)?, path));
+    }
+    if cell::applies(&parent, true)
+        && ["paragraph", "p", "run", "r"]
+            .iter()
+            .any(|name| name_eq(node.kind_name(), name))
+    {
+        let (commit, path) = cell::edit(file, &parent, cell::Change::Add(&node, replay), limits)?;
+        return Ok((
+            commit,
+            path.ok_or_else(|| Error::new(Code::InternalError, "missing RTF cell insertion path"))?,
+        ));
     }
     if story::adds(&parent, &node) {
         let mut stories = story::Stories::new(file)?;
@@ -537,6 +549,9 @@ fn set_properties(
         .is_some_and(|path| path.path().is_absolute() && path.path().steps().is_empty());
     if root || metadata::is_target(&target) {
         return metadata::set(file, &props, limits, root);
+    }
+    if let Some(path) = target.path().filter(|p| cell::applies(p, false)) {
+        return cell::edit(file, path, cell::Change::Set(&props), limits).map(|x| x.0);
     }
     if story::sets(&target, &props)
         && let Some(path) = target.path()
@@ -1173,6 +1188,9 @@ pub(crate) fn remove_with_limits<'p>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
+    if let Some(path) = target.path().filter(|p| cell::applies(p, false)) {
+        return cell::edit(file, path, cell::Change::Remove, limits).map(|x| x.0);
+    }
     if story::removes(&target)
         && let Some(path) = target.path()
     {

@@ -37,11 +37,31 @@ pub(super) fn style_path<'p>(target: &crate::target::TargetArg<'p>) -> Result<Op
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Rtf,
+    cells: bool,
+    skip_tables: bool,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(doc: &'f Rtf) -> Self {
-        Self { doc }
+        Self {
+            doc,
+            cells: false,
+            skip_tables: false,
+        }
+    }
+
+    /// A bare paragraph or run query keeps its body scope.
+    pub(crate) fn query<'q>(
+        mut self,
+        selector: crate::query::QueryArg<'q>,
+    ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
+        let plan = selector.into_plan::<Self>()?;
+        let named = |k: Kind| 1_u128 << k as u8;
+        self.cells =
+            plan.is_scoped() || plan.compounds.iter().any(|c| c.kinds == named(Kind::Cell));
+        let table = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
+        self.skip_tables = !plan.is_scoped() && plan.compounds.iter().all(|c| c.kinds & table == 0);
+        crate::query::walk::Walk::new(self, plan)
     }
 }
 
@@ -210,7 +230,23 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         .map(|paragraph| Node::paragraph(doc, Position::new(position), paragraph))
                 })))
             },
+            (Kind::Cell, Kind::Paragraph) => {
+                let Some(doc) = parent.cell_view() else {
+                    return Ok(Lookup::Missing);
+                };
+                let Some(index) = pick(select, doc.0.package.paragraph_count()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|i| {
+                    Some(Node::in_cell(
+                        doc,
+                        Position::new(i),
+                        doc.0.package.paragraph_at(i)?,
+                    ))
+                })))
+            },
             (Kind::Paragraph, Kind::Run) => {
+                let doc = parent.doc;
                 let paragraph = parent.body_paragraph().map(|p| (doc, p));
                 let Some((doc, paragraph)) = paragraph.or_else(|| parent.story_paragraph()) else {
                     return Ok(Lookup::NotApplicable);
@@ -228,6 +264,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Paragraph, _) if parent.doc.0.cell.is_some() => Ok(Lookup::NotApplicable),
             (Kind::Paragraph, kind @ (Kind::Hyperlink | Kind::Picture)) => {
                 let paragraph = parent.body_paragraph().map(|p| (doc, p));
                 let Some((doc, paragraph)) = paragraph.or_else(|| parent.story_paragraph()) else {
@@ -581,6 +618,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Self::Node, kinds: KindSet<Self::Kind>) -> Result<Self::Children> {
+        if parent.kind == Kind::Cell && !self.cells
+            || parent.kind == Kind::Table && self.skip_tables
+        {
+            return Ok(Children::empty());
+        }
         let wanted = SPEC.elements[parent.kind as usize]
             .children
             .iter()

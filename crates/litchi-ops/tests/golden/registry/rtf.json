@@ -208,6 +208,7 @@
       "element": "paragraph",
       "parent": [
         "body",
+        "cell",
         "header",
         "footer"
       ],
@@ -224,6 +225,7 @@
       "paths": {
         "positional": [
           "/body/p[N]",
+          "/body/tbl[N]/tr[M]/tc[K]/p[N]",
           "/header[N]/p[M]",
           "/footer[N]/p[M]"
         ]
@@ -853,7 +855,8 @@
       },
       "paths": {
         "positional": [
-          "/body/p[N]/r[N]"
+          "/body/p[N]/r[N]",
+          "/body/tbl[N]/tr[M]/tc[K]/p[N]/r[M]"
         ]
       },
       "properties": {
@@ -1435,6 +1438,12 @@
           "/body/tbl[N]/tr[M]/tc[K]"
         ]
       },
+      "children": [
+        {
+          "element": "paragraph",
+          "pathSegment": "p"
+        }
+      ],
       "properties": {
         "text": {
           "type": "string",
@@ -3978,15 +3987,6 @@
       "code": "unsupported_property",
       "followUp": "follow-up: native RTF style application",
       "reason": "Character styles cannot be applied by name, so set formatting directly on the run."
-    },
-    {
-      "subject": "operation",
-      "verb": "get",
-      "element": "paragraph",
-      "context": "table-cell-paragraphs",
-      "code": "unsupported_path",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "A cell has no addressable paragraphs, so read the text of the cell itself."
     },
     {
       "subject": "operation",

@@ -515,9 +515,9 @@ impl File {
                 crate::query::run(crate::format::xls::Nav::new(handle), selector?).map(Matches::xls)
             },
             #[cfg(feature = "rtf")]
-            Self::Rtf(handle) => {
-                crate::query::run(crate::format::rtf::Nav::new(handle), selector?).map(Matches::rtf)
-            },
+            Self::Rtf(handle) => crate::format::rtf::Nav::new(handle)
+                .query(selector?)
+                .map(Matches::rtf),
             #[cfg(feature = "ods")]
             Self::Ods(handle) => {
                 crate::query::run(crate::format::ods::Nav::new(handle), selector?).map(Matches::ods)

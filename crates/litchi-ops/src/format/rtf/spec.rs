@@ -1140,7 +1140,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
     element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
-    parents: &[Kind::Body, Kind::Header, Kind::Footer],
+    parents: &[Kind::Body, Kind::Cell, Kind::Header, Kind::Footer],
     children: &[
         Kind::Run,
         Kind::Hyperlink,
@@ -1149,7 +1149,12 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Break,
     ],
     identities: &[],
-    paths: &["/body/p[N]", "/header[N]/p[M]", "/footer[N]/p[M]"],
+    paths: &[
+        "/body/p[N]",
+        "/body/tbl[N]/tr[M]/tc[K]/p[N]",
+        "/header[N]/p[M]",
+        "/footer[N]/p[M]",
+    ],
     props: PARAGRAPH_PROPS,
     gap: None,
 };
@@ -1161,7 +1166,7 @@ const RUN: ElementSpec<Kind> = ElementSpec {
     parents: &[Kind::Paragraph],
     children: &[],
     identities: &[],
-    paths: &["/body/p[N]/r[N]"],
+    paths: &["/body/p[N]/r[N]", "/body/tbl[N]/tr[M]/tc[K]/p[N]/r[M]"],
     props: RUN_PROPS,
     gap: None,
 };
@@ -1230,7 +1235,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "cell",
                 &["cell", "tc"],
                 &[K::Row],
-                &[],
+                &[K::Paragraph],
                 &["/body/tbl[N]/tr[M]/tc[K]"],
                 CELL_PROPS,
             ),
@@ -1674,7 +1679,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 20] = [
     operation_gap(
         crate::Code::InvalidPath,
         "get",
@@ -1754,14 +1759,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "style-application",
         STYLE_EDITOR,
         "Character styles cannot be applied by name, so set formatting directly on the run.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedPath,
-        "get",
-        "paragraph",
-        "table-cell-paragraphs",
-        TABLE_EDITOR,
-        "A cell has no addressable paragraphs, so read the text of the cell itself.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,

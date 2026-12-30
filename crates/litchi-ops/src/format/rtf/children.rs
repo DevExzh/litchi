@@ -22,6 +22,10 @@ enum State<'f> {
         doc: &'f super::Rtf,
         paragraphs: Option<litchi_rtf::text::Paragraphs<'f>>,
     },
+    Cell {
+        doc: &'f super::Rtf,
+        paragraphs: litchi_rtf::text::Paragraphs<'f>,
+    },
     Paragraph {
         doc: &'f super::Rtf,
         /// The path of the paragraph.
@@ -79,6 +83,13 @@ impl<'f> Children<'f> {
                 doc: parent.doc,
                 paragraphs: None,
             },
+            Kind::Cell => match parent.cell_view() {
+                Some(doc) => State::Cell {
+                    doc,
+                    paragraphs: doc.0.package.body().paragraphs(),
+                },
+                None => State::None,
+            },
             Kind::Paragraph => match paragraph.or_else(|| parent.story_paragraph()) {
                 Some((doc, paragraph)) => {
                     let range = paragraph.text_range();
@@ -107,6 +118,9 @@ impl<'f> Children<'f> {
 
     /// The child kinds walked, in order.
     fn kinds(&self) -> &'static [Kind] {
+        if matches!(self.state, State::Paragraph {doc,..} if doc.0.cell.is_some()) {
+            return &[Kind::Run];
+        }
         match self.kind {
             // Views list a story's paragraphs; the query walker does not
             // descend into header/footer stories.
@@ -136,6 +150,10 @@ impl<'f> Children<'f> {
         // The hot main-story axes read the compact state directly.
         match (&mut self.state, kind) {
             (State::None, _) => return None,
+            (State::Cell { doc, paragraphs }, Kind::Paragraph) => {
+                return Some(Node::in_cell(doc, position, paragraphs.next()?));
+            },
+            (State::Cell { .. }, _) => return None,
             (State::Body { doc, paragraphs }, Kind::Paragraph) => {
                 let doc = *doc;
                 let paragraph = paragraphs

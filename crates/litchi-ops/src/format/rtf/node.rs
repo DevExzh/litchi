@@ -401,6 +401,13 @@ impl<'f> Node<'f> {
 
     #[must_use]
     pub fn path(&self) -> NodePath<'_> {
+        if let Some(cell) = &self.doc.0.cell {
+            return cell.path(
+                self.doc,
+                self.steps.positions[0],
+                (self.kind == Kind::Run).then_some(self.steps.positions[1]),
+            );
+        }
         NodePath::inline_with(self.steps.len(), |index| self.step(index)).unwrap_or(NodePath::ROOT)
     }
 
@@ -1169,6 +1176,13 @@ impl<'f> Project<'f> for Node<'f> {
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
         let package = &self.doc.0.package;
         let count = match (self.kind, self.body_paragraph()) {
+            (Kind::Cell, _) => match self.item {
+                Item::Cell { value, .. } if value.nested_tables().is_empty() => {
+                    value.paragraphs().len()
+                },
+                _ => return Ok(None),
+            },
+            (Kind::Paragraph, Some(p)) if self.doc.0.cell.is_some() => p.runs().count(),
             (Kind::Body, _) => package
                 .paragraph_count()
                 .saturating_add(package.tables().len()),
