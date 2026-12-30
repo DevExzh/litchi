@@ -131,6 +131,13 @@ mod rtf {
     }
 
     #[test]
+    fn word_quote_fields_show_only_the_cached_result() {
+        let source = r#"{\rtf1\ansi{\upr{\stylesheet{\s0 ?;}}{\*\ud\uc0{\stylesheet{\s0 {\uc1\u31456 ?};}}}}Before{\field\fldlock{\*\fldinst QUOTE "instruction"}{\fldrslt Value}}After\par}"#;
+        assert_eq!(markdown(source).unwrap(), "BeforeValueAfter\n\n");
+        assert!(markdown(&source.replace(r"{\fldrslt Value}", "")).is_err());
+    }
+
+    #[test]
     fn hyperlinks_become_markdown_links_where_their_fields_stand() {
         let markdown = open(fixture("rtf/hyperlink.rtf"))
             .unwrap()

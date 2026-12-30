@@ -102,7 +102,10 @@ With either property, the default layout is Title and Content. Otherwise,
 the default is Blank. The `layout` property accepts
 a name, type or binary layout number. For example, `Title Slide`,
 `titleSlide` and `0` select a centered title and subtitle. Set `title`
-separately on an existing slide with an editable outline title. PPT dumps
+on its own to change an existing slide's title. Litchi restores a missing
+title placeholder from the slide master when the title slot is unambiguous.
+Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
+manual line break (a vertical tab). PPT dumps
 restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
@@ -558,6 +561,10 @@ slide. Count all top-level drawings together, including tables. For example,
 the second picture. The anchor must be a top-level drawing on the same
 slide. If you also give a shape or connector a `zorder` value, it must
 select the same position.
+
+A drawing added beside a linked drawing stays outside its hyperlink. When
+several drawings share one hyperlink, insert before the first or after the
+last. A position between them would split the link.
 
 Add a `group` under a slide with `shapes=1,3` to group the first and third
 drawings. You can also give a comma-separated list of drawing paths.

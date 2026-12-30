@@ -812,7 +812,7 @@ fn docx_write_context_gaps_are_explicit() {
             )
         })
         .collect();
-    assert_eq!(operation_gaps.len(), 14);
+    assert_eq!(operation_gaps.len(), 12);
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
