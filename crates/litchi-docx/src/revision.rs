@@ -375,7 +375,8 @@ fn revision_scope(
 /// - Enums and smaller types
 #[derive(Debug, Clone)]
 pub struct Revision {
-    touches_text_box: bool,
+    inside_text_box: bool,
+    contains_text_box: bool,
     historical: bool,
     native_path: Option<Box<str>>,
     previous_formatting: bool,
@@ -420,7 +421,8 @@ impl Revision {
         id: String,
     ) -> Self {
         Self {
-            touches_text_box: false,
+            inside_text_box: false,
+            contains_text_box: false,
             historical: false,
             native_path: None,
             previous_formatting: false,
@@ -954,7 +956,8 @@ pub(crate) fn parse_revisions_tolerant(
             Error::InvalidFormat("tracked revision requires a Word ID attribute".into())
         })?;
         Ok(Revision {
-            touches_text_box: false,
+            inside_text_box: false,
+            contains_text_box: false,
             historical: false,
             native_path: None,
             previous_formatting: false,
@@ -1042,7 +1045,7 @@ pub(crate) fn parse_revisions_tolerant(
                 }
                 if is_word_element && local_name == b"txbxContent" {
                     for &(index, _) in &active {
-                        revisions[index].touches_text_box = true;
+                        revisions[index].contains_text_box = true;
                     }
                     if !empty && box_depth.is_none() {
                         box_depth = Some(depth);
@@ -1085,7 +1088,7 @@ pub(crate) fn parse_revisions_tolerant(
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
-                    revision.touches_text_box = box_depth.is_some();
+                    revision.inside_text_box = box_depth.is_some();
                     if !revision.historical {
                         revision.native_path = locations.path(depth);
                     }

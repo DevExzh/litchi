@@ -101,7 +101,14 @@ impl Revision {
     #[doc(hidden)]
     #[must_use]
     pub const fn touches_text_box(&self) -> bool {
-        self.touches_text_box
+        self.inside_text_box || self.contains_text_box
+    }
+
+    /// Whether this marker wraps a text box whose text contributes to the marker.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn contains_text_box(&self) -> bool {
+        self.contains_text_box
     }
 
     /// The marker's one-based XML path from the body, when addressable.

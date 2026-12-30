@@ -171,3 +171,64 @@ fn a_space_at_the_edge_still_requires_matching_preservation() {
     assert_eq!(result.value().warnings.len(), 1);
     assert_eq!(result.file().to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn tracked_box_runs_follow_their_outer_change() {
+    for verb in ["accept", "reject"] {
+        let keep = verb == "accept";
+        for name in ["simple", "list", "insbox", "delbox"] {
+            let s = reviewed(name, verb);
+            let ordinary = usize::from(matches!(name, "simple" | "list"));
+            assert_eq!(
+                s.matches("<w:txbxContent>").count(),
+                2 * (ordinary + usize::from(keep != (name == "delbox"))),
+                "{name} {verb}"
+            );
+            assert!(s.contains("== end"));
+            if name == "simple" || name == "delbox" && !keep {
+                assert_eq!(s.matches(if keep { ">NEW<" } else { ">OLD<" }).count(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn indexed_review_inside_and_beside_a_tracked_box() {
+    let file = fixture("simple");
+    for index in [1, 2, 3] {
+        let out = file
+            .apply(action(&format!("/revision[{index}]"), "accept"))
+            .unwrap();
+        assert!(out.value().warnings.is_empty());
+        assert_eq!(out.file().query("revision").unwrap().count(), 4);
+        let x = xml(out.file(), "document");
+        assert_eq!(x.matches("words here").count(), 2);
+        assert_eq!(x.contains(r#"<w:ins w:id="0""#), index != 1);
+        assert_eq!(x.matches("<w:ins ").count(), if index == 1 { 6 } else { 5 });
+    }
+}
+
+#[test]
+fn a_conflict_inside_a_tracked_box_preserves_the_wrapper() {
+    let file = fixture("simple");
+    let before = xml(&file, "document");
+    let first_fallback = before.split_once("<mc:Fallback>").unwrap().1;
+    let changed = replace(
+        &file,
+        first_fallback,
+        &first_fallback.replace("words here", "different"),
+    );
+    for verb in ["accept", "reject"] {
+        let result = changed.apply(action("/revision", verb)).unwrap();
+        let x = xml(result.file(), "document");
+        assert!(x.contains(r#"<w:ins w:id="0""#));
+        assert!(x.contains("different") && x.contains("words here"));
+        assert_eq!(
+            x.matches(if verb == "accept" { ">NEW<" } else { ">OLD<" })
+                .count(),
+            2
+        );
+        assert_eq!(result.value().warnings.len(), 1);
+        assert!(result.value().warnings[0].message().contains("text box 1"));
+    }
+}

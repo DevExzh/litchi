@@ -5,7 +5,7 @@ use super::{Docx, DocxEditor, Node, marks::MarkValue, node::Value, write::Commit
 use crate::{Code, Error, Result, props::Props, registry::Operation, value::Scalar};
 use litchi_docx::revision::{
     Reader, RevisionType as R,
-    authoring::{Disposition, content_splices},
+    authoring::{Disposition, content_splices_with_boxes},
 };
 use quick_xml::name::ResolveResult;
 use std::{
@@ -86,7 +86,7 @@ impl Docx {
                     raw.retain(|r| !r.is_historical());
                     let visible = super::objects::revisions(self)?;
                     bulk.boxes = boxes::possible(before, &raw);
-                    if raw.len() != visible.len() && bulk.boxes {
+                    if bulk.boxes {
                         let active = boxes::active(before, &raw)?;
                         raw.retain(|r| {
                             let Some(at) = r.source_offset().and_then(|n| origin.offset(n as u64))
@@ -106,7 +106,10 @@ impl Docx {
                                 && r.id() == v.id()
                                 && r.author() == v.author()
                                 && r.date() == v.date()
-                                && r.text() == v.text()
+                                // An enclosing run contributes both stories to the raw
+                                // text but only the active copy to the projection. Its
+                                // physical offset was proved by branch selection above.
+                                && (r.text() == v.text() || bulk.boxes && r.contains_text_box())
                                 && r.original_numbering() == v.original_numbering()
                         })
                     {
@@ -199,12 +202,13 @@ impl Docx {
             } else {
                 Disposition::Reject
             };
-            let result = content_splices(
+            let result = content_splices_with_boxes(
                 before,
                 &content,
                 moves,
                 action,
                 limits.tracked_revisions_value(),
+                &trial.boxes,
             );
             let owner = if moves {
                 "tracked move"

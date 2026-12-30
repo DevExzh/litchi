@@ -230,19 +230,33 @@ pub(in crate::format::docx) fn pair(
     ))
 }
 
+pub(in crate::format::docx) struct Pair<'a> {
+    pub number: usize,
+    pub copies: &'a [Story],
+    pub paired: bool,
+    start: usize,
+    owners: &'a [usize],
+}
+
 /// Visit the copies of each logical text box in document order. Word groups
 /// several boxes under a single choice and repeats that order in the fallback.
 /// Unequal counts make the whole group ambiguous. Never pair a partial prefix.
 pub(in crate::format::docx) fn for_each_pair(
     source: &[u8],
-    visit: &mut dyn FnMut(usize, &[Story], bool) -> Result<()>,
+    visit: &mut dyn FnMut(Pair<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut reader = NsReader::from_reader(source);
     let mut depth = 0usize;
     let mut branches = Vec::new();
     let mut stories = Vec::<Story>::new();
     let mut number = 0;
+    let mut start = 0;
+    let mut owners = Vec::new();
+    let origin = ReaderOrigin::of(source);
     loop {
+        let at = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| unsupported("invalid review offset"))?;
         let e = reader.read_event().map_err(bad_xml)?;
         let name = match &e {
             Event::Start(t) | Event::Empty(t) => t.name(),
@@ -252,6 +266,16 @@ pub(in crate::format::docx) fn for_each_pair(
         };
         let (ns, local) = reader.resolver().resolve_element(name);
         if !matches!(&ns, ResolveResult::Bound(n) if n.as_ref()==mce::NAMESPACE.as_bytes()) {
+            if depth == 0 && matches!(local.as_ref(), b"ins" | b"del") && word(ns.clone()) {
+                match e {
+                    Event::Start(_) => owners.push(at),
+                    Event::End(_) => {
+                        owners.pop();
+                    },
+                    _ => {},
+                }
+                continue;
+            }
             if depth != 0
                 && local.as_ref() == b"txbxContent"
                 && word(ns)
@@ -267,7 +291,12 @@ pub(in crate::format::docx) fn for_each_pair(
             continue;
         }
         match (local.as_ref(), &e) {
-            (b"AlternateContent", Event::Start(_)) => depth += 1,
+            (b"AlternateContent", Event::Start(_)) => {
+                if depth == 0 {
+                    start = at;
+                }
+                depth += 1;
+            },
             (b"Choice", Event::Start(_) | Event::Empty(_)) => branches.push((true, stories.len())),
             (b"Fallback", Event::Start(_) | Event::Empty(_)) => {
                 branches.push((false, stories.len()))
@@ -286,18 +315,23 @@ pub(in crate::format::docx) fn for_each_pair(
                 if copies.is_empty() {
                     continue;
                 }
-                if !paired {
+                let mut emit = |copies: &[Story]| {
                     number += 1;
-                    visit(number, &copies, false)?;
-                } else if middle == 1 {
-                    number += 1;
-                    visit(number, &copies, true)?;
+                    visit(Pair {
+                        number,
+                        copies,
+                        paired,
+                        start,
+                        owners: &owners,
+                    })
+                };
+                if !paired || middle == 1 {
+                    emit(&copies)?;
                 } else {
                     let mut choice = copies;
                     let fallback = choice.split_off(middle);
                     for (a, b) in choice.into_iter().zip(fallback) {
-                        number += 1;
-                        visit(number, &[a, b], true)?;
+                        emit(&[a, b])?;
                     }
                 }
             },
@@ -336,13 +370,26 @@ pub(super) fn settle(
         let from = positions.partition_point(|&p| p < s.span.start);
         &positions[from..positions.partition_point(|&p| p < s.span.end)]
     };
-    for_each_pair(source, &mut |number, copies, paired| {
-        if !copies.iter().any(|s| {
-            !inside(s).is_empty()
-                || hidden
-                    .get(hidden.partition_point(|&p| p < s.span.start))
-                    .is_some_and(|&p| p < s.span.end)
-        }) {
+    let mut boxes = Vec::new();
+    for_each_pair(source, &mut |group| {
+        let Pair {
+            number,
+            copies,
+            paired,
+            start,
+            owners,
+        } = group;
+        if boxes.last() != Some(&start) {
+            boxes.push(start);
+        }
+        if !owners.iter().any(|at| selected.contains_key(at))
+            && !copies.iter().any(|s| {
+                !inside(s).is_empty()
+                    || hidden
+                        .get(hidden.partition_point(|&p| p < s.span.start))
+                        .is_some_and(|&p| p < s.span.end)
+            })
+        {
             return Ok(());
         }
         let checkpoint = edits.len();
@@ -370,6 +417,10 @@ pub(super) fn settle(
             if e.code() != Code::UnsupportedCapability {
                 return Err(e);
             }
+            // A discarded run would also discard the conflicting copies.
+            for at in owners {
+                selected.remove(at);
+            }
             review.pending_box(part, number, e)?;
         }
         for s in copies {
@@ -381,22 +432,35 @@ pub(super) fn settle(
         Ok(())
     })?;
     if selected.len() == positions.len() {
+        trial.boxes = boxes;
         return Ok(prepared);
     }
     // Translate the remaining source positions by the exact splices, retaining
     // their original ordinals for diagnostics outside the boxes.
     // Paired edits of a group alternate between the two branches.
     edits.sort_unstable_by_key(|(span, _)| span.start);
-    let mut offsets = edits.iter().peekable();
-    let (mut removed, mut added) = (0, 0);
+    let translate = || {
+        let mut offsets = edits.iter().peekable();
+        let (mut removed, mut added) = (0, 0);
+        move |at: usize| {
+            while let Some((r, b)) = offsets.next_if(|(r, _)| r.end <= at) {
+                removed += r.len();
+                added += b.len();
+            }
+            at - removed + added
+        }
+    };
+    // Both lists are sorted. Each cursor accounts only for earlier edits.
+    let mut group_offset = translate();
+    for start in &mut boxes {
+        *start = group_offset(*start);
+    }
+    trial.boxes = boxes;
+    let mut marker_offset = translate();
     let old = std::mem::take(selected);
     for (i, at) in positions.into_iter().enumerate() {
         let Some(&kind) = old.get(&at) else { continue };
-        while let Some((r, b)) = offsets.next_if(|(r, _)| r.end <= at) {
-            removed += r.len();
-            added += b.len();
-        }
-        let new = at - removed + added;
+        let new = marker_offset(at);
         selected.insert(new, kind);
         prepared.ordinals.insert(new, i + 1);
     }

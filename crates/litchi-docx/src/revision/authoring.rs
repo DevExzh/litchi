@@ -1040,7 +1040,7 @@ enum RootPhase {
 }
 
 fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
-    parse_selected(source, limits, None)
+    parse_selected(source, limits, None, &[])
 }
 
 /// A byte edit to a tracked wrapper or one of its move markers.
@@ -1062,6 +1062,24 @@ pub fn content_splices(
     disposition: Disposition,
     limits: Limits,
 ) -> Result<Vec<ContentSplice>> {
+    content_splices_with_boxes(source, positions, include_moves, disposition, limits, &[])
+}
+
+/// Plan the surrounding runs after the package reviewer has independently
+/// reviewed paired text boxes. Each sorted offset must identify the opening
+/// AlternateContent of a box inside a run in this version of the source.
+///
+/// # Errors
+/// Returns the same errors as [`content_splices`].
+#[doc(hidden)]
+pub fn content_splices_with_boxes(
+    source: &[u8],
+    positions: &[usize],
+    include_moves: bool,
+    disposition: Disposition,
+    limits: Limits,
+    boxes: &[usize],
+) -> Result<Vec<ContentSplice>> {
     let limits = limits.validate()?;
     if source.len() > limits.max_source_bytes {
         return Err(limit_error(
@@ -1078,7 +1096,7 @@ pub fn content_splices(
         ));
     }
     let selected: HashSet<_> = positions.iter().copied().collect();
-    let groups = parse_selected(source, limits, Some((&selected, include_moves)))?;
+    let groups = parse_selected(source, limits, Some((&selected, include_moves)), boxes)?;
     let mut found = 0;
     let mut discarded_until = 0;
     let mut splices = Vec::new();
@@ -1119,6 +1137,7 @@ fn parse_selected(
     source: &[u8],
     limits: Limits,
     focus: Option<(&HashSet<usize>, bool)>,
+    boxes: &[usize],
 ) -> Result<Vec<Group>> {
     let scan_moves = focus.is_none_or(|(_, moves)| moves);
     // Only the focused splice planner has a package owner responsible
@@ -1181,6 +1200,7 @@ fn parse_selected(
     let mut depth = 0usize;
     let mut root_phase = RootPhase::Prolog;
     let mut mce_depth = 0usize;
+    let mut box_depth = None;
     let mut order = 0usize;
     let mut frame_id = 0usize;
     let mut saw_custom_xml_range = false;
@@ -1235,6 +1255,9 @@ fn parse_selected(
                     &mut metadata_bytes,
                     false,
                 )?;
+                if box_depth.is_some() {
+                    continue;
+                }
                 let namespace = namespace_kind(&resolved);
                 let local = element.local_name().as_ref().to_vec();
                 if is_custom_xml_range_marker(local.as_slice(), namespace) {
@@ -1253,6 +1276,20 @@ fn parse_selected(
                     local.as_slice(),
                     namespace,
                 )?;
+                // The drawing and fallback have their own revision scopes.
+                // Count and validate their XML, but never assign their text,
+                // move ranges or deleted names to the containing revision.
+                if namespace == NamespaceKind::MarkupCompatibility
+                    && local == b"AlternateContent"
+                    && frames
+                        .last()
+                        .is_some_and(|f| f.namespace.is_word() && f.local == b"r")
+                    && open_ranges.is_empty()
+                    && boxes.binary_search(&begin).is_ok()
+                {
+                    box_depth = Some(depth);
+                    continue;
+                }
                 reject_active_markup_compatibility(namespace, &frames, &open_ranges)?;
                 let parent = frames.last();
                 let parent_wrapper = parent.and_then(|frame| frame.wrapper);
@@ -1452,6 +1489,9 @@ fn parse_selected(
                     &mut metadata_bytes,
                     false,
                 )?;
+                if box_depth.is_some() {
+                    continue;
+                }
                 let namespace = namespace_kind(&resolved);
                 let local = element.local_name().as_ref().to_vec();
                 if is_custom_xml_range_marker(local.as_slice(), namespace) {
@@ -1763,6 +1803,13 @@ fn parse_selected(
             },
             Event::End(element) => {
                 reject_unknown_namespace(&resolved)?;
+                if let Some(outer) = box_depth {
+                    if depth == outer {
+                        box_depth = None;
+                    }
+                    depth -= 1;
+                    continue;
+                }
                 if scan_moves
                     && classify_range(element.local_name().as_ref(), namespace_kind(&resolved))
                         .is_some()
@@ -1828,6 +1875,7 @@ fn parse_selected(
                     root_phase = RootPhase::Closed;
                 }
             },
+            Event::Text(_) | Event::CData(_) if box_depth.is_some() => {},
             Event::Text(text) => {
                 if depth == 0 && !text.as_ref().iter().all(u8::is_ascii_whitespace) {
                     return Err(invalid("tracked revision XML has top-level text"));

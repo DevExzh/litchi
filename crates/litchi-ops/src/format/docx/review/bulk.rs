@@ -9,6 +9,7 @@ use std::sync::Arc;
 /// ordinary paragraph marks so an unsafe chain can be left intact.
 pub(super) struct Trial {
     pub budget: usize,
+    pub boxes: Vec<usize>,
     pub blocked: Vec<(usize, Error)>,
     pub collect: bool,
 }
@@ -49,6 +50,7 @@ impl<'a> Review<'a> {
         let doc = self.doc;
         let mut trial = Trial {
             budget,
+            boxes: Vec::new(),
             blocked: Vec::new(),
             collect: false,
         };

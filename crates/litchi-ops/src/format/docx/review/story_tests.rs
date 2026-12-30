@@ -425,3 +425,42 @@ fn a_disagreeing_box_on_its_own_warns_without_rewriting() {
         );
     }
 }
+
+#[test]
+fn tracked_drawings_in_a_header_leave_inner_text_in_its_own_story() {
+    let text = format!("<w:p>{REV}</w:p>");
+    let shape = alternate(&text, &text);
+    for kind in ["ins", "del"] {
+        let run = shape
+            .strip_prefix("<w:p>")
+            .unwrap()
+            .strip_suffix("</w:p>")
+            .unwrap();
+        let tracked = format!(r#"<w:p><w:{kind} w:id="15" w:author="Kim">{run}</w:{kind}></w:p>"#);
+        let header = format!("{shape}{tracked}{text}");
+        let file = crate::open_bytes(package_with_header(&text, "", Some(&header))).unwrap();
+        for verb in ["accept", "reject"] {
+            let commit = file.apply(action(verb)).unwrap();
+            assert!(commit.value().warnings.is_empty());
+            let xml = part(commit.file(), 0);
+            let count = if (kind == "ins") == (verb == "accept") {
+                4
+            } else {
+                2
+            };
+            assert_eq!(xml.matches("<w:txbxContent>").count(), count);
+            let kept = if verb == "accept" { ">new<" } else { ">old<" };
+            assert_eq!(xml.matches(kept).count(), count + 1);
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
