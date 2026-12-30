@@ -12,6 +12,7 @@ struct Targets<'a> {
     names: HashMap<&'a str, Option<&'a str>>,
     pages: HashMap<&'a str, Option<&'a str>>,
     ids: std::collections::HashSet<String>,
+    moved: std::collections::HashSet<String>,
 }
 
 fn rename_refusal(reason: &'static str) -> litchi_core::Error {
@@ -82,6 +83,23 @@ impl<'a> Planner<'a> {
                         targets.names.insert(old, next);
                     }
                 },
+                Change::TransferText { from, to, action }
+                    if from.story.object.page != to.story.object.page
+                        && !matches!(
+                            action,
+                            super::TextAction::Copy | super::TextAction::CopyBefore
+                        )
+                        && self.xml.contains(":targetElement") =>
+                {
+                    ids(
+                        &self.xml[self.text_range(from)?.0],
+                        &mut targets.moved,
+                        true,
+                    )?;
+                    if *action == super::TextAction::Swap {
+                        ids(&self.xml[self.text_range(to)?.0], &mut targets.moved, true)?;
+                    }
+                },
                 Change::RemoveParagraph { .. }
                 | Change::RemoveRun { .. }
                 | Change::RemoveRunKeepingBoundaries { .. }
@@ -92,7 +110,7 @@ impl<'a> Planner<'a> {
                 _ => {},
             }
         }
-        if !removal && targets.names.is_empty() {
+        if !removal && targets.names.is_empty() && targets.moved.is_empty() {
             return Ok(());
         }
         // Most decks have no internal references. Only inspect candidate
@@ -130,7 +148,7 @@ impl<'a> Planner<'a> {
                 }
             }
         }
-        if targets.names.is_empty() && targets.ids.is_empty() {
+        if targets.names.is_empty() && targets.ids.is_empty() && targets.moved.is_empty() {
             return Ok(());
         }
         deleted.sort_unstable_by_key(|r| r.start);
@@ -354,17 +372,25 @@ impl<'a> Planner<'a> {
                             notice(out, "Detached the ODP connector from its deleted endpoint");
                         }
                     }
-                    if let Some((_, id)) = attr(SMILNS, "targetElement")
-                        && targets.ids.contains(&id)
-                    {
-                        if !animation(&scope, tag.name()) {
-                            return Err(unsupported(
-                                "remove the timing reference to this target first",
-                            ));
-                        }
-                        drop_element = true;
-                        notice(out, "Removed the ODP animation of the deleted target");
+                }
+                if raw.contains(":targetElement")
+                    && let Some((_, id)) = attr(SMILNS, "targetElement")
+                    && (targets.ids.contains(&id) || targets.moved.contains(&id))
+                {
+                    if !animation(&scope, tag.name()) {
+                        return Err(unsupported(
+                            "remove the timing reference to this target first",
+                        ));
                     }
+                    drop_element = true;
+                    notice(
+                        out,
+                        if targets.moved.contains(&id) {
+                            "Removed the ODP animation whose target moved to another slide"
+                        } else {
+                            "Removed the ODP animation of the deleted target"
+                        },
+                    );
                 }
             }
             if drop_element {

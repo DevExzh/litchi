@@ -46,3 +46,30 @@ fn the_sound_of_a_deleted_effect_cannot_hold_its_timing_group_open() {
         }
     }
 }
+
+#[test]
+fn changing_slide_drops_only_the_moved_targets_effects() {
+    let source=animated("").replace("d:name=\"Two\" d:style-name=\"dp\" d:master-page-name=\"Default\"/>",r##"d:name="Two" d:style-name="dp" d:master-page-name="Default"><d:frame><d:text-box><text:p><text:a xlink:href="#one">target</text:a></text:p></d:text-box></d:frame></d:page>"##);
+    for file in presentations(&source) {
+        for verb in ["move", "swap"] {
+            let mut item = BatchItem::new(verb);
+            item.path = Some(FIRST.into());
+            if verb == "move" {
+                item.to = Some("/slide[2]/shape[1]".into());
+            } else {
+                item.path2 = Some("/slide[2]/shape[1]/paragraph[1]".into());
+            }
+            let after = file.apply(&item).unwrap();
+            let raw = xml(after.file());
+            assert!(!raw.contains("targetElement=\"one\""));
+            assert!(raw.contains("targetElement=\"two\"") && raw.contains("xlink:href=\"#one\""));
+            assert!(
+                after
+                    .value()
+                    .warnings
+                    .iter()
+                    .any(|w| w.message().contains("animation"))
+            );
+        }
+    }
+}

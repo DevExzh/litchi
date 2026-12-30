@@ -180,7 +180,7 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    fn text_range(&self, pos: &TextPosition) -> Result<(Range<usize>, bool)> {
+    pub(super) fn text_range(&self, pos: &TextPosition) -> Result<(Range<usize>, bool)> {
         if let Some((row, col)) = pos.story.cell {
             self.table_cell(&pos.story.object, row, col)?;
         }

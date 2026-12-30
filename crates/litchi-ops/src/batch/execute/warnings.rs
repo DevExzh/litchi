@@ -98,7 +98,10 @@ pub(super) fn apply_item(
         .with_matched(edit.take_matched())
     };
     #[cfg(feature = "odp")]
-    if verb == Verb::Remove && result.changed && !edit.odp_repairs().is_empty() {
+    if matches!(verb, Verb::Remove | Verb::Move | Verb::Swap)
+        && result.changed
+        && !edit.odp_repairs().is_empty()
+    {
         let mut warnings = result.warnings.into_vec();
         warnings.extend(edit.odp_repairs().iter().map(|&message| {
             Error::new(Code::UnsupportedElement, message)
