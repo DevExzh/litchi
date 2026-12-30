@@ -171,6 +171,17 @@ fn admit_parts<'p, 'v, 'r>(
                 entry.spec.name,
             ));
         }
+        // A new numbering instance can supply its definition inline. In
+        // that form a null reference is equivalent to an omitted one.
+        if matches!(operation, Operation::Add)
+            && value.is_null()
+            && matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(PartSetter::Num(NumKey::AbstractNumId))
+            )
+        {
+            continue;
+        }
         admitted.push(Assignment {
             key: key.as_str(),
             entry: *entry,

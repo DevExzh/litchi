@@ -182,7 +182,7 @@ fn access_coercion_and_constraints_run_before_staging() {
         bold.prepare(Operation::Set, &PropValue::Null, |_, _| Ok(()))
             .unwrap_err()
             .code(),
-        Code::InvalidValue
+        Code::UnsupportedProperty
     );
     let (_, name) = TABLE.resolve("name").unwrap();
     name.prepare(Operation::Add, &"你好🙂".into(), |_, _| Ok(()))
