@@ -235,7 +235,12 @@ impl Planner<'_> {
                     }
                     let mut markup = tag.write(&changes, raw.ends_with("/>"), false);
                     markup.push_str(&self.xml[span.end..cell.range.end]);
-                    self.push(promote.range(), Fragment::Markup(markup));
+                    let fragment = if !raw.ends_with("/>") && markup.contains(['\r', '\n']) {
+                        Fragment::Retagged(Box::new((cell.range(), span.len(), markup)))
+                    } else {
+                        Fragment::Markup(markup)
+                    };
+                    self.push(promote.range(), fragment);
                 } else {
                     self.tag(&span, key.to_owned(), value);
                 }

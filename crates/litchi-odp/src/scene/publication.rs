@@ -98,6 +98,14 @@ pub(crate) fn apply_reporting(
             },
             Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
             Fragment::Group(group) => group.verified(&part)?,
+            Fragment::Retagged(data) => {
+                let (source, old_len, markup) = &**data;
+                let new_len = markup.len() - (source.len() - old_len);
+                layout.retag(written, *old_len, &markup[..new_len])?;
+                let original = AuthoredXmlFragment::relocated(&part, source.clone())?;
+                *fragment = Fragment::Relocated(source.clone());
+                original
+            },
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
             Fragment::Delete => AuthoredXmlFragment::deletion(),
         };

@@ -65,3 +65,13 @@ fn inserting_a_column_row_or_cell_inherits_dimensions() {
         }
     }
 }
+
+#[test]
+fn promotion_keeps_indented_source_content() {
+    let body = "\n   <text:p>Here</text:p>\n  ";
+    for file in presentations(&deck("", body)) {
+        for path in [ROW, COL] {
+            assert!(xml(&exercise(&file, &[remove(path)])).contains(body));
+        }
+    }
+}

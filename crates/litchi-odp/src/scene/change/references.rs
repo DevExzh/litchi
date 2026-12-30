@@ -140,10 +140,10 @@ impl<'a> Planner<'a> {
             // A promoted merged cell keeps the identity of its old anchor.
             if !targets.ids.is_empty() {
                 for (_, fragment) in &self.edits {
-                    if let Fragment::Markup(xml) = fragment
-                        && xml.contains(":id")
+                    if matches!(fragment, Fragment::Markup(_) | Fragment::Retagged(_))
+                        && fragment.bytes(self.xml).contains(":id")
                     {
-                        ids(xml, &mut targets.ids, false)?;
+                        ids(fragment.bytes(self.xml), &mut targets.ids, false)?;
                     }
                 }
             }

@@ -17,7 +17,7 @@ fn exercise(file: &File, items: &[BatchItem<'_>]) -> File {
     for item in items {
         let change = single
             .apply(item)
-            .unwrap_or_else(|e| panic!("{} {e}", item.command));
+            .unwrap_or_else(|e| panic!("{} {}", item.command, e.message()));
         assert_eq!(
             change
                 .patch()
