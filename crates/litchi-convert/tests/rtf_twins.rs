@@ -50,12 +50,6 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
         "Nested RTF table cells are flattened inside the outer cell.",
     ),
     (
-        "word-tracked-moves",
-        "read",
-        "body",
-        "The RTF move range omits the DOCX source paragraph's duplicate text.",
-    ),
-    (
         "word-vector-diagram",
         "read",
         "fields",

@@ -32,7 +32,8 @@ pub(super) const STTBFRMARK: usize = 51;
 /// `fcPlcfTch`/`lcbPlcfTch`, the deprecated table-character cache.
 pub(super) const PLCFTCH: usize = 93;
 pub(super) const MAX_PIECES: usize = 65_536;
-pub(super) const MAX_REVISIONS: usize = 65_536;
+/// Maximum number of revision marks in a binary Word document.
+pub const MAX_REVISIONS: usize = 65_536;
 pub(super) const MAX_AUTHORS: usize = i16::MAX as usize;
 pub(super) const MAX_TEXT_UNITS: usize = 16 * 1024 * 1024;
 

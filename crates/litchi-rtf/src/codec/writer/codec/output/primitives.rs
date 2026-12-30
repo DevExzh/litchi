@@ -553,7 +553,7 @@ impl<W: Write + ?Sized> Writer<W> {
             },
         };
         self.write_control_word(kind, None)?;
-        self.write_control_word(author, Some(revision.id))?;
+        self.write_control_word(author, Some(revision.id.saturating_add(self.author_offset)))?;
         if let Some(date_value) = revision.date.as_deref() {
             let packed = date_value.parse::<i32>().map_err(|_err| {
                 io::Error::new(
