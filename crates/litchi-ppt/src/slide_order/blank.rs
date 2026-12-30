@@ -518,6 +518,12 @@ pub(super) fn resize_drawing(
     change: Resize<'_>,
 ) -> Result<(Vec<u8>, u32)> {
     let refusal = || {
+        if matches!(change, Resize::Table(_, delta) if delta < 0) {
+            return Error::Refused(Refusal::UnsupportedElement {
+                element: "drawing",
+                reason: "the recorded shape identifiers or counts are inconsistent, so save a fresh copy in PowerPoint before removing the drawing",
+            });
+        }
         Error::Refused(Refusal::UnsupportedElement {
             element: match change {
                 Resize::Table(..) => "table",

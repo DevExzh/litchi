@@ -25,11 +25,12 @@ pub(super) enum Loss {
     Tables,
     Objects,
     Previews,
+    Pictures,
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 19] = [
-    "PPT dump leaves out pictures, tables, charts, groups, further placeholders and shapes that cannot be added",
+static MESSAGES: [&str; 20] = [
+    "PPT dump leaves out tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
     "PPT dump leaves out text beyond the first title and body of a slide, and text that is too long to add",
@@ -48,6 +49,7 @@ static MESSAGES: [&str; 19] = [
     "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
     "PPT dump leaves out linked, unreadable or unsupported objects and objects beyond the replay limits",
     "PPT dump substitutes a page icon for missing or unsupported object previews",
+    "PPT dump restores embedded pictures with their size, position, crop and labels. Effects and stacking order can differ",
 ];
 
 /// The `set` commands that follow the slides, in the order of the dump.

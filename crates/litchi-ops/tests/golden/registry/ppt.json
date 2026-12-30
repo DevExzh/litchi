@@ -1678,11 +1678,11 @@
         "pic"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1698,13 +1698,13 @@
         },
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1717,14 +1717,14 @@
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1735,7 +1735,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1746,7 +1746,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1756,31 +1756,31 @@
             "min": -360.0,
             "max": 360.0
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "crop": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1790,7 +1790,7 @@
             "min": -100.0,
             "max": 99.99847412109375
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1800,7 +1800,7 @@
             "min": -100.0,
             "max": 99.99847412109375
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1810,7 +1810,7 @@
             "min": -100.0,
             "max": 99.99847412109375
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1820,7 +1820,7 @@
             "min": -100.0,
             "max": 99.99847412109375
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1830,7 +1830,7 @@
             "min": -100,
             "max": 100
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1840,13 +1840,13 @@
             "min": -100,
             "max": 100
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1870,7 +1870,7 @@
             "min": 1,
             "max": 4294967295
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1882,7 +1882,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -1916,7 +1916,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2793,7 +2793,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3678,7 +3678,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3815,11 +3815,11 @@
         "br"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -5309,24 +5309,6 @@
       "code": "unsupported_capability",
       "followUp": "PPT chart series and axes",
       "reason": "Linked or rich chart titles cannot be replaced, so edit a plain Microsoft Graph title or use the chart application."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "run",
-      "context": "text-positions",
-      "code": "unsupported_type",
-      "followUp": "PPT run and line-break insertion and removal",
-      "reason": "Runs cannot be removed individually, so replace the paragraph text."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "linebreak",
-      "context": "text-positions",
-      "code": "unsupported_type",
-      "followUp": "PPT run and line-break insertion and removal",
-      "reason": "A line break cannot be inserted as a separate object, so include it in the text."
     },
     {
       "subject": "operation",

@@ -99,7 +99,15 @@ impl Probe {
             for (index, slots) in slots.iter_mut().enumerate() {
                 if let Some(page) = reader.slide_at(index)? {
                     let mut known = Losses::default();
-                    slots.found = bodies(reader, &page, index, slots.layout, 0, &mut known)?;
+                    slots.found = bodies(
+                        reader,
+                        &page,
+                        index,
+                        slots.layout,
+                        0,
+                        &mut known,
+                        &mut Default::default(),
+                    )?;
                 }
             }
         }

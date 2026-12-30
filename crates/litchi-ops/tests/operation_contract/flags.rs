@@ -458,13 +458,8 @@ impl Checks {
                 &["src=data:text/plain;base64,TGl0Y2hp"],
                 "name=Object",
             );
-            self.check(
-                "picture",
-                &fixture("ole/ppt/ppt_with_png.ppt"),
-                "/slide[1]/picture[1]",
-                &[],
-                "name=Logo",
-            );
+            self.check("picture", &deck, S, &[PNG], "alt=Logo");
+            self.check("linebreak", &shape, "/slide[1]/shape[1]/p[1]", &[], "");
             let title = add(f, "/", "slide", &["title=Title"]);
             self.check(
                 "placeholder",

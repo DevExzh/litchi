@@ -1782,7 +1782,7 @@ const fn shape_write_entries<const N: usize>(
             None
         };
         if let Some(setter) = setter {
-            entries[index].access = if matches!(kind, Kind::Connector) {
+            entries[index].access = if matches!(kind, Kind::Connector | Kind::Picture) {
                 WriteAccess::SetAndAdd(setter)
             } else {
                 WriteAccess::Set(setter)
@@ -1937,7 +1937,7 @@ pub(super) static PICTURE_WRITE_TABLE: crate::registry::Table<
     src.access.get = false;
     entries[PICTURE_PROPS.len()] = crate::registry::Entry {
         spec: src,
-        access: crate::registry::Access::Set(ShapeSetter::Source),
+        access: crate::registry::Access::SetAndAdd(ShapeSetter::Source),
         constraint: crate::registry::Constraint::NotEmpty,
         clear: false,
     };

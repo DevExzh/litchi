@@ -324,19 +324,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             &["accent1=FF0000"],
         ),
         ("set", "graph-object") => change(&other(), "/slide[27]/chart[1]", &["title=New"]),
-        (_, "text-positions") => {
-            let a = add(
-                &deck,
-                s,
-                "shape",
-                &["text=Hello", "width=1in", "height=1in"],
-            );
-            if verb == "remove" {
-                a.remove("/slide[1]/shape[1]/p[1]/r[1]").map(drop)
-            } else {
-                insert(&a, "/slide[1]/shape[1]/p[1]", element, &[])
-            }
-        },
         (_, "table-layout") => {
             // Rotate the table group by 90 degrees in its OfficeArt properties.
             let mut data = fixture("ole/ppt/table-options.ppt").to_bytes().unwrap();
