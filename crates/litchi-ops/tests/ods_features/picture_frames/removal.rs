@@ -42,8 +42,7 @@ fn warnings_identify_removed_groups_by_cell_and_keep_picture_paths() {
                     second.path = Some("/Sheet1/row[2]".into());
                 }
                 let batch = file.batch([before, second], mode).must();
-                let [ItemResult::Applied(a), ItemResult::Applied(b)] = batch.value().as_ref()
-                else {
+                let [ItemResult::Applied(a), ItemResult::Applied(b)] = batch.value() else {
                     panic!("both removals must apply")
                 };
                 assert!(a.warnings.is_empty());
