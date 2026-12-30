@@ -110,6 +110,27 @@ fn crossing_a_rectangle_keeps_one_anchor_and_round_trips() {
                         assert_eq!(prop(deck, FIRST, key).as_deref(), Some("3"));
                     }
                 }
+                let removals = ["tr", "col"].map(|kind| {
+                    let mut remove = BatchItem::new("remove");
+                    remove.path = Some(format!("{TABLE}/{kind}[2]").into());
+                    remove
+                });
+                let undone = extended.batch(&removals, mode).unwrap();
+                let restored = reopen(undone.file());
+                assert_eq!(text(&restored, FIRST), "Head");
+                for key in ["rowspan", "colspan"] {
+                    assert_eq!(prop(&restored, FIRST, key).as_deref(), Some("2"));
+                }
+                assert_eq!(
+                    undone
+                        .patch()
+                        .inverse()
+                        .apply(&restored)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    extended.to_bytes().unwrap()
+                );
                 assert_eq!(
                     saved
                         .patch()
