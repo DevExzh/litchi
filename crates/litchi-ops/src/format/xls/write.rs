@@ -238,17 +238,6 @@ pub(super) fn remove_cells(
     if limits.max_operations() < 1 {
         return Err(operation_limit(1, limits.max_operations()));
     }
-    if targets
-        .iter()
-        .any(|target| target.present && target.formula)
-    {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "formula cells require a dependency-aware removal handler",
-        )
-        .with_format(FileFormat::Xls));
-    }
-
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
