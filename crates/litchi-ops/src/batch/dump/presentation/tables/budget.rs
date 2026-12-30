@@ -76,6 +76,13 @@ pub(super) fn prefix(
                 bytes = 0;
             },
             Some("table" | "shape") if slides > 0 => {
+                // Only a following drawing decodes the preceding frames.
+                // A 100-byte cell expands to eight namespace-qualified
+                // names. Allow six times the XML for those strings, empty
+                // cell end marks and the slide itself, then use a trial.
+                if bytes > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes / 6 {
+                    return None;
+                }
                 source = false;
                 let frame = if rank != 0 {
                     grid(props)?
@@ -87,7 +94,7 @@ pub(super) fn prefix(
                 } else {
                     return None;
                 };
-                // Leave space for the slide's decoded names and namespaces.
+                // Bound the XML retained on both sides of a drawing edit.
                 bytes += frame;
                 if bytes > 1024 * 1024 {
                     return None;
