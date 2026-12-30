@@ -55,7 +55,8 @@ impl Grid {
         }
         let end = (start + text.len()) as u32;
         let format = intern(&mut self.characters, raw);
-        if self.join_at == Some(token)
+        if next.is_some()
+            && self.join_at == Some(token)
             && let Some(span) = self.runs.last_mut()
             && span.end as usize == start
             && span.format == format

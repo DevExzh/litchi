@@ -397,3 +397,15 @@ fn a_nested_table_is_readable_and_named_when_it_blocks_editing() {
         error.message()
     );
 }
+
+#[test]
+fn a_unicode_control_has_the_same_run_when_read_and_edited() {
+    let f = open_bytes(
+        br"{\rtf1\ansi\trowd\cellx1000\pard\intbl Text\u20320? End\cell\row}".as_slice(),
+    )
+    .unwrap();
+    let path = "/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]";
+    assert_eq!(text(&f, path), "你");
+    let edited = f.set(path, Props::from_wire([("text", "you")])).unwrap();
+    assert_eq!(text(&edited, P), "Textyou End");
+}
