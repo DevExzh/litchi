@@ -134,6 +134,21 @@ impl<'a> Node<'a> {
         out
     }
 
+    /// Flatten character data while omitting entire removed subtrees.
+    pub(super) fn text_except(self, removed: &dyn Fn(Self) -> bool) -> String {
+        let mut out = String::new();
+        let mut range = self.descendants();
+        while let Some(index) = range.next() {
+            let entry = &self.tree.entries[index];
+            if entry.end == 0 {
+                out.push_str(&entry.value);
+            } else if removed(Self { index, ..self }) {
+                range.start = entry.end;
+            }
+        }
+        out
+    }
+
     pub(super) fn find(self, name: &str) -> Option<Self> {
         self.descendants().find_map(|index| {
             let entry = &self.tree.entries[index];
