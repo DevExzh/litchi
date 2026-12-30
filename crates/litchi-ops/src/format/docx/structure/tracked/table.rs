@@ -190,6 +190,13 @@ pub(super) fn remove(
         ));
     }
     ranges.sort_unstable_by_key(|(r, _)| r.start);
+    if records
+        .iter()
+        .any(|r| matches!(r.revision_type(), R::RowDelete | R::CellDelete))
+    {
+        let targets = ranges.iter().map(|(r, _)| r.start).collect::<Vec<_>>();
+        grid.check_deletions(records, &targets)?;
+    }
     let mut cancel = HashMap::new();
     let mut added = HashSet::new();
     let mut edits = Vec::new();
@@ -225,6 +232,7 @@ pub(super) fn remove(
             }
         }
         if inserted {
+            super::deletion::check_cancellation(records, origin, &range, &meta.author)?;
             continue;
         }
         let id = ids(requested.take())?;

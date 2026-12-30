@@ -310,3 +310,68 @@ fn tracked_removal_follows_word_namespaces_across_prefix_changes() {
         }
     }
 }
+
+#[test]
+fn cancelling_an_inserted_member_preserves_other_authors_live_revisions() {
+    let row = TABLE
+        .replacen(
+            "<w:tr>",
+            r#"<w:tr><w:trPr><w:ins w:id="1" w:author="Mira"/></w:trPr>"#,
+            1,
+        )
+        .replacen(
+            "<w:tc>",
+            r#"<w:tc><w:tcPr><w:cellIns w:id="2" w:author="Rob"/></w:tcPr>"#,
+            1,
+        );
+    let cell = TABLE
+        .replacen(
+            "<w:tc>",
+            r#"<w:tc><w:tcPr><w:cellIns w:id="1" w:author="Mira"/></w:tcPr>"#,
+            1,
+        )
+        .replacen("<w:r>", r#"<w:ins w:id="2" w:author="Rob"><w:r>"#, 1)
+        .replacen("</w:r>", "</w:r></w:ins>", 1);
+    for (body, path) in [
+        (row, "/body/tbl[1]/tr[1]"),
+        (cell, "/body/tbl[1]/tr[1]/tc[1]"),
+    ] {
+        let error = open(&body).apply(remove(path)).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.message().contains("author"), "{error}");
+    }
+}
+
+#[test]
+fn pending_deletions_cannot_receive_nested_changes() {
+    for (tag, props, marker) in [("tr", "trPr", "del"), ("tc", "tcPr", "cellDel")] {
+        let body = TABLE.replacen(
+            &format!("<w:{tag}>"),
+            &format!(r#"<w:{tag}><w:{props}><w:{marker} w:author="Rob" w:id="9"/></w:{props}>"#),
+            1,
+        );
+        let file = open(&body);
+        let err = file.apply(remove("/body/tbl[1]/tr[1]/tc[1]")).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        for command in items(
+            r#"[
+            {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]/p[1]/r[1]","props":{"text":"Mine","revision.author":"Mira"}},
+            {"command":"set","path":"/body","props":{"find":"A","replace":"Mine","revision.author":"Mira"}}
+        ]"#,
+        ) {
+            let err = file.apply(command).unwrap_err();
+            assert_eq!(err.property_wire(), Some("revision.author"));
+            assert!(err.message().contains("deletion"), "{err}");
+        }
+        if tag == "tr" {
+            let err = file
+                .add(
+                    "/body/tbl[1]/tr[1]",
+                    litchi_ops::NewNode::wire("cell")
+                        .prop(litchi_ops::Key::wire("revision.author"), "Mira"),
+                )
+                .unwrap_err();
+            assert!(err.message().contains("deletion"), "{err}");
+        }
+    }
+}

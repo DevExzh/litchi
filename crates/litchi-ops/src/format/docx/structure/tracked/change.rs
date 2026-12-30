@@ -85,6 +85,17 @@ impl Metadata {
             if edits.is_empty() {
                 return Ok(xml.clone());
             }
+            if revisions.iter().any(|r| {
+                matches!(
+                    r.revision_type(),
+                    RevisionType::RowDelete | RevisionType::CellDelete
+                )
+            }) {
+                let mut targets = edits.iter().map(|(r, _)| r.start).collect::<Vec<_>>();
+                targets.sort_unstable();
+                crate::format::docx::review::Grid::read(doc)?
+                    .check_deletions(&revisions, &targets)?;
+            }
             let after = main_part::splice(xml, edits, budget)?;
             super::deletion::check_content(&after, limits, &writer.content)?;
             Ok(after)

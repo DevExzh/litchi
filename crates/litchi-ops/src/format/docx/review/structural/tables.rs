@@ -149,3 +149,44 @@ impl Grid<'_> {
         Ok(range)
     }
 }
+
+impl Grid<'_> {
+    // Track every enclosing table deletion, including a row containing
+    // another table. Ignore property snapshots, which are never live.
+    pub(in crate::format::docx) fn check_deletions(
+        &self,
+        records: &[litchi_docx::revision::Revision],
+        targets: &[usize],
+    ) -> Result<()> {
+        let origin = litchi_core::xml::ReaderOrigin::of(self.index.xml);
+        for record in records {
+            if record.is_historical()
+                || !matches!(record.revision_type(), R::RowDelete | R::CellDelete)
+            {
+                continue;
+            }
+            let at = record
+                .source_offset()
+                .and_then(|n| origin.offset(n as u64))
+                .ok_or_else(|| unsupported("the table deletion has no source position"))?;
+            let i = self.member(at)?;
+            let kind = record.revision_type();
+            let (props, owner) = if kind == R::RowDelete {
+                ("trPr", "tr")
+            } else {
+                ("tcPr", "tc")
+            };
+            let ancestor = self
+                .index
+                .parent(self.index.parent(i, props, kind)?, owner, kind)?;
+            let range = self.index.elements[ancestor].range();
+            let first = targets.partition_point(|p| *p < range.start);
+            if targets.get(first).is_some_and(|p| range.contains(p)) {
+                return Err(unsupported(
+                    "review the pending row or cell deletion before editing its contents",
+                ));
+            }
+        }
+        Ok(())
+    }
+}

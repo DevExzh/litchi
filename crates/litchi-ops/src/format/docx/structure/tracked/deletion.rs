@@ -88,12 +88,39 @@ impl Docx {
             if edits.is_empty() {
                 return Err(refusal("there is no text or paragraph break to delete"));
             }
+            for (range, replacement) in &edits {
+                if replacement.is_empty() && !range.is_empty() {
+                    check_cancellation(&revisions, origin, range, &meta.author)?;
+                }
+            }
             let after = main_part::splice(xml, edits, budget)?;
             check_content(&after, limits, &changes.deleted)?;
             Ok(after)
         });
         self.owner().finish(result.map_err(|e| meta.refusal(e)))
     }
+}
+
+pub(super) fn check_cancellation(
+    revisions: &[litchi_docx::revision::Revision],
+    origin: ReaderOrigin,
+    range: &Range<usize>,
+    author: &str,
+) -> Result<()> {
+    let offset = |r: &litchi_docx::revision::Revision| origin.offset(r.source_offset()? as u64);
+    let first = revisions.partition_point(|r| offset(r).is_some_and(|at| at < range.start));
+    for r in &revisions[first..] {
+        let at = offset(r).ok_or_else(unsupported_target)?;
+        if at >= range.end {
+            break;
+        }
+        if !r.is_historical() && r.author() != Some(author) {
+            return Err(refusal(
+                "review the other author's changes inside this insertion before canceling it",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Check the new wrappers with the same namespace and content rules as

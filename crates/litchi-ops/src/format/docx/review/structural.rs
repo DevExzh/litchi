@@ -73,6 +73,7 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"moveTo" => "moveTo",
         b"moveFromRangeStart" => "fromRange",
         b"moveToRangeStart" => "toRange",
+        b"del" | b"cellDel" => "deletion",
         b"trPr" => "trPr",
         b"tcPr" => "tcPr",
         b"numPr" => "numPr",
