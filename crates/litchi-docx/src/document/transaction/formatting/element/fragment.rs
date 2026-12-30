@@ -147,7 +147,7 @@ impl Snapshot {
         Ok((range.start, view))
     }
 
-    fn check_field_boundary(&self, position: Position, at: usize) -> Result<()> {
+    pub(super) fn check_field_boundary(&self, position: Position, at: usize) -> Result<()> {
         let xml = self.xml_bytes();
         if xml.windows(b"fldChar".len()).any(|part| part == b"fldChar")
             && inside_complex_field(xml, at, &[]).map_err(refused(position))?

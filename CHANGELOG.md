@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Removing or moving the last block out of a content control leaves a paragraph inside it. This also fixes a bug in the document body that prevented Word from opening the file. Moved tables keep their namespace bindings, and tables added or moved to the end of a cell get a trailing paragraph.
 - In DOCX files, `litchi set` can track text and formatting edits on runs and paragraphs, including changes made with find and replace.
 - `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.

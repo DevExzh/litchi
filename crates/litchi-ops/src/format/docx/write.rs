@@ -1018,7 +1018,21 @@ impl WorkEdit {
             Selection::Element(path) => {
                 return self
                     .apply_element(path, target.kind, assignment)
-                    .map_err(|error| property_error(error, &assignment.key));
+                    .map_err(|error| {
+                        if matches!(target.kind, TargetKind::Paragraph | TargetKind::Run)
+                            && path.steps().iter().any(|s| {
+                                matches!(
+                                    s,
+                                    litchi_docx::document::ElementStep::CustomXml(_)
+                                        | litchi_docx::document::ElementStep::Cell(_)
+                                )
+                            })
+                        {
+                            paragraph_runs::refused(error, assignment)
+                        } else {
+                            property_error(error, &assignment.key)
+                        }
+                    });
             },
         };
         let result = match selection {
