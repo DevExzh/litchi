@@ -313,6 +313,7 @@ fn unlink(stage: &mut Staged, owner: &PackURI, uri: &PackURI) -> Result<()> {
         stage.opc_mut()?.get_part_mut(owner)?.rels_mut().remove(&id);
         stage.touch(owner);
     }
+    stage.removed_links();
     remove(stage, uri)?;
     for cache in caches {
         drop_cache(stage, &cache)?;

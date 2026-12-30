@@ -532,10 +532,8 @@ fn build_candidate(
     if !candidate.remove_part(&selected.part_name) {
         return Err(invalid("slide-removal selected part disappeared"));
     }
-    for dependent in dependents {
-        if !candidate.remove_part(dependent) {
-            return Err(invalid("slide-removal dependent part disappeared"));
-        }
+    if candidate.remove_parts(dependents) != dependents.len() {
+        return Err(invalid("slide-removal dependent part disappeared"));
     }
     let captured = super::model::capture_with_parent_snapshot(&candidate, snapshot)?;
     if captured.slides.len() + 1 != snapshot.slides.len()

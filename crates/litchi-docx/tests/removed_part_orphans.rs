@@ -349,3 +349,73 @@ fn a_package_alias_keeps_a_removed_equation_object() {
         },
     );
 }
+
+#[test]
+fn releasing_a_header_checks_package_signatures_once_for_all_its_images() {
+    let revocations = |count| {
+        let header = format!("<w:hdr {NAMESPACES}><w:p/></w:hdr>");
+        let base = package(
+            &[],
+            r#"<w:headerReference w:type="default" r:id="rIdH"/>"#,
+            &[("rIdH", HEADER, "header1.xml")],
+            &[(
+                "/word/header1.xml",
+                ct::WML_HEADER,
+                header.into_bytes(),
+                &[],
+            )],
+        );
+        let mut graph = base.edit_opc();
+        let opc = graph.package_mut();
+        for i in 1..=count {
+            let name = format!("/word/media/{i}.png");
+            opc.add_part(Box::new(BlobPart::new(
+                pack(&name),
+                "image/png".into(),
+                png(i),
+            )));
+            opc.get_part_mut(&pack("/word/header1.xml"))
+                .unwrap()
+                .rels_mut()
+                .try_add_relationship(
+                    IMAGE.into(),
+                    format!("media/{i}.png"),
+                    format!("img{i}"),
+                    TargetMode::Internal,
+                )
+                .unwrap();
+        }
+        let source = graph.commit().unwrap().into_package();
+        let mut edit = source.edit().unwrap();
+        edit.remove_header_footer("/word/header1.xml").unwrap();
+        let after = edit.commit().unwrap().into_package();
+        assert_eq!(part_names(&after), ["/word/document.xml"]);
+        after.opc_package().package_revision() - source.opc_package().package_revision()
+    };
+    assert_eq!(revocations(1), revocations(32));
+}
+
+#[test]
+fn an_unlinked_header_keeps_its_picture_after_the_body_releases_it() {
+    let image = picture(1, r#"r:embed="rId1">"#);
+    let header = format!(r#"<w:hdr {NAMESPACES}><w:p>{image}</w:p></w:hdr>"#);
+    let source = package(
+        &[image],
+        "",
+        &[("rId1", IMAGE, "media/image1.png")],
+        &[
+            ("/word/media/image1.png", "image/png", png(1), &[]),
+            (
+                "/word/header1.xml",
+                ct::WML_HEADER,
+                header.into_bytes(),
+                &[("rId1", IMAGE, "media/image1.png")],
+            ),
+        ],
+    );
+    let mut edit = source.edit().unwrap();
+    edit.remove_picture_at(&paragraph(0), Position::new(0))
+        .unwrap();
+    let after = edit.commit().unwrap().into_package();
+    assert_eq!(part_names(&after), part_names(&source));
+}

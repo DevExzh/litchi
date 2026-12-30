@@ -345,6 +345,36 @@ impl Package {
         &mut self,
         patch: &crate::document::Patch,
     ) -> crate::document::Result<crate::document::Snapshot> {
+        self.stage_patch(patch, false)
+    }
+
+    /// Release resources after a tracked review. Only the cleanup computed
+    /// from the previous stories can use the review policy.
+    pub(crate) fn release_reviewed_content(
+        &self,
+        main: Option<&[u8]>,
+        stories: &[(&str, &[u8])],
+        options: crate::document::EditOptions,
+    ) -> crate::document::Result<crate::document::Commit> {
+        let (patch, diagnostics) = self
+            .edit_with_options(options)?
+            .review_cleanup(main, stories)?;
+        let mut package = self.clone();
+        package.stage_patch(&patch, true)?;
+        package.check_staged_stories()?;
+        package.pending_stories = None;
+        Ok(crate::document::Commit::from_parts(
+            package,
+            patch,
+            diagnostics,
+        ))
+    }
+
+    fn stage_patch(
+        &mut self,
+        patch: &crate::document::Patch,
+        review: bool,
+    ) -> crate::document::Result<crate::document::Snapshot> {
         let source = self.document_patch_source(patch)?;
         self.validate_transfer_operations(patch.operations())?;
         let graph_transition = transfer_graph_transition(patch.operations())?;
@@ -365,7 +395,9 @@ impl Package {
         if patch.is_noop() {
             return Ok(candidate);
         }
-        if let Err(error) = self.check_document_edit_policy()
+        if review {
+            self.check_revision_review_policy()?;
+        } else if let Err(error) = self.check_document_edit_policy()
             && (self.check_revision_review_policy().is_err()
                 || !patch.disables_tracking(&self.opc)?)
         {
