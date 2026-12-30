@@ -529,6 +529,20 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        // Each PPT picture publishes a whole compound file.
+                        // Steps keeps the first and latest proofs only. Charge
+                        // those just as for a publication at a read boundary.
+                        #[cfg(feature = "ppt")]
+                        if verb == Verb::Add
+                            && matches!(self, File::Ppt(_))
+                            && applied
+                                .path
+                                .as_ref()
+                                .and_then(|p| p.last())
+                                .is_some_and(|s| s.name() == "picture")
+                        {
+                            edit.batch_revision(&mut history)?;
+                        }
                         #[cfg(feature = "odp")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
                             edit.odp_replay = item.dump_version == Some(2);
