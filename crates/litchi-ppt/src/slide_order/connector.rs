@@ -54,6 +54,38 @@ fn fixed(reason: &'static str) -> Error {
 
 const ANIMATED: &str = "remove the animations or links targeting this drawing in PowerPoint first";
 
+fn targets_timing(slide: &[u8], selected: &dyn Fn(u32) -> bool) -> Result<bool> {
+    // BuildAtom and VisualShapeAtom both carry the shape ID at
+    // offset 8 in their payload. Do not refuse unrelated animations.
+    let mentions_target = |records: &[u8]| {
+        records.windows(20).any(|w| {
+            matches!(
+                RecordType::from(u16::from_le_bytes([w[2], w[3]])),
+                RecordType::VisualShapeAtom | RecordType::BuildAtom
+            ) && selected(u32::from_le_bytes([w[16], w[17], w[18], w[19]]))
+        })
+    };
+    for child in wire::children(slide)? {
+        let child = child?;
+        match RecordType::from(wire::record_type(child)?) {
+            RecordType::BuildList if mentions_target(child) => return Ok(true),
+            RecordType::ProgTags => {
+                for tag in wire::children(child)? {
+                    let tag = tag?;
+                    if wire::record_type(tag)? == RecordType::ProgBinaryTag.as_u16()
+                        && super::objects::tag_version(wire::payload(tag)?) == Some(10)
+                        && mentions_target(tag)
+                    {
+                        return Ok(true);
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(false)
+}
+
 fn drawing(slide: &[u8]) -> Result<&[u8]> {
     blank::find_nested(slide, DRAWING)?.ok_or_else(unsupported)
 }
@@ -327,33 +359,8 @@ impl Transaction {
             {
                 return Err(fixed(ANIMATED));
             }
-            // BuildAtom and VisualShapeAtom both carry the shape ID at
-            // offset 8 in their payload. Do not refuse unrelated animations.
-            let mentions_target = |records: &[u8]| {
-                records.windows(20).any(|w| {
-                    matches!(
-                        RecordType::from(u16::from_le_bytes([w[2], w[3]])),
-                        RecordType::VisualShapeAtom | RecordType::BuildAtom
-                    ) && removed.contains(&u32::from_le_bytes([w[16], w[17], w[18], w[19]]))
-                })
-            };
-            for child in wire::children(old)? {
-                let child = child?;
-                match RecordType::from(wire::record_type(child)?) {
-                    RecordType::BuildList if mentions_target(child) => return Err(fixed(ANIMATED)),
-                    RecordType::ProgTags => {
-                        for tag in wire::children(child)? {
-                            let tag = tag?;
-                            if wire::record_type(tag)? == RecordType::ProgBinaryTag.as_u16()
-                                && super::objects::tag_version(wire::payload(tag)?) == Some(10)
-                                && mentions_target(tag)
-                            {
-                                return Err(fixed(ANIMATED));
-                            }
-                        }
-                    },
-                    _ => {},
-                }
+            if targets_timing(old, &|id| removed.contains(&id))? {
+                return Err(fixed(ANIMATED));
             }
             let dg = drawing(old)?;
             let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;

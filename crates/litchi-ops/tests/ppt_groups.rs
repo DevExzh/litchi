@@ -411,3 +411,40 @@ fn a_turned_member_reports_the_logical_box_after_group_scaling() {
         }
     }
 }
+
+#[test]
+fn grouping_does_not_disable_animations_or_media_playback() {
+    let animated = include_bytes!("../../../test-data/unified-ops/ppt-lazy-native-fixture.ppt");
+    let sound = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-media-objects.ppt"
+    );
+    for (raw, path) in [
+        (animated.as_slice(), SLIDE),
+        (sound.as_slice(), "/slide[3]"),
+    ] {
+        let mut source = litchi_ops::open_bytes(raw.to_vec()).unwrap();
+        if path != SLIDE {
+            source = source
+                .add(
+                    path,
+                    NewNode::wire("shape")
+                        .prop(Key::wire("width"), "1in")
+                        .prop(Key::wire("height"), "1in"),
+                )
+                .unwrap()
+                .file;
+        }
+        let error = source
+            .add(
+                path,
+                NewNode::wire("group").prop(Key::wire("ShApEs"), "1,2"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
+        assert_eq!(error.property_wire(), Some("ShApEs"));
+        assert!(
+            error.message().contains("animation") || error.message().contains("playback"),
+            "{error}"
+        );
+    }
+}
