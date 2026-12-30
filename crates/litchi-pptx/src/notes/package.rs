@@ -724,26 +724,39 @@ fn load_index_with_slide_root_proofs_and_limits<'a>(
             return Err(invalid("multiple slides reference the same notes slide"));
         }
         require_content_type(notes_part, ct::PML_NOTES_SLIDE, "notes slide")?;
-        validate_resource_xml_with_limits(
+        let scan = scan_xml_with_limits(
             notes_part.blob(),
             MAX_NOTES_XML,
             conformance,
             "notes",
-            "notes slide",
             limits,
         )?;
-        let known_relationships = notes_part
-            .rels()
-            .iter()
-            .filter(|relationship| {
-                relationship.reltype() == conformance.slide_rel()
-                    || relationship.reltype() == conformance.notes_master_rel()
-            })
-            .count();
-        if known_relationships != 2 {
+        if scan.jump_attributes != scan.relationship_attributes.len() {
             return Err(invalid(
-                "notes slide must have exactly slide and notes-master relationships",
+                "notes slide contains unsupported outbound relationship references",
             ));
+        }
+        // Explicit DrawingML jumps are independent of the implicit backlink.
+        // An inactive action has an empty relationship ID.
+        let mut jumps = HashSet::new();
+        for id in scan
+            .relationship_attributes
+            .iter()
+            .filter(|id| !id.is_empty())
+        {
+            let edge = notes_part
+                .rels()
+                .get(id)
+                .ok_or_else(|| invalid("missing notes jump relationship"))?;
+            if edge.reltype() != conformance.slide_rel()
+                || edge.is_external()
+                || package.get_part(&edge.target_partname()?)?.content_type() != SLIDE_CT
+            {
+                return Err(invalid(
+                    "notes slide contains unsupported outbound relationship references",
+                ));
+            }
+            jumps.insert(id.as_str());
         }
         let mut backlink = None;
         let mut notes_master = None;
@@ -753,6 +766,9 @@ fn load_index_with_slide_root_proofs_and_limits<'a>(
                 return Err(invalid("notes slide has an external relationship"));
             }
             if child.reltype() == conformance.slide_rel() {
+                if jumps.contains(child.r_id()) {
+                    continue;
+                }
                 if backlink.replace(child).is_some() {
                     return Err(invalid("notes slide has multiple slide backlinks"));
                 }

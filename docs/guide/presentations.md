@@ -273,8 +273,8 @@ same positions. Custom shows keep their slide identities and order.
 Moving a slide across sections updates its membership.
 
 Slide removal resolves both absolute and relative package paths.
-When you remove a slide, jumps to it follow the slide that takes its
-place. If you remove the last slide, those jumps become inactive. A slide
+When you remove a slide, jumps to it on other slides, layouts, masters
+and notes pages follow the slide that takes its place. If you remove the last slide, those jumps become inactive. A slide
 zoom targeting the deleted slide leaves with its fallback picture.
 Section and summary zooms keep their section, and their fallback links
 follow its new first slide. Empty sections and custom shows keep their

@@ -132,3 +132,57 @@ fn case_equivalent_jump_and_presentation_targets() {
         check_paths(jump, root);
     }
 }
+
+#[test]
+fn jumps_in_design_parts_and_notes_are_redirected() {
+    use litchi_opc::constants::relationship_type as rt;
+    for (path, label) in [
+        ("/ppt/slideMasters/slideMaster1.xml", "master"),
+        ("/ppt/slideLayouts/slideLayout1.xml", "layout"),
+        ("/ppt/notesSlides/notesSlide1.xml", "notes"),
+    ] {
+        let mut file = fixture();
+        if label == "notes" {
+            file = file
+                .add(
+                    "/slide[1]",
+                    NewNode::wire("notes").prop(Key::wire("text"), "Keep this note"),
+                )
+                .unwrap()
+                .file;
+        }
+        let mut pkg = package(&file);
+        let uri = PackURI::new(path).unwrap();
+        let part = pkg.get_part_mut(&uri).unwrap();
+        let rid = part.relate_to("../slides/slide2.xml", rt::SLIDE);
+        let shape = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="77" name="Next"><a:hlinkClick xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{rid}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></p:spTree>"#
+        );
+        change(&mut pkg, path, "</p:spTree>", &shape);
+        let source = save(&pkg);
+        let removed = check_removal(&source);
+        let saved = package(&removed);
+        let out = saved.get_part(&uri).unwrap();
+        assert_eq!(out.blob(), pkg.get_part(&uri).unwrap().blob());
+        assert_eq!(
+            out.rels()
+                .get(&rid)
+                .unwrap()
+                .target_partname()
+                .unwrap()
+                .as_str(),
+            "/ppt/slides/slide3.xml"
+        );
+        let result = source.apply(&batch_remove("/slide[2]")).unwrap();
+        assert!(
+            result
+                .value()
+                .warnings
+                .iter()
+                .any(|w| w.message().contains(label))
+        );
+        let empty = removed.remove("/slide[2]").unwrap();
+        let saved = package(&empty);
+        assert!(saved.get_part(&uri).unwrap().rels().get(&rid).is_none());
+    }
+}

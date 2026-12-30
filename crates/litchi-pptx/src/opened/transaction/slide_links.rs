@@ -6,7 +6,10 @@ use crate::shape::zoom::frame;
 use crate::{Error, Result, SlideRemovalRefusal};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use litchi_opc::{PackURI, Part, constants::relationship_type as rt};
+use litchi_opc::{
+    PackURI, Part, Relationships,
+    constants::{content_type as ct, relationship_type as rt},
+};
 use quick_xml::{NsReader, events::Event, name::Namespace, name::ResolveResult};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,17 +73,7 @@ impl Edit {
             .map(|s| &s.part_name);
         for (number, owner) in self.slides.iter().enumerate() {
             let part = self.working.get_part(&owner.part_name)?;
-            let mut ids = BTreeSet::new();
-            for rel in part.rels().iter() {
-                if !rel.is_external()
-                    && crate::parts::is_relationship_type(rel.reltype(), rt::SLIDE, "slide")
-                    && rel.target_partname()?.is_equivalent_to(&selected.part_name)
-                    && rel.target_query().is_none()
-                    && rel.target_fragment().is_none()
-                {
-                    ids.insert(rel.r_id().to_owned());
-                }
-            }
+            let ids = jump_ids(part.rels(), selected)?;
             if ids.is_empty() {
                 continue;
             }
@@ -120,7 +113,7 @@ impl Edit {
                 &ids,
                 [successor, section],
                 &frames,
-                (number, index),
+                (&format!("slide {}", number + 1), index),
                 self.semantic_limits().shape().output_bytes(),
                 &mut warnings,
             )?;
@@ -128,10 +121,62 @@ impl Edit {
                 staged.edit_slide_zooms(number, &zooms, None)?;
             }
         }
+        // The removed slide's own notes leave with it. Their backlink is
+        // structural, even if another notes page jumps to this same slide.
+        let notes = self
+            .working
+            .get_part(&selected.part_name)?
+            .rels()
+            .iter()
+            .find(|r| matches!(r.reltype(), rt::NOTES_SLIDE | rt::STRICT_NOTES_SLIDE))
+            .map(|r| r.target_partname())
+            .transpose()?;
+        for owner in self.working.iter_parts() {
+            let label = match owner.content_type() {
+                ct::PML_SLIDE_MASTER => "slide master",
+                ct::PML_SLIDE_LAYOUT => "slide layout",
+                ct::PML_NOTES_SLIDE
+                    if !notes
+                        .as_ref()
+                        .is_some_and(|n| n.is_equivalent_to(owner.partname())) =>
+                {
+                    "notes page"
+                },
+                _ => continue,
+            };
+            let ids = jump_ids(owner.rels(), selected)?;
+            if !ids.is_empty() {
+                let place = format!("{label} {}", owner.partname().filename());
+                change_jumps(
+                    staged.working.get_part_mut(owner.partname())?,
+                    &ids,
+                    [successor, section],
+                    &[],
+                    (&place, index),
+                    self.semantic_limits().shape().output_bytes(),
+                    &mut warnings,
+                )?;
+            }
+        }
         staged.remove_slide(index)?;
         *self = staged;
         Ok(warnings)
     }
+}
+
+fn jump_ids(rels: &Relationships, selected: &Slide) -> Result<BTreeSet<String>> {
+    let mut ids = BTreeSet::new();
+    for rel in rels.iter() {
+        if !rel.is_external()
+            && crate::parts::is_relationship_type(rel.reltype(), rt::SLIDE, "slide")
+            && rel.target_partname()?.is_equivalent_to(&selected.part_name)
+            && rel.target_query().is_none()
+            && rel.target_fragment().is_none()
+        {
+            ids.insert(rel.r_id().to_owned());
+        }
+    }
+    Ok(ids)
 }
 
 fn remove_show_entries(
@@ -211,7 +256,7 @@ fn change_jumps(
     ids: &BTreeSet<String>,
     [next, section]: [Option<&PackURI>; 2],
     frames: &[(std::ops::Range<usize>, &'static str)],
-    (number, index): (usize, usize),
+    (place, index): (&str, usize),
     limit: usize,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
@@ -286,8 +331,7 @@ fn change_jumps(
                 "Disabled"
             };
             warnings.push(format!(
-                "{action} {kind} {id} on slide {} targeting slide {}.",
-                number + 1,
+                "{action} {kind} {id} on {place} targeting slide {}.",
                 index + 1
             ));
             if let Some(target) = destination {
