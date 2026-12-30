@@ -497,7 +497,7 @@ fn array_formula_changes_from_a_follower_and_clears_from_another() {
             .unwrap();
         assert_eq!(
             cell_text(&clear, "/sheet[1]/C4").as_deref(),
-            Some("(empty)")
+            Some("")
         );
         assert!(cell_property(&clear, "/sheet[1]/C7", "formula").is_none());
     }

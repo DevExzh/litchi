@@ -62,9 +62,9 @@ impl Plan {
                     Some(kind) => super::date::resolve(source, edit, at, *kind)?.apply,
                     None => None,
                 };
-                let mut changed = edit
-                    .set_scalar(at, value.clone())
-                    .map_err(super::value_error)?;
+                let mut changed = edit.set_scalar(at, value.clone()).map_err(|error| {
+                    super::cell::assignment_error(error, self.key.as_deref().unwrap_or("value"))
+                })?;
                 if let Some(code) = code {
                     let mut format = super::NativeFormat::default();
                     format.number_format = Some(code.to_owned());
@@ -323,6 +323,8 @@ impl Run {
 
     fn needs_flush(&self, plan: &Plan, max_staged_bytes: usize) -> bool {
         plan.target.sheet != self.sheet
+            || (matches!(plan.action, Action::Set(..))
+                && self.edit.is_removed(plan.target.reference))
             || self
                 .items
                 .first()

@@ -1606,11 +1606,12 @@ fn apply_cell_assignments(
         format(edit)?;
     }
     if let Some(value) = value {
-        edit.set_scalar(reference, value).map_err(value_error)?;
+        edit.set_scalar(reference, value)
+            .map_err(|error| cell::assignment_error(error, key.unwrap_or("value")))?;
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
-            .map_err(|error| caller_value_error(error, key.unwrap_or("formula")))?;
+            .map_err(|error| cell::assignment_error(error, key.unwrap_or("formula")))?;
     }
     if rich { Ok(()) } else { format(edit) }
 }
