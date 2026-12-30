@@ -18,7 +18,7 @@ pub(super) fn resize(xml: &[u8], groups: &mut [Scale], edits: &mut Vec<Replaceme
     if groups.is_empty() {
         return Ok(());
     }
-    groups.sort_unstable_by_key(|g| g.span.start);
+    litchi_core::private::sort_by_key(groups, |g| g.span.start);
     frame::scan_frames(xml, true, &mut |site| {
         let Some(model) = site.model else {
             return Ok(());

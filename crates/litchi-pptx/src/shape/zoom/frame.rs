@@ -118,14 +118,34 @@ pub(crate) struct Site {
 
 pub(crate) type Located = (Frame, Option<ModelFrame>);
 
-pub(crate) fn list(xml: &[u8]) -> Box<[Located]> {
+pub(crate) struct Frames {
+    items: Box<[Located]>,
+    by_id: Vec<usize>,
+}
+
+impl Frames {
+    pub(crate) fn find(&self, id: u32) -> Option<&Located> {
+        let i = self
+            .by_id
+            .binary_search_by_key(&id, |&i| self.items[i].0.id)
+            .ok()?;
+        self.items.get(self.by_id[i])
+    }
+}
+
+pub(crate) fn list(xml: &[u8]) -> Frames {
     let mut frames = Vec::new();
     let _ = scan_frames(xml, true, &mut |s| {
         frames.push((s.frame, s.model));
         Ok(())
     });
-    litchi_core::private::sort_by_key(&mut frames, |f| f.0.id);
-    frames.into_boxed_slice()
+    // Keep the large model and zoom records stationary.
+    let mut by_id: Vec<_> = (0..frames.len()).collect();
+    litchi_core::private::sort_by_key(&mut by_id, |&i| frames[i].0.id);
+    Frames {
+        items: frames.into_boxed_slice(),
+        by_id,
+    }
 }
 
 pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
@@ -435,4 +455,26 @@ pub(crate) fn scan_frames(
             stack.push(tag)
         }
     }
+}
+
+#[test]
+fn lookup_index_keeps_frames_in_slide_order() {
+    let body = |id| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="m"><p:graphicFrame><a:graphic><a:graphicData uri="{GRAPHIC_URI}"><m:model3d/></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="{id}"/></p:nvPicPr></p:pic></mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let xml = format!(
+        r#"<p:sld xmlns:p="{}" xmlns:a="{}" xmlns:m="{GRAPHIC_URI}" xmlns:mc="{MC}"><p:cSld><p:spTree>{}{}</p:spTree></p:cSld></p:sld>"#,
+        super::codec::PML,
+        super::codec::DML,
+        body(8),
+        body(3)
+    );
+    let frames = list(xml.as_bytes());
+    assert_eq!(frames.items[0].0.id, 8);
+    assert_eq!(frames.items[1].0.id, 3);
+    assert_eq!(frames.find(3).unwrap().0.id, 3);
+    assert_eq!(frames.find(8).unwrap().0.id, 8);
+    assert!(frames.find(4).is_none());
 }

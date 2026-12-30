@@ -405,7 +405,12 @@ impl Pptx {
         }
         for group in targets.chunk_by(|a, b| a.0 == b.0) {
             let slide = group[0].0;
-            let ids = group.iter().filter_map(|(_, id)| *id).collect();
+            let mut ids = BTreeSet::new();
+            for &(_, id) in group {
+                if let Some(id) = id {
+                    ids.insert(id);
+                }
+            }
             frames.stage(kind, &mut edit, slide, &ids).map_err(|e| {
                 if let litchi_pptx::Error::ModelInput {
                     property,

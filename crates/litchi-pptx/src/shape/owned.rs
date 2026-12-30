@@ -286,7 +286,7 @@ struct Data {
 // other drawings does not need to parse any unselected choice.
 struct Zooms {
     source: Xml,
-    frames: OnceLock<Box<[super::zoom::frame::Located]>>,
+    frames: OnceLock<super::zoom::frame::Frames>,
 }
 
 enum Xml {
@@ -649,7 +649,7 @@ impl Handle {
         let frames = source
             .frames
             .get_or_init(|| super::zoom::frame::list(source.source.bytes()));
-        frames.get(frames.binary_search_by_key(&id, |f| f.0.id).ok()?)
+        frames.find(id)
     }
 
     /// Zero-based depth-first pre-order position in the owning scene.
