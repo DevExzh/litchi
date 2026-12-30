@@ -1,3 +1,6 @@
+#[path = "tracked/deletion.rs"]
+mod deletion;
+
 use super::bytes_with_xml;
 use litchi_ops::{File, Key, NewNode, Placement, Props};
 use std::io::{Cursor, Read as _};
