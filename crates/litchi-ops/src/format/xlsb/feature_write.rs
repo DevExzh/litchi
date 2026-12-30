@@ -411,7 +411,23 @@ impl Xlsb {
                     edit.set_password(pos.tab, verifier).map_err(authored)?;
                 }
                 if let Some(areas) = &c.print_area {
-                    edit.set_print_areas(pos.tab, areas).map_err(authored)?;
+                    edit.set_print_areas(pos.tab, areas).map_err(|cause| {
+                        if matches!(
+                            cause,
+                            xlsb::package::PackageError::OpaqueNameReference { .. }
+                                | xlsb::package::PackageError::ReferencedName { .. }
+                        ) {
+                            let key = props
+                                .iter()
+                                .map(|(k, _)| k.as_str())
+                                .find(|k| k.eq_ignore_ascii_case("printArea"))
+                                .unwrap_or("printArea");
+                            error(Code::UnsupportedProperty, cause.to_string())
+                                .with_property_wire(key)
+                        } else {
+                            authored(cause)
+                        }
+                    })?;
                 }
             }
             Ok(())
