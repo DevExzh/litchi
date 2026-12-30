@@ -538,3 +538,33 @@ fn shifted_and_cleared_totals_keep_the_column_and_cell_in_sync() {
             .is_none()
     );
 }
+
+#[test]
+fn row_predicates_prefer_the_table_and_exclude_its_header_and_totals() {
+    let file = book()
+        .set(TABLE, Props::from_wire([("totalRow", "true")]))
+        .unwrap()
+        .set("/Sheet1/A2", Props::from_wire([("value", "Part")]))
+        .unwrap()
+        .set("/Sheet1/B2", Props::from_wire([("value", 4)]))
+        .unwrap()
+        .set("/Sheet1/A5", Props::from_wire([("value", "Part")]))
+        .unwrap();
+    for selector in ["row[Item=Part]", "Sheet1!row[col.qty>2 and Item=part]"] {
+        let paths: Vec<_> = file
+            .query(selector)
+            .unwrap()
+            .map(|r| r.unwrap().path().to_string())
+            .collect();
+        assert_eq!(paths, ["/sheet[1]/row[2]"]);
+    }
+    assert_eq!(file.query("row[Item=Item]").unwrap().count(), 0);
+    let detected = file.remove(TABLE).unwrap();
+    assert_eq!(detected.query("row[col.Qty>2]").unwrap().count(), 1);
+    let existing = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xls")
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(existing.query("Sheet1!row[Revenue>24]").unwrap().count(), 3);
+}
