@@ -3806,8 +3806,6 @@ fn removal_candidate(
     reject_surviving_binary_sheet_dependencies(
         &workbook.package,
         &modeled_parts,
-        &bundle_records,
-        &removed,
         workbook.raw_limits_value(),
         &mut names,
     )?;
@@ -4166,8 +4164,6 @@ fn reject_unmodeled_binary_sheet_name_dependencies(package: &litchi_opc::OpcPack
 fn reject_surviving_binary_sheet_dependencies(
     package: &litchi_opc::OpcPackage,
     removed_parts: &HashSet<PackURI>,
-    records: &[crate::package::records::BundleSheetRecord],
-    removed: &[bool],
     raw_limits: crate::raw::Limits,
     names: &mut super::names::Scoped,
 ) -> Result<()> {
@@ -4226,87 +4222,15 @@ fn reject_surviving_binary_sheet_dependencies(
                                 "sheet removal requires a disposition for a non-external surviving BrtHLink relationship",
                             ));
                         }
-                        continue;
                     }
-                    let Some(location) = hyperlink.location.as_deref() else {
-                        continue;
-                    };
-                    if internal_hyperlink_targets_removed_sheet(location, records, removed) {
-                        return Err(Error::refused(
-                            litchi_core::edit::RefusalKind::UnsupportedContent,
-                            "edit",
-                            "sheet removal requires a disposition for a surviving BrtHLink internal location",
-                        ));
-                    }
+                    // Excel leaves a hyperlink's textual subaddress intact
+                    // when its target tab is deleted, even for internal links.
                 },
                 _ => {},
             }
         }
     }
     Ok(())
-}
-
-fn internal_hyperlink_targets_removed_sheet(
-    location: &str,
-    records: &[crate::package::records::BundleSheetRecord],
-    removed: &[bool],
-) -> bool {
-    let mut location = location.trim();
-    if let Some(stripped) = location.strip_prefix('#') {
-        location = stripped;
-    }
-    let (sheet, quoted) = if location.starts_with('\'') {
-        let bytes = location.as_bytes();
-        let mut index = 1usize;
-        let mut close = None;
-        while index < bytes.len() {
-            if bytes[index] != b'\'' {
-                index = index.saturating_add(1);
-                continue;
-            }
-            if bytes.get(index.saturating_add(1)) == Some(&b'\'') {
-                index = index.saturating_add(2);
-                continue;
-            }
-            close = Some(index);
-            break;
-        }
-        let Some(close) = close else {
-            return true;
-        };
-        if bytes.get(close.saturating_add(1)) != Some(&b'!') {
-            return true;
-        }
-        (&location[1..close], true)
-    } else {
-        let Some(separator) = location.find('!') else {
-            return true;
-        };
-        (&location[..separator], false)
-    };
-    let mut unquoted = sheet.trim();
-    if unquoted.starts_with('[') {
-        return false;
-    }
-    if quoted && unquoted.contains("''") {
-        let mut decoded = String::with_capacity(unquoted.len());
-        let mut chars = unquoted.chars();
-        while let Some(character) = chars.next() {
-            if character == '\'' && chars.as_str().starts_with('\'') {
-                decoded.push('\'');
-                chars.next();
-            } else {
-                decoded.push(character);
-            }
-        }
-        unquoted = decoded.as_str();
-        return records.iter().enumerate().any(|(position, record)| {
-            removed.get(position).copied().unwrap_or(false) && excel_name_eq(unquoted, &record.name)
-        });
-    }
-    records.iter().enumerate().any(|(position, record)| {
-        removed.get(position).copied().unwrap_or(false) && excel_name_eq(unquoted, &record.name)
-    })
 }
 
 fn canonical_sheet_removal_target(

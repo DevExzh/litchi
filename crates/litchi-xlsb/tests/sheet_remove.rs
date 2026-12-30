@@ -1620,7 +1620,7 @@ fn absent_workbook_views_preserve_optional_absence_and_refuse_hidden_default() {
 }
 
 #[test]
-fn binary_hyperlink_locations_cannot_keep_removed_sheet_names() {
+fn internal_hyperlinks_keep_their_subaddress_after_sheet_removal() {
     use litchi_xlsb::hyperlinks::Hyperlink;
     for (name, location) in [
         ("Gone", "Gone!A1"),
@@ -1635,11 +1635,17 @@ fn binary_hyperlink_locations_cannot_keep_removed_sheet_names() {
         let source = builder.build().unwrap();
         let before = source.to_bytes().unwrap();
         let mut edit = source.edit().unwrap();
-        assert!(matches!(
-            edit.remove_sheet(name),
-            Err(PackageError::Refused(_))
-        ));
-        assert_eq!(edit.commit().unwrap().package().to_bytes().unwrap(), before);
+        edit.remove_sheet(name).unwrap();
+        let commit = edit.commit().unwrap();
+        let links = commit
+            .package()
+            .edit_hyperlinks()
+            .unwrap()
+            .hyperlinks(0)
+            .unwrap();
+        assert_eq!(links[0].location.as_deref(), Some(location));
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), before);
     }
 }
 
