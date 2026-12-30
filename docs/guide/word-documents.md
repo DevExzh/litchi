@@ -932,7 +932,7 @@ a typed value because Writer drops those notes when it opens the file.
 
 Changing a value of the same type keeps its number format, including
 decimal places, grouping, currency placement and numeric date order.
-Simplify custom formats that Litchi cannot reproduce in Writer first.
+If Litchi cannot reproduce a custom format, simplify it in Writer first.
 
 Writer formula results must be numeric, including dates, times, percentages
 or currency amounts. To write a formula, supply
@@ -944,9 +944,9 @@ litchi set report.odt '/body/tbl[1]/tr[1]/tc[3]' --prop 'formula=SUM <A1:B1>' --
 ```
 
 You can also write `=A1+B1` or `SUM(A1:B1)`. Litchi converts references
-to Writer syntax. Use existing, uncovered cells and omit the result cell
-from the range. Unsupported expressions, including OpenFormula syntax,
-are reported under `formula`.
+to Writer syntax. Use existing, uncovered cells. Litchi reports circular
+references, missing cells and unsupported expressions such as OpenFormula
+under `formula`.
 
 Changing an input clears dependent stored results and their displayed text
 until Writer recalculates them. Inserting, deleting or moving rows can
@@ -957,9 +957,8 @@ in Writer after changing rows.
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
 with a custom number format or when flattening merges prevents replay
-of a formula. If the existing commands already use the estimated replay
-history budget, the dump keeps the displayed text and warns that it
-omitted the extra value commands.
+of a formula. A plain number takes one command. When the batch limit
+leaves no room for more cells, the dump warns about the omitted values.
 
 Word 2024 keeps the displayed text when it resaves an ODT table but drops
 the typed values and formulas.
