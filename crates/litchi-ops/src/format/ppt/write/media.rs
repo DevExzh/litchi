@@ -101,6 +101,7 @@ pub(super) struct Input {
     settings: Settings,
     pub(super) targets: Vec<NativeTarget>,
     key: String,
+    playback: Option<String>,
 }
 
 pub(super) fn requested(props: &Props<'_>) -> bool {
@@ -153,6 +154,9 @@ impl Input {
             }
             if input.key.is_empty() {
                 input.key = key.to_owned()
+            }
+            if input.playback.is_none() && !matches!(e.spec.name, "src" | "poster") {
+                input.playback = Some(key.to_owned());
             }
             let s = &mut input.settings;
             e.prepare(op, value, |_, v| {
@@ -245,7 +249,14 @@ impl Input {
                 self.poster.as_deref(),
                 self.settings,
             )
-            .map_err(native_edit_error)?;
+            .map_err(|e| {
+                let err = native_edit_error(e);
+                if err.property_wire() == Some("src") && self.source.is_none() {
+                    err.with_property_wire(self.playback.as_deref().unwrap_or(&self.key))
+                } else {
+                    err
+                }
+            })?;
         }
         Ok(())
     }
@@ -258,7 +269,17 @@ pub(super) fn plans(
 ) -> Result<Vec<Plan>> {
     let (mut input, frame) = Input::parse(nodes[0].file(), props, Operation::Set, limits)?;
     for n in &nodes {
-        input.check(n.element()).map_err(|e| text::authored_key(e, props))?;
+        let picture = n.shape().and_then(|s| s.as_media_frame());
+        if picture.is_some_and(|p| p.external_object_id().is_none()) && input.source.is_none() {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "this poster has no clip. Supply src to reconnect it",
+                &input.key,
+            ));
+        }
+        input
+            .check(n.element())
+            .map_err(|e| text::authored_key(e, props))?;
         input.targets.push(n.native_shape_target().ok_or_else(|| {
             error(
                 Code::UnsupportedProperty,

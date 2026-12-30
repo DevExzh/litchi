@@ -186,18 +186,24 @@ impl Transaction {
                     .get(at.get())
                     .and_then(|s| s.as_media_frame())
                     .ok_or_else(missing)?;
-                let obj = p
-                    .external_object_id()
-                    .and_then(|id| list.as_ref()?.get(id))
-                    .ok_or_else(missing)?;
+                // Saving an embedded movie as PPT can leave a poster
+                // with a media click action but no ExObjRefAtom.
+                let obj = match p.external_object_id() {
+                    Some(id) => Some(list.as_ref().and_then(|l| l.get(id)).ok_or_else(missing)?),
+                    None if source.is_some() => None,
+                    None => return Err(missing()),
+                };
                 (
-                    Some(obj),
+                    obj,
                     at,
                     self.working
                         .shape_anchor(Target::new(Position::new(index), at))?,
                 )
             },
         };
+        if old.is_none() {
+            settings.resolve(Settings::default());
+        }
         let store = poster
             .map(|p| FillStore::for_frame(&reader, anchor, p))
             .transpose()?;
@@ -253,13 +259,47 @@ impl Transaction {
                 Ok(shape)
             })?;
             (after, id, delta)
+        } else if let Some(shape) = shapes.get(at.get()) {
+            let id = shape.id();
+            let info = timing::update_legacy(None, settings)?;
+            if timing::legacy(&page, id)?.is_some() {
+                return Err(timing::conflict());
+            }
+            let after = crate::hyperlink::edit::rewrite_slide_shape(before, id, &mut |bytes| {
+                let reference = wire::encode(
+                    T::ExternalObjectRefAtom.as_u16(),
+                    0,
+                    0,
+                    &object.id().to_le_bytes(),
+                )?;
+                let mut bound = filter(bytes, &mut |r| {
+                    if wire::record_type(r)? != 0xf011 {
+                        return Ok(None);
+                    }
+                    Ok(Some(wire::rebuild(
+                        r,
+                        &[&reference[..], wire::payload(r)?].concat(),
+                    )?))
+                })?
+                .ok_or_else(missing)?;
+                if let Some(slot) = slot {
+                    let prev = shape
+                        .as_picture()
+                        .and_then(|p| p.blip_id())
+                        .ok_or_else(missing)?;
+                    let mut out = Vec::new();
+                    retarget(&bound, prev.into(), slot, &mut out)?;
+                    bound = out;
+                }
+                timing::animate(&bound, None, info.as_ref())
+            })?;
+            (after, id, Some(Hash10::media(id, info.as_ref())?))
         } else {
             let host = Host::read(before, self.working.limits)?;
             blank::validate_shape(&self.working, persist, host.drawing)?;
             let id;
             (doc, id) = next_id(&doc, host.drawing)?;
             let raw = ole::frame_bytes(anchor, slot, object.id(), id, true)?;
-            settings.resolve(Settings::default());
             let info = timing::update_legacy(None, settings)?;
             let shape = timing::animate(&raw, None, info.as_ref())?;
             let delta = Hash10::media(id, info.as_ref())?;
@@ -293,7 +333,7 @@ impl Transaction {
             }
             self.publish_pages(changes)?;
         }
-        if old.is_none() {
+        if at.get() == shapes.len() {
             self.set_slide_non_outline_data(slide, true)?
         }
         Ok(Target::new(slide, at))
