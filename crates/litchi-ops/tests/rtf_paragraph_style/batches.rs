@@ -50,7 +50,7 @@ fn mixed_appearance_sets_share_one_reversible_edit() {
 #[test]
 fn an_unwritable_style_fails_at_its_own_item() {
     let source =
-        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard A\par B\par C\par D\par E\par}";
+        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\charscalex80 Bad;}}\pard A\par B\par C\par D\par E\par}";
     let file = open_bytes(source.as_slice()).unwrap();
     let items = || {
         [

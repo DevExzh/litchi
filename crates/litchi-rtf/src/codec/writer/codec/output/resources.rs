@@ -87,7 +87,7 @@ impl<W: Write + ?Sized> Writer<W> {
                 self.write_str("{\\*")?;
                 self.write_control_word("fname", None)?;
                 self.write_str(" ")?;
-                self.write_text(name)?;
+                self.write_table_name(name)?;
                 self.write_str("}")?;
             }
             if let Some(embedded) = &font.embedded {
@@ -107,7 +107,7 @@ impl<W: Write + ?Sized> Writer<W> {
                         self.write_control_word("cpg", Some(i32::from(code_page.id())))?;
                     }
                     self.write_str(" ")?;
-                    self.write_text(name)?;
+                    self.write_table_name(name)?;
                     self.write_str("}")?;
                 }
                 if let Some(data) = &embedded.data {
@@ -121,12 +121,12 @@ impl<W: Write + ?Sized> Writer<W> {
 
             // Write font name
             self.write_str(" ")?;
-            self.write_text(font.name.as_ref())?;
+            self.write_table_name(font.name.as_ref())?;
             if let Some(name) = font.alternate_name.as_deref() {
                 self.write_str("{\\*")?;
                 self.write_control_word("falt", None)?;
                 self.write_str(" ")?;
-                self.write_text(name)?;
+                self.write_table_name(name)?;
                 self.write_str("}")?;
             }
             self.write_str(";")?;
@@ -181,7 +181,7 @@ impl<W: Write + ?Sized> Writer<W> {
                 },
             }
             self.write_str(" ")?;
-            self.write_text(entry.name.as_ref())?;
+            self.write_table_name(entry.name.as_ref())?;
             self.write_str(";}")?;
         }
         self.write_str("}")?;
@@ -406,14 +406,14 @@ impl<W: Write + ?Sized> Writer<W> {
             self.write_str("{")?;
             self.write_control_word("listname", None)?;
             self.write_str(" ")?;
-            self.write_text(list.name.as_ref())?;
+            self.write_table_name(list.name.as_ref())?;
             self.write_str(";}")?;
         }
         if !list.style_name.is_empty() {
             self.write_str("{\\*")?;
             self.write_control_word("liststylename", None)?;
             self.write_str(" ")?;
-            self.write_text(list.style_name.as_ref())?;
+            self.write_table_name(list.style_name.as_ref())?;
             self.write_str(";}")?;
         }
         if let Some(priority) = list.style_priority {
@@ -496,7 +496,7 @@ impl<W: Write + ?Sized> Writer<W> {
         Ok(())
     }
 
-    pub(in super::super) fn list_level_type_value(level_type: ListLevelType) -> i32 {
+    pub(crate) fn list_level_type_value(level_type: ListLevelType) -> i32 {
         match level_type {
             ListLevelType::Decimal => 0,
             ListLevelType::UpperRoman => 1,
@@ -512,30 +512,38 @@ impl<W: Write + ?Sized> Writer<W> {
         }
     }
 
-    pub(in super::super) fn write_list_level_text(
-        &mut self,
-        text: &str,
-        positions: &str,
-    ) -> io::Result<()> {
-        let count = u8::try_from(text.chars().count()).map_err(|_err| {
+    /// Write a length-prefixed list label and its one-based placeholder offsets.
+    /// Placeholders are characters zero through eight. An empty positions string
+    /// derives their locations from the label's UTF-16 units.
+    ///
+    /// # Errors
+    /// Returns an error on output failure or a label longer than 255 units.
+    pub fn write_list_level_text(&mut self, text: &str, positions: &str) -> io::Result<()> {
+        let count = u8::try_from(text.encode_utf16().count()).map_err(|_err| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "RTF list level text cannot exceed 255 characters",
+                "RTF list level text cannot exceed 255 UTF-16 units",
             )
         })?;
         self.write_str("{")?;
         self.write_control_word("leveltext", None)?;
         self.write_hex_byte(count)?;
+        let mut unicode = false;
         for ch in text.chars() {
-            // Word reads the named \bullet control in a length-prefixed
-            // level as a null character. Spell the marker as one UTF-16 unit.
-            if self.new_list_markers && ch == '•' {
-                self.write_str(r"\u8226 ?")?;
-            } else if u32::from(ch) <= u8::MAX.into() && (ch.is_control() || !ch.is_ascii()) {
-                self.write_hex_byte(ch as u8)?;
-            } else {
-                let mut buffer = [0; 4];
-                self.write_text(ch.encode_utf8(&mut buffer))?;
+            // Word treats named character controls and escaped braces as
+            // body text here. A space after \uc0 also counts towards the label.
+            match ch {
+                '\0'..='\x08' => self.write_hex_byte(ch as u8)?,
+                ' '..='~' if !matches!(ch, '{' | '}' | '\\') => {
+                    self.writer.write_all(&[ch as u8])?
+                },
+                _ => {
+                    if !unicode {
+                        self.write_str(r"\uc0")?;
+                        unicode = true;
+                    }
+                    self.write_unicode_units(ch)?;
+                },
             }
         }
         self.write_str(";}")?;
@@ -543,8 +551,8 @@ impl<W: Write + ?Sized> Writer<W> {
         self.write_str("{")?;
         self.write_control_word("levelnumbers", None)?;
         if positions.is_empty() {
-            for (index, ch) in text.chars().enumerate() {
-                if u32::from(ch) <= 8 {
+            for (index, unit) in text.encode_utf16().enumerate() {
+                if unit <= 8 {
                     let position = u8::try_from(index + 1).map_err(|_err| {
                         io::Error::new(io::ErrorKind::InvalidInput, "invalid RTF list placeholder")
                     })?;
@@ -552,7 +560,10 @@ impl<W: Write + ?Sized> Writer<W> {
                 }
             }
         } else {
-            for byte in positions.bytes() {
+            for position in positions.chars() {
+                let byte = u8::try_from(position).map_err(|_err| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid RTF list placeholder")
+                })?;
                 self.write_hex_byte(byte)?;
             }
         }
@@ -978,7 +989,7 @@ impl<W: Write + ?Sized> Writer<W> {
         self.write_str("{\\*\\revtbl")?;
         for author in authors {
             self.write_str("{")?;
-            self.write_text(author.name.as_ref())?;
+            self.write_table_name(author.name.as_ref())?;
             self.write_str(";}")?;
         }
         self.write_str("}")?;
@@ -1517,7 +1528,7 @@ impl<W: Write + ?Sized> Writer<W> {
             }
         }
         self.write_str(" ")?;
-        self.write_text(style.name.as_ref())?;
+        self.write_table_name(style.name.as_ref())?;
         self.write_str(";}")?;
         Ok(())
     }

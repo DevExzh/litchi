@@ -4,6 +4,19 @@ use crate::{format::odf_units::odf_length, value::Length};
 use litchi_imgconv::density::{jpeg_dpi, png_dpi};
 use litchi_odf_common::media::authoring::{Format, validate_payload};
 
+#[cfg(any(feature = "ods", feature = "odp"))]
+pub(super) fn decode_inline(raw: &[u8]) -> Result<Vec<u8>> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let encoded: Vec<_> = raw
+        .iter()
+        .copied()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    STANDARD
+        .decode(encoded)
+        .map_err(|_| Error::new(Code::CorruptFile, "invalid inline picture encoding"))
+}
+
 fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }

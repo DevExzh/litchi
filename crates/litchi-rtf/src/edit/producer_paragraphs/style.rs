@@ -41,6 +41,14 @@ static FIELDS: &[P] = &[
     P::Baseline,
     P::Expansion,
     P::Color,
+    P::Outline,
+    P::Shadow,
+    P::Emboss,
+    P::Imprint,
+    P::Highlight,
+    P::UnderlineColor,
+    P::RunFill,
+    P::RunDirection,
 ];
 
 #[derive(Default, Clone, Copy)]
@@ -57,6 +65,24 @@ fn inherit<T: PartialEq + Copy>(actual: &mut T, old: T, new: T) {
 
 fn character(p: P, run: &mut RunFormatPatch, f: &Formatting) {
     match p {
+        P::Outline => *run = run.with_outline(f.outline),
+        P::Shadow => *run = run.with_shadow(f.shadow),
+        P::Emboss => *run = run.with_emboss(f.emboss),
+        P::Imprint => *run = run.with_imprint(f.imprint),
+        P::Highlight => run.highlight = f.highlight_color.and_then(edit::slot),
+        P::UnderlineColor => run.underline_color = f.underline_color.and_then(edit::slot),
+        P::RunFill => {
+            run.fill = f
+                .character_shading
+                .and_then(|s| s.background_color)
+                .and_then(edit::slot)
+        },
+        P::RunDirection => {
+            if let Some(d) = f.direction {
+                *run = run.with_rtl(d == crate::TextDirection::RightToLeft);
+            }
+        },
+        P::NoProof => *run = run.with_no_proof(f.no_proof),
         P::Font => run.font = edit::slot(f.font_ref),
         P::Color => run.color = edit::slot(f.color_ref),
         P::Size => run.size = Some(f.font_size),
@@ -246,5 +272,72 @@ pub(super) fn apply(
 impl Characters {
     pub(super) fn for_text(self, raw: &Formatting) -> RunFormatPatch {
         self.new.restyle(self.old, raw)
+    }
+}
+
+impl RunFormatPatch {
+    /// Apply an additive character style and its declared formatting.
+    /// Word expects the effective controls alongside the style number.
+    /// An empty name removes the character style.
+    ///
+    /// # Errors
+    /// Refuses a missing or ambiguous character style.
+    pub fn character_style(source: &Package, name: &str) -> Result<Self, Error> {
+        if name.is_empty() {
+            let mut run = Self::new();
+            run.style = edit::slot(0);
+            return Ok(run);
+        }
+        let invalid = || Error::unsupported_source("choose a unique RTF character style by name");
+        let mut matches = source
+            .styles()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.is_character_style() && s.name.eq_ignore_ascii_case(name));
+        let (_, style) = matches.next().ok_or_else(invalid)?;
+        if matches.next().is_some() {
+            return Err(invalid());
+        }
+        let mut run = Self::new();
+        run.style = Some(edit::slot(style.id).ok_or_else(invalid)?);
+        Ok(run)
+    }
+
+    pub(in crate::edit) fn style_defaults(self, source: &Package) -> Self {
+        let Some(id) = self.style else {
+            return self;
+        };
+        let Some(index) = source
+            .styles()
+            .iter()
+            .position(|s| s.is_character_style() && s.id == id.get() - 1)
+        else {
+            return self;
+        };
+        let index = Position::new(index);
+        let mut run = Self::new();
+        for key in FIELDS
+            .iter()
+            .copied()
+            .skip_while(|&k| k != P::Font)
+            .chain([P::NoProof])
+        {
+            if let Some(style) = source.style_property_source(index, key) {
+                character(key, &mut run, &style.formatting);
+            }
+        }
+        for &key in &edit::scripts::FIELDS {
+            if let Some(s) = source.style_property_source(index, key) {
+                run.scripts
+                    .inherit(edit::scripts::Scripts::capture(&s.formatting), key.bit());
+            }
+        }
+        let associated = |key| {
+            source
+                .style_property_source(index, key)
+                .and_then(|s| source.body().style_format(s).script_value(key))
+                .map(|n| n != 0)
+        };
+        self.over(run.with_associated(associated(P::ComplexBold), associated(P::ComplexItalic)))
     }
 }

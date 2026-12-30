@@ -56,6 +56,7 @@ impl Shift<'_> {
     ) -> Result<bool> {
         let mut changed = false;
         let opc = package.opc();
+        let past_edge = std::cell::Cell::new(false);
         let dest = |at: Address| {
             let (r, c) = (at.row().get(), at.column().get());
             if !self.inside(r, c, r, c) {
@@ -66,18 +67,21 @@ impl Shift<'_> {
             } else {
                 Address::at(r, self.point(c)?)
             }
+            .inspect_err(|_| past_edge.set(true))
             .ok()
         };
-        for rel in opc.get_part(owner)?.rels().iter() {
+        let rels = opc.get_part(owner)?.rels();
+        let objects = super::embedded::present(rels);
+        for rel in rels.iter() {
             let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
             if !matches!(kind, "table" | "drawing" | "comments" | "vmlDrawing") {
                 continue;
             }
             let name = rel.target_partname()?;
             let bytes = staged.blob(&name)?;
-            // Markers inside compatibility branches were checked in both
-            // alternatives by the read-only link pass.
-            if kind == "drawing" && super::links::alternate(bytes) {
+            // Attachment drawings are handled together with the worksheet
+            // markers. Other alternate anchors were checked by the link pass.
+            if kind == "drawing" && (objects || super::links::alternate(bytes)) {
                 continue;
             }
             let updated = match kind {
@@ -101,6 +105,11 @@ impl Shift<'_> {
                     },
                 )
             })?;
+            if past_edge.get() {
+                return Err(unsupported(
+                    "a note would cross the worksheet edge. Move it first",
+                ));
+            }
             if updated != bytes {
                 changed |= staged.replace_blob(&name, updated)?;
             }
@@ -121,6 +130,9 @@ impl Shift<'_> {
         }
         if parts.values().any(|seen| !seen) {
             return Err(unsupported("missing worksheet or related part owner"));
+        }
+        if self.band.is_none() {
+            return Ok(changed);
         }
         for part in opc
             .iter_parts()
@@ -241,11 +253,50 @@ impl Shift<'_> {
     }
 
     fn anchors(self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let layout = WorksheetLayout::scan(bytes)?;
+        let mut anchors = layout
+            .children
+            .into_iter()
+            .map(|child| (child.span, child.name));
+        self.move_anchors(bytes, &mut anchors)
+    }
+
+    pub(super) fn sibling_anchor(self, bytes: &[u8], sheet: &str) -> Result<Option<String>> {
+        let mut reader = quick_xml::Reader::from_reader(bytes);
+        if self.band.is_some()
+            && let Ok(Event::Start(tag)) = reader.read_event()
+            && matches!(
+                tag.local_name().as_ref(),
+                b"oneCellAnchor" | b"twoCellAnchor" | b"absoluteAnchor"
+            )
+        {
+            let mut one = std::iter::once((0..bytes.len(), tag.local_name().as_ref().to_vec()));
+            let moved = self.move_anchors(bytes, &mut one)?;
+            return if moved == bytes {
+                Ok(None)
+            } else {
+                String::from_utf8(moved)
+                    .map(Some)
+                    .map_err(crate::error::malformed)
+            };
+        }
+        // Other compatibility branches and whole-line drawing edits still
+        // need the normal check that their anchors are stationary.
+        self.check_links(bytes, sheet, Some(true), true)
+            .map_err(unsupported)?;
+        Ok(None)
+    }
+
+    fn move_anchors(
+        self,
+        bytes: &[u8],
+        anchors: &mut dyn Iterator<Item = (std::ops::Range<usize>, Vec<u8>)>,
+    ) -> Result<Vec<u8>> {
         let mut edits = Edits::default();
-        for anchor in WorksheetLayout::scan(bytes)?.children {
-            let body = &bytes[anchor.span.clone()];
+        for (span, name) in anchors {
+            let body = &bytes[span.clone()];
             let mode = &body[super::super::sort::attribute(body, b"editAs")?];
-            if anchor.name == b"absoluteAnchor" || mode == b"absolute" {
+            if name == b"absoluteAnchor" || mode == b"absolute" {
                 continue;
             }
             let layout = WorksheetLayout::scan(body)?;
@@ -255,9 +306,9 @@ impl Shift<'_> {
                     .ok_or("missing drawing anchor")?
                     .span
                     .clone();
-                self.marker(&body[at.clone()], anchor.span.start + at.start)
+                self.marker(&body[at.clone()], span.start + at.start)
             };
-            let (first, (old, span), start_offset) = marker("from").map_err(unsupported)?;
+            let (first, (old, from_span), start_offset) = marker("from").map_err(unsupported)?;
             let (lo, hi) = self.bounds().ok_or_else(super::invalid)?;
             if !(lo..=hi).contains(&first) {
                 continue;
@@ -271,7 +322,7 @@ impl Shift<'_> {
                     edits.push((range, "0".to_owned()));
                 }
             };
-            if anchor.name == b"twoCellAnchor" {
+            if name == b"twoCellAnchor" {
                 let (last, (edge, tail), end_offset) = marker("to").map_err(unsupported)?;
                 // The trailing marker is the far boundary. Excel leaves
                 // a resizable drawing spanning other strips in place.
@@ -306,7 +357,7 @@ impl Shift<'_> {
                 reset(start_offset);
             }
             if old != new {
-                edits.push((span, new.to_string()));
+                edits.push((from_span, new.to_string()));
             }
         }
         splice(bytes, edits.0)

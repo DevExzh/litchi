@@ -208,3 +208,17 @@ pub(crate) fn style_name(doc: &Rtf, kind: litchi_rtf::style::Kind, id: u16) -> O
         .find(|style| style.id == id && style.style_type == kind)
         .map(|style| style.name.as_ref())
 }
+
+impl super::node::Node<'_> {
+    pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
+        let super::node::Item::Picture { value, .. } = self.item else {
+            return Ok(None);
+        };
+        let kind = match value.image_type {
+            litchi_rtf::ImageType::Dib => "dib",
+            litchi_rtf::ImageType::Pict => "pict",
+            _ => "",
+        };
+        crate::extract::Content::legacy_picture(value.data().to_vec(), None, kind).map(Some)
+    }
+}

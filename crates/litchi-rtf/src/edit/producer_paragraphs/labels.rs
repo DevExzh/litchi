@@ -168,3 +168,30 @@ impl crate::edit::Edit {
         ))
     }
 }
+
+// Fallback labels are cached text. After changing a definition or counter,
+// leave Word to generate the label for just the affected sequences.
+pub(in crate::edit) fn obsolete(
+    doc: &Package,
+    input: &str,
+    tokens: &[super::Token<'_>],
+    spans: &[std::ops::Range<usize>],
+    affected: &HashSet<i32>,
+) -> Result<Vec<std::ops::Range<usize>>, Error> {
+    let ranges = super::segment_tokens(doc, input, true, tokens, spans)?.ranges;
+    let mut history = History::default();
+    let mut result = Vec::new();
+    for (p, range) in doc.body().paragraphs().zip(ranges) {
+        if p.format()
+            .list_override()
+            .is_some_and(|id| affected.contains(&id))
+        {
+            result.extend(
+                history
+                    .locate(input.as_bytes(), tokens, spans, range)?
+                    .list_text,
+            );
+        }
+    }
+    Ok(result)
+}

@@ -134,14 +134,16 @@ impl Checks {
             self.check("comments", &annotated, "/comments", &[], "");
         }
         if fmt == Rtf {
-            let with_style = add(&two, P, "footnote", &["text=Note", "size=9pt"]);
+            self.check("style", f, "/styles", &["name=Custom"], "bold=true");
+            let list = self.check("abstractNum", f, "/numbering", &["id=7"], "indent=900");
             self.check(
-                "style",
-                &with_style,
-                "/styles/Footnote Text",
+                "level",
+                &list,
+                "/numbering/abstractNum[1]/level[1]",
                 &[],
-                "bold=true",
+                "start=4",
             );
+            self.check("num", &list, "/numbering", &["abstractNumId=7"], "start=2");
             let toc = add(&two, P, "field", &["instruction=TOC"]);
             self.check("toc", &toc, "/toc[1]", &[], "levels=1-2");
             return;
@@ -452,13 +454,8 @@ impl Checks {
             let other = fixture("poi/test-data/slideshow/bug61881.ppt");
             self.check("group", &other, "/slide[3]/group[1]", &[], "name=Group");
             self.check("ole", &other, "/slide[27]/ole[1]", &[], "name=Object");
-            self.check(
-                "picture",
-                &fixture("ole/ppt/ppt_with_png.ppt"),
-                "/slide[1]/picture[1]",
-                &[],
-                "name=Logo",
-            );
+            self.check("picture", &deck, S, &[PNG], "alt=Logo");
+            self.check("linebreak", &shape, "/slide[1]/shape[1]/p[1]", &[], "");
             let title = add(f, "/", "slide", &["title=Title"]);
             self.check(
                 "placeholder",
