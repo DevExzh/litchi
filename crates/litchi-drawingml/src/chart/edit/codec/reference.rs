@@ -1,11 +1,10 @@
 //! A constant series sharing the primary category and value axes.
 //! An Office series identifier distinguishes it from a user's constant data.
 mod slot;
-use super::{Document, NamespaceKind::Chart as C, insert_at, remove_node, validation};
-use crate::chart::data::{NumericData, TitleText};
-use crate::chart::plot_area::{LineTypeGroup, TypeGroup};
-use crate::chart::types::{BarDirection, BarGrouping, MarkerStyle};
-use crate::chart::{Chart, ExtensionList, Limits, Series, ShapeProperties};
+use super::{Document, NamespaceKind::Chart as C, insert_at, read, remove_node, validation};
+use crate::chart::plot_area::TypeGroup;
+use crate::chart::types::BarDirection;
+use crate::chart::{Chart, Limits};
 use crate::color::Argb;
 use crate::line::PresetDash;
 use crate::{Error, Result};
@@ -72,33 +71,21 @@ fn positions(xml: &[u8], doc: &Document) -> Result<usize> {
 
 fn axis_ids(xml: &[u8], doc: &Document) -> Result<[Vec<u8>; 2]> {
     let plot = doc.plot_area()?;
-    let source = doc
-        .direct(plot)
-        .find(|&i| {
-            let n = doc.node(i);
-            n.local.ends_with(b"Chart") && doc.matches_namespace(n, C)
-        })
-        .ok_or_else(unsupported)?;
+    let source = slot::plots(doc, plot).next().ok_or_else(unsupported)?;
     let axes = doc.children(source, b"axId", C);
-    let [a, b] = axes.as_slice() else {
+    if axes.len() != 2 {
         return Err(unsupported());
-    };
-    let read = |&id: &usize| {
-        let raw = doc
-            .attribute_from(xml, id, b"val")?
-            .ok_or_else(unsupported)?;
-        let digits = raw.trim_ascii();
-        if !digits
-            .strip_prefix(b"-")
-            .unwrap_or(digits)
-            .iter()
-            .all(u8::is_ascii_digit)
-        {
-            return Err(unsupported());
-        }
-        Ok(digits.to_vec())
-    };
-    Ok([read(a)?, read(b)?])
+    }
+    // The model reader has already accepted both identifiers as numbers.
+    let mut ids = [Vec::new(), Vec::new()];
+    for (id, axis) in ids.iter_mut().zip(axes) {
+        *id = doc
+            .attribute_from(xml, axis, b"val")?
+            .ok_or_else(unsupported)?
+            .trim_ascii()
+            .to_vec();
+    }
+    Ok(ids)
 }
 
 fn layout(xml: &[u8], chart: &Chart, doc: &Document) -> Result<(u32, usize)> {
@@ -153,117 +140,110 @@ impl ReferenceLine {
             return Err(unsupported());
         }
         let (next, size) = layout(xml, chart, doc)?;
-        let first = chart
-            .plot_area
-            .type_groups
-            .first()
-            .ok_or_else(unsupported)?;
-        let mut target = Series::new(next);
-        target.title = Some(TitleText::from_string(self.label.clone()));
-        target.marker_symbol = Some(MarkerStyle::None);
-        target.values = Some(NumericData::from_values(vec![self.value; size]));
-        // Each inserted fragment binds its own prefixes, including on charts
-        // whose root uses a default namespace or a different prefix.
         let strict = doc.namespace_uri(&doc.node(doc.root).qname) == Some(super::CHART_STRICT);
-        let uri = |s| std::str::from_utf8(s).map_err(|_| unsupported());
-        let chart_ns = uri(if strict {
-            super::CHART_STRICT
+        let (chart_uri, drawing_uri) = if strict {
+            (super::CHART_STRICT, super::DRAWING_STRICT)
         } else {
-            super::CHART_TRANSITIONAL
-        })?;
-        let drawing_ns = uri(if strict {
-            super::DRAWING_STRICT
-        } else {
-            super::DRAWING_TRANSITIONAL
-        })?;
-        let rgb = crate::chart::authoring::srgb(&self.color);
-        let dash = self.dash.as_str();
-        target.shape_properties = Some(ShapeProperties::from_xml(format!(
-            r#"<c:spPr xmlns:c="{chart_ns}" xmlns:a="{drawing_ns}"><a:ln w="{}"><a:solidFill>{rgb}</a:solidFill><a:prstDash val="{dash}"/></a:ln></c:spPr>"#, self.width
-        ).into_bytes())?);
-        target.extension_list = Some(ExtensionList::from_xml(format!(
-            r#"<c:extLst xmlns:c="{chart_ns}"><c:ext uri="{{C3380CC4-5D6E-409C-BE32-E72D297353CC}}"><c16:uniqueId xmlns:c16="http://schemas.microsoft.com/office/drawing/2014/chart" val="{}"/></c:ext></c:extLst>"#, Self::ID
-        ).into_bytes())?);
-        let mut line = LineTypeGroup::new(BarGrouping::Standard);
-        line.marker = false;
-        line.common.axis_ids.clone_from(&first.common().axis_ids);
-        line.common.add_series(target);
-        let mut bytes = Vec::new();
-        let binding = format!(r#" xmlns:c="{chart_ns}""#);
-        crate::chart::writer::write_line_chart(
-            &mut bytes,
-            &line,
-            room.saturating_sub(binding.len()),
-        )?;
-        let open = b"<c:lineChart".len();
-        bytes.splice(open..open, binding.bytes());
-        // The editor resolves names against the root of the source part.
-        // Keep its prefixes, and preserve the lexical axis IDs Office uses
-        // even when their unsigned model values have different spellings.
-        let chart = doc.prefix(doc.root);
-        let drawing = doc.namespace_prefix(super::NamespaceKind::Drawing);
-        let axes = axis_ids(xml, doc)?;
-        let standard = chart == b"c" && drawing.as_deref().is_none_or(|p| p == b"a");
-        if standard
-            && !axes
-                .iter()
-                .any(|v| v.starts_with(b"-") || v.starts_with(b"0"))
-        {
-            return Ok(bytes);
+            (super::CHART_TRANSITIONAL, super::DRAWING_TRANSITIONAL)
+        };
+        let bind = |name, uri| format!(r#" xmlns:{name}="{}""#, String::from_utf8_lossy(uri));
+        let mut chart_ns = bind("c", chart_uri);
+        let mut drawing_ns = bind("a", drawing_uri);
+        // The editor resolves names against the root of the source part, so
+        // a part with other prefixes keeps them. Otherwise the fragment binds
+        // its own, because the root need not declare the drawing prefix.
+        let c = doc.prefix(doc.root);
+        let a = doc.namespace_prefix(super::NamespaceKind::Drawing);
+        let standard = c == b"c" && a.as_deref().is_none_or(|p| p == b"a");
+        if !standard && a.is_some() {
+            chart_ns.clear();
+            drawing_ns.clear();
         }
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut axes = axes.iter();
-        // Only the freshly serialized fragment is rewritten. '<' in a
-        // literal label is always escaped by the writer.
-        for tag in bytes.split(|&b| b == b'<').skip(1) {
-            out.push(b'<');
-            let tag = if let Some(end) = tag.strip_prefix(b"/") {
-                out.push(b'/');
-                end
-            } else {
-                tag
-            };
-            let (prefix, body) = if let Some(body) = tag.strip_prefix(b"c:") {
-                (chart.as_slice(), body)
-            } else if let Some(body) = tag.strip_prefix(b"a:") {
-                (drawing.as_deref().unwrap_or(b"a"), body)
-            } else {
-                out.extend_from_slice(tag);
-                continue;
-            };
-            if !prefix.is_empty() {
-                out.extend_from_slice(prefix);
-                out.push(b':');
-            }
-            if body.starts_with(b"axId ") {
-                out.extend_from_slice(b"axId val=\"");
-                out.extend_from_slice(axes.next().ok_or_else(unsupported)?);
-                out.extend_from_slice(b"\"/>");
-            } else if !standard
-                && drawing.is_some()
-                && (body.starts_with(b"spPr ")
-                    || body.starts_with(b"extLst ")
-                    || body.starts_with(b"lineChart "))
-            {
-                let name = body.split(|&b| b == b' ').next().ok_or_else(unsupported)?;
-                out.extend_from_slice(name);
-                out.push(b'>');
-            } else {
-                out.extend_from_slice(body);
-            }
-            if out.len() > room {
-                return Err(Error::limit(crate::LimitKind::OutputBytes, out.len(), room));
+        // Preserve the lexical axis IDs Office uses even when their unsigned
+        // model values have different spellings.
+        let [x, y] = axis_ids(xml, doc)?.map(|id| String::from_utf8_lossy(&id).into_owned());
+        let mut points = String::new();
+        for i in 0..size {
+            use std::fmt::Write;
+            write!(
+                points,
+                r#"<c:pt idx="{i}"><c:v>{}</c:v></c:pt>"#,
+                self.value
+            )
+            .map_err(|_| unsupported())?;
+            if points.len() > room {
+                return Err(Error::limit(
+                    crate::LimitKind::OutputBytes,
+                    points.len(),
+                    room,
+                ));
             }
         }
-        Ok(out)
+        let mut out = format!(
+            concat!(
+                r#"<c:lineChart{0}><c:grouping val="standard"/><c:varyColors val="0"/><c:ser>"#,
+                r#"<c:idx val="{2}"/><c:order val="{2}"/><c:tx><c:v>{3}</c:v></c:tx>"#,
+                r#"<c:spPr{0}{1}><></c:spPr>"#,
+                r#"<c:marker><c:symbol val="none"/></c:marker><c:val><c:numLit>"#,
+                r#"<c:formatCode>General</c:formatCode><c:ptCount val="{4}"/>{5}"#,
+                r#"</c:numLit></c:val><c:smooth val="0"/><c:extLst{0}>"#,
+                r#"<c:ext uri="{{C3380CC4-5D6E-409C-BE32-E72D297353CC}}">"#,
+                r#"<c16:uniqueId xmlns:c16="http://schemas.microsoft.com/office/drawing/2014/chart" val="{6}"/>"#,
+                r#"</c:ext></c:extLst></c:ser><c:dLbls><c:showLegendKey val="0"/>"#,
+                r#"<c:showVal val="0"/><c:showCatName val="0"/><c:showSerName val="0"/>"#,
+                r#"<c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>"#,
+                r#"<c:marker val="0"/><c:smooth val="0"/>"#,
+                r#"<c:axId val="{7}"/><c:axId val="{8}"/></c:lineChart>"#,
+            ),
+            chart_ns,
+            drawing_ns,
+            next,
+            crate::chart::writer::escaped_text(&self.label),
+            size,
+            points,
+            Self::ID,
+            x,
+            y,
+        );
+        let mut line = format!(
+            r#"<a:ln w="{}"><a:solidFill>{}</a:solidFill><a:prstDash val="{}"/></a:ln>"#,
+            self.width,
+            crate::chart::authoring::srgb(&self.color),
+            self.dash.as_str(),
+        );
+        if !standard {
+            // '<' in the literal label is always escaped above.
+            let rename = |text: String, from, to: &[u8]| {
+                text.replace(
+                    format!("<{from}:").as_str(),
+                    &format!("<{}", super::qname(to, "")),
+                )
+                .replace(
+                    format!("</{from}:").as_str(),
+                    &format!("</{}", super::qname(to, "")),
+                )
+            };
+            out = rename(out, "c", &c);
+            line = rename(line, "a", a.as_deref().unwrap_or(b"a"));
+        }
+        // Join the parts last, so that swapped prefixes cannot meet.
+        let (head, tail) = out.split_once("<>").ok_or_else(unsupported)?;
+        let out = [head, line.as_str(), tail].concat();
+        if out.len() > room {
+            return Err(Error::limit(crate::LimitKind::OutputBytes, out.len(), room));
+        }
+        Ok(out.into_bytes())
     }
 
     /// Insert the auxiliary group immediately after the data plots.
     ///
     /// # Errors
     /// Returns an error for an incompatible chart, missing axes or malformed part.
-    pub fn attach(&self, xml: &[u8], chart: &Chart) -> Result<Vec<u8>> {
-        self.attach_with_limit(xml, chart, Limits::DEFAULT.max_output_bytes)
+    pub fn attach(&self, xml: &[u8]) -> Result<Vec<u8>> {
+        let chart = read(xml)?;
+        let xml = self.attach_with_limit(xml, &chart, Limits::DEFAULT.max_output_bytes)?;
+        read(&xml)?;
+        Ok(xml)
     }
 
     pub(crate) fn attach_with_limit(
@@ -274,14 +254,7 @@ impl ReferenceLine {
     ) -> Result<Vec<u8>> {
         let doc = Document::parse(xml)?;
         let plot = doc.plot_area()?;
-        let last = doc
-            .direct(plot)
-            .filter(|&i| {
-                let n = doc.node(i);
-                n.local.ends_with(b"Chart") && doc.matches_namespace(n, C)
-            })
-            .last()
-            .ok_or_else(unsupported)?;
+        let last = slot::plots(&doc, plot).last().ok_or_else(unsupported)?;
         insert_at(
             xml,
             doc.node(last).end,

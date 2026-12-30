@@ -170,21 +170,18 @@ pub(super) fn take(chart: &mut Chart) -> std::result::Result<Option<Box<Target>>
         return Ok(None);
     };
     let (g, i) = slot.position();
-    let groups = &mut chart.plot_area.type_groups;
-    let group = groups[g].common_mut();
-    let line = group.series.remove(i);
-    if group.series.is_empty() {
-        groups.remove(g);
-    }
+    let line = &chart.plot_area.type_groups[g].common().series[i];
     let data = line.values.as_ref().ok_or(())?;
     let value = *data.values.first().ok_or(())?;
-    Ok(Some(Box::new(Target {
-        slot,
+    let target = Target {
         index: line.index,
         size: data.values.len(),
         value,
-        line: read_style(&line, value),
-    })))
+        line: read_style(line, value),
+        slot,
+    };
+    target.slot.remove(chart);
+    Ok(Some(Box::new(target)))
 }
 
 fn read_style(line: &litchi_drawingml::chart::Series, value: f64) -> Option<ReferenceLine> {
@@ -381,9 +378,6 @@ impl ChartEdit {
         }
         .unwrap_or_else(|| unchanged_data(plain));
         if !remove {
-            let chart =
-                litchi_drawingml::chart::reader::read(result.xml.as_slice(), &Limits::DEFAULT)
-                    .map_err(|e| super::parsed(e, "chart part"))?;
             result.xml = match saved {
                 Some(original) => {
                     let value = next
@@ -391,13 +385,11 @@ impl ChartEdit {
                         .map(|t| t.value)
                         .or_else(|| old.as_ref().map(|t| t.value))
                         .ok_or_else(unavailable)?;
-                    original.restore(&result.xml, &chart, value)
+                    original.restore(&result.xml, value)
                 },
-                None => next.ok_or_else(unavailable)?.attach(&result.xml, &chart),
+                None => next.ok_or_else(unavailable)?.attach(&result.xml),
             }
             .map_err(|_| unavailable())?;
-            litchi_drawingml::chart::reader::read(result.xml.as_slice(), &Limits::DEFAULT)
-                .map_err(|_| unavailable())?;
         }
         Ok((line_changed || result.xml != xml).then_some(result))
     }

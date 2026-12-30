@@ -129,10 +129,7 @@ pub struct Formatting {
 
 // These fragments are retained by the chart reader. Project just the
 // requested children, skipping unrelated effects, extensions and runs.
-pub(super) fn child<'a>(
-    reader: &mut NsReader<&'a [u8]>,
-    names: &[&[u8]],
-) -> Option<BytesStart<'a>> {
+fn child<'a>(reader: &mut NsReader<&'a [u8]>, names: &[&[u8]]) -> Option<BytesStart<'a>> {
     loop {
         match reader.read_resolved_event().ok()? {
             (ns, Event::Start(e)) => {
@@ -150,7 +147,7 @@ pub(super) fn child<'a>(
     }
 }
 
-pub(super) fn fragment(xml: &[u8]) -> Option<NsReader<&[u8]>> {
+fn fragment(xml: &[u8]) -> Option<NsReader<&[u8]>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().expand_empty_elements = true;
     loop {

@@ -13,4 +13,3 @@ mod presentation;
 mod series;
 
 pub(super) use document::write_chart_space;
-pub(super) use plot_area::write_line_chart;

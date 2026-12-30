@@ -28,45 +28,18 @@ pub struct SavedLine<'a> {
     prefix: Vec<u8>,
 }
 
-fn marked(s: &crate::chart::Series) -> Result<bool> {
-    use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
-    let Some(ext) = &s.extension_list else {
-        return Ok(false);
-    };
-    let xml = ext.as_xml();
-    if !xml
-        .windows(ReferenceLine::ID.len())
-        .any(|s| s == ReferenceLine::ID.as_bytes())
-    {
-        return Ok(false);
-    }
-    let mut reader = NsReader::from_reader(xml);
-    let mut found = false;
-    loop {
-        match reader.read_resolved_event().map_err(|_| unsupported())? {
-            (ResolveResult::Bound(ns), Event::Start(e) | Event::Empty(e))
-                if e.local_name().as_ref() == b"uniqueId"
-                    && ns.as_ref() == b"http://schemas.microsoft.com/office/drawing/2014/chart" =>
-            {
-                if found
-                    || e.try_get_attribute("val")
-                        .map_err(|_| unsupported())?
-                        .is_none_or(|a| a.value.as_ref() != ReferenceLine::ID.as_bytes())
-                {
-                    return Err(unsupported());
-                }
-                found = true;
-            },
-            (_, Event::Eof) => return found.then_some(true).ok_or_else(unsupported),
-            _ => {},
-        }
-    }
+// The identifier is reserved for this line, so its presence is sufficient.
+fn marked(s: &crate::chart::Series) -> bool {
+    s.extension_list.as_ref().is_some_and(|list| {
+        list.as_xml()
+            .windows(ReferenceLine::ID.len())
+            .any(|id| id == ReferenceLine::ID.as_bytes())
+    })
 }
 
 // OfficeCLI writes an unbound series with no categories, a hidden
 // marker, an explicit dash and a literal value repeated across the plot.
 fn office_line(s: &crate::chart::Series, plot: &crate::chart::plot_area::LineTypeGroup) -> bool {
-    use crate::chart::edit::formatting::{child, fragment};
     let hidden = match s.marker_symbol {
         Some(symbol) => symbol == crate::chart::types::MarkerStyle::None,
         None => !plot.marker,
@@ -83,14 +56,10 @@ fn office_line(s: &crate::chart::Series, plot: &crate::chart::plot_area::LineTyp
     {
         return false;
     }
-    let Some(mut reader) = s
-        .shape_properties
+    // Within a shape, only its outline has a preset dash.
+    s.shape_properties
         .as_ref()
-        .and_then(|sp| fragment(sp.as_xml()))
-    else {
-        return false;
-    };
-    child(&mut reader, &[b"ln"]).is_some() && child(&mut reader, &[b"prstDash"]).is_some()
+        .is_some_and(|sp| sp.as_xml().windows(8).any(|w| w == b"prstDash"))
 }
 
 impl ReferenceSlot {
@@ -104,7 +73,7 @@ impl ReferenceSlot {
         for (group, g) in groups.iter().enumerate() {
             let TypeGroup::Line(plot) = g else { continue };
             for (series, s) in plot.common.series.iter().enumerate() {
-                if marked(s)? {
+                if marked(s) {
                     let data = s.values.as_ref().ok_or_else(unsupported)?;
                     if data.source_ref.is_some()
                         || data.values.is_empty()
@@ -145,6 +114,16 @@ impl ReferenceSlot {
     #[must_use]
     pub fn position(&self) -> (usize, usize) {
         (self.group, self.series)
+    }
+
+    /// Remove the selected series from the model it was found in.
+    pub fn remove(&self, chart: &mut Chart) {
+        let groups = &mut chart.plot_area.type_groups;
+        let series = &mut groups[self.group].common_mut().series;
+        series.remove(self.series);
+        if series.is_empty() {
+            groups.remove(self.group);
+        }
     }
 
     /// Lift this series out of its source, retaining Office's spelling.
@@ -210,7 +189,7 @@ impl ReferenceSlot {
     }
 }
 
-fn plots(doc: &Document, plot: usize) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn plots(doc: &Document, plot: usize) -> impl Iterator<Item = usize> + '_ {
     doc.direct(plot).filter(|&i| {
         let n = doc.node(i);
         n.local.ends_with(b"Chart") && doc.matches_namespace(n, C)
@@ -222,7 +201,8 @@ impl SavedLine<'_> {
     ///
     /// # Errors
     /// The edited chart must still admit the line and have enough points.
-    pub fn restore(self, xml: &[u8], chart: &Chart, value: f64) -> Result<Vec<u8>> {
+    pub fn restore(self, xml: &[u8], value: f64) -> Result<Vec<u8>> {
+        let chart = &super::read(xml)?;
         let doc = Document::parse(xml)?;
         let plot = doc.plot_area()?;
         let (next, size) = super::layout(xml, chart, &doc)?;
@@ -303,6 +283,8 @@ impl SavedLine<'_> {
         } else {
             Some(apply_ranges(self.source, patches)?)
         };
-        insert_at(xml, at, part.as_deref().unwrap_or(self.source))
+        let xml = insert_at(xml, at, part.as_deref().unwrap_or(self.source))?;
+        super::read(&xml)?;
+        Ok(xml)
     }
 }
