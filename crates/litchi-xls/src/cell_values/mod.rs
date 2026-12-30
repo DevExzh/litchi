@@ -600,6 +600,7 @@ struct SourcePolicyFacts {
     public_worksheet_coverage: bool,
     protection: SourceProtectionPolicy,
     macro_free_workbook: bool,
+    has_vba_project: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -619,6 +620,8 @@ impl SourcePolicyFacts {
             public_worksheet_coverage: true,
             protection: workbook_protection_policy(workbook)?,
             macro_free_workbook: workbook_is_macro_free(workbook),
+            has_vba_project: workbook.vba_metadata().has_project_marker()
+                || workbook.vba_project_storage().is_some(),
         })
     }
 
@@ -4164,8 +4167,10 @@ impl Edit {
     ///
     /// Returns a typed name, ambiguity, workbook-protection, allocation, or finite-bound error.
     pub(crate) fn rename_sheet(&mut self, selector: Selector<'_>, name: &str) -> Result<()> {
-        let sheet = self.require_sheet(selector, "worksheet rename")?;
         structural::validate_sheet_name(name)?;
+        let Some(sheet) = self.source.resolve_sheet(selector)? else {
+            return self.rename_tab(selector, name, String::new());
+        };
         if self
             .source
             .inner
@@ -4369,10 +4374,13 @@ impl Edit {
     /// protection, macro-project, exclusivity or allocation refusal without
     /// staging.
     pub(crate) fn remove_sheet(&mut self, selector: Selector<'_>) -> Result<()> {
-        self.require_tab_edit(true)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         let position = resolve_tab(&catalog, selector)?;
         let tab = &catalog[position];
+        let xlm = tab.kind == 1
+            && !self.source.inner.source_policy.has_vba_project
+            && !catalog.iter().any(|tab| tab.kind == 6);
+        self.require_tab_edit(!xlm)?;
         tabs::require_untracked(&self.source)?;
         let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
@@ -4452,7 +4460,7 @@ impl Edit {
             )?;
             stream = &cleared;
         }
-        let mut workbook = tabs::rewrite(stream, &mut kind, template)?;
+        let mut workbook = tabs::rewrite(stream, &mut kind, template, &self.source)?;
         if let tabs::TabChangeKind::Remove { position, .. } = &kind {
             structural::discard::strings(&self.source, *position, &mut workbook)?;
         }
@@ -6188,6 +6196,30 @@ impl SemanticPatch {
                 movement.write(&mut forward, &mut inverse, &inverse_order);
                 (Ok(forward), Ok(inverse))
             },
+            tabs::TabChangeKind::Rename {
+                position,
+                name,
+                links,
+            } => {
+                let target = tabs::semantic_tab_target(*position);
+                let op = "tab.rename";
+                (
+                    PatchOperation::new(
+                        limits,
+                        op,
+                        target.clone(),
+                        preconditions(names(&change.source_names)),
+                        rename::value(name, &links.restore),
+                    ),
+                    PatchOperation::new(
+                        limits,
+                        op,
+                        target,
+                        preconditions(names(&change.target_names)),
+                        rename::value(&change.source_names[*position], &links.source),
+                    ),
+                )
+            },
             tabs::TabChangeKind::Insert {
                 position,
                 name,
@@ -7188,7 +7220,7 @@ fn reversible_pairs(patch: &SemanticPatch) -> Vec<(PatchOperation, PatchOperatio
 fn is_tab_operation(op: &str) -> bool {
     matches!(
         op,
-        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore"
+        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" | "tab.rename"
     )
 }
 
@@ -7322,7 +7354,7 @@ fn apply_semantic_operation(
                 Some(operation),
             )
         },
-        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {
+        "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" | "tab.rename" => {
             apply_tab_semantic(source, transaction, operation)
         },
         "row.layout" | "column.layout" => {
@@ -7391,6 +7423,11 @@ fn apply_tab_semantic(
             let movement = tabs::Movement::read(operation, &order)?;
             let order: Vec<_> = order.into_iter().map(Selector::from).collect();
             transaction.reorder(&order, movement)
+        },
+        "tab.rename" => {
+            let position = tabs::parse_semantic_tab_target(&operation.target)?;
+            let (name, restore) = rename::parse(&operation.value)?;
+            transaction.rename_tab(position.into(), name, restore.cloned().unwrap_or_default())
         },
         "sheet.insert" => {
             let position = tabs::parse_semantic_tab_target(&operation.target)?;

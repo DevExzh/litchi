@@ -83,6 +83,12 @@ pub(super) enum TabChangeKind {
         name: String,
         copy: Option<usize>,
     },
+    /// A chart or macro tab has no worksheet index.
+    Rename {
+        position: usize,
+        name: String,
+        links: Box<super::LinkSpellings>,
+    },
     /// The tab at source `position` removed.
     Remove {
         position: usize,
@@ -311,6 +317,7 @@ pub(super) fn rewrite(
     workbook: &[u8],
     kind: &mut TabChangeKind,
     template: Option<&Template>,
+    source: &super::Snapshot,
 ) -> Result<Vec<u8>> {
     let repaired = crate::sheet_features::repair_legacy_index(workbook);
     let workbook = repaired.as_deref().unwrap_or(workbook);
@@ -343,7 +350,23 @@ pub(super) fn rewrite(
         })
     };
     let mut movement = Movement::default();
-    match &*kind {
+    match kind {
+        TabChangeKind::Rename {
+            position,
+            name,
+            links,
+        } => {
+            let mut bytes = workbook.to_vec();
+            super::structural::rename_sheet(
+                &mut bytes,
+                source,
+                *position,
+                &tabs[*position].name,
+                name,
+                links,
+            )?;
+            return Ok(bytes);
+        },
         TabChangeKind::Reorder { order, .. } => {
             if order.len() != old_count {
                 return Err(Error::InvalidData(
@@ -351,7 +374,7 @@ pub(super) fn rewrite(
                 ));
             }
             let mut seen = vec![false; old_count];
-            for &index in order {
+            for &index in order.iter() {
                 if index >= old_count || std::mem::replace(&mut seen[index], true) {
                     return Err(Error::InvalidData(
                         "tab reorder contains an invalid or repeated tab".into(),
@@ -886,7 +909,7 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
         .transpose()?;
     if !matches!(
         (tab.kind, substream),
-        (0, Some(WORKSHEET_SUBSTREAM)) | (2, Some(0x0020))
+        (0, Some(WORKSHEET_SUBSTREAM)) | (1, Some(0x0040)) | (2, Some(0x0020))
     ) {
         return Err(Error::refused(
             RefusalKind::UnsupportedOperation,

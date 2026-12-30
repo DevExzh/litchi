@@ -9,6 +9,8 @@
 mod cell_moves;
 #[path = "xls_unified_structure/copy.rs"]
 mod copy;
+#[path = "xls_unified_structure/tabs.rs"]
+mod tabs;
 #[path = "xls_unified_structure/data_tables.rs"]
 mod data_tables;
 #[path = "xls_unified_structure/insert_results.rs"]

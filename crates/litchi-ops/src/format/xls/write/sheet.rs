@@ -234,13 +234,22 @@ pub(super) fn set_sheet_with_limits(
             let mut edit = package
                 .edit_sheet_visibility()
                 .map_err(native_value_error)?;
-            edit.set_visibility_batch(positions.iter().map(|&index| {
-                (
+            let keep_very_hidden = state == litchi_xls::SheetVisibility::Hidden
+                && props.as_slice()[0].0.eq_ignore_ascii_case("hidden");
+            for index in positions {
+                if keep_very_hidden
+                    && file.owner().workbook().sheet(index)?.is_some_and(|tab| {
+                        tab.visibility() == litchi_xls::SheetVisibility::VeryHidden
+                    })
+                {
+                    continue;
+                }
+                edit.set_visibility(
                     litchi_xls::sheet_visibility::Selector::Position(Position::new(index)),
                     state,
                 )
-            }))
-            .map_err(native_value_error)?;
+                .map_err(native_value_error)?;
+            }
             let native = edit.commit().map_err(native_value_error)?;
             let (package, patch) = native.into_parts();
             if patch.is_noop() {
@@ -267,9 +276,10 @@ pub(super) fn set_sheet_with_limits(
     let position = positions[0];
     super::super::structure::validate_sheet_name(file, Some(position), &name)?;
     if file
-        .worksheet_names()?
-        .get(position)
-        .is_some_and(|current| current == &name)
+        .owner()
+        .workbook()
+        .sheet(position)?
+        .is_some_and(|current| current.name() == name)
     {
         return no_op(file, limits);
     }
