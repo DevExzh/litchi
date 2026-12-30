@@ -432,3 +432,27 @@ fn removing_the_first_paragraph_keeps_the_table_entry_control() {
     assert_eq!(text(&edited, P), "AAA2.");
     assert_eq!(text(&edited, NEXT), "BBB1.");
 }
+
+#[test]
+fn a_group_ending_in_the_next_cell_suggests_setting_that_cell_text() {
+    let source = br"{\rtf1\trowd\cellx1000\cellx2000\pard\intbl {\b A\cell B} x\cell\row}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let second = "/body/tbl[1]/tr[1]/tc[2]";
+    for path in [NEXT, &format!("{NEXT}/r[1]")] {
+        let error = file
+            .set(path, Props::from_wire([("TeXt", "New")]))
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some("TeXt"));
+        assert!(
+            error.message().contains("set text on the whole cell"),
+            "{}",
+            error.message()
+        );
+    }
+    let changed = file
+        .set(second, Props::from_wire([("text", "New")]))
+        .unwrap();
+    assert_eq!(text(&changed, NEXT), "New");
+    assert_eq!(text(&changed, P), "A");
+    assert_eq!(prop(&changed, RUN, "bold"), "true");
+}

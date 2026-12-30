@@ -13,7 +13,7 @@ use std::ops::Range;
 #[cold]
 fn boundary() -> Error {
     Error::unsupported_source(
-        "this RTF cell shares controls with surrounding content. Save the table in Word before editing",
+        "this RTF cell shares controls with surrounding text, so set text on the whole cell instead",
     )
 }
 
