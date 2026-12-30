@@ -211,6 +211,18 @@ impl super::super::node::Node<'_> {
     ) -> Option<crate::Props<'static>> {
         let mut props = crate::Props::new();
         let sheet = self.sheet_position() as usize;
+        if let Some(view) = self.file().calc_view() {
+            let name = &self.sheet().ok()?.name;
+            for (i, key) in [(1, "zoom"), (2, "gridlines"), (4, "freeze")] {
+                let wire = crate::Key::wire(key);
+                match super::settings::sheet_value(view, name, i) {
+                    Some(Value::Int(n)) => props.push(wire, n.to_string()),
+                    Some(Value::Bool(b)) => props.push(wire, b),
+                    Some(Value::Text(cell)) => props.push(wire, cell.into_owned()),
+                    _ => continue,
+                };
+            }
+        }
         let layout = self.file().layout_index()?;
         for (rows, title, groups) in [
             (true, "printTitleRows", "rowGroups"),
