@@ -114,6 +114,35 @@ fn vertex_attributes(doc: &Value) -> Result<()> {
     Ok(())
 }
 
+// Only core texture slots of a material in use affect PowerPoint's PDF
+// export. Extension images are usable when the texture also has a source.
+pub(super) fn textures(doc: &Value, material: &Value) -> Result<()> {
+    let pbr = &material["pbrMetallicRoughness"];
+    for info in [
+        pbr.get("baseColorTexture"),
+        pbr.get("metallicRoughnessTexture"),
+        material.get("normalTexture"),
+        material.get("occlusionTexture"),
+        material.get("emissiveTexture"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let texture = list(doc, "textures")?
+            .get(index(&info["index"])?)
+            .ok_or_else(|| invalid("GLB material references a missing texture"))?;
+        let source = texture.get("source").ok_or_else(|| unsupported(
+            "PowerPoint needs a texture source. Export the GLB with PNG or JPEG textures, including fallbacks for WebP or KTX2.",
+        ))?;
+        if list(doc, "images")?.get(index(source)?).is_none() {
+            return Err(invalid(
+                "GLB texture references a missing image. Export with PNG or JPEG textures.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn resources(doc: &Value, bin: usize) -> Result<()> {
     let buffers = list(doc, "buffers")?;
     for entry in buffers.iter().chain(list(doc, "images")?) {

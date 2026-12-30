@@ -167,6 +167,8 @@ impl Fit {
         let scenes = list(&doc, "scenes")?;
         let meshes = list(&doc, "meshes")?;
         let accessors = list(&doc, "accessors")?;
+        let materials = list(&doc, "materials")?;
+        let mut checked = vec![false; materials.len()];
         let mut stack = Vec::new();
         let scene = match doc.get("scene") {
             Some(n) => scenes.get(index(n)?),
@@ -212,6 +214,15 @@ impl Fit {
                         0..=3 => continue,
                         4..=6 => {},
                         _ => return Err(invalid("invalid GLB primitive mode")),
+                    }
+                    if let Some(id) = part.get("material") {
+                        let i = index(id)?;
+                        let material = materials
+                            .get(i)
+                            .ok_or_else(|| invalid("missing GLB material"))?;
+                        if !std::mem::replace(&mut checked[i], true) {
+                            super::glb::textures(&doc, material)?;
+                        }
                     }
                     let position = &part["attributes"]["POSITION"];
                     let accessor = position

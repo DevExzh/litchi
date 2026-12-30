@@ -522,3 +522,58 @@ fn warning_skips_an_incompatible_replacement_but_keeps_the_existing_model() {
         assert_eq!(viewport(edited.file(), 1), viewport(&file, 1));
     }
 }
+
+#[test]
+fn used_textures_need_a_core_image_even_with_compression_extensions() {
+    let blank = new();
+    let file = add_glb(&blank, GLB).unwrap();
+    let (mut j, b) = triangle();
+    j["images"] = json!([{"uri":PNG}]);
+    for texture in [
+        json!({}),
+        json!({"extensions":{"EXT_texture_webp":{"source":0}}}),
+        json!({"extensions":{"KHR_texture_basisu":{"source":0}}}),
+    ] {
+        j["textures"] = json!([texture,{"source":0}]);
+        for material in [
+            json!({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}),
+            json!({"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}}),
+            json!({"normalTexture":{"index":0}}),
+            json!({"emissiveTexture":{"index":0}}),
+            json!({"occlusionTexture":{"index":0}}),
+        ] {
+            j["materials"] = json!([material,{"normalTexture":{"index":1}}]);
+            let data = source(&serde_json::to_vec(&j).unwrap(), &b);
+            let err = add_glb(&blank, &data).unwrap_err();
+            assert!(err.message().contains("PNG or JPEG"), "{err}");
+            let mut item = BatchItem::new("set");
+            item.path = Some(FIRST.into());
+            item.props = Some(Props::from_wire([
+                ("PaTh", data.as_str()),
+                ("name", "Retained"),
+            ]));
+            let edited = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(edited.value().warnings[0].property_wire(), Some("PaTh"));
+            assert_eq!(get(edited.file(), FIRST, "name"), "Retained");
+        }
+        j["meshes"][0]["primitives"][0]["material"] = json!(1);
+        add_glb(&blank, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
+        j["meshes"][0]["primitives"][0]["material"] = json!(0);
+        j["textures"][0]["source"] = json!(0);
+        add_glb(&blank, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
+    }
+}
+
+#[test]
+fn missing_texture_and_image_indices_are_bad_inputs() {
+    let (mut j, b) = triangle();
+    j["materials"][0]["normalTexture"] = json!({"index":1});
+    for (textures, expected) in [(json!([]), "texture"), (json!([{},{"source":2}]), "image")] {
+        j["textures"] = textures;
+        let error = add_glb(&new(), &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap_err();
+        assert!(error.message().contains(expected), "{error}");
+        assert_eq!(error.code(), Code::InvalidValue);
+    }
+}
