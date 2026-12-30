@@ -290,7 +290,7 @@ the current formatting alone would lose previous settings.
 
 To track a DOCX insertion, add a paragraph to `/body` or a run to a
 direct body paragraph without hyperlinks. A tracked addition cannot go
-inside a smart tag. Tracking is unavailable in cells,
+inside a smart tag. Tracked additions are unavailable in cells,
 headers, footers, notes and content controls. Supply `revision.author`
 alongside the usual text and formatting. For example, these commands add a paragraph and then
 append a run to the first paragraph.
@@ -332,6 +332,30 @@ text, even with one author. If that happens, use Reject All again to
 restore the original formatting. Changes by several authors at the end
 can require more than two passes. Litchi rejects both together with
 `action=reject` on `/revision`.
+
+To track a text or formatting change, supply the same revision metadata
+on `set`. Target a paragraph or run in the main document. Use `find`
+with `replace` for just the matching text, or with formatting alone to
+change the appearance of each match.
+
+```sh
+litchi set draft.docx '/body/p[1]/r[1]' --prop text="Revised wording" --prop revision.author=Ada
+litchi set draft.docx /body --prop find=April --prop replace=May --prop revision.author=Ada
+litchi set draft.docx '/body/p[2]' --prop align=center --prop revision.type=format --prop revision.author=Ada
+```
+
+For replacement text, omit `revision.type`. Word can show the new text
+as an insertion and the previous text as a deletion. A single edit can
+create several markers where the text spans runs. An explicit ID goes
+to the first new marker. Read run paths again after replacing text.
+Formatting changes keep the previous properties for rejection.
+`revision.type=format` is optional for formatting alone.
+
+A search at `/` also examines other stories. If a match lies in a header,
+footer or note, use `/body` to track just the main document. Review another
+author's insertion or pending formatting change before editing it. With
+`--unsupported warn`, a skipped tracking property can leave an ordinary
+edit. Use strict mode when tracking is required.
 
 To track a removal, supply revision metadata on a direct body paragraph
 or one of its runs. These commands mark a run and a paragraph for deletion
