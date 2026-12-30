@@ -353,74 +353,58 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn named_book() -> crate::Package {
+fn named_book() -> Result<crate::Package> {
     use crate::{
         Builder, Cell, CellValue,
         names::{Range, Scope},
     };
     let mut builder = Builder::new();
-    let mut data = Sheet::new("Data").unwrap();
+    let mut data = Sheet::new("Data")?;
     let mut row = crate::Row::new();
-    row.push_cell(Cell::empty()).unwrap();
-    row.push_cell(Cell::new(CellValue::Number(2.), "2"))
-        .unwrap();
-    let mut formula = Cell::repeated(CellValue::Number(2.), "2", 2).unwrap();
-    formula.set_formula("of:=Rate+SUM(Items)").unwrap();
-    row.push_cell(formula).unwrap();
-    data.push_row(row).unwrap();
-    builder.add_sheet(data).unwrap();
-    builder
-        .add_range(Range::new("Rate", "$Data.$B$1", Scope::Global).unwrap())
-        .unwrap();
+    row.push_cell(Cell::empty())?;
+    row.push_cell(Cell::new(CellValue::Number(2.), "2"))?;
+    let mut formula = Cell::repeated(CellValue::Number(2.), "2", 2)?;
+    formula.set_formula("of:=Rate+SUM(Items)")?;
+    row.push_cell(formula)?;
+    data.push_row(row)?;
+    builder.add_sheet(data)?;
+    builder.add_range(Range::new("Rate", "$Data.$B$1", Scope::Global)?)?;
     let mut items = crate::database_range::Range::new("Data.B2:Data.B4");
     items.name = Some("Items".into());
-    builder
-        .edit_database_ranges(|ranges| ranges.editor().add(items))
-        .unwrap();
-    crate::Package::from_bytes(builder.build().unwrap().as_bytes()).unwrap()
+    builder.edit_database_ranges(|ranges| ranges.editor().add(items))?;
+    Ok(crate::Package::from_bytes(builder.build()?.as_bytes())?)
 }
 
 #[test]
-fn unrelated_named_input_skips_the_splice_scan() {
-    let book = named_book();
-    let mut edit = book.edit().unwrap();
-    FULL_SCANS.set(0);
-    edit.worksheets(|w| {
-        w.set_cell(
-            "Data",
-            0,
-            0,
-            crate::Cell::new(crate::CellValue::Number(9.), "9"),
-        )
-        .map(drop)
-    })
-    .unwrap();
-    assert_eq!(FULL_SCANS.get(), 0);
-    let saved = edit.commit().unwrap().package().workbook().unwrap();
-    assert_eq!(saved.sheets()[0].cell(0, 3).unwrap().text, "2");
-    for row in [0, 3] {
-        let mut edit = book.edit().unwrap();
+fn unrelated_named_input_skips_the_splice_scan() -> Result<()> {
+    let book = named_book()?;
+    for (row, column, scans, display) in [(0, 0, 0, "2"), (0, 1, 1, ""), (3, 1, 1, "")] {
+        let mut edit = book.edit()?;
         FULL_SCANS.set(0);
         edit.worksheets(|w| {
             w.set_cell(
                 "Data",
                 row,
-                1,
+                column,
                 crate::Cell::new(crate::CellValue::Number(9.), "9"),
             )
             .map(drop)
-        })
-        .unwrap();
-        assert_eq!(FULL_SCANS.get(), 1);
-        let saved = edit.commit().unwrap().package().workbook().unwrap();
-        assert_eq!(saved.sheets()[0].cell(0, 3).unwrap().text, "");
+        })?;
+        assert_eq!(FULL_SCANS.get(), scans);
+        let saved = edit.commit()?.package().workbook()?;
+        assert_eq!(
+            saved.sheets()[0].cell(0, 3).map(|cell| cell.text.as_str()),
+            Some(display)
+        );
     }
+    Ok(())
 }
 
 #[test]
-fn adding_an_unused_sheet_skips_the_splice_scan() {
-    let mut edit = named_book().edit().unwrap();
+fn adding_an_unused_sheet_skips_the_splice_scan() -> Result<()> {
+    let mut edit = named_book()?.edit()?;
     FULL_SCANS.set(0);
-    edit.append_sheet(&Sheet::new("Extra").unwrap()).unwrap();
+    edit.append_sheet(&Sheet::new("Extra")?)?;
     assert_eq!(FULL_SCANS.get(), 0);
+    Ok(())
 }
