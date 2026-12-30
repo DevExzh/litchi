@@ -454,6 +454,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "extended.applicationVersion": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.lines": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.paragraphs": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -2563,6 +2581,18 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "matchedTable": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tableSource": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2666,13 +2696,17 @@
           "add": true,
           "set": false,
           "get": false
-        }
-      },
-      "propertyGaps": {
+        },
         "numberformat": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "column styles are not readable on the source-backed owner yet"
+          "type": "string",
+          "aliases": [
+            "numfmt",
+            "format"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2820,8 +2854,20 @@
         "totalsRowFunction": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalLabel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -6316,6 +6362,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "anchoredTo": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -7169,15 +7221,6 @@
     },
     {
       "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "structural-and-coalesced-commands",
-      "code": "unsupported_capability",
-      "followUp": "XLSX structure and native transaction coalescing",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "number-format-input-repair",
@@ -7238,60 +7281,6 @@
       "code": "unsupported_type",
       "followUp": "XLSX non-worksheet tab removal",
       "reason": "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",

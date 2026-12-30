@@ -2,6 +2,8 @@
 //! the scalar commands between them on the same sheet. Leave a trailing
 //! atomic cell run intact if another command could extend it.
 
+mod reads;
+
 #[cfg(feature = "xlsx")]
 use super::xlsx::Input;
 use super::{
@@ -82,6 +84,8 @@ impl<'i> Groups<'i> {
         edit: &mut Edit,
         options: &Options,
         results: &mut Vec<ItemResult>,
+        read_bytes: &mut usize,
+        history: &mut crate::transaction::ReadHistory,
     ) -> Result<Option<Indexed<'i>>> {
         let atomic = options.mode == BatchMode::Atomic;
         let limits = options.edit.semantic_limits_value();
@@ -95,6 +99,32 @@ impl<'i> Groups<'i> {
                 let Some(first) = source.next() else {
                     return Ok(None);
                 };
+                if first.0 < limits.max_operations()
+                    && matches!(results.last(), Some(ItemResult::Read(_)))
+                    && let Some(mut group) = reads::collect(&first, source, limits)
+                {
+                    group.insert(0, first);
+                    self.items = group.into_iter();
+                    // Keep any trailing unpaired set for ordinary dispatch.
+                    let count = self.items.len() / 2 * 2;
+                    if count >= 4 {
+                        results.try_reserve(count).map_err(|source| {
+                            crate::Error::from(TransactionError::Allocation { source })
+                                .with_item(results.len())
+                        })?;
+                        if reads::publish(
+                            edit,
+                            &self.items.as_slice()[..count],
+                            results,
+                            read_bytes,
+                        ) {
+                            self.items.nth(count - 1);
+                            edit.batch_revision(history)?;
+                            continue;
+                        }
+                    }
+                    return Ok(self.items.next());
+                }
                 if first.0 >= limits.max_operations() || (atomic && cell(&first.1)) {
                     return Ok(Some(first));
                 }

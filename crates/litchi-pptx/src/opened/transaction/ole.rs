@@ -203,12 +203,7 @@ pub(super) fn picture_xml(
 }
 
 fn relationship(conformance: Conformance, content: &ObjectContent) -> &'static str {
-    // PowerPoint dispatches on the container. Password-protected OOXML
-    // files have compound storage even though their name and MIME type stay.
-    let package = content
-        .bytes()
-        .starts_with(litchi_core::detection::utils::ZIP_SIGNATURE);
-    match (conformance, package) {
+    match (conformance, content.is_package()) {
         (Conformance::Strict, true) => rt::STRICT_PACKAGE,
         (Conformance::Strict, false) => rt::STRICT_OLE_OBJECT,
         (_, true) => rt::PACKAGE,

@@ -313,6 +313,17 @@ impl Run {
         self.base.remove_plan(target, limits)
     }
 
+    /// All reads can use the same published sheet only for one run of
+    /// distinct scalar values without table renames or format changes.
+    pub(crate) fn independent_values(&self, count: usize) -> bool {
+        self.items.len() == count
+            && self.seen.len() == count
+            && self.items.iter().all(|item| {
+                matches!(item.plan.action, Action::Set(_, None))
+                    && !matches!(&self.headers, Some(Some(headers)) if headers.holds(item.plan.target.reference))
+            })
+    }
+
     pub(crate) fn first_index(&self) -> Option<usize> {
         self.items.first().map(|item| item.index)
     }

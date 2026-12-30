@@ -23,7 +23,6 @@
 //! |---|---|---|
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Pptx::from_source_package` |
 //! | [`SourceMode::Eager`](crate::SourceMode::Eager), and paths elsewhere | eager `OpcPackage` | `Pptx::from_opc_package` |
-//! | `Locked::unlock` | decrypted package | `Pptx::from_package` |
 //!
 //! # Source freshness
 //!
@@ -308,7 +307,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
 /// Cloning is one reference-count increment; clones share the opened source,
 /// its indexed catalog and the cached metadata.
 #[derive(Clone)]
-pub struct Pptx(Arc<Opened<PptxState>>);
+pub struct Pptx(pub(super) Arc<Opened<PptxState>>);
 
 const _: () = {
     const fn assert_handle<T: Send + Sync + Clone>() {}
@@ -322,7 +321,7 @@ enum Resume {
     LastBlockRemoved,
 }
 
-struct PptxState {
+pub(super) struct PptxState {
     owner: PptxOwner,
     source_guard: Option<pptx::SourceBackedPresentation>,
     /// Core-properties metadata. Filled at open for the eager owner and on
@@ -622,7 +621,7 @@ impl Pptx {
 
     fn adopt_owner(&self, owner: PptxOwner, resumed: Option<Resume>) -> Self {
         let source_guard = self.eager_source_guard();
-        Self(Opened::new(PptxState {
+        Self(self.0.committed(PptxState {
             owner,
             resumed,
             source_guard,
@@ -644,7 +643,6 @@ impl Pptx {
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }))
-        .with_origin(self.origin())
     }
 
     pub(crate) fn write_to(&self, mut writer: impl Write) -> Result<()> {
@@ -797,6 +795,22 @@ impl Pptx {
         Ok(Self::from_source(presentation, options))
     }
 
+    /// The core and application properties of an owned package.
+    fn package_metadata(package: &opc::OpcPackage) -> Result<Option<Metadata>> {
+        // Building the presentation reads the same core properties and
+        // reports their repairs, so this read's report is not kept.
+        let metadata = litchi_ooxml_common::properties::read_with_report(
+            package,
+            &mut litchi_ooxml_common::leniency::ToleranceReport::default(),
+        )
+        .map_err(pptx::Error::from)?
+        .unwrap_or_default();
+        Ok(
+            Some(crate::format::metadata::with_app_props(metadata, package))
+                .filter(Metadata::has_data),
+        )
+    }
+
     /// Adopts the OPC package the eager detector already parsed
     /// (`DetectedFormat::Pptx`). The core properties are read now, as the
     /// facade does, and a properties part the reader rejects fails the open.
@@ -805,17 +819,7 @@ impl Pptx {
         options: &OpenOptions,
     ) -> Result<Self> {
         let ooxml_limits = package.read_limits();
-        // `Package::from_opc_package` reads the same core properties and
-        // folds their repairs into its own report, so this read's report is
-        // not kept.
-        let metadata = litchi_ooxml_common::properties::read_with_report(
-            &package,
-            &mut litchi_ooxml_common::leniency::ToleranceReport::default(),
-        )
-        .map_err(pptx::Error::from)?
-        .unwrap_or_default();
-        let metadata = Some(crate::format::metadata::with_app_props(metadata, &package))
-            .filter(Metadata::has_data);
+        let metadata = Self::package_metadata(&package)?;
         let package = pptx::Package::from_opc_package(package)?;
         Ok(Self::new(
             PptxOwner::Eager(Arc::new(package)),
@@ -827,21 +831,10 @@ impl Pptx {
 
     /// Adopts an owning package another route built, reading its core
     /// properties now as [`Self::from_opc_package`] does.
-    /// Creation adopts its canonical native graph here. `Locked::unlock`
-    /// also uses this route, retaining the leaf's encryption provenance.
+    /// Creation adopts its canonical native graph here.
     pub(crate) fn from_package(package: pptx::Package, options: &OpenOptions) -> Result<Self> {
         let ooxml_limits = package.opc()?.read_limits();
-        let metadata = litchi_ooxml_common::properties::read_with_report(
-            package.opc()?,
-            &mut litchi_ooxml_common::leniency::ToleranceReport::default(),
-        )
-        .map_err(pptx::Error::from)?
-        .unwrap_or_default();
-        let metadata = Some(crate::format::metadata::with_app_props(
-            metadata,
-            package.opc()?,
-        ))
-        .filter(Metadata::has_data);
+        let metadata = Self::package_metadata(package.opc()?)?;
         Ok(Self::new(
             PptxOwner::Eager(Arc::new(package)),
             OnceLock::from(metadata),
@@ -1132,9 +1125,13 @@ impl Pptx {
             if let Some(cached) = self.0.metadata.get() {
                 return Ok(cached.clone());
             }
-            let PptxOwner::Source(presentation) = &self.0.owner else {
-                // The eager owner filled the cell at open.
-                return Ok(None);
+            let presentation = match &self.0.owner {
+                PptxOwner::Source(presentation) => presentation,
+                PptxOwner::Eager(package) => {
+                    let metadata = Self::package_metadata(package.opc()?)?;
+                    let _ = self.0.metadata.set(metadata.clone());
+                    return Ok(metadata);
+                },
             };
             // A failed read is not cached, so a caller can retry. The repairs
             // this read applies are reported by `tolerance_report`.

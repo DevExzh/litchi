@@ -595,6 +595,7 @@ pub(crate) fn round_trip(timestamp: Timestamp) -> String {
 /// Fold the application properties of an eagerly opened package into
 /// open-time metadata. A malformed application part leaves those fields
 /// unset here; a metadata edit reads the part strictly and reports it.
+#[cfg(any(feature = "xlsb", feature = "pptx"))]
 pub(crate) fn with_app_props(mut metadata: Metadata, package: &litchi_opc::OpcPackage) -> Metadata {
     if let Ok(Some(app)) = properties::app::read(package) {
         app.project_into(&mut metadata);
@@ -603,6 +604,7 @@ pub(crate) fn with_app_props(mut metadata: Metadata, package: &litchi_opc::OpcPa
 }
 
 /// [`with_app_props`] over a source-backed package.
+#[cfg(any(test, feature = "xlsb", feature = "pptx"))]
 pub(crate) fn with_source_app_props(
     mut metadata: Metadata,
     package: &litchi_opc::SourceBackedPackage,

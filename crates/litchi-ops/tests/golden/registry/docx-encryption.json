@@ -214,6 +214,16 @@
           "set": false,
           "get": true
         },
+        "locale": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "docDefaults.font": {
           "type": "string",
           "constraint": {
@@ -3549,6 +3559,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "dirty": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         },
         "effective.size": {
           "type": "font-size",
@@ -14988,15 +15004,6 @@
       "subject": "operation",
       "verb": "batch",
       "element": "document",
-      "context": "read-and-extended-commands",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
       "context": "non-v2-dump-metadata",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
@@ -15028,78 +15035,6 @@
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
       "reason": "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "unlocked-encrypted-owner",
-      "code": "unsupported_capability",
-      "followUp": "DOCX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "document",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",
