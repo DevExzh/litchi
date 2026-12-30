@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
 - ODT tables keep merged cells intact when rows are added or removed. Rows with horizontal merges can move within their table.
 - DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
-- XLSX, XLSB, DOCX and PPTX charts support fills, outlines, slice offsets and markers on the first six points of the first series, plus marker symbols for the first three series.
+- In ordinary XLSX, XLSB, DOCX and PPTX charts, you can format the first six points of the first series without losing their other styling and choose marker symbols for the first three series.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
