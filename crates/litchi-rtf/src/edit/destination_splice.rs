@@ -589,6 +589,7 @@ pub(super) fn encode_text(text: &str, paragraphs: bool, output: &mut Vec<u8>) ->
 #[derive(Default)]
 struct Overrides<'a> {
     cells: HashMap<(usize, usize, usize), &'a str>,
+    moved_fields: Vec<usize>,
     stories: HashMap<(usize, usize, usize), &'a str>,
     notes: HashMap<usize, &'a str>,
     comments: HashMap<usize, &'a str>,
@@ -645,6 +646,34 @@ pub(super) fn verify_cell(
 ) -> Result<(), Error> {
     let mut targets = Overrides::default();
     targets.cells.insert(key, text);
+    // The body run editor already checked the change of text in this
+    // cell. Its field offsets move with that text, but no other field can.
+    if !source.fields().is_empty() {
+        super::run_fields::verify(source, candidate)?;
+        let indices = |p: &Package| -> Result<Vec<usize>, Error> {
+            let (t, r, c) = key;
+            let cell = p
+                .tables()
+                .get(t)
+                .and_then(|t| t.rows().get(r))
+                .and_then(|r| r.cells().get(c))
+                .ok_or(Error::PatchConflict)?;
+            Ok(cell
+                .story_events()
+                .iter()
+                .filter_map(|event| match event {
+                    crate::CellStoryEvent::Field(field) => Some(field.field_index),
+                    _ => None,
+                })
+                .collect())
+        };
+        targets.moved_fields = indices(source)?;
+        if targets.moved_fields != indices(candidate)? {
+            return Err(Error::unsupported_source(
+                "the edit would move a field outside its RTF cell",
+            ));
+        }
+    }
     verify(source, candidate, &targets)
 }
 
@@ -805,10 +834,12 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
             .fields()
             .iter()
             .zip(candidate.fields())
-            .all(|(left, right)| {
+            .enumerate()
+            .all(|(i, (left, right))| {
                 left.instruction == right.instruction
                     && left.result == right.result
-                    && left.position == right.position
+                    && (left.position == right.position
+                        || overrides.moved_fields.binary_search(&i).is_ok())
             });
     if !annotations_equal
         || !fields_equal

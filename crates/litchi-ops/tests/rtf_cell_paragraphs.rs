@@ -339,6 +339,26 @@ fn empty_cell_text_is_delimited_after_table_controls() {
 }
 
 #[test]
+fn changing_the_run_before_a_field_moves_only_that_field() {
+    let f=open_bytes(br#"{\rtf1\trowd\cellx1000\cellx2000\pard\intbl See {\field{\*\fldinst HYPERLINK "http://x.y/"}{\fldrslt link}} end\cell Page {\field{\*\fldinst PAGE}{\fldrslt 1}}\cell\row}"#.as_slice()).unwrap();
+    for value in ["Look here ", ""] {
+        let edited = if value.is_empty() {
+            f.remove(RUN)
+        } else {
+            f.set(RUN, Props::from_wire([("text", value)]))
+        }
+        .unwrap();
+        assert_eq!(text(&edited, NEXT), text(&f, NEXT));
+        assert_eq!(text(&edited, P), format!("{value} end"));
+        assert!(
+            String::from_utf8(edited.to_bytes().unwrap())
+                .unwrap()
+                .contains(r#"{\field{\*\fldinst HYPERLINK "http://x.y/"}{\fldrslt link}}"#)
+        );
+    }
+}
+
+#[test]
 fn removing_a_paragraph_preserves_the_preceding_cell_word() {
     let f = open_bytes(
         include_bytes!(
