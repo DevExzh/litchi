@@ -8,6 +8,8 @@ use std::{
     io::{Cursor, Read as _},
 };
 
+#[path = "transfers/ranges.rs"]
+mod ranges;
 #[path = "transfers/related.rs"]
 mod related;
 

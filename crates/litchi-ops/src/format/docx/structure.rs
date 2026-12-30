@@ -3,6 +3,7 @@
 
 mod copy;
 pub(super) use copy::Reserved;
+mod cut;
 mod fragments;
 mod overrides;
 
@@ -472,7 +473,17 @@ impl Docx {
         placement: Placement<'q>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let result = self.move_inner(path, placement, limits.max_snapshot_bytes());
+        let budget = limits.max_snapshot_bytes();
+        let result = self
+            .move_inner(path.clone(), placement.clone(), budget)
+            .or_else(|error| {
+                if !cut::partial(&error) {
+                    return Err(error);
+                }
+                let cut = self.cut_boundaries(&path, None, budget)?;
+                let moved = cut.file().move_inner(path, placement, budget)?;
+                cut.with_overrides(moved)
+            });
         self.owner().finish(result)
     }
 
@@ -563,7 +574,17 @@ impl Docx {
         b: PathArg<'q>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let result = self.swap_inner(a, b, limits.max_snapshot_bytes());
+        let budget = limits.max_snapshot_bytes();
+        let result = self
+            .swap_inner(a.clone(), b.clone(), budget)
+            .or_else(|error| {
+                if !cut::partial(&error) {
+                    return Err(error);
+                }
+                let cut = self.cut_boundaries(&a, Some(&b), budget)?;
+                let moved = cut.file().swap_inner(a, b, budget)?;
+                cut.with_overrides(moved)
+            });
         self.owner().finish(result)
     }
 
