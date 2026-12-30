@@ -60,7 +60,7 @@ pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
 pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
-pub use resources::RunTables;
+pub use resources::{ListEntry, RunTables};
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
 pub use table::{BodyTables, TableChange, TableFormat, TableTarget};
@@ -3437,7 +3437,9 @@ impl Edit {
                     .unwrap_or_default()
             };
             let mut after = inherited;
-            let format = insertion.format.map(|patch| patch.resolved(&inherited));
+            let format = insertion
+                .format
+                .map(|patch| patch.style_defaults(&self.source).resolved(&inherited));
             if let Some(patch) = format {
                 if patch.font.is_some() && patch.selected_font().is_some() {
                     return Err(Error::unsupported_source(
@@ -5867,6 +5869,7 @@ fn commit_body_run_formats(
         source_run.protection.check(false)?;
         let changed = RunFormatPatch::changed_from(*before, *after);
         if source_run.protection == run_fields::Protection::WholeEntry
+            || changed.style.is_some()
             || changed.font.is_some()
             || changed.color.is_some()
             || changed.highlight.is_some()
@@ -5983,6 +5986,9 @@ fn ordinary_run_insertion_source_offsets(
                     run: *run,
                     count: run_count,
                 })?;
+            if candidate.protection == run_fields::Protection::FieldResult {
+                candidate.protection.check(true)?;
+            }
             let outside = candidate.protection == run_fields::Protection::WholeEntry;
             if *run < run_count {
                 if candidate.protection == run_fields::Protection::InsideEntry {
@@ -6039,7 +6045,7 @@ fn commit_body_run_insertions(
                 ..
             },
         ] if paragraph_run_counts.get(*paragraph) == Some(run) => {
-            paragraph_format::replay_end(&edit.source, *paragraph, *run == 0)
+            paragraph_format::replay_end(&edit.source, *paragraph)
         },
         _ => None,
     };
@@ -6059,8 +6065,8 @@ fn commit_body_run_insertions(
                 _ => Err(Error::Internal("unexpected RTF replay insertion")),
             })
             .collect::<Result<Vec<_>, _>>()?
-    } else if let Some((offset, _)) = &replay_end {
-        vec![(*offset, false)]
+    } else if let Some(offset) = replay_end {
+        vec![(offset, false)]
     } else {
         ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?
     };
@@ -6104,9 +6110,6 @@ fn commit_body_run_insertions(
             edit.source.limits(),
         )?;
         replacements.push((*source_offset..*source_offset, encoded));
-    }
-    if let Some((_, Some(separator))) = replay_end {
-        replacements.push((separator, Vec::new()));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
@@ -6554,6 +6557,7 @@ fn encoded_run_format_controls(
 ) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
     for (word, value) in [
+        ("cs", patch.style),
         ("f", patch.font.filter(|_| patch.selected_font().is_none())),
         ("cf", patch.color),
         ("highlight", patch.highlight),

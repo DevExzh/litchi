@@ -267,7 +267,7 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
 
 // Count both sides of each publication. This only decides when to try
 // replay and how far to retreat after a refusal, never which cells to drop.
-fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut bytes = 4096usize;
     let mut total = 0usize;
     let mut group = PictureWork::default();

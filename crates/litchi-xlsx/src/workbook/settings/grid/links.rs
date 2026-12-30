@@ -13,6 +13,16 @@ pub(super) fn alternate(bytes: &[u8]) -> bool {
 
 impl Shift<'_> {
     pub(super) fn links(self, bytes: &[u8], sheet: &str, local: Option<bool>) -> GridResult<()> {
+        self.check_links(bytes, sheet, local, local == Some(true) && alternate(bytes))
+    }
+
+    pub(super) fn check_links(
+        self,
+        bytes: &[u8],
+        sheet: &str,
+        local: Option<bool>,
+        stationary: bool,
+    ) -> GridResult<()> {
         let mut reader = Reader::from_reader(bytes);
         let step = [(
             self,
@@ -34,7 +44,6 @@ impl Shift<'_> {
         let mut sparkline = None;
         let mut root = false;
         let mut depth = 0usize;
-        let stationary = local == Some(true) && alternate(bytes);
         loop {
             let start = bytes.len() - reader.get_ref().len();
             let event = reader.read_event().map_err(|_| INVALID)?;
@@ -71,10 +80,12 @@ impl Shift<'_> {
                     self.marker(&bytes[start..bytes.len() - reader.get_ref().len()], 0)?;
                 if self
                     .bounds()
-                    .is_some_and(|(lo, hi)| (lo..=hi).contains(&across))
+                    .is_none_or(|(lo, hi)| (lo..=hi).contains(&across))
                     && at >= self.at
                 {
-                    return Err("cell shift intersects a control or alternate drawing anchor");
+                    return Err(
+                        "the edit intersects a control or alternate drawing anchor. Move that object first",
+                    );
                 }
                 continue;
             }

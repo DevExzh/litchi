@@ -157,7 +157,7 @@ impl<'q> QueryArg<'q> {
     /// As [`IntoQuery::into_query`].
     pub fn parse(text: &'q str) -> Result<Self> {
         Ok(Self {
-            held: Held::Query(Query::parse(text)?),
+            held: Held::Query(super::metadata::parse(text)?),
             text: Some(text),
             raw: false,
         })
