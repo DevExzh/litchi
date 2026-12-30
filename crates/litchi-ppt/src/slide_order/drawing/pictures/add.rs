@@ -37,25 +37,7 @@ impl Transaction {
         let host = Host::read(before, self.working.limits)?;
         blank::validate_shape(&self.working, persist, host.drawing)?;
         let (document, id) = next_id(self.working.document.bytes(), host.drawing)?;
-        let store = match source {
-            PictureSource::File(bytes) => {
-                let (kind, payload) =
-                    blip::picture_payload(&bytes).map_err(super::Error::Refused)?;
-                let geometry = kind.is_meta().then(|| geometry(kind, &bytes, anchor));
-                FillStore::register_payloads(
-                    &reader,
-                    &[Some((kind, Cow::Borrowed(payload)))],
-                    geometry,
-                )?
-            },
-            PictureSource::Stored(slot) => {
-                reader.image(slot)?.ok_or_else(missing)?;
-                FillStore {
-                    slots: vec![slot.into()],
-                    ..Default::default()
-                }
-            },
-        };
+        let store = FillStore::for_frame(&reader, anchor, &source)?;
         let shape = escher::UserShapeData {
             shape_type: ShapeKind::PictureFrame.to_escher_type(),
             x: emu(i64::from(anchor.left())),
@@ -92,6 +74,34 @@ impl Transaction {
             return Err(missing());
         }
         Ok(Target::new(slide, Position::new(shapes.len() - 1)))
+    }
+}
+
+impl FillStore {
+    pub(super) fn for_frame(
+        reader: &crate::Presentation,
+        anchor: Anchor,
+        source: &PictureSource,
+    ) -> Result<Self> {
+        Ok(match source {
+            PictureSource::File(bytes) => {
+                let (kind, payload) =
+                    blip::picture_payload(bytes).map_err(super::Error::Refused)?;
+                let geometry = kind.is_meta().then(|| geometry(kind, bytes, anchor));
+                FillStore::register_payloads(
+                    reader,
+                    &[Some((kind, Cow::Borrowed(payload)))],
+                    geometry,
+                )?
+            },
+            PictureSource::Stored(slot) => {
+                reader.image(*slot)?.ok_or_else(missing)?;
+                FillStore {
+                    slots: vec![(*slot).into()],
+                    ..Default::default()
+                }
+            },
+        })
     }
 }
 
