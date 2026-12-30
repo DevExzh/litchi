@@ -212,10 +212,12 @@ litchi move report.rtf '/body/p[2]/r[2]' --to '/body/p[1]' --index 0
 ```
 
 When a picture, field, numbered note or bookmark lies between runs, setting
-paragraph text fills each run up to its original character count. The last
-run takes the rest. Replacing `EastWest` with `BlueGreen` keeps a
-picture after the fourth character, between `Blue` and `Green`. For a custom
-note mark, edit the runs on each side separately.
+paragraph text fills each visible run up to its original character count.
+The last visible run takes the rest. Replacing `EastWest` with `BlueGreen`
+keeps a picture after the fourth character, between `Blue` and `Green`.
+For a custom note mark, edit the runs on each side separately. When the
+run boundaries at a bookmark are unclear, the bookmark markers remain
+but the text they enclose can change.
 
 Body edits preserve the transport of compressed RTF documents.
 Cell, header and note text can span several character formatting groups.
