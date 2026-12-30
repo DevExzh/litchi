@@ -211,3 +211,62 @@ fn first_block_in_second_section_follows_the_break() {
     let text = doc.text().unwrap();
     assert!(text.contains("\u{c}Item\u{7}"));
 }
+
+#[test]
+fn copied_word_reply_points_to_the_copy_even_after_moving_it() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-review-controls.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let copied = file
+        .add("/body", litchi_ops::NewNode::copy_from("/body/p[6]"))
+        .unwrap();
+    for file in [
+        &copied.file,
+        &copied
+            .file
+            .move_to("/body/p[10]", litchi_ops::Placement::Start)
+            .unwrap(),
+    ] {
+        let doc = Package::from_bytes(&file.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        let comments = doc.comments().unwrap();
+        assert_eq!(comments.len(), 4);
+        for i in [0, 2] {
+            assert_eq!(
+                comments[i + 1].extended_metadata.unwrap().parent_index,
+                Some(i)
+            );
+            assert_eq!(comments[i].range_start, comments[i + 1].range_start);
+            assert!(comments[i + 1].text.contains("MODERN_REPLY_003"));
+        }
+        assert_ne!(comments[0].bookmark_tag, comments[2].bookmark_tag);
+    }
+}
+
+#[test]
+fn removing_the_last_note_and_comment_keeps_the_required_mark() {
+    let mut builder = Builder::new();
+    builder.add_paragraph("Top").unwrap();
+    let package = builder.build().unwrap();
+    let mut edit = package.edit().unwrap();
+    let mut note = StoryParagraph::default();
+    note.text = "Footnote";
+    edit.insert_note(3, false, &note).unwrap();
+    edit.insert_comment(
+        CpRange::new(0, 1).unwrap(),
+        CommentUpdate {
+            author: Some("May"),
+            text: Some("Review"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let package = edit.commit().unwrap().into_package();
+    let mut edit = package.edit().unwrap();
+    edit.remove_paragraph(litchi_core::Position::new(0))
+        .unwrap();
+    let saved = edit.commit().unwrap().into_package().document();
+    assert_eq!(saved.text().unwrap(), "\r");
+    assert_eq!(saved.comment_count(), 0);
+    assert_eq!(saved.footnote_count(), 0);
+}

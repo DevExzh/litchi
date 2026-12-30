@@ -132,36 +132,50 @@ pub(in crate::format::doc) fn move_table(
     placement: &Placement<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    use litchi_doc::StoryBlockKind as Block;
     let doc = node.doc;
     let Item::Table(table) = node.item() else {
         return Err(unsupported("select a DOC table"));
     };
-    let nav = Nav::new(doc);
     let blocks = doc.reader()?.body_blocks()?;
-    let position = |n: &Node<'_>| {
-        let kind = match n.item() {
-            Item::Table(_) => Block::Table,
-            Item::BodyParagraph { .. } => Block::Paragraph,
-            _ => {
-                return Err(unsupported(
-                    "choose a DOC body paragraph or table as the anchor",
-                ));
-            },
-        };
-        blocks
-            .get_kind(kind, Position::new(ordinal(n)?))
-            .map(|b| b.position())
-            .ok_or_else(|| unsupported("missing DOC body block"))
+    let from = block(&blocks, node)?.position();
+    let gap = body_gap(doc, &blocks, placement, Some(from))?;
+    limit(LimitKind::Operations, 1, limits.max_operations())?;
+    let mut edit = doc.native_edit(limits)?;
+    edit.move_table(table, blocks.get(Position::new(gap)).as_ref())
+        .map_err(rows::failure)?;
+    doc.publish(edit, 1, limits)
+}
+
+fn block(blocks: &litchi_doc::StoryBlocks<'_>, n: &Node<'_>) -> Result<litchi_doc::StoryBlock> {
+    use litchi_doc::StoryBlockKind as Block;
+    let kind = match n.item() {
+        Item::Table(_) => Block::Table,
+        Item::BodyParagraph { .. } => Block::Paragraph,
+        _ => {
+            return Err(unsupported(
+                "choose a DOC body paragraph or table as the anchor",
+            ));
+        },
     };
-    let from = position(node)?;
-    let numbered = |i: usize| i.saturating_add(usize::from(i > from));
+    blocks
+        .get_kind(kind, Position::new(ordinal(n)?))
+        .ok_or_else(|| unsupported("missing DOC body block"))
+}
+
+fn body_gap(
+    doc: &super::Doc,
+    blocks: &litchi_doc::StoryBlocks<'_>,
+    placement: &Placement<'_>,
+    from: Option<usize>,
+) -> Result<usize> {
+    let nav = Nav::new(doc);
+    let numbered = |i: usize| i.saturating_add(usize::from(from.is_some_and(|f| i > f)));
     let gap = match placement {
         Placement::Start => 0,
         Placement::End => blocks.len(),
         Placement::Position(p) => numbered(p.get()),
         Placement::Before(path) | Placement::After(path) => {
-            position(&crate::path::resolve::get(&nav, path)?)?
+            block(blocks, &crate::path::resolve::get(&nav, path)?)?.position()
                 + usize::from(matches!(placement, Placement::After(_)))
         },
         Placement::Into(path, index) => {
@@ -176,14 +190,71 @@ pub(in crate::format::doc) fn move_table(
             Code::OutOfRange,
             format!(
                 "DOC table index must be in the range 0 to {}",
-                blocks.len().saturating_sub(1)
+                blocks.len().saturating_sub(usize::from(from.is_some()))
             ),
         )
         .with_format(FileFormat::Doc));
     }
+
+    Ok(gap)
+}
+
+pub(super) fn copy_body(
+    parent: &Node<'_>,
+    source: &Node<'_>,
+    node: &crate::NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<(WriteCommit, litchi_core::selector::Path<'static>)> {
+    use litchi_core::selector::{Path, Predicate, Step};
+    use litchi_doc::StoryBlockKind as Block;
+    if parent.element_kind() != super::Kind::Body {
+        return Err(unsupported(
+            "copy a DOC paragraph or table directly under the body",
+        ));
+    }
+    if let Some((key, _)) = node.props().iter().next() {
+        return Err(super::edit::unsupported_property(
+            key.as_str(),
+            "set properties on the copied DOC block after adding it",
+        ));
+    }
+    let doc = parent.doc;
+    let blocks = doc.reader()?.body_blocks()?;
+    let source = block(&blocks, source)?;
+    let placement = node.placement().unwrap_or(&Placement::End);
+    let gap = match (source.kind(), placement) {
+        (Block::Paragraph, Placement::Position(p)) => {
+            let count = blocks.count(Block::Paragraph);
+            if p.get() > count {
+                return Err(Error::new(
+                    Code::OutOfRange,
+                    format!("DOC paragraph index must be in the range 0 to {count}"),
+                )
+                .with_format(FileFormat::Doc));
+            }
+
+            blocks
+                .get_kind(Block::Paragraph, *p)
+                .map_or(blocks.len(), |b| b.position())
+        },
+        _ => body_gap(doc, &blocks, placement, None)?,
+    };
+    let kind = source.kind();
+    let index = blocks.iter().take(gap).filter(|b| b.kind() == kind).count();
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     let mut edit = doc.native_edit(limits)?;
-    edit.move_table(table, blocks.get(Position::new(gap)).as_ref())
+    edit.copy_body_block(&source, blocks.get(Position::new(gap)).as_ref())
         .map_err(rows::failure)?;
-    doc.publish(edit, 1, limits)
+    let commit = doc.publish(edit, 1, limits)?;
+    if commit.after.reader()?.body_blocks()?.count(kind) != blocks.count(kind) + 1 {
+        return Err(unsupported(
+            "choose a DOC position that keeps the copy separate",
+        ));
+    }
+    let name = if kind == Block::Table { "tbl" } else { "p" };
+    let path = Path::from_steps([
+        Step::new("body"),
+        Step::new(name).with(Predicate::Index(Position::new(index))),
+    ]);
+    Ok((commit, path))
 }
