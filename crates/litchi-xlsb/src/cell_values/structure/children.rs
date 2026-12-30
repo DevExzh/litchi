@@ -229,7 +229,7 @@ fn xml_for_scan(data: &[u8]) -> Result<Cow<'_, [u8]>> {
         }
     });
     for ch in char::decode_utf16(words) {
-        text.push(ch.map_err(|_| Error::Encoding("invalid UTF-16 XML"))?);
+        text.push(ch.map_err(|_error| Error::Encoding("invalid UTF-16 XML"))?);
     }
     Ok(Cow::Owned(text.into_bytes()))
 }

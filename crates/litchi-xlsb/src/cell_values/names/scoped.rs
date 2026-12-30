@@ -63,12 +63,10 @@ impl Scoped {
             )
             .parse()?;
             if !dropped_tables.is_empty()
-                && tokens.iter().any(|token| match token {
-                    Token::TableReference(r) => {
-                        r.list_index.is_some_and(|id| dropped_tables.contains(&id))
-                    },
-                    Token::Unknown(_) => true,
-                    _ => false,
+                && tokens.iter().any(|token| {
+                    matches!(token, Token::Unknown(_))
+                        || matches!(token, Token::TableReference(r)
+                            if r.list_index.is_some_and(|id| dropped_tables.contains(&id)))
                 })
             {
                 return Err(Error::refused(
