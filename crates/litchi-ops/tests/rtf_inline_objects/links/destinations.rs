@@ -465,12 +465,17 @@ fn shape_text_belongs_at_the_drawing_offset_in_the_label() {
 #[test]
 fn dump_never_turns_deleted_shape_text_into_plain_text() {
     let shape = r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt Gone}}}";
-    for result in [
-        format!(r"{{\deleted {shape}}}Tail"),
-        shape.replace("Gone", r"{\deleted Gone}{\revised New}"),
+    for (result, expected) in [
+        (format!(r"{{\deleted {shape}}}Tail"), "Tail"),
+        (
+            shape.replace("Gone", r"{\deleted Gone}{\revised New}"),
+            "New",
+        ),
     ] {
         let raw = source(&result).replace(" tail\\par}", "\\par}");
-        let dump = open_bytes(raw.as_bytes()).unwrap().dump().unwrap();
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        assert_eq!(label(&file), expected);
+        let dump = file.dump().unwrap();
         assert!(
             dump.warnings()
                 .iter()

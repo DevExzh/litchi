@@ -123,14 +123,13 @@ pub(crate) struct TextProvenance {
         std::collections::BTreeMap<crate::review::DeletionStory, Vec<crate::review::DeletedRun>>,
 }
 
-/// A visibility or deletion run. Offsets are UTF-8 bytes in the complete
+/// A visibility run. Offsets are UTF-8 bytes in the current
 /// field result. Unmarked, visible results require no additional storage.
 #[derive(Debug, Clone)]
 pub(crate) struct LinkRange {
     pub(crate) field: u16,
     pub(crate) bytes: Range<u32>,
-    pub(crate) hidden: Option<bool>,
-    pub(crate) deleted: bool,
+    pub(crate) hidden: bool,
 }
 
 /// One contiguous piece of field text. Ranges refer to the parser transport.
@@ -153,7 +152,6 @@ pub(crate) enum LinkPart {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LinkFormat {
-    pub(crate) deleted: bool,
     pub(crate) font: Option<u16>,
     pub(crate) color: Option<u16>,
     pub(crate) size: Option<std::num::NonZeroU16>,
@@ -166,7 +164,6 @@ impl LinkFormat {
     pub(crate) fn inherited(f: crate::Formatting) -> Self {
         let plain = crate::Formatting::default();
         Self {
-            deleted: false,
             font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
             color: (f.color_ref != plain.color_ref).then_some(f.color_ref),
             size: (f.font_size != plain.font_size).then_some(f.font_size),

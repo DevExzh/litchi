@@ -147,16 +147,6 @@ impl Capture {
     }
 
     pub(super) fn drawing(&mut self, capture: &mut super::DrawingStoryCapture<'_>) {
-        if capture.link_deletion.is_some() || self.format.deleted {
-            // A drawing occupies a zero-width position in the cached text.
-            let at = capture.story_offset as u32;
-            self.ranges.push(LinkRange {
-                field: 0,
-                bytes: at..at,
-                hidden: None,
-                deleted: true,
-            });
-        }
         for token in [capture.link_deletion.take(), capture.link_insertion.take()]
             .into_iter()
             .flatten()
@@ -175,9 +165,10 @@ impl Capture {
 
     pub(super) fn empty_label(&self, len: usize) -> bool {
         len == 0
-            || self.ranges.first().is_some_and(|r| {
-                r.hidden == Some(true) && r.bytes.start == 0 && r.bytes.end as usize == len
-            })
+            || self
+                .ranges
+                .first()
+                .is_some_and(|r| r.hidden && r.bytes.start == 0 && r.bytes.end as usize == len)
     }
 
     pub(super) fn start(
@@ -249,12 +240,9 @@ impl Capture {
             // Preserve the complete cache for conversion. Record ranges as
             // the decoder appends text, before discarding editable spans.
             let hidden = self.visibility.hidden();
-            let hidden = (hidden || self.inherited_hidden).then_some(hidden);
-            let deleted = self.format.deleted;
-            if !self.object_metadata() && (hidden.is_some() || deleted) {
+            if !self.object_metadata() && (hidden || self.inherited_hidden) {
                 if let Some(last) = self.ranges.last_mut()
                     && last.hidden == hidden
-                    && last.deleted == deleted
                     && last.bytes.end as usize == before
                 {
                     last.bytes.end = after as u32;
@@ -263,7 +251,6 @@ impl Capture {
                         field: 0,
                         bytes: before as u32..after as u32,
                         hidden,
-                        deleted,
                     });
                 }
             }
@@ -365,22 +352,14 @@ impl Capture {
         let f = &mut self.format;
         match *word {
             ControlWord::Plain => {
-                *f = LinkFormat {
-                    deleted: f.deleted,
-                    ..LinkFormat::default()
-                };
+                *f = LinkFormat::default();
                 self.loss.control(word, token, self.stack.len());
             },
             ControlWord::Hidden(_) => {
                 self.loss.control(word, token, self.stack.len());
             },
-            ControlWord::Deleted(value) => {
-                f.deleted = value;
-                if value {
-                    self.loss.omit(token);
-                }
-            },
-            ControlWord::Revised(true) => self.loss.omit(token),
+            ControlWord::Deleted(true) | ControlWord::Revised(true) => self.loss.omit(token),
+            ControlWord::Deleted(false) => {},
             // These describe the revision or destination, never the run.
             ControlWord::RevisionAuthor(_)
             | ControlWord::DeletedRevisionAuthor(_)

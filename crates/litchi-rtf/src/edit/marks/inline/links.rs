@@ -52,26 +52,17 @@ impl Package {
     ) -> impl Iterator<Item = (Range<usize>, bool)> + '_ {
         self.link_ranges(index)
             .iter()
-            .filter_map(|r| Some((r.bytes.start as usize..r.bytes.end as usize, r.hidden?)))
+            .map(|r| (r.bytes.start as usize..r.bytes.end as usize, r.hidden))
     }
 
     /// Displayed label, excluding hidden and deleted runs.
     #[must_use]
     pub fn hyperlink_label(&self, index: usize) -> Option<Cow<'_, str>> {
-        self.label(index, false)
-    }
-
-    /// Displayed label suitable for replay without tracked-change markup.
-    pub fn hyperlink_replay_text(&self, index: usize) -> Option<Cow<'_, str>> {
-        self.label(index, true)
-    }
-
-    fn label(&self, index: usize, replay: bool) -> Option<Cow<'_, str>> {
         let field = self.fields().get(index)?;
         let mut omit = self
             .link_ranges(index)
             .iter()
-            .filter(|r| r.hidden == Some(true) || replay && r.deleted)
+            .filter(|r| r.hidden)
             .peekable();
         if omit.peek().is_none() {
             return Some(field.hyperlink_text());
@@ -85,10 +76,6 @@ impl Package {
             .chain(std::iter::once((field.result.len(), "")))
         {
             while let Some(r) = omit.next_if(|r| r.bytes.start as usize <= pos) {
-                if replay && r.deleted && !field.result_events.is_empty() {
-                    // A drawing at a deletion boundary cannot be flattened safely.
-                    return None;
-                }
                 if at < r.bytes.start as usize {
                     text.push_str(field.result.get(at..r.bytes.start as usize)?);
                 }
@@ -103,28 +90,26 @@ impl Package {
         Some(Cow::Owned(text))
     }
 
+    /// Displayed label suitable for replay without tracked-change markup.
+    #[must_use]
+    pub fn hyperlink_replay_text(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.hyperlink_label(index)
+    }
+
     /// Character properties of just the runs kept by [Self::hyperlink_replay_text].
     pub fn hyperlink_replay_formats(
         &self,
         index: usize,
     ) -> impl Iterator<Item = RunFormatPatch> + '_ {
-        self.link_formats(index, false)
+        self.hyperlink_formats(index)
     }
 
     /// Character properties of each displayed run of a hyperlink, by field index.
     pub fn hyperlink_formats(&self, index: usize) -> impl Iterator<Item = RunFormatPatch> + '_ {
-        self.link_formats(index, true)
-    }
-
-    fn link_formats(
-        &self,
-        index: usize,
-        keep_deleted: bool,
-    ) -> impl Iterator<Item = RunFormatPatch> + '_ {
         self.link_spans(index)
             .iter()
             .filter_map(move |s| match s.part {
-                LinkPart::Text(f) if keep_deleted || !f.deleted => Some(f.patch()),
+                LinkPart::Text(f) => Some(f.patch()),
                 _ => None,
             })
     }
