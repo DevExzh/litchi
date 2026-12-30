@@ -118,3 +118,113 @@ fn a_new_sheet_goes_between_the_last_one_and_the_names() {
     let xml = part(&new.must().file, "content.xml");
     assert!(ordered(&xml, &["\"Other\"", "\"New\"", GLOBAL]), "{xml}");
 }
+
+#[test]
+fn local_and_workbook_expressions_keep_their_owner_and_base() {
+    use super::prop;
+    use litchi_ops::BatchMode;
+    for file in [super::workbook(), super::calc()] {
+        let sheet = prop(&file, "/sheet[1]", "name").unwrap();
+        let base = format!("${sheet}.$D$4");
+        let file = file
+            .add(
+                "/",
+                NewNode::wire("namedrange")
+                    .prop(Key::wire("name"), "Rate")
+                    .prop(Key::wire("ref"), "=1+2")
+                    .prop(Key::wire("baseCell"), base.clone()),
+            )
+            .must()
+            .file;
+        let path = "/namedrange[Rate]";
+        let change = props! {Key::wire("scope")=>sheet.clone(),Key::wire("ref")=>"=3+4"};
+        let edit = file.edit(|tx| tx.set(path, change.clone())).must();
+        let scoped = edit.file();
+        for (key, want) in [("ref", "of:=3+4"), ("scope", &sheet), ("baseCell", &base)] {
+            assert_eq!(prop(scoped, path, key).as_deref(), Some(want));
+        }
+        assert_eq!(
+            scoped.set(path, change).must().to_bytes().must(),
+            scoped.to_bytes().must()
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(scoped)
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let dump = scoped.dump().must();
+            let replay = super::workbook().batch(dump.items(), mode).must();
+            assert_eq!(prop(replay.file(), path, "baseCell"), Some(base.clone()));
+            assert_eq!(prop(replay.file(), path, "scope"), Some(sheet.clone()));
+        }
+        let global = scoped
+            .set(
+                path,
+                props! {Key::wire("name")=>"Cost",Key::wire("scope")=>"workbook"},
+            )
+            .must();
+        assert_eq!(
+            prop(&global, "/namedrange[Cost]", "scope").as_deref(),
+            Some("workbook")
+        );
+        assert_eq!(
+            global
+                .remove("/namedrange[Cost]")
+                .must()
+                .query("namedrange")
+                .must()
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn renaming_local_references_respects_shadowing_literals_and_functions() {
+    let rows = r#"<table:table-row><table:table-cell table:formula="of:=$$Rate+Rate+LEN(&quot;Rate&quot;)+RATE (1;2;3)" office:value-type="float" office:value="30"/></table:table-row>"#;
+    let other = r#"<table:table-row><table:table-cell table:formula="of:=Rate" office:value-type="float" office:value="2"/></table:table-row>"#;
+    let local = r#"<table:named-expressions><table:named-expression table:name="Rate" table:expression="1+1"/></table:named-expressions>"#;
+    let file = input("", "", rows, local, local);
+    let file =
+        super::structure::packed(&part(&file, "content.xml").replace("<table:table-row/>", other))
+            .must();
+    let changed = file
+        .set("/namedrange[1]", props! {Key::wire("name")=>"Cost"})
+        .must();
+    let xml = part(&changed, "content.xml");
+    assert!(
+        xml.contains("$$Cost+Cost+LEN(&quot;Rate&quot;)+RATE (1;2;3)"),
+        "{xml}"
+    );
+    assert!(xml.contains("table:formula=\"of:=Rate\""));
+    assert!(!xml.contains("office:value=\"30\""));
+    assert!(xml.contains("office:value=\"2\""));
+}
+
+#[test]
+fn qualified_references_follow_the_local_name_only() {
+    let local = r#"<table:named-expressions><table:named-range table:name="Rate" table:cell-range-address="$S.$B$1"/></table:named-expressions>"#;
+    let global = local.replace("$B$1", "$A$1");
+    let other = r#"<table:table-row><table:table-cell table:formula="of:=$'S'.Rate+$$Rate"/></table:table-row>"#;
+    let book = input("", "", ROWS, local, &global);
+    let book =
+        super::structure::packed(&part(&book, "content.xml").replace("<table:table-row/>", other))
+            .must();
+    for (index, expected) in [(1, "of:=$'S'.Cost+$$Rate"), (2, "of:=$'S'.Rate+$$Cost")] {
+        let file = book
+            .set(
+                &format!("/namedrange[{index}]"),
+                props! {Key::wire("name")=>"Cost"},
+            )
+            .must();
+        assert_eq!(
+            super::prop(&file, "/Other/A1", "formula").as_deref(),
+            Some(expected)
+        );
+    }
+}

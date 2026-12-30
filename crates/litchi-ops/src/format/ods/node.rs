@@ -700,8 +700,15 @@ impl<'a> Props<'a> {
                 NamedRangeKey::Ref => {
                     Some(Value::Text(Cow::Borrowed(definition_reference(definition))))
                 },
+                NamedRangeKey::Base => Some(Value::Text(Cow::Borrowed(match definition {
+                    Definition::Range(range) => range.base_cell_address.as_deref()?,
+                    Definition::Expression(expr) => expr.base_cell_address.as_deref()?,
+                }))),
                 NamedRangeKey::Scope => Some(Value::Text(match definition.scope() {
                     Scope::Global => Cow::Borrowed("workbook"),
+                    Scope::Sheet(name) if name.eq_ignore_ascii_case("workbook") => {
+                        Cow::Owned(format!("'{name}'"))
+                    },
                     Scope::Sheet(name) => Cow::Borrowed(name.as_str()),
                 })),
             },

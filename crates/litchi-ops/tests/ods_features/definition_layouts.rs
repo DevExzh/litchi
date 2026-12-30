@@ -110,8 +110,7 @@ fn edits_of_packages_work_in_every_layout() {
 #[test]
 fn edits_of_flat_files_work_in_every_layout() {
     for (layout, spell) in LAYOUTS {
-        // A flat file shows no names to change.
-        for (change, apply) in &CHANGES[..3] {
+        for (change, apply) in CHANGES {
             let what = format!("{layout}, {change}");
             let xml = spell(&content("document", true, GLOBAL, LOCAL));
             let old = litchi_ops::open_bytes(xml.into_bytes()).must();
