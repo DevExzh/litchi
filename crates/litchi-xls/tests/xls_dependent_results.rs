@@ -328,3 +328,21 @@ fn saved_clear_and_remove_restore_rk_inputs_and_their_dependents() {
         );
     }
 }
+
+#[test]
+fn empty_recalculation_marker_is_not_a_saved_string() {
+    use litchi_core::sheet::{Cell as _, CellValue};
+    let mut edit = workbook().edit().unwrap();
+    edit.insert_formula(0, Reference::new(0, 14).unwrap(), "A1*A2*A3")
+        .unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    let formula = changed
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap()
+        .get_cell(0, 14)
+        .unwrap();
+    assert_eq!(formula.value(), &CellValue::Empty);
+    assert_eq!(formula.display_formula(), Some("A1*A2*A3"));
+}

@@ -240,7 +240,7 @@ fn real_fixture_number_commit_reopens_and_preserves_other_streams() {
         .unwrap()
         .get_cell(2, 7)
         .unwrap();
-    assert_eq!(dependent.value(), &CellValue::String(String::new()));
+    assert_eq!(dependent.value(), &CellValue::Empty);
     assert!(dependent.formula_metadata().unwrap().always_calculate());
     let cell = reopened
         .xls_worksheet(parsed_index)

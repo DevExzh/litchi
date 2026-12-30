@@ -278,7 +278,7 @@ fn check_results(file: &File, sheet: usize, expected: &[(u32, u32, f64)]) {
         if let CellValue::Float(actual) = cell.value() {
             assert_eq!(*actual, value, "{:?}", cell.formula());
         } else {
-            assert_eq!(cell.value(), &CellValue::String(String::new()));
+            assert_eq!(cell.value(), &CellValue::Empty);
             assert!(cell.formula_metadata().unwrap().always_calculate());
         }
     }

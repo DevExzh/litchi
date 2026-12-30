@@ -226,10 +226,7 @@ fn native_cell_edit_preserves_calculation_view_records_and_other_cells() {
                 (name.as_str(), c.row(), c.column()),
                 ("Sheet1", 2, 4) | ("Sheet1", 6, 2 | 4) | ("Sheet1", 23, 2) | ("Sheet2", 3 | 4, 2)
             ) {
-                assert_eq!(
-                    other.value(),
-                    &litchi_core::sheet::CellValue::String(String::new())
-                );
+                assert_eq!(other.value(), &litchi_core::sheet::CellValue::Empty);
                 assert!(other.formula_metadata().unwrap().always_calculate());
             } else {
                 assert_eq!(c.value(), other.value());
