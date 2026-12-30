@@ -25,7 +25,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use super::paragraph::named as name_eq;
 mod add;
 pub(crate) use add::{add_command, add_with_limits};
-use add::{paragraph_path, run_add_position, run_add_properties, run_path, run_sibling_position};
+use add::{paragraph_path, run_add_properties, run_path};
 mod targets;
 use targets::{MutationTargets, resolve_mutation_targets};
 mod appearance;

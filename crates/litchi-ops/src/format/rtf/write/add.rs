@@ -265,7 +265,7 @@ pub(super) fn run_add_properties<'a>(
     ))
 }
 
-pub(super) fn run_add_position(
+fn run_add_position(
     file: &Rtf,
     paragraph: Position,
     count: usize,
@@ -308,7 +308,7 @@ pub(super) fn run_add_position(
     Ok(position)
 }
 
-pub(super) fn run_sibling_position(node: Node<'_>, paragraph: Position) -> Result<usize> {
+fn run_sibling_position(node: Node<'_>, paragraph: Position) -> Result<usize> {
     if node.element_kind() != Kind::Run || node.paragraph_position() != Some(paragraph) {
         return Err(Error::new(
             Code::UnsupportedType,
