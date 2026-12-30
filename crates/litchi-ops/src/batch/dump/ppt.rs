@@ -129,8 +129,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         }
         let mut has_drawings = false;
         let mut front = pictures.on_slide(replayed).then(Vec::new);
-        let shapes = page.shapes()?;
-        for (at, shape) in shapes.iter().enumerate() {
+        for (at, shape) in page.shapes()?.iter().enumerate() {
             if let ShapeEnum::Table(table) = shape {
                 if tables.collect(replayed, table, &mut losses)
                     && let Some(order) = &mut front
@@ -146,7 +145,6 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             order.reverse();
         }
         if has_drawings {
-            tables.finish_slide(replayed, shapes, &mut losses);
             let drawings = match &mut drawings {
                 Some(drawings) => drawings,
                 slot => slot.insert(Drawings::new(placeholder::crowded(reader))?),
@@ -234,7 +232,8 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     for command in commands {
         keep(out, &mut history, &mut losses, command);
     }
-    let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
+    let complete =
+        drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses, &mut tables));
     let tables_complete = tables.write_plain(out, &mut history, &mut losses);
     pictures.write(
         reader,

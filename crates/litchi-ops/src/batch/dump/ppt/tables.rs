@@ -43,24 +43,14 @@ impl Tables {
         }
     }
 
-    // Connector rules block structural edits on their own slide.
-    pub(super) fn finish_slide(
-        &mut self,
-        slide: usize,
-        shapes: &[litchi_ppt::shapes::ShapeEnum<'_>],
-        losses: &mut Losses,
-    ) {
-        if self.merged.last().is_some_and(|g| g.slide == slide)
-            && shapes.iter().any(crate::format::ppt::is_connector)
+    // Structural edits cannot run on a slide with connector rules.
+    pub(super) fn connected(&mut self, slide: usize, losses: &mut Losses) {
+        let first = self.merged.partition_point(|grid| grid.slide < slide);
+        for grid in self.merged[first..]
+            .iter_mut()
+            .take_while(|grid| grid.slide == slide)
         {
-            for grid in self
-                .merged
-                .iter_mut()
-                .rev()
-                .take_while(|g| g.slide == slide)
-            {
-                grid.merges.clear();
-            }
+            grid.merges.clear();
             losses.add(Loss::Merges);
         }
     }
@@ -391,5 +381,59 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
                 "2"
             );
         }
+    }
+}
+
+#[test]
+fn a_free_connector_does_not_block_merged_cell_replay() {
+    use crate::{Key, NewNode, props};
+    let deck = crate::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "A,,C;,,D;E,F,G"),
+        )
+        .unwrap()
+        .file;
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let merged = deck
+        .set(
+            cell,
+            props! {Key::wire("colspan")=>2,Key::wire("rowspan")=>2},
+        )
+        .unwrap();
+    let connector = NewNode::wire("connector")
+        .prop(Key::wire("x"), "2pt")
+        .prop(Key::wire("y"), "4pt")
+        .prop(Key::wire("width"), "20pt")
+        .prop(Key::wire("height"), "30pt");
+    let deck = merged.add("/slide[1]", connector).unwrap().file;
+    let dump = deck.dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("leaves out table merges"))
+    );
+    for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+        let saved = crate::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        let corner = saved.file().get(cell).unwrap();
+        assert_eq!(
+            corner
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "rowspan")
+                .unwrap()
+                .to_string(),
+            "2"
+        );
+        assert_eq!(saved.file().query("connector").unwrap().count(), 1);
     }
 }
