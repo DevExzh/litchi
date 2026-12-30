@@ -24,6 +24,21 @@ pub(crate) fn unicode_text_group(tokens: &[Token<'_>], open: usize) -> bool {
 }
 
 impl<'a> Parser<'a> {
+    // Hex escapes are decoded into their own text token. Word writes a
+    // literal semicolon in a style name as \'3b.
+    pub(super) fn append_style_text(&self, name: &mut String, text: &str, complete: &mut bool) {
+        if text.contains(';')
+            && self
+                .source
+                .and_then(|s| s.get(self.token_offset(self.pos)..))
+                .is_some_and(|s| s.starts_with(r"\'"))
+        {
+            name.push_str(text);
+        } else {
+            Self::append_style_name(name, text, complete);
+        }
+    }
+
     pub(super) fn scoped_table_text(&mut self, skip: i32) -> crate::Result<String> {
         self.pos += 1;
         let mut value = DeferredText::default();

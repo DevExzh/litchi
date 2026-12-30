@@ -79,3 +79,11 @@ fn alternate_font_name_resumes_after_nested_unicode() {
         assert_eq!(font.name, "Arial");
     }
 }
+
+#[test]
+fn an_escaped_semicolon_is_part_of_the_style_name() {
+    let input = r"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1 A\'3bB;}{\s2 A\'3b\'43;}}Body}";
+    let doc = Tree::parse(input, Default::default()).unwrap();
+    assert_eq!(doc.stylesheet().styles()[1].name, "A;B");
+    assert_eq!(doc.stylesheet().styles()[2].name, "A;C");
+}
