@@ -637,6 +637,24 @@ fn skinned_bounds_use_joint_world_and_inverse_bind_transforms() {
     let expected = fit(&xml(&add_glb(&f, GLB).unwrap(), 1));
     let actual = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
     assert_eq!(fit(&xml(&actual, 1)), expected);
+    let end = b.len();
+    for (w, ok) in [
+        (0.99999994f32, true),
+        (1.00001, true),
+        (0.99, false),
+        (f32::NAN, false),
+    ] {
+        b[end - 4..].copy_from_slice(&w.to_le_bytes());
+        let result = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b));
+        assert_eq!(result.is_ok(), ok, "{w}");
+    }
+    b[end - 4..].copy_from_slice(&1_f32.to_le_bytes());
+    j["nodes"][1] = json!({"matrix":[1,0,0,0.000001,0,1,0,0,0,0,1,0,1,0,0,0.99999994]});
+    let noisy = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
+    assert_eq!(fit(&xml(&noisy, 1)), expected);
+    j["nodes"][1]["matrix"][3] = json!(0.01);
+    assert!(add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).is_err());
+    j["nodes"][1] = json!({"translation":[1,0,0]});
     j["skins"][0]["joints"] = json!([1, 2]);
     let err = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap_err();
     assert!(err.message().contains("skin"), "{err}");

@@ -9,24 +9,34 @@ const IDENTITY: Matrix = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]];
 const EMU_PER_METRE: f64 = 36_000_000.;
 
 fn numbers<const N: usize>(value: &Value) -> Result<[f64; N]> {
-    let Some(values) = value.as_array().filter(|v| v.len() == N) else {
+    let mut out = [0.; N];
+    fill(value, &mut out)?;
+    Ok(out)
+}
+
+fn fill(value: &Value, out: &mut [f64]) -> Result<()> {
+    let Some(values) = value.as_array().filter(|v| v.len() == out.len()) else {
         return Err(invalid(
             "missing or invalid GLB transform or POSITION bounds",
         ));
     };
-    let mut out = [0.; N];
     for (slot, n) in out.iter_mut().zip(values) {
         *slot = n
             .as_f64()
             .ok_or_else(|| invalid("non-numeric GLB transform or POSITION bound"))?;
     }
-    Ok(out)
+    Ok(())
+}
+
+// Float32 exporters can round the homogeneous row of an affine matrix.
+fn affine(m: &[f64; 16]) -> bool {
+    m[3].abs() <= 1e-4 && m[7].abs() <= 1e-4 && m[11].abs() <= 1e-4 && (m[15] - 1.).abs() <= 1e-4
 }
 
 fn transform(node: &Value) -> Result<Matrix> {
     if let Some(matrix) = node.get("matrix") {
         let m = numbers::<16>(matrix)?;
-        if [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.]
+        if !affine(&m)
             || ["translation", "rotation", "scale"]
                 .iter()
                 .any(|k| node.get(k).is_some())
@@ -123,7 +133,7 @@ fn inverse_bind(doc: &Value, bin: &[u8], skin: &Value, count: usize, i: usize) -
     for (slot, raw) in m.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *slot = f64::from(f32::from_le_bytes(*raw));
     }
-    if [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.] || !m.iter().all(|v| v.is_finite()) {
+    if !affine(&m) || !m.iter().all(|v| v.is_finite()) {
         return Err(bad());
     }
     Ok(std::array::from_fn(|r| {
