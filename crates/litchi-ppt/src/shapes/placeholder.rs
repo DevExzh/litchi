@@ -403,6 +403,16 @@ impl<'a> Placeholder<'a> {
         Ok(())
     }
 
+    /// The placeholder's text including outer spaces and manual breaks.
+    /// For multiple text atoms this is the same aggregate as the display text.
+    #[must_use]
+    pub fn untrimmed_text(&self) -> &str {
+        match &self.container.text_content {
+            super::shape::ShapeText::Padded(text) => text,
+            text => text.paragraphs(),
+        }
+    }
+
     pub(crate) fn paragraph_text(&self) -> &str {
         self.container.text_content.paragraphs()
     }
