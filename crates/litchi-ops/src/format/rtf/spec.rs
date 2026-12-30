@@ -1158,7 +1158,13 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
     element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
-    parents: &[Kind::Body, Kind::Header, Kind::Footer],
+    parents: &[
+        Kind::Body,
+        Kind::Header,
+        Kind::Footer,
+        Kind::Footnote,
+        Kind::Endnote,
+    ],
     children: &[
         Kind::Run,
         Kind::Hyperlink,
@@ -1167,7 +1173,13 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Break,
     ],
     identities: &[],
-    paths: &["/body/p[N]", "/header[N]/p[M]", "/footer[N]/p[M]"],
+    paths: &[
+        "/body/p[N]",
+        "/header[N]/p[M]",
+        "/footer[N]/p[M]",
+        "/footnote[N]/p[M]",
+        "/endnote[N]/p[M]",
+    ],
     props: PARAGRAPH_PROPS,
     gap: None,
 };
@@ -1229,9 +1241,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 K::Table,
                 "table",
                 &["table", "tbl"],
-                &[K::Body],
+                &[K::Body, K::Header, K::Footer, K::Footnote, K::Endnote],
                 &[K::Row],
-                &["/body/tbl[N]"],
+                &[
+                    "/body/tbl[N]",
+                    "/header[N]/tbl[M]",
+                    "/footer[N]/tbl[M]",
+                    "/footnote[N]/tbl[M]",
+                    "/endnote[N]/tbl[M]",
+                ],
                 TABLE_PROPS,
             ),
             element(
@@ -1690,24 +1708,14 @@ const fn operation_gap(
     }
 }
 
-const RICH_RUN: &str = "RTF rich run preservation";
 const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
 const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
-const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
 const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "run",
-        "native-source-closure",
-        RICH_RUN,
-        "A detached field result cannot be edited as a run, so select the text beside it or correct the field in Word.",
-    ),
+pub(crate) static WRITE_GAPS: [GapSpec; 6] = [
     operation_gap(
         crate::Code::UnsupportedProperty,
         "set",
@@ -1715,38 +1723,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
         "native-source-closure",
         RICH_PARAGRAPH,
         "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "remove",
-        "paragraph",
-        "native-source-closure",
-        RICH_PARAGRAPH,
-        "A paragraph with unrecognized RTF commands cannot be removed safely, so clear its text instead.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "add",
-        "paragraph",
-        "native-source-closure",
-        RICH_PARAGRAPH,
-        "If a missing final paragraph mark prevents insertion, add the mark in Word and try again.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "swap",
-        "body",
-        "native-source-closure",
-        RICH_PARAGRAPH,
-        "If the last paragraph has no clear boundary, add a paragraph mark in Word before swapping it.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "remove",
-        "run",
-        "native-source-closure",
-        RICH_RUN,
-        "A detached field result cannot be removed as a run, so delete the result in Word.",
     ),
     operation_gap(
         crate::Code::UnsupportedPath,
@@ -1771,22 +1747,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 13] = [
         "native-table-structure",
         TABLE_EDITOR,
         "Table formatting requires explicit unmerged rows, so unmerge the cells and remove nested tables first.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "header",
-        "native-source-closure",
-        STORY_EDITOR,
-        "A header or footer with several paragraphs cannot be replaced as a whole, so set each paragraph separately.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "footnote",
-        "native-source-closure",
-        STORY_EDITOR,
-        "A note containing drawings, fields or page breaks cannot be replaced as plain text, so simplify the note in Word first.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,
