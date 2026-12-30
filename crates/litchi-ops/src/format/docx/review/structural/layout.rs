@@ -55,6 +55,43 @@ impl Index<'_> {
         Ok(())
     }
 
+    // Word keeps a fixed preferred table width and apportions it over
+    // the surviving grid columns. Keep tcW as the cell's preferred width.
+    fn fit_columns(&self, table: usize, kept: &[usize], edits: &mut Edits) -> Result<()> {
+        let width = |i| {
+            self.attr(i, b"w")
+                .and_then(|x| x.parse::<u32>().ok())
+                .map(u128::from)
+        };
+        let Some(total) = self
+            .child(table, "tblPr")
+            .and_then(|p| self.child(p, "tblW"))
+            .filter(|&w| self.attr(w, b"type") == Some("dxa"))
+            .and_then(width)
+            .filter(|&w| w > 0)
+        else {
+            return Ok(());
+        };
+        let Some(sum) = kept
+            .iter()
+            .map(|&i| width(i))
+            .sum::<Option<u128>>()
+            .filter(|&w| w > 0 && w != total)
+        else {
+            return Ok(());
+        };
+        let (mut consumed, mut allocated) = (0, 0);
+        for &i in kept {
+            let col = &self.elements[i];
+            consumed += width(i).expect("grid widths checked above");
+            let end = (consumed * total + sum / 2) / sum;
+            let attr = word_attribute(self.xml, col.start, col.namespace(), b"w")?;
+            edits.push((attr, (end - allocated).to_string().into_bytes()));
+            allocated = end;
+        }
+        Ok(())
+    }
+
     pub(super) fn settle_cells(
         &self,
         table: usize,
@@ -87,6 +124,7 @@ impl Index<'_> {
                 columns = Some(drop_at);
             }
             if let Some(columns) = columns {
+                let mut kept = Vec::new();
                 for (n, i) in self
                     .children(grid)
                     .filter(|i| self.elements[*i].kind == "gridCol")
@@ -97,9 +135,11 @@ impl Index<'_> {
                         .is_some_and(|r| r.contains(&n))
                     {
                         edits.push((self.elements[i].range(), Vec::new()));
+                    } else {
+                        kept.push(i);
                     }
                 }
-                return Ok(());
+                return self.fit_columns(table, &kept, edits);
             }
         }
         let width = self.child(table, "tblGrid").map_or(0, |grid| {

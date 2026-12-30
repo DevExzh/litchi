@@ -66,6 +66,8 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"p" => "p",
         b"body" => "body",
         b"tbl" => "tbl",
+        b"tblPr" => "tblPr",
+        b"tblW" => "tblW",
         b"tblGrid" => "tblGrid",
         b"gridCol" => "gridCol",
         b"gridBefore" => "gridBefore",
@@ -159,7 +161,8 @@ impl<'a> Index<'a> {
                         if selected.contains_key(&at)
                             || matches!(
                                 kind,
-                                "gridCol"
+                                "tblW"
+                                    | "gridCol"
                                     | "tcW"
                                     | "gridBefore"
                                     | "gridAfter"

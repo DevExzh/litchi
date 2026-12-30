@@ -486,3 +486,25 @@ fn cancelling_the_only_cell_must_not_cancel_another_authors_row() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert!(error.message().contains("author"));
 }
+
+#[test]
+fn removing_a_column_preserves_the_fixed_table_width_on_acceptance() {
+    let file = open(
+        r#"<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="6000"/><w:tblLayout w:type="fixed"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2200"/></w:tblGrid>
+        <w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="1400"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="2400"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="2200"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#,
+    );
+    for (n, left, right) in [(1, 3130, 2870), (2, 2333, 3667), (3, 2211, 3789)] {
+        let edited = file
+            .apply(remove(&format!("/body/tbl[1]/tr[1]/tc[{n}]")))
+            .unwrap();
+        let accepted = xml(&review(edited.file(), "accept"));
+        assert!(
+            accepted.contains(&format!(
+                r#"<w:gridCol w:w="{left}"/><w:gridCol w:w="{right}"/>"#
+            )),
+            "{accepted}"
+        );
+        assert_eq!(xml(&review(edited.file(), "reject")), xml(&file));
+    }
+}
