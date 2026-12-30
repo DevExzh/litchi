@@ -682,3 +682,14 @@ fn move_ranges_count_remaining_siblings() {
         assert!(e.message().contains(&format!("0 to {last}")), "{e}");
     }
 }
+
+#[test]
+fn swapping_a_paragraph_and_table_has_one_diagnostic() {
+    let doc = two_tables();
+    for target in [TABLE, FIRST] {
+        let forward = doc.swap(target, "/body/p[1]").unwrap_err();
+        let reverse = doc.swap("/body/p[1]", target).unwrap_err();
+        assert_eq!(forward.code(), reverse.code());
+        assert_eq!(forward.message(), reverse.message());
+    }
+}

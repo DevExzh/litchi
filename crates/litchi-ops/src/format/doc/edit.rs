@@ -1708,10 +1708,10 @@ impl Doc {
             let nav = Nav::new(self);
             let left = crate::path::resolve::get(&nav, &left)?;
             let right = crate::path::resolve::get(&nav, &right)?;
-            if matches!(
-                left.element_kind(),
-                super::spec::Kind::Row | super::spec::Kind::Table
-            ) {
+            if [left.element_kind(), right.element_kind()]
+                .into_iter()
+                .any(|kind| matches!(kind, super::spec::Kind::Row | super::spec::Kind::Table))
+            {
                 return super::marks_write::table::moves::swap(&left, &right, limits);
             }
             let left = paragraph_position(&left)?;
