@@ -823,3 +823,55 @@ fn deleting_an_empty_axis_invalidates_position_results_and_replays() {
         );
     }
 }
+
+#[test]
+fn inserting_a_blank_line_preserves_the_shared_members_on_both_sides() {
+    let members =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    let shared =
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/SharedFormulaTest.xls");
+    for (bytes, kind, index, before, after, expected) in [
+        (shared.as_slice(), "row", 4, "B5", "B6", "A$1*2"),
+        (shared.as_slice(), "column", 4, "E12", "F12", "$A11*2"),
+        (members.as_slice(), "row", 20, "D21", "D22", "ROW()*2"),
+    ] {
+        let book = open_owner(bytes, false);
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/sheet[1]".into());
+        add.kind = Some(kind.into());
+        add.index = Some(index);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let change = book
+                .batch([add.clone()], mode)
+                .unwrap_or_else(|e| panic!("{kind} {index} {}", e.message()));
+            let moved = reopen(change.file());
+            let cell = |at| format!("/sheet[1]/{at}");
+            assert_eq!(text(&moved, &cell(before)), "");
+            assert_eq!(
+                property(&moved, &cell(after), "formula").as_deref(),
+                Some(expected)
+            );
+            if before == "D21" {
+                assert_eq!(text(&moved, "/Sheet1/D20"), "40");
+                assert_eq!(text(&moved, "/Sheet1/D22"), "");
+            }
+            let restored = moved
+                .remove(format!("/sheet[1]/{kind}[{}]", index + 1).as_str())
+                .unwrap();
+            assert_eq!(
+                property(&restored, &cell(before), "formula").as_deref(),
+                Some(expected)
+            );
+            assert_eq!(
+                change
+                    .patch()
+                    .inverse()
+                    .apply(change.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+    }
+}
