@@ -109,6 +109,43 @@ pub(crate) fn blank(
     Ok(package)
 }
 
+// A compound file may be a protected OOXML package or a binary document
+// with the wrong extension. Probe its directory only after OPC failed.
+fn compound_error(path: &std::path::Path) -> Option<Error> {
+    #[cfg(any(unix, windows))]
+    let names = litchi_cfb::scan_root_stream_names_at(
+        std::sync::Arc::new(litchi_core::FileSource::open(path).ok()?),
+        Default::default(),
+    )
+    .ok()?;
+    #[cfg(not(any(unix, windows)))]
+    let names = litchi_cfb::scan_root_stream_names(
+        &mut litchi_core::source::open_regular_file(path).ok()?,
+        Default::default(),
+    )
+    .ok()?;
+    let has = |key: &str| {
+        names
+            .iter()
+            .any(|n| litchi_cfb::directory_names_equal(n, key))
+    };
+    if has("EncryptionInfo") && has("EncryptedPackage") {
+        return Some(Error::locked(crate::open::ooxml_format_for_extension(path)));
+    }
+    #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+    if let Some(format) = crate::detect::ole2::classify_host_stream(has) {
+        return Some(
+            Error::new(
+                Code::InvalidArgument,
+                format!("the {format:?} file is not an Office Open XML template"),
+            )
+            .with_format(format)
+            .with_suggestion("save the template in Office as DOTX, XLTX or POTX first"),
+        );
+    }
+    None
+}
+
 impl File {
     /// Create a document from an unencrypted, unsigned Office Open XML template.
     /// Returns the new file without an origin and its required extension, including
@@ -130,7 +167,8 @@ impl File {
             )
             .with_suggestion("save the template in Office as DOTX, XLTX or POTX first"));
         }
-        let mut package = OpcPackage::open(path, litchi_opc::SourceLimits::default())?;
+        let mut package = OpcPackage::open(path, litchi_opc::SourceLimits::default())
+            .map_err(|error| compound_error(path).unwrap_or_else(|| error.into()))?;
         let main = package.main_document_part()?;
         let kind = KINDS
             .iter()
@@ -151,8 +189,13 @@ impl File {
             part_name: &name,
             content_type: kind.document_type,
         };
+        let removals = if original.has_part_override(&name) {
+            std::slice::from_ref(&name)
+        } else {
+            &[]
+        };
         let updated = original
-            .plan_edit(&[update], std::slice::from_ref(&name), limits)?
+            .plan_edit(&[update], removals, limits)?
             .materialize(limits)?;
         package.try_replace_content_types(original.bytes(), &updated, limits)?;
         package
