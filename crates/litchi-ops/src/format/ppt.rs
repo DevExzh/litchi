@@ -329,7 +329,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Resolve review history or change the active slide show range in PowerPoint",
-        reason: "Review history or a numbered show range can prevent slide removal. Resolve the reviews or change the range in PowerPoint first.",
+        reason: "If review history or a numbered slide show range blocks slide removal, resolve the reviews or change the range in PowerPoint.",
     },
     GapSpec {
         subject: Subject::OperationWire {
