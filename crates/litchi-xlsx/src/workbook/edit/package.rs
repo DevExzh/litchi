@@ -663,12 +663,12 @@ pub(super) fn ensure_reorder_supported(
 }
 
 pub(super) fn verify_defined_name_scopes(
-    source: &raw::Catalog,
+    source: &[raw::DefinedName],
     catalog: &raw::Catalog,
     base_len: usize,
     order: &[Target],
 ) -> Result<()> {
-    if catalog.defined_names.len() != source.defined_names.len() {
+    if catalog.defined_names.len() != source.len() {
         return Err(invalid(
             "workbook reorder changed the effective defined-name count",
         ));
@@ -693,7 +693,7 @@ pub(super) fn verify_defined_name_scopes(
     if old_to_new.contains(&usize::MAX) {
         return Err(invalid("defined-name scope map omits a sheet identity"));
     }
-    for (before, after) in source.defined_names.iter().zip(&catalog.defined_names) {
+    for (before, after) in source.iter().zip(&catalog.defined_names) {
         let expected_scope =
             match before.local_sheet_id {
                 None => None,

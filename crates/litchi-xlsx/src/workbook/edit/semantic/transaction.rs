@@ -5331,17 +5331,12 @@ impl Edit {
                 .package
                 .iter_parts()
                 .filter(|part| {
-                    use litchi_opc::constants::content_type as ct;
                     part.partname() != &base.inner.workbook_uri
-                        && (!reference_renames.is_empty()
-                            || !matches!(
-                                part.content_type(),
-                                ct::SML_SHARED_STRINGS
-                                    | ct::SML_PIVOT_CACHE_RECORDS
-                                    | ct::SML_STYLES
-                                    | ct::OFC_EXTENDED_PROPERTIES
-                            ))
-                        && codec::reference_part_named(part.partname(), part.content_type())
+                        && if reference_renames.is_empty() {
+                            codec::sheet_range_part(part.partname(), part.content_type())
+                        } else {
+                            codec::reference_part_named(part.partname(), part.content_type())
+                        }
                 })
                 .map(|part| {
                     (
@@ -5545,9 +5540,18 @@ impl Edit {
             let workbook_part = base.inner.package.get_part(&base.inner.workbook_uri)?;
             let before = workbook_part.blob_arc();
             let workbook_input = referenced_workbook.as_deref().unwrap_or(&before);
-            let scope_source = (effective_order.is_some() || !created.is_empty())
-                .then(|| raw::parse_catalog(workbook_input, &base.inner.package.read_limits()))
-                .transpose()?;
+            // The source catalog already owns the checked name definitions.
+            // Only rewritten prefixes can change them before scope remapping.
+            let rewritten_names = if referenced_workbook.is_some()
+                && (effective_order.is_some() || !created.is_empty())
+            {
+                Some(
+                    raw::parse_catalog(workbook_input, &base.inner.package.read_limits())?
+                        .defined_names,
+                )
+            } else {
+                None
+            };
             let raw_order = effective_order
                 .as_ref()
                 .map(|order| {
@@ -5815,11 +5819,10 @@ impl Edit {
                     }
                 }
                 if effective_order.is_some() || !created.is_empty() {
-                    let source = scope_source.as_ref().ok_or_else(|| {
-                        invalid("defined-name scope source disappeared during verification")
-                    })?;
                     package::verify_defined_name_scopes(
-                        source,
+                        rewritten_names
+                            .as_deref()
+                            .unwrap_or(&base.inner.defined_names),
                         &catalog,
                         base.inner.sheets.len(),
                         &final_order.targets,
