@@ -761,7 +761,7 @@ impl CellStyle {
     }
 }
 
-fn border_line(
+pub(crate) fn border_line(
     spid: u32,
     mut bounds: ChildAnchor,
     side: usize,

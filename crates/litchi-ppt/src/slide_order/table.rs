@@ -8,6 +8,7 @@ use super::{
 use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, text_edit::Target};
 use std::collections::BTreeSet;
 
+mod reset;
 mod rewrite;
 use rewrite::rewrite;
 
@@ -428,7 +429,14 @@ impl Transaction {
             change,
             TableChange::InsertRow(_) | TableChange::InsertColumn(_)
         );
-        if grows {
+        // A deletion can expose a covered cell and require new dividers.
+        let allocate = grows
+            || table.merged_cells().any(|(r, c, w, h)| match change {
+                TableChange::RemoveRow(at) => r == at.get() && h > 1,
+                TableChange::RemoveColumn(at) => c == at.get() && w > 1,
+                _ => false,
+            });
+        if allocate {
             blank::validate(&self.working)?;
         }
         let mut drawings = slide
@@ -455,7 +463,7 @@ impl Transaction {
             let document = view.document.ok_or_else(unsupported)?;
             rewrite(record, document, table, refs.shape_ids, change, size, texts)
         })?;
-        if grows {
+        if allocate {
             blank::validate(&self.working)?;
         }
         Ok(())

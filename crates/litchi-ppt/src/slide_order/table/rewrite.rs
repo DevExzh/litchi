@@ -57,7 +57,7 @@ fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) {
 
 /// Reject dependencies on a disappearing cell, including hidden text in
 /// the merge area. Ordinary removal intentionally removes its text.
-fn removable(cell: &[u8], merge: bool) -> Result<()> {
+pub(super) fn removable(cell: &[u8], merge: bool) -> Result<()> {
     let body = unique(cell, &[TEXT])?;
     for record in wire::children(body)? {
         let record = record?;
@@ -78,21 +78,6 @@ fn removable(cell: &[u8], merge: bool) -> Result<()> {
         }
     }
     Ok(())
-}
-
-// A rectangular merge has no separate shape under its anchor. When
-// PowerPoint deletes the band containing that anchor, it leaves an empty
-// rectangle with the remaining span. Keep its ID, cell options and ruler.
-fn empty_anchor(cell: &[u8]) -> Result<Vec<u8>> {
-    removable(cell, false)?;
-    let body = unique(cell, &[TEXT])?;
-    let kind = word(unique(body, &[RecordType::TextHeaderAtom as u16])?, 8)?;
-    let mut empty =
-        crate::writer::escher::build_client_textbox("", kind).map_err(|_| unsupported())?;
-    if let Some(ruler) = blank::find_nested(body, &[RecordType::TextRulerAtom as u16])? {
-        empty.extend_from_slice(ruler);
-    }
-    blank::replace_nested(cell, &[TEXT], &empty[wire::HEADER_LEN..])
 }
 
 pub(super) fn rewrite(
@@ -240,6 +225,7 @@ pub(super) fn rewrite(
             line_ids.push(at + 16);
         }
     };
+    let reset = super::reset::Edges::plan(table, change);
     let mut borders = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
         let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, false)?;
@@ -290,10 +276,13 @@ pub(super) fn rewrite(
                     part.rect[axis] -= usize::from(lo > at);
                     part.rect[axis + 2] -= usize::from(hi > at);
                     if !line && lo == at && hi > at + 1 {
+                        let shape = super::reset::empty_cell(part)?;
+                        let anchor = wire::payload(unique(&shape, &[super::ANCHOR])?)?;
                         emit(
                             Part {
-                                shape: &empty_anchor(part.shape)?,
-                                ..part
+                                shape: &shape,
+                                rect: part.rect,
+                                anchor: anchor.as_ptr() as usize - shape.as_ptr() as usize,
                             },
                             false,
                         );
@@ -312,6 +301,12 @@ pub(super) fn rewrite(
                         removed.push(word(part.shape, 16)?);
                         continue;
                     }
+                    if line && !reset.is_empty() {
+                        if !reset.clip(part, &mut emit) {
+                            removed.push(word(part.shape, 16)?);
+                        }
+                        continue;
+                    }
                 }
             },
         }
@@ -320,19 +315,31 @@ pub(super) fn rewrite(
     if occupied[..slots].contains(&false) {
         return Err(unsupported());
     }
+    reset.append(&mut payload, &mut line_ids, &xs, &ys)?;
     let delta = (added + line_ids.len()) as i32 - removed.len() as i32;
     if ids
         .len()
         .checked_add_signed(delta as isize)
-        .is_none_or(|n| delta > 0 && n >= 1024)
+        .is_none_or(|n| inserted.is_some() && n >= 1024)
     {
         return Err(unsupported());
     }
-    let (updated, mut next) = blank::resize_drawing(
-        document,
-        u32::from(wire::record_instance(fdg)?),
-        blank::Resize::Table(&ids, delta),
-    )?;
+    let drawing_id = u32::from(wire::record_instance(fdg)?);
+    // Replacement borders need new IDs even if the net shape count falls.
+    let (updated, mut next) = if !removed.is_empty() && !line_ids.is_empty() {
+        let (smaller, _) = blank::resize_drawing(
+            document,
+            drawing_id,
+            blank::Resize::Table(&ids, -(removed.len() as i32)),
+        )?;
+        blank::resize_drawing(
+            &smaller,
+            drawing_id,
+            blank::Resize::AppendShapes(line_ids.len() as u32),
+        )?
+    } else {
+        blank::resize_drawing(document, drawing_id, blank::Resize::Table(&ids, delta))?
+    };
     for id in removed {
         ids.remove(&id);
     }
@@ -344,6 +351,7 @@ pub(super) fn rewrite(
         next += 1;
         Ok(id)
     };
+    let mut rotate = None;
     if let Some((row, at)) = inserted {
         let new_cells = payload.len();
         let texts = texts.unwrap_or_default();
@@ -391,9 +399,12 @@ pub(super) fn rewrite(
             columns_seen[c] = true;
             rows_seen[r] = true;
         }
-        for at in line_ids {
-            payload[at..at + 4].copy_from_slice(&allocate()?.to_le_bytes());
-        }
+        rotate = Some(new_cells);
+    }
+    for at in line_ids {
+        payload[at..at + 4].copy_from_slice(&allocate()?.to_le_bytes());
+    }
+    if let Some(new_cells) = rotate {
         // Put new cells first in wire order so the existing dividers
         // are drawn on top. All line IDs have already been patched.
         payload[children_start..].rotate_left(new_cells - children_start);

@@ -33,3 +33,49 @@ fn removing_a_band_through_a_rectangle_deletes_every_anchor_in_it() {
         }
     }
 }
+
+#[test]
+fn a_released_anchor_loses_its_fill_and_outer_dividers() {
+    use litchi_ppt::odraw::{Kind, prop::Id};
+    use litchi_ppt::writer::table::{CellBorder, CellBorderSide};
+    let mut table = Table::new(3, 3).unwrap();
+    table.merge_cells(0, 0, 2, 2).unwrap();
+    table.set_cell_fill_rgb(0, 0, 0xff).unwrap();
+    table.set_cell_fill_rgb(2, 2, 0x123456).unwrap();
+    let edge = CellBorder {
+        color: 0x184ca0,
+        width_pt: 2,
+    };
+    for side in [CellBorderSide::Top, CellBorderSide::Left] {
+        table.set_cell_border(0, 0, side, edge).unwrap();
+    }
+    table
+        .set_cell_border(2, 2, CellBorderSide::Right, edge)
+        .unwrap();
+    let original = deck(table);
+    for change in [RemoveRow, RemoveColumn] {
+        let changed = apply(&original, change(Position::new(0)));
+        let view = changed.presentation().unwrap();
+        let slide = view.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let cells = drawing
+            .shapes()
+            .iter()
+            .find(|s| s.kind() == Kind::Table)
+            .unwrap()
+            .children();
+        assert_eq!(cells[0].props().get_int(Id::FillColor), None);
+        assert!(
+            cells
+                .iter()
+                .any(|c| c.props().get_int(Id::FillColor) == Some(0x123456))
+        );
+        assert_eq!(
+            cells
+                .iter()
+                .filter(|s| s.props().get_int(Id::LineColor) == Some(0x184ca0))
+                .count(),
+            1
+        );
+    }
+}
