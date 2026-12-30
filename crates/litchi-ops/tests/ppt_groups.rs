@@ -567,42 +567,48 @@ fn repeated_group_revisions_fit_the_replay_budget() {
 
 #[test]
 fn replay_counts_a_group_once_beside_an_object_a_picture_and_a_table() {
-    let file = blank()
-        .batch(
-            [
-                add("ole", &[("src", "data:text/plain;base64,TGl0Y2hp")]),
-                drawings()[0].clone(),
-                drawings()[1].clone(),
-                add("group", &[("shapes", "2,3")]),
-                add(
-                    "picture",
-                    &[(
-                        "src",
-                        concat!(
-                            env!("CARGO_MANIFEST_DIR"),
-                            "/../../test-data/equations/x-squared.png"
-                        ),
-                    )],
-                ),
-                add("table", &[("rows", "2"), ("cols", "2")]),
-            ],
-            BatchMode::Atomic,
-        )
-        .unwrap()
-        .into_file();
-    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        let replay = litchi_ops::create(FileFormat::Ppt)
-            .unwrap()
-            .batch(file.dump().unwrap().items(), mode)
+    let ole = add("ole", &[("src", "data:text/plain;base64,TGl0Y2hp")]);
+    let table = add("table", &[("rows", "2"), ("cols", "2")]);
+    let picture = add(
+        "picture",
+        &[(
+            "src",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/equations/x-squared.png"
+            ),
+        )],
+    );
+    for (back, front) in [(ole.clone(), table.clone()), (table, ole)] {
+        let file = blank()
+            .batch(
+                [
+                    back,
+                    drawings()[0].clone(),
+                    drawings()[1].clone(),
+                    add("group", &[("shapes", "2,3")]),
+                    front,
+                    picture.clone(),
+                ],
+                BatchMode::Atomic,
+            )
             .unwrap()
             .into_file();
-        for k in ["group", "picture", "ole", "table"] {
-            let path = format!("{SLIDE}/{k}[1]");
-            assert_eq!(
-                property(&file, &path, "zorder"),
-                property(&replay, &path, "zorder"),
-                "{k}"
-            );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(file.dump().unwrap().items(), mode)
+                .unwrap()
+                .into_file();
+            // The object preview occupies the first physical picture slot.
+            for kind in ["group[1]", "picture[2]", "ole[1]", "table[1]"] {
+                let path = format!("{SLIDE}/{kind}");
+                assert_eq!(
+                    property(&file, &path, "zorder"),
+                    property(&replay, &path, "zorder"),
+                    "{kind}"
+                );
+            }
         }
     }
 }
