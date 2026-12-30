@@ -286,3 +286,20 @@ fn blocked_join_does_not_hide_other_changes_in_a_box() {
         );
     }
 }
+
+#[test]
+fn range_numbers_are_not_machine_sized() {
+    let file = replace(
+        &fixture("bookmark"),
+        r#"w:id="3""#,
+        r#"w:id="100000000000000000000001""#,
+    );
+    let out = file.apply(action("/revision", "accept")).unwrap();
+    assert!(out.value().warnings.is_empty());
+    let after = xml(out.file(), "document");
+    assert_eq!(
+        after.matches(r#"w:id="100000000000000000000001""#).count(),
+        2
+    );
+    assert!(!after.contains("<w:ins "));
+}

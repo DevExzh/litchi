@@ -124,8 +124,8 @@ fn attributes<'a>(
 // their pairing even for crossing ranges and repeated names in other families.
 #[derive(Default)]
 struct Ranges {
-    left: HashMap<(Vec<u8>, i64), Option<i64>>,
-    right: std::collections::HashSet<(Vec<u8>, i64)>,
+    left: HashMap<(Vec<u8>, String), Option<String>>,
+    right: std::collections::HashSet<(Vec<u8>, String)>,
 }
 
 impl Ranges {
@@ -156,13 +156,18 @@ impl Ranges {
                     a.key.local_name().as_ref() == b"id" && a.key.prefix() == tag.name().prefix()
                 })
             })?;
-            std::str::from_utf8(&attr.value).ok()?.parse::<i64>().ok()
+            let value = attr
+                .normalized_value(quick_xml::XmlVersion::Explicit1_0)
+                .ok()?;
+            litchi_docx::revision::authoring::normalize_integer(&value).ok()
         };
         let (Some(x), Some(y)) = (id(a), id(b)) else {
             return false;
         };
         if let Some(family) = name.strip_suffix(b"Start") {
-            self.left.insert((family.to_vec(), x), Some(y)).is_none()
+            self.left
+                .insert((family.to_vec(), x), Some(y.clone()))
+                .is_none()
                 && self.right.insert((family.to_vec(), y))
         } else {
             name.strip_suffix(b"End").is_some_and(|family| {

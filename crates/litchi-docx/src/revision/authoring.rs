@@ -2968,7 +2968,12 @@ fn validate_integer(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn normalize_integer(value: &str) -> Result<String> {
+/// Return the canonical decimal spelling of a tracked range identifier.
+///
+/// # Errors
+/// Returns an error if the identifier is not an XML integer.
+#[doc(hidden)]
+pub fn normalize_integer(value: &str) -> Result<String> {
     validate_integer(value)?;
     let normalized = collapse_xml_whitespace(value);
     let negative = normalized.starts_with('-');
