@@ -124,6 +124,18 @@ impl History {
         retained <= SemanticLimits::default().max_snapshot_bytes()
     }
 
+    /// The preceding group revision stays live until this one succeeds.
+    /// All groups follow the slide and drawing commands, so the first
+    /// group can already replace its predecessor on the next addition.
+    pub(super) fn group(&mut self, slide: usize, extra: usize, prior: &mut usize) -> bool {
+        if !self.revision(&[slide], extra, Some(128)) {
+            return false;
+        }
+        self.past -= *prior;
+        *prior = 2 * self.file;
+        true
+    }
+
     /// A new picture extends the delayed stream once. Its frame, optional
     /// drawing properties and slide-list flags can each add a revision.
     pub(super) fn picture(

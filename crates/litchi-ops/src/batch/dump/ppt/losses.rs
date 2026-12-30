@@ -76,6 +76,7 @@ static LABELS: [&str; 6] = [
 #[derive(Default)]
 pub(super) struct Losses {
     kinds: u32,
+    pub(super) groups: usize,
     /// The commands of each [`Kept`] that exceed the replay limits.
     excess: [usize; 6],
 }
@@ -161,6 +162,15 @@ impl Losses {
             if self.kinds & (1 << i) != 0 {
                 warning(out, Code::UnsupportedElement, (*message).to_owned());
             }
+        }
+        if self.groups > 0 {
+            let n = self.groups;
+            let suffix = if n == 1 { "" } else { "s" };
+            warning(
+                out,
+                Code::LimitExceeded,
+                format!("PPT dump leaves out {n} group{suffix} to stay within replay limits"),
+            );
         }
         for (label, &n) in LABELS.iter().zip(&self.excess) {
             if n > 0 {

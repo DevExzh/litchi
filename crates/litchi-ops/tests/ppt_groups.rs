@@ -477,3 +477,80 @@ fn group_click_is_not_silently_dropped() {
     assert_eq!(result.property_wire(), Some("UnGroup"));
     assert!(result.message().contains("link"), "{result}");
 }
+
+#[test]
+fn group_and_picture_batches_discard_interleaved_shape_revisions() {
+    let source = litchi_ops::open_bytes(REAL.to_vec()).unwrap();
+    let pic = add(
+        "picture",
+        &[(
+            "src",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-data/equations/x-squared.png"
+            ),
+        )],
+    );
+    let one = drawings()[0].clone();
+    let group = add("group", &[("shapes", "1,2")]);
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(12 * REAL.len())
+        .unwrap()
+        .build()
+        .unwrap();
+    for items in [vec![one.clone(), pic], vec![one.clone(), one, group]] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = source
+                .batch_with_options(
+                    items.iter().cycle().take(items.len() * 10),
+                    mode,
+                    litchi_ops::EditOptions::new().semantic_limits(limits),
+                )
+                .unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|r| matches!(r, ItemResult::Applied(_)))
+            );
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                REAL
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_group_revisions_fit_the_replay_budget() {
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let text = "G".repeat(2900);
+    for _ in 0..24 {
+        let s = writer.add_slide().unwrap();
+        for y in 0..5 {
+            writer
+                .begin_group(s, 0, y * 50, 200, 40, 0, 0, 2540000, 508000)
+                .unwrap();
+            writer.add_textbox(s, 0, 0, 100, 40, &text).unwrap();
+            writer.add_textbox(s, 100, 0, 100, 40, &text).unwrap();
+            writer.end_group(s).unwrap();
+        }
+    }
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    let file = litchi_ops::open_bytes(output.into_inner()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("group"))
+            .count(),
+        120
+    );
+}

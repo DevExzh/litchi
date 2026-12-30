@@ -475,11 +475,12 @@ impl Drawings {
                 }
             }
         }
+        let mut prior = 0;
         for (slide, props) in self.groups {
             full |= out.items.len() >= SemanticLimits::default().max_operations();
-            if full || !history.revision(&[slide], 512 + 2 * text_bytes(&props), Some(128)) {
+            if full || !history.group(slide, 512 + 2 * text_bytes(&props), &mut prior) {
                 full = true;
-                losses.exceed(Kept::Drawing, 1);
+                losses.groups += 1;
                 continue;
             }
             out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);

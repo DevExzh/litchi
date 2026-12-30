@@ -297,6 +297,9 @@ impl File {
                         group.push(next);
                     }
                     group.apply(edit, options, index, results)?;
+                    // Drawings interleaved with picture and group additions
+                    // also replace the latest full PPT publication.
+                    edit.batch_revision(&mut history)?;
                     continue;
                 }
                 #[cfg(any(feature = "doc", feature = "pptx"))]
@@ -533,7 +536,7 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
-                        // Each PPT picture publishes a whole compound file.
+                        // A PPT picture or group publishes a whole compound file.
                         // Steps keeps the first and latest proofs only. Charge
                         // those just as for a publication at a read boundary.
                         #[cfg(feature = "ppt")]
@@ -543,7 +546,7 @@ impl File {
                                 .path
                                 .as_ref()
                                 .and_then(|p| p.last())
-                                .is_some_and(|s| s.name() == "picture")
+                                .is_some_and(|s| matches!(s.name(), "picture" | "group"))
                         {
                             edit.batch_revision(&mut history)?;
                         }
