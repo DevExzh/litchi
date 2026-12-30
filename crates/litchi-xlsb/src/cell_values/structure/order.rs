@@ -22,13 +22,7 @@ impl Order {
 
     pub(super) fn encode(&self, output: &mut Vec<u8>) -> Result<()> {
         match self {
-            Self::Permutation(order) => {
-                output.push(8);
-                push_usize(output, order.len())?;
-                for &position in order.iter() {
-                    push_usize(output, position)?;
-                }
-            },
+            Self::Permutation(order) => super::encode_positions(output, 14, order)?,
             Self::Move { from, to } => {
                 output.push(13);
                 push_usize(output, *from)?;

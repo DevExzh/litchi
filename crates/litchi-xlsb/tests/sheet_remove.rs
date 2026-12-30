@@ -2,7 +2,7 @@
 //!
 //! A removal addresses the immutable source catalog, then publishes one
 //! sorted source-position set.  These fixtures keep the physical package
-//! graph visible while exercising the durable tag-10 operation and the
+//! graph visible while exercising the durable removal operation and the
 //! dependency policies that protect workbook structure.
 
 use std::collections::{BTreeSet, HashMap};
@@ -1219,7 +1219,7 @@ fn active_tab_fallback_chooses_first_visible_after_then_last_before() {
 }
 
 #[test]
-fn durable_tag10_is_sorted_and_replays_inverse_exactly() {
+fn durable_tag16_is_sorted_and_replays_inverse_exactly() {
     let source = worksheets(&["A", "B", "C", "D"]);
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
@@ -1228,7 +1228,7 @@ fn durable_tag10_is_sorted_and_replays_inverse_exactly() {
     let commit = edit.commit().unwrap();
     let wire = commit.patch().to_bytes(TransferLimits::DEFAULT).unwrap();
     let offset = operation_offset(&wire);
-    assert_eq!(wire[offset], 10, "sheet removal operation tag");
+    assert_eq!(wire[offset], 16, "sheet removal operation tag");
     let count = u64::from_le_bytes(wire[offset + 1..offset + 9].try_into().unwrap());
     assert_eq!(count, 2);
     assert_eq!(
@@ -1262,7 +1262,7 @@ fn durable_tag10_is_sorted_and_replays_inverse_exactly() {
 }
 
 #[test]
-fn durable_tag10_rejects_malformed_count_order_duplicates_and_positions() {
+fn durable_tag16_rejects_malformed_count_order_duplicates_and_positions() {
     let source = worksheets(&["A", "B", "C", "D"]);
     let mut edit = source.edit().unwrap();
     edit.remove_sheet(1usize).unwrap();

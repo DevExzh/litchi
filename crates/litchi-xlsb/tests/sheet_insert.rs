@@ -752,7 +752,7 @@ fn hidden_and_very_hidden_insertions_preserve_the_old_active_physical_tab() {
 }
 
 #[test]
-fn durable_tag9_replay_inverse_and_malformed_fields_are_rejected() {
+fn durable_tag15_replay_inverse_and_malformed_fields_are_rejected() {
     let source = worksheets(&["A", "B"]);
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
@@ -761,7 +761,7 @@ fn durable_tag9_replay_inverse_and_malformed_fields_are_rejected() {
     let commit = edit.commit().unwrap();
     let wire = commit.patch().to_bytes(TransferLimits::DEFAULT).unwrap();
     let offset = operation_offset(&wire);
-    assert_eq!(wire[offset], 9, "insert operation tag");
+    assert_eq!(wire[offset], 15, "insert operation tag");
     let patch = Patch::from_bytes(
         &wire,
         TransferLimits::DEFAULT,
@@ -825,7 +825,7 @@ fn durable_tag9_replay_inverse_and_malformed_fields_are_rejected() {
     assert_eq!(
         name_start,
         offset + 18,
-        "tag9 name follows position, state and length"
+        "tag15 name follows position, state and length"
     );
     let mut malformed_state = wire.clone();
     malformed_state[offset + 9] = 0xff;

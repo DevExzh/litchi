@@ -74,9 +74,20 @@ pub(super) fn publish(
     package: OpcPackage,
     affected: &dyn Fn(usize, usize) -> bool,
 ) -> Result<()> {
-    let context = &workbook.formula_context;
     let mut candidate = workbook.reparse_candidate(package)?;
-    if context.external_sheets.iter().any(|xti| {
+    if any_internal_range(workbook, affected) {
+        candidate.request_full_calculation()?;
+    }
+    *workbook = candidate;
+    Ok(())
+}
+
+pub(super) fn any_internal_range(
+    workbook: &Workbook,
+    affected: &dyn Fn(usize, usize) -> bool,
+) -> bool {
+    let context = &workbook.formula_context;
+    context.external_sheets.iter().any(|xti| {
         let (Ok(first), Ok(last)) = (
             usize::try_from(xti.first_sheet),
             usize::try_from(xti.last_sheet),
@@ -87,15 +98,11 @@ pub(super) fn publish(
             context.supporting_links.get(xti.external_link as usize),
             Some(crate::package::formula::SupportingLink::SelfWorkbook)
         ) && affected(first, last)
-    }) {
-        candidate.request_full_calculation()?;
-    }
-    *workbook = candidate;
-    Ok(())
+    })
 }
 
-/// Legacy permutations carry no move direction. Keep their original replay
-/// semantics, including treating an adjacent exchange as a swap.
+/// An explicit permutation can identify a rotation of three or more tabs.
+/// Adjacent exchanges follow swap semantics unless a move was recorded.
 pub(super) fn moved_tab(inverse: &[usize]) -> Option<usize> {
     let mut changed = inverse
         .iter()
