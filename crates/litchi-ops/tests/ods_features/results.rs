@@ -867,3 +867,21 @@ fn removing_a_sheet_removes_its_database_input() {
     assert_eq!(cache(&out, "/Refs/A1"), None);
     assert_eq!(cache(&out, "/Refs/B1"), None);
 }
+
+#[test]
+fn a_projection_into_an_external_file_cannot_extend_into_local_cells() {
+    let ext = "['file:///missing.ods'#$Data.B1]";
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell(&format!("SUMIF([Data.A1:.A3];1;{ext})"), 10),
+            cell(&format!("AVERAGEIF({ext};1;{ext})"), 1)
+        ),
+        "",
+    );
+    for at in ["/Data/B1", "/Data/A1"] {
+        let edited = file.apply(set(at, "value", 42)).must();
+        assert_eq!(cache(edited.file(), "/Refs/A1").is_none(), at == "/Data/A1");
+        assert_eq!(cache(edited.file(), "/Refs/B1").as_deref(), Some("1"));
+    }
+}

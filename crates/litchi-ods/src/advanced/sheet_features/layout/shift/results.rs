@@ -610,6 +610,13 @@ impl Results<'_> {
                     && let Some(end) = crate::codec::formula::pieces::enclosed(source)
                     && source[end..].trim_start().starts_with('#')
                 {
+                    if arg
+                        && let Some((_, _, lookup)) = stack.last_mut()
+                        && lookup.as_ref().is_some_and(|l| l.argument == 2)
+                    {
+                        // A projected result stays in its external workbook.
+                        *lookup = None;
+                    }
                     continue;
                 }
                 // Calc preserves imported add-in calls as [n]!function(...).
