@@ -1,12 +1,12 @@
 //! PowerPoint stores an Office ZIP in a compound file with the application's
 //! class and clipboard format. The ZIP itself goes in the Package stream.
-use super::{Content, OBJECT_TYPE, OFFICE, PACKAGE, Result, invalid, office_archive, wrap};
+use super::{OFFICE, PACKAGE, Result, invalid, office_archive, wrap};
 use litchi_cfb::{OleFile, OleWriter};
+use litchi_core::FileFormat;
 use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
-use litchi_ooxml_common::embedded::ObjectContent;
 
 struct Class {
-    ext: &'static str,
+    program: &'static str,
     clsid: [u8; 16],
     name: &'static str,
     clipboard: &'static str,
@@ -16,13 +16,13 @@ struct Class {
 // Class identifiers use the byte order of the compound file directory.
 #[rustfmt::skip]
 static CLASSES: &[Class] = &[
-    Class { ext: "xlsx", clsid: 0x3008020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Worksheet", clipboard: "ExcelML12" },
-    Class { ext: "xlsm", clsid: 0x3208020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Macro-Enabled Worksheet", clipboard: "ExcelML12" },
-    Class { ext: "xlsb", clsid: 0x3308020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Binary Worksheet", clipboard: "Biff12" },
-    Class { ext: "docx", clsid: 0x9b4c75f4f564404b8af4679732ac0607u128.to_be_bytes(), name: "Microsoft Word Document", clipboard: "MSWordDocx" },
-    Class { ext: "docm", clsid: 0x6b6ba0183f2f2b4ea61152be631b2d22u128.to_be_bytes(), name: "Microsoft Word Macro-Enabled Document", clipboard: "MSWordDocm" },
-    Class { ext: "pptx", clsid: 0xf4554fcf878f474d80bb5808164bb3f8u128.to_be_bytes(), name: "Microsoft PowerPoint Presentation", clipboard: "MSPresentation" },
-    Class { ext: "pptm", clsid: 0x170302dce2e6624ab9fab3efe16626f4u128.to_be_bytes(), name: "Microsoft PowerPoint Macro-Enabled Presentation", clipboard: "MSPresentation" },
+    Class { program: "Excel.Sheet.12", clsid: 0x3008020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Worksheet", clipboard: "ExcelML12" },
+    Class { program: "Excel.SheetMacroEnabled.12", clsid: 0x3208020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Macro-Enabled Worksheet", clipboard: "ExcelML12" },
+    Class { program: "Excel.SheetBinaryMacroEnabled.12", clsid: 0x3308020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Binary Worksheet", clipboard: "Biff12" },
+    Class { program: "Word.Document.12", clsid: 0x9b4c75f4f564404b8af4679732ac0607u128.to_be_bytes(), name: "Microsoft Word Document", clipboard: "MSWordDocx" },
+    Class { program: "Word.DocumentMacroEnabled.12", clsid: 0x6b6ba0183f2f2b4ea61152be631b2d22u128.to_be_bytes(), name: "Microsoft Word Macro-Enabled Document", clipboard: "MSWordDocm" },
+    Class { program: "PowerPoint.Show.12", clsid: 0xf4554fcf878f474d80bb5808164bb3f8u128.to_be_bytes(), name: "Microsoft PowerPoint Presentation", clipboard: "MSPresentation" },
+    Class { program: "PowerPoint.ShowMacroEnabled.12", clsid: 0x170302dce2e6624ab9fab3efe16626f4u128.to_be_bytes(), name: "Microsoft PowerPoint Macro-Enabled Presentation", clipboard: "MSPresentation" },
 ];
 
 impl Class {
@@ -48,34 +48,23 @@ impl Class {
     }
 }
 
-fn content(bytes: Vec<u8>, prog_id: &'static str) -> Content {
-    Content {
-        content: ObjectContent::compound_file(bytes, OBJECT_TYPE, "bin"),
-        prog_id,
-        #[cfg(feature = "pptx")]
-        keep_source_name: false,
+pub(crate) fn read(source: &str, hint: Option<&str>, maximum: usize) -> Result<(String, Vec<u8>)> {
+    let (bytes, _) = super::super::picture_source::read(source, maximum, FileFormat::Ppt)?;
+    if bytes.is_empty() {
+        return Err(invalid("the file to embed is empty"));
     }
-}
-
-pub(super) fn store(source: &str, bytes: Vec<u8>) -> Result<Content> {
     let (bytes, office) = if bytes.starts_with(ZIP_SIGNATURE) {
         office_archive(bytes)
     } else {
         (bytes, None)
     };
     if let Some(office) = office
-        && let Some(class) = CLASSES.iter().find(|c| c.ext == office.0).or_else(|| {
-            CLASSES.iter().find(|c| {
-                OFFICE
-                    .iter()
-                    .any(|other| other.0 == c.ext && other.1 == office.1)
-            })
-        })
+        && let Some(class) = CLASSES.iter().find(|c| c.program == office.1)
     {
-        return Ok(content(class.store(bytes)?, office.1));
+        return Ok((office.1.to_owned(), class.store(bytes)?));
     }
-    if let Some(program) = stored_program(&bytes)? {
-        return Ok(content(bytes, program));
+    if let Some(program) = stored_program(&bytes, hint)? {
+        return Ok((program.to_owned(), bytes));
     }
     let name = if source.starts_with("data:") {
         "embedded.bin"
@@ -85,12 +74,12 @@ pub(super) fn store(source: &str, bytes: Vec<u8>) -> Result<Content> {
             .and_then(|n| n.to_str())
             .ok_or_else(|| invalid("the file needs a name"))?
     };
-    Ok(content(wrap(name, &bytes)?, PACKAGE))
+    Ok((PACKAGE.to_owned(), wrap(name, &bytes)?))
 }
 
 /// A dump reuses the storage verbatim only if loading it would preserve
 /// its program. Never emit a data URI that would get wrapped a second time.
-pub(crate) fn stored_program(bytes: &[u8]) -> Result<Option<&'static str>> {
+pub(crate) fn stored_program<'a>(bytes: &[u8], hint: Option<&'a str>) -> Result<Option<&'a str>> {
     if !bytes.starts_with(OLE2_SIGNATURE) {
         return Ok(None);
     }
@@ -118,7 +107,13 @@ pub(crate) fn stored_program(bytes: &[u8]) -> Result<Option<&'static str>> {
             .1
             .map(|o| o.1));
     } else {
-        return Ok(None);
+        // Only an existing server-specific storage can take a custom
+        // program. A plain file needs the Windows Package handler.
+        return Ok(hint.filter(|id| {
+            !id.eq_ignore_ascii_case(PACKAGE)
+                && !OFFICE.iter().any(|o| o.1.eq_ignore_ascii_case(id))
+                && ole.root_entry().is_some_and(|r| !r.clsid.is_empty())
+        }));
     };
     Ok(OFFICE.iter().find(|o| o.0 == ext).map(|o| o.1))
 }

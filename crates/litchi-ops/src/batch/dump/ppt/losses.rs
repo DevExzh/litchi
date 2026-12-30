@@ -46,8 +46,8 @@ static MESSAGES: [&str; 19] = [
     "PPT dump leaves out comments",
     "PPT dump leaves out headers and footers",
     "PPT dump restores plain table grids and text only. Formatting, object names and stacking order can differ",
-    "PPT dump leaves out linked, shared, unreadable or unsupported objects and objects beyond the replay limits",
-    "PPT dump substitutes a page icon for missing, shared or unsupported object previews",
+    "PPT dump leaves out linked, unreadable or unsupported objects and objects beyond the replay limits",
+    "PPT dump substitutes a page icon for missing or unsupported object previews",
 ];
 
 /// The `set` commands that follow the slides, in the order of the dump.

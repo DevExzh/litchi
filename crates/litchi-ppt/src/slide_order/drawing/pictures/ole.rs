@@ -34,7 +34,7 @@ impl Transaction {
         slide: Position,
         frame: ObjectFrame,
         file: Option<(&str, &[u8])>,
-        preview: &[u8],
+        preview: Option<&[u8]>,
     ) -> Result<Target> {
         let (reader, index) = self.located(slide)?;
         let page = reader.slide_at(index)?.ok_or_else(unsupported)?;
@@ -42,7 +42,7 @@ impl Transaction {
         let persist = self.working.document.slides()[index].persist_id();
         let before = reader.record_bytes_in_snapshot(persist)?;
         let existing = reader.ole_objects()?;
-        let next_object = existing.as_ref().map_or(1, |list| list.id_seed + 1);
+        let seed = existing.as_ref().map_or(0, |list| list.id_seed);
         let mut list = existing.unwrap_or_else(crate::embedded::object::Collection::empty);
         let old = match frame {
             ObjectFrame::Replace(at) => {
@@ -58,7 +58,7 @@ impl Transaction {
                 if !matches!(object.kind, ContainerKind::Embedded(_)) {
                     return Err(unsupported());
                 }
-                let blip = picture.blip_id().ok_or_else(unsupported)?;
+                let blip = picture.blip_id().map(u32::from);
                 let unchanged = if let Some((program, data)) = file {
                     let storage = reader
                         .ole_storage(object.object.persist_id)?
@@ -74,13 +74,17 @@ impl Transaction {
                 } else {
                     true
                 };
-                Some((at, shape.id(), id, u32::from(blip), unchanged))
+                Some((at, shape.id(), id, blip, unchanged))
             },
             ObjectFrame::Append(_) => None,
         };
-        let image = DrawingChange::image_fill(preview, false).map_err(Error::Refused)?;
-        let store = FillStore::register(&reader, &[&image])?;
-        let slot = store.slot(0).0;
+        let store = if let Some(preview) = preview {
+            let image = DrawingChange::image_fill(preview, false).map_err(Error::Refused)?;
+            Some(FillStore::register(&reader, &[&image])?)
+        } else {
+            None
+        };
+        let slot = store.as_ref().map(|s| s.slot(0).0);
         let mut doc = self.working.document.bytes().to_vec();
         let mut changes = Vec::new();
         let object_id = if let Some((_, _, id, _, true)) = old {
@@ -89,7 +93,14 @@ impl Transaction {
             let (program, bytes) = file.ok_or_else(unsupported)?;
             let persist_id =
                 next_persist_id(&self.allocation_base, &self.working, &self.inserted_records)?;
-            list.id_seed = next_object;
+            list.id_seed = seed
+                .checked_add(1)
+                .filter(|n| *n <= i32::MAX as u32)
+                .ok_or_else(|| {
+                    super::PackageError::ResourceLimit(
+                        "PPT external object identifiers exhausted".into(),
+                    )
+                })?;
             let subtype = if program.starts_with("Excel.Sheet") {
                 ObjectSubtype::Excel
             } else if program.starts_with("Word.Document") {
@@ -119,14 +130,19 @@ impl Transaction {
             list.id_seed
         };
         let (after, at) = if let Some((at, shape, previous, blip, _)) = old {
-            if previous == object_id && blip == slot {
+            if previous == object_id && (slot.is_none() || blip == slot) {
                 return Ok(Target::new(slide, at));
             }
             let after = crate::hyperlink::edit::rewrite_slide_shape(before, shape, &mut |bytes| {
-                let mut out = Vec::new();
-                retarget(bytes, blip, slot, &mut out)?;
-                if previous != object_id {
-                    out = rebind(&out, previous, object_id)?;
+                let mut out = if previous == object_id {
+                    bytes.to_vec()
+                } else {
+                    rebind(bytes, previous, object_id)?
+                };
+                if let Some(slot) = slot {
+                    let mut retargeted = Vec::new();
+                    retarget(&out, blip.ok_or_else(unsupported)?, slot, &mut retargeted)?;
+                    out = retargeted;
                 }
                 Ok(out)
             })?;
@@ -158,12 +174,18 @@ impl Transaction {
             )
             .map_err(|_| unsupported())?;
             frame.ole = true;
-            frame.preview = Some(PictureId::new(slot).map_err(|_| unsupported())?);
+            frame.preview =
+                Some(PictureId::new(slot.ok_or_else(unsupported)?).map_err(|_| unsupported())?);
             let bytes = chart::build_chart_sp_container(&frame, next).map_err(|_| unsupported())?;
             (
                 host.append(before, &bytes, 1, next)?,
                 Position::new(shapes.len()),
             )
+        };
+        let update = Rewrite {
+            owner: Owner::Slide(Position::new(index)),
+            before: before.into(),
+            after: after.into(),
         };
         if !changes.is_empty() {
             changes.push(Rewrite {
@@ -171,18 +193,15 @@ impl Transaction {
                 before: self.working.document.bytes().into(),
                 after: doc.into(),
             });
-            self.publish_pages(changes)?;
             self.live_document_changed = true;
         }
-        store.publish(
-            self,
-            &reader,
-            Rewrite {
-                owner: Owner::Slide(Position::new(index)),
-                before: before.into(),
-                after: after.into(),
-            },
-        )?;
+        if let Some(store) = store {
+            self.publish_pages(changes)?;
+            store.publish(self, &reader, update)?;
+        } else {
+            changes.push(update);
+            self.publish_pages(changes)?;
+        }
         if old.is_none() {
             self.set_slide_non_outline_data(slide, true)?;
         }

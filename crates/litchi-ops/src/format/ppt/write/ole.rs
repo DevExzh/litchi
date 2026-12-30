@@ -6,7 +6,7 @@ use super::{
     authored_charge, bound, build_plans, finish_commit, invalid_geometry, master_from_emu,
     native_edit_error, stage_structural, text, unsupported_target,
 };
-use crate::format::embedded;
+use crate::format::embedded::ppt as embedded;
 use litchi_ooxml_common::embedded::{PLACEHOLDER, is_prog_id};
 use litchi_ppt::{package::edit::Edit, shapes::PictureFrameKind};
 
@@ -34,6 +34,8 @@ pub(super) fn requested(props: &Props<'_>) -> bool {
         })
     })
 }
+
+type FileData = (String, Vec<u8>);
 
 impl Input {
     fn parse<'a>(props: &'a Props<'_>, op: Operation) -> Result<(Self, Props<'a>)> {
@@ -96,55 +98,105 @@ impl Input {
 
     fn load(
         self,
+        deck: &Ppt,
         limits: &SemanticLimits,
         count: usize,
-    ) -> Result<(Option<embedded::Content>, Vec<u8>)> {
+    ) -> Result<(Option<FileData>, Option<Vec<u8>>)> {
         let maximum = limits.max_staged_bytes();
         let preview = if let Some(src) = self.preview {
-            let data =
-                super::picture::read(&src, maximum).map_err(|e| e.with_property_wire("preview"))?;
+            let data = match src.strip_prefix("ppt:/") {
+                Some(path) => prior(deck, path, "preview", maximum),
+                None => super::picture::read(&src, maximum),
+            }
+            .map_err(|e| e.with_property_wire("preview"))?;
             litchi_ppt::writer::blip::replacement_kind(&data).map_err(|e| {
                 native_edit_error(litchi_ppt::slide_order::Error::Refused(e).into())
                     .with_property_wire("preview")
             })?;
-            data
+            Some(data)
         } else {
-            PLACEHOLDER.to_vec()
+            None
         };
-        let hints = embedded::Hints {
-            source: self.source,
-            ..Default::default()
-        };
-        let file = embedded::read(
-            &hints,
-            maximum.saturating_sub(preview.len()),
-            FileFormat::Ppt,
-        )?;
-        let bytes = file.as_ref().map_or(0, |f| f.content.bytes().len());
+        let size = preview.as_ref().map_or(0, Vec::len);
+        let file = self
+            .source
+            .as_deref()
+            .map(|source| {
+                let left = maximum.saturating_sub(size);
+                let hint = self.program.as_deref();
+                if let Some(path) = source.strip_prefix("ppt:/") {
+                    let bytes = prior(deck, path, "src", left)?;
+                    let program = embedded::stored_program(&bytes, hint)?.ok_or_else(|| {
+                        invalid_geometry("select an embedded file with a known program")
+                    })?;
+                    Ok((program.to_owned(), bytes))
+                } else {
+                    embedded::read(source, hint, left)
+                }
+            })
+            .transpose()
+            .map_err(|e: Error| e.with_property_wire("src"))?;
+        let bytes = file.as_ref().map_or(0, |(_, data)| data.len());
         bound(
             LimitKind::StagedBytes,
-            bytes.saturating_mul(count).saturating_add(preview.len()),
+            bytes.saturating_mul(count).saturating_add(size),
             maximum,
         )?;
         Ok((file, preview))
     }
 
-    pub(super) fn stage(mut self, edit: &mut Edit, limits: &SemanticLimits) -> Result<()> {
+    pub(super) fn stage(
+        mut self,
+        deck: &Ppt,
+        edit: &mut Edit,
+        limits: &SemanticLimits,
+    ) -> Result<()> {
         let targets = std::mem::take(&mut self.targets);
-        let (file, preview) = self.load(limits, targets.len())?;
-        let data = file.as_ref().map(|f| (f.prog_id, f.content.bytes()));
+        let (file, preview) = self.load(deck, limits, targets.len())?;
+        let data = file
+            .as_ref()
+            .map(|(program, data)| (program.as_str(), data.as_slice()));
         for target in targets {
-            edit.replace_ole(target, data, &preview).map_err(|e| {
-                let e = native_edit_error(e);
-                if data.is_none() && e.property_wire() == Some("src") {
-                    e.with_property_wire("preview")
-                } else {
-                    e
-                }
-            })?;
+            edit.replace_ole(target, data, preview.as_deref())
+                .map_err(|e| {
+                    let e = native_edit_error(e);
+                    if data.is_none() && e.property_wire() == Some("src") {
+                        e.with_property_wire("preview")
+                    } else {
+                        e
+                    }
+                })?;
         }
         Ok(())
     }
+}
+
+/// A repeat in a dump points to an earlier accepted frame, never to the
+/// original file's object or image number.
+fn prior(file: &Ppt, path: &str, key: &str, limit: usize) -> Result<Vec<u8>> {
+    let missing =
+        || invalid_geometry("select an embedded PPT object with a stored file or preview");
+    let s = format!("/{path}");
+    let path = crate::path::raw::path(&s)?;
+    let node = crate::path::resolve::get(&super::Nav::new(file), &path)?;
+    let picture = node
+        .shape()
+        .and_then(|s| s.as_picture())
+        .ok_or_else(missing)?;
+    let reader = file.reader()?;
+    if key == "preview" {
+        return reader
+            .image(picture.blip_id().ok_or_else(missing)?)?
+            .ok_or_else(missing)?
+            .owned_file_data_within(limit as u64)
+            .map_err(|_| missing())?
+            .ok_or_else(missing);
+    }
+    let id = picture.external_object_id().ok_or_else(missing)?;
+    let list = reader.ole_objects()?.ok_or_else(missing)?;
+    let obj = list.get(id).ok_or_else(missing)?;
+    let storage = reader.ole_storage(obj.persist_id())?.ok_or_else(missing)?;
+    Ok(storage.decompressed_bytes(limit)?)
 }
 
 pub(super) fn plans(
@@ -256,7 +308,7 @@ pub(super) fn add(
     let anchor = Anchor::small(edge(x)?, edge(y)?, edge(x + w)?, edge(y + h)?)
         .map_err(super::native_anchor_error)?;
     let (content, preview) = input
-        .load(limits, 1)
+        .load(file, limits, 1)
         .map_err(|e| text::authored_key(e, props))?;
     let file_data = content
         .ok_or_else(|| error(Code::MissingProperty, "an embedded object needs src", "src"))?;
@@ -269,9 +321,9 @@ pub(super) fn add(
             let target = edit.append_ole(
                 slide,
                 anchor,
-                file_data.prog_id,
-                file_data.content.bytes(),
-                &preview,
+                &file_data.0,
+                &file_data.1,
+                preview.as_deref().unwrap_or(PLACEHOLDER),
             )?;
             at = target.shape().get();
             if !values.drawing.is_empty() {
@@ -288,7 +340,7 @@ pub(super) fn add(
         .slide_at(slide.get())?
         .ok_or_else(|| unsupported_target("missing slide"))?;
     let shapes = page.shapes()?;
-    let ole = |s: &litchi_ppt::shapes::ShapeEnum<'_>| {
+    let ole = |s: &litchi_ppt::shapes::ShapeEnum<'static>| {
         s.as_picture()
             .is_some_and(|p| p.frame_kind() == PictureFrameKind::OleObject)
     };

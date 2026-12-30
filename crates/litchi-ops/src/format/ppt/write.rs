@@ -1004,8 +1004,11 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if (kind == Kind::Picture
-            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
+        if (kind == Kind::Ole
+            && key.eq_ignore_ascii_case("progId")
+            && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("src")))
+            || (kind == Kind::Picture
+                && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
             || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
         {
             mask |= 1 << i;
@@ -2570,7 +2573,7 @@ fn stage_plans(
             }) if batch_shapes => {
                 replacements.push(ShapeTextReplacement::new(target, text));
             },
-            Plan::Ole(input) => input.stage(&mut edit, limits)?,
+            Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {

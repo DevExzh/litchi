@@ -6,10 +6,10 @@ use super::{
 use crate::batch::dump::trial;
 use crate::format::ppt::node::length;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_ooxml_common::embedded::{OFFICE, PLACEHOLDER};
-use litchi_ppt::embedded::object::{ContainerKind, ExternalObject};
+use litchi_ooxml_common::embedded::{PLACEHOLDER, is_prog_id};
+use litchi_ppt::embedded::object::{ContainerKind, ExternalObject, ObjectSubtype};
 use litchi_ppt::shapes::PictureFrameKind;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Objects(Vec<(usize, u32, Option<u32>, Props<'static>)>);
@@ -73,14 +73,19 @@ impl Objects {
             if let ExternalObject::Object(def) = obj
                 && matches!(def.kind, ContainerKind::Embedded(_))
                 && let Some(name) = def.program_id.as_deref()
-                && (name == "Package" || OFFICE.iter().any(|office| office.1 == name))
+                && is_prog_id(name)
+                && !matches!(
+                    def.object.subtype,
+                    ObjectSubtype::Graph | ObjectSubtype::Equation | ObjectSubtype::ExcelChart
+                )
             {
                 files.insert(obj.id(), (obj.persist_id(), name));
             }
         }
         let mut pictures = litchi_ppt::presentation::FillPictures::new(reader);
-        let mut previews = HashSet::new();
-        let mut stored = HashSet::new();
+        let mut previews = HashMap::<u32, String>::new();
+        let mut stored = HashMap::<u32, (String, usize)>::new();
+        let (mut current, mut ordinal) = (0, 0);
         let required = out.items.len();
         let maximum = SemanticLimits::default().max_staged_bytes();
         for (slide, id, slot, mut props) in self.0 {
@@ -88,36 +93,46 @@ impl Objects {
                 losses.add(Loss::Objects);
                 continue;
             };
-            if !stored.insert(persist)
-                || history.retained() >= SemanticLimits::default().max_snapshot_bytes()
-            {
+            if history.retained() >= SemanticLimits::default().max_snapshot_bytes() {
                 losses.add(Loss::Objects);
                 continue;
             }
-            let Some(data) = reader
-                .ole_storage(persist)
-                .ok()
-                .flatten()
-                .and_then(|s| s.decompressed_bytes(maximum).ok())
-                .filter(|b| {
-                    crate::format::embedded::stored_program(b).ok().flatten() == Some(name)
-                })
-            else {
-                losses.add(Loss::Objects);
-                continue;
+            let data = if let Some((path, len)) = stored.get(&persist) {
+                (path.clone(), *len)
+            } else {
+                let Some(data) = reader
+                    .ole_storage(persist)
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.decompressed_bytes(maximum).ok())
+                    .filter(|b| {
+                        crate::format::embedded::ppt::stored_program(b, Some(name))
+                            .ok()
+                            .flatten()
+                            == Some(name)
+                    })
+                else {
+                    losses.add(Loss::Objects);
+                    continue;
+                };
+                (data_uri(&data), data.len())
             };
             let text = placeholder::text_bytes(&props);
-            let mut size = data.len();
-            if let Some(id) = slot
-                && let Some((_, bytes)) = pictures.get(id)
+            let mut size = data.1;
+            let mut saved = None;
+            if let Some(slot) = slot
+                && let Some((_, bytes)) = pictures.get(slot)
                 && bytes.len() <= maximum
-                && (bytes.as_ref() == PLACEHOLDER
-                    || previews.insert(id)
-                        && litchi_ppt::writer::blip::replacement_kind(&bytes).is_ok())
+                && litchi_ppt::writer::blip::replacement_kind(&bytes).is_ok()
             {
+                size += bytes.len();
                 if bytes.as_ref() != PLACEHOLDER {
-                    size += bytes.len();
-                    push(&mut props, "preview", data_uri(&bytes).into());
+                    let src = previews
+                        .get(&slot)
+                        .cloned()
+                        .unwrap_or_else(|| data_uri(&bytes));
+                    push(&mut props, "preview", src.into());
+                    saved = Some(slot);
                 }
             } else {
                 losses.add(Loss::Previews);
@@ -128,8 +143,18 @@ impl Objects {
                 losses.add(Loss::Objects);
                 continue;
             }
+            if current != slide {
+                current = slide;
+                ordinal = 0;
+            }
+            ordinal += 1;
+            let path = format!("ppt:/slide[{slide}]/ole[{ordinal}]");
+            if let Some(slot) = saved {
+                previews.entry(slot).or_insert_with(|| path.clone());
+            }
+            stored.entry(persist).or_insert((path, data.1));
             push(&mut props, "progId", name.to_owned().into());
-            push(&mut props, "src", data_uri(&data).into());
+            push(&mut props, "src", data.0.into());
             out.add(&format!("/slide[{slide}]"), ElementKind::Ole, props);
         }
         if out.items.len() > required {

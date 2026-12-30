@@ -338,13 +338,12 @@ impl Edit {
                 slide,
                 ObjectFrame::Append(anchor),
                 Some((program, storage)),
-                preview,
+                Some(preview),
             )
         })
     }
 
-    /// Replace an embedded object's preview and optionally its program and
-    /// compound storage. Earlier incremental saves can retain the old bytes.
+    /// Replace an embedded object's program and storage, its preview, or both. Earlier incremental saves can retain the old bytes.
     ///
     /// # Errors
     ///
@@ -353,7 +352,7 @@ impl Edit {
         &mut self,
         target: super::Target,
         file: Option<(&str, &[u8])>,
-        preview: &[u8],
+        preview: Option<&[u8]>,
     ) -> Result<()> {
         self.stage(1, |tx| {
             tx.write_ole(

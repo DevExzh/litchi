@@ -220,3 +220,84 @@ fn rejected_inputs_are_named_and_warning_mode_keeps_valid_properties() {
         }
     }
 }
+
+#[test]
+fn duplicated_frames_share_dump_payloads_and_change_independently() {
+    use litchi_ops::Key;
+
+    let object = || {
+        NewNode::wire("ole")
+            .prop(Key::wire("src"), SOURCE)
+            .prop(Key::wire("preview"), PREVIEW)
+    };
+    let first = blank().add("/slide[1]", object()).unwrap().file;
+    let same = first
+        .set(FRAME, Props::from_wire([("src", SOURCE)]))
+        .unwrap();
+    assert_eq!(first.to_bytes().unwrap(), same.to_bytes().unwrap());
+    // Model two frames for the same object by changing the second frame's
+    // ExObjRefAtom and pictureId. Their previews already share one slot.
+    let mut bytes = first
+        .add("/slide[1]", object())
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    for prefix in [
+        &[0, 0, 0xc1, 0x0b, 4, 0, 0, 0][..],
+        &[0x04, 0x41, 1, 0, 0, 0, 0x0b, 1],
+    ] {
+        let pattern = [prefix, &2u32.to_le_bytes()].concat();
+        let at = bytes
+            .windows(pattern.len())
+            .rposition(|s| s == pattern)
+            .unwrap();
+        bytes[at + prefix.len()] = 1;
+    }
+    let both = litchi_ops::open_bytes(bytes).unwrap();
+    let dump = both.dump().unwrap();
+    let items: Vec<_> = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("ole"))
+        .collect();
+    assert_eq!(items.len(), 2);
+    for key in ["src", "preview"] {
+        assert_eq!(
+            items[1]
+                .props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire(key))
+                .unwrap()
+                .as_text(),
+            Some("ppt:/slide[1]/ole[1]")
+        );
+    }
+    for mode in MODES {
+        let replay = litchi_ops::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.file().query("ole").unwrap().count(), 2);
+    }
+    let other = both
+        .set(
+            FRAME,
+            Props::from_wire([("src", "data:text/plain;base64,T3RoZXI=")]),
+        )
+        .unwrap();
+    let clean = other.remove(FRAME).unwrap();
+    let pkg = litchi_ppt::Package::from_bytes(&clean.to_bytes().unwrap()).unwrap();
+    let reader = pkg.presentation().unwrap();
+    let (id, expected) = storage(&first);
+    assert_eq!(
+        reader
+            .ole_storage(id)
+            .unwrap()
+            .unwrap()
+            .decompressed_bytes(1 << 20)
+            .unwrap(),
+        expected
+    );
+}

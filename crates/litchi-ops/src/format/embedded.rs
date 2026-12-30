@@ -5,16 +5,19 @@
 //! Package stores the file name and original bytes in its `Ole10Native` stream.
 
 #[cfg(feature = "ppt")]
-mod ppt;
-#[cfg(feature = "ppt")]
-pub(crate) use ppt::stored_program;
+pub(crate) mod ppt;
 
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 use litchi_core::FileFormat;
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
-use litchi_ooxml_common::embedded::{OFFICE, ObjectContent, Office};
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
+use litchi_ooxml_common::embedded::ObjectContent;
+use litchi_ooxml_common::embedded::{OFFICE, Office};
 
 use crate::error::{Code, Error, Result};
 
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 const OBJECT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
 /// The ProgID of a wrapped file.
 const PACKAGE: &str = "Package";
@@ -41,6 +44,7 @@ pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
 
 /// File properties supplied by the caller. Word uses a recognized Office
 /// archive's main part to determine its media type and extension.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 #[derive(Default)]
 pub(super) struct Hints {
     pub(super) source: Option<String>,
@@ -52,6 +56,7 @@ pub(super) struct Hints {
 }
 
 /// A file ready to be stored, and the ProgID that opens it.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(super) struct Content {
     pub(super) content: ObjectContent,
     pub(super) prog_id: &'static str,
@@ -86,6 +91,7 @@ pub(super) fn extension(text: &str) -> Result<String> {
 }
 
 /// Read the file that `hints` names; `None` without one.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Option<Content>> {
     let Some(source) = &hints.source else {
         return Ok(None);
@@ -94,10 +100,6 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     let bytes = input.0;
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
-    }
-    #[cfg(feature = "ppt")]
-    if format == FileFormat::Ppt {
-        return ppt::store(source, bytes).map(Some);
     }
     // Decide before validating a native file. Word can carry even a damaged
     // compound file as an opaque attachment.
@@ -133,10 +135,12 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
 
 /// An Office type with a four-letter extension normally contains ZIP
 /// bytes. Excel needs a Package when that type contains a compound file.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(super) fn protected_office(ext: &str, bytes: &[u8]) -> bool {
     ext.len() == 4 && bytes.starts_with(OLE2_SIGNATURE)
 }
 
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {
     // A data URI states its type; a path has a name with an extension.
     let (name, stated) = match source.strip_prefix("data:") {
@@ -298,6 +302,7 @@ fn office_archive(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static Office>) {
 
 /// Whether the directory of an Office file can be read. Word shows only the
 /// picture of an object whose file it cannot open.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 fn readable(bytes: &[u8], compound: bool) -> bool {
     if compound {
         return litchi_cfb::OleFile::open_slice(bytes, Default::default()).is_ok();
