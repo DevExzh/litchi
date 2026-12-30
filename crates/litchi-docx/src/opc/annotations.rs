@@ -24,6 +24,7 @@ impl super::Edit {
     /// # Errors
     /// Refuses missing entries or an incomplete comment thread.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn copy_annotations(
         &mut self,
         references: &HashMap<(StoryKind, u32), (u32, u8)>,

@@ -29,6 +29,7 @@ pub(super) fn partial(error: &Error) -> bool {
 }
 
 impl Docx {
+    #[inline(never)]
     pub(super) fn move_cut(
         &self,
         path: PathArg<'_>,
@@ -85,6 +86,7 @@ impl Docx {
     }
 }
 
+#[inline(never)]
 fn cut(
     source: &Snapshot,
     first: &ElementPath,
@@ -101,7 +103,9 @@ fn cut(
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let word = source.word_namespace().as_bytes();
-    let mut marks = HashMap::<(&str, String), Marks>::new();
+    // Kept in document order, so that nothing has to be sorted by position.
+    let mut marks = Vec::<((&str, String), Marks)>::new();
+    let mut known = HashMap::<String, usize>::new();
     let mut boxes = 0;
     let mut previous_tag_end = None;
     loop {
@@ -187,7 +191,11 @@ fn cut(
             }
         }
         let Some(id) = id else { continue };
-        let entry = marks.entry((family, id)).or_default();
+        let index_of = *known.entry(format!("{family} {id}")).or_insert(marks.len());
+        if index_of == marks.len() {
+            marks.push(((family, id), Marks::default()));
+        }
+        let entry = &mut marks[index_of].1;
         if index != 2
             && (spans.iter().any(|span| span.contains(&at)) || (family == "comment" && index == 0))
         {
@@ -207,8 +215,6 @@ fn cut(
             .replace(at..offset(reader.buffer_position())?)
             .is_some();
     }
-    let mut marks = marks.into_iter().collect::<Vec<_>>();
-    marks.sort_unstable_by_key(|(_, m)| m.nodes.iter().flatten().map(|n| n.start).min());
     for ((family, id), marks) in marks {
         let [start, end, reference] = &marks.nodes;
         let owner = |m: &Option<Range<usize>>| {
@@ -266,11 +272,15 @@ fn cut(
             "move the entire tracked range or complex field in Word",
         ));
     }
-    moves.sort_unstable_by_key(|(r, _, _)| r.start);
-    let mut edits = Vec::new();
-    for (range, at, data) in moves {
-        edits.push((range, Vec::new()));
-        edits.push((at..at, data));
+    let mut order: Vec<(usize, usize)> = (moves.iter().enumerate())
+        .map(|(i, (range, _, _)): (usize, &(Range<usize>, usize, Vec<u8>))| (range.start, i))
+        .collect();
+    order.sort_unstable();
+    let mut edits = Vec::with_capacity(moves.len() * 2);
+    for (_, i) in order {
+        let (range, at, data) = &mut moves[i];
+        edits.push((range.clone(), Vec::new()));
+        edits.push((*at..*at, std::mem::take(data)));
     }
     splice(xml, edits, budget)
 }

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 pub(super) struct Notes(HashMap<(StoryKind, u32), (u32, u8)>);
 
 impl Notes {
+    #[inline(never)]
     pub(super) fn reference(
         &mut self,
         local: &[u8],
@@ -47,6 +48,7 @@ impl Notes {
         Ok(id.to_string())
     }
 
+    #[inline(never)]
     pub(super) fn apply(self, doc: &Docx, plan: &mut Copy) -> Result<()> {
         if self.0.is_empty() {
             return Ok(());

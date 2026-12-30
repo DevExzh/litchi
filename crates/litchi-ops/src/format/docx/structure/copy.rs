@@ -21,6 +21,7 @@ use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep};
 use litchi_ooxml_common::mce::InScopeNamespaces;
 
 impl Docx {
+    #[inline(never)]
     pub(super) fn copy_element(
         &self,
         editor: DocxEditor,

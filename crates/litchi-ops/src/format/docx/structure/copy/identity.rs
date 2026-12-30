@@ -70,6 +70,20 @@ impl Reserved {
     }
 }
 
+/// What an attribute of the copied markup identifies.
+#[derive(Clone, Copy)]
+enum Role {
+    Note,
+    Shape,
+    Control,
+    Paragraph,
+    Text,
+    Anchor,
+    Edit,
+    Drawing,
+    Relationship,
+}
+
 #[derive(Default)]
 pub(super) struct Copy {
     pub(super) ids: Option<Reserved>,
@@ -126,7 +140,7 @@ impl Copy {
         }
         let mut copy = Vec::with_capacity(source.len());
         let mut from = 0;
-        let mut shapes = std::collections::HashMap::new();
+        let mut shapes = std::collections::HashMap::<String, String>::new();
         // A choice and its fallback are representations of the same object.
         let mut alternate = 0;
         let mut paired = std::collections::HashMap::<String, String>::new();
@@ -189,94 +203,84 @@ impl Copy {
                     _ => b"",
                 };
                 let key = key.as_ref();
-                let value = || {
-                    attr.decoded_and_normalized_value(
+                let role = match (attr_uri, key) {
+                    (REL | STRICT_REL, b"embed" | b"link") => continue,
+                    (REL | STRICT_REL, b"id") if name == b"imagedata" => continue,
+                    (REL | STRICT_REL, b"id") => Role::Relationship,
+                    (REL | STRICT_REL, _) => {
+                        return Err(refusal(
+                            "copy this linked drawing in Word to preserve its related parts",
+                        ));
+                    },
+                    (b"", b"id")
+                        if name == b"docPr" && uri.ends_with(b"/wordprocessingDrawing") =>
+                    {
+                        Role::Drawing
+                    },
+                    (b"", b"id" | b"ShapeID" | b"ObjectID") | (OFFICE, b"spid")
+                        if (uri == VML && name != b"shapetype")
+                            || (uri == OFFICE && name == b"OLEObject") =>
+                    {
+                        Role::Shape
+                    },
+                    (ns, b"id") if is_word && ns == word.as_bytes() => Role::Note,
+                    (ns, b"val") if is_word && name == b"id" && ns == word.as_bytes() => {
+                        Role::Control
+                    },
+                    (ns, b"paraId" | b"textId")
+                        if is_word
+                            && matches!(name, b"p" | b"tr")
+                            && ns == WORD_2010_NAMESPACE.as_bytes() =>
+                    {
+                        if key == b"textId" {
+                            Role::Text
+                        } else {
+                            Role::Paragraph
+                        }
+                    },
+                    (ns, b"anchorId" | b"editId")
+                        if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
+                    {
+                        if key == b"editId" {
+                            Role::Edit
+                        } else {
+                            Role::Anchor
+                        }
+                    },
+                    _ => continue,
+                };
+                let value = attr
+                    .decoded_and_normalized_value(
                         quick_xml::XmlVersion::Explicit1_0,
                         reader.decoder(),
                     )
-                    .map_err(litchi_docx::Error::from)
-                };
-                let pair = if alternate == 0 {
-                    None
-                } else {
-                    let role = match (attr_uri, key) {
-                        (REL | STRICT_REL, b"id") if name != b"imagedata" => Some("rel"),
-                        (b"", b"id")
-                            if name == b"docPr" && uri.ends_with(b"/wordprocessingDrawing") =>
-                        {
-                            Some("drawing")
-                        },
-                        (ns, b"paraId" | b"textId")
-                            if is_word
-                                && matches!(name, b"p" | b"tr")
-                                && ns == WORD_2010_NAMESPACE.as_bytes() =>
-                        {
-                            Some(if key == b"textId" {
-                                "text"
-                            } else {
-                                "paragraph"
-                            })
-                        },
-                        (ns, b"anchorId")
-                            if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
-                        {
-                            Some("anchor")
-                        },
-                        (ns, b"editId")
-                            if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
-                        {
-                            Some("edit")
-                        },
-                        (ns, b"val") if is_word && name == b"id" && ns == word.as_bytes() => {
-                            Some("control")
-                        },
-                        _ => None,
-                    };
-                    match role {
-                        Some(r) => Some(format!("{r}:{}", value()?)),
-                        None => None,
-                    }
-                };
+                    .map_err(litchi_docx::Error::from)?;
+                let pair = (alternate != 0 && !matches!(role, Role::Note | Role::Shape))
+                    .then(|| format!("{} {value}", role as u8));
                 let text = if let Some(previous) = pair.as_ref().and_then(|p| paired.get(p)) {
                     previous.clone()
                 } else {
-                    let text = match (attr_uri, key) {
-                        (ns, b"id") if is_word && ns == word.as_bytes() => {
-                            notes.reference(name, &value()?, self.reserve(doc, xml)?)?
-                        },
-                        (ns, b"val") if is_word && name == b"id" && ns == word.as_bytes() => {
+                    let text = match role {
+                        Role::Note => notes.reference(name, &value, self.reserve(doc, xml)?)?,
+                        Role::Control => {
                             let id = Ids::after(doc, xml, self.control.unwrap_or_default())?;
                             self.control = Some(id);
                             id.to_string()
                         },
-                        (ns, b"paraId" | b"textId")
-                            if is_word
-                                && matches!(name, b"p" | b"tr")
-                                && ns == WORD_2010_NAMESPACE.as_bytes() =>
-                        {
+                        Role::Paragraph | Role::Text => {
                             format!("{:08x}", self.reserve(doc, xml)?.take()?)
                         },
-                        (ns, b"anchorId" | b"editId")
-                            if ns == DRAWING || ns == WORD_2010_NAMESPACE.as_bytes() =>
-                        {
+                        Role::Anchor | Role::Edit => {
                             format!("{:08X}", self.reserve(doc, xml)?.take()?)
                         },
-                        (b"", b"id")
-                            if name == b"docPr" && uri.ends_with(b"/wordprocessingDrawing") =>
-                        {
-                            self.reserve(doc, xml)?.take()?.to_string()
-                        },
-                        (b"", b"id" | b"ShapeID" | b"ObjectID") | (OFFICE, b"spid")
-                            if (uri == VML && name != b"shapetype")
-                                || (uri == OFFICE && name == b"OLEObject") =>
-                        {
-                            let old = value()?;
-                            if let Some(v) = shapes.get(old.as_ref()) {
+                        Role::Drawing => self.reserve(doc, xml)?.take()?.to_string(),
+                        Role::Shape => {
+                            if let Some(v) = shapes.get(value.as_ref()) {
                                 String::clone(v)
                             } else {
                                 let prefix = if key == b"ObjectID" {
                                     "_"
-                                } else if old.starts_with("_x0000_s") {
+                                } else if value.starts_with("_x0000_s") {
                                     "_x0000_s"
                                 } else {
                                     "_x0000_i"
@@ -284,23 +288,15 @@ impl Copy {
                                 let ids = self.reserve(doc, xml)?;
                                 ids.next = ids.next.max(1024);
                                 let fresh = format!("{prefix}{}", ids.take()?);
-                                shapes.insert(old.into_owned(), fresh.clone());
+                                shapes.insert(value.into_owned(), fresh.clone());
                                 fresh
                             }
                         },
-                        (REL | STRICT_REL, b"embed" | b"link") => continue,
-                        (REL | STRICT_REL, b"id") if name == b"imagedata" => continue,
-                        (REL | STRICT_REL, b"id") => {
+                        Role::Relationship => {
                             let owner = doc.property_package()?;
                             let edit = self.graph.get_or_insert_with(|| owner.edit_opc());
-                            owner.copy_main_relationship(edit.package_mut(), &value()?)?
+                            owner.copy_main_relationship(edit.package_mut(), &value)?
                         },
-                        (REL | STRICT_REL, _) => {
-                            return Err(refusal(
-                                "copy this linked drawing in Word to preserve its related parts",
-                            ));
-                        },
-                        _ => continue,
                     };
                     if let Some(pair) = pair {
                         paired.insert(pair, text.clone());

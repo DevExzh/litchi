@@ -2,7 +2,7 @@
 
 mod related;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 
 use litchi_core::Position;
@@ -239,7 +239,7 @@ fn copy_relationship_closure(
     let root = dependency.target_partname().map_err(crate::Error::from)?;
     let mapping = plan_part_closure(donor, receiver, &root)?;
     publish_part_closure(donor, receiver, &mapping)?;
-    let copied_root = mapping.get(&root).ok_or_else(|| {
+    let copied_root = copied_name(&mapping, &root).ok_or_else(|| {
         TransactionError::Transfer(TransferRefusal::MissingDonorRelationship(
             dependency.r_id().to_owned(),
         ))
@@ -251,11 +251,12 @@ fn copy_relationship_closure(
         .relate_to(&target, dependency.reltype()))
 }
 
+#[inline(never)]
 fn plan_part_closure(
     donor: &OpcPackage,
     receiver: &OpcPackage,
     root: &PackURI,
-) -> Result<HashMap<PackURI, PackURI>, TransactionError> {
+) -> Result<Vec<(PackURI, PackURI)>, TransactionError> {
     let mut queue = VecDeque::from([root.clone()]);
     let mut seen = HashSet::new();
     let mut total_bytes = 0usize;
@@ -295,19 +296,28 @@ fn plan_part_closure(
             queue.push_back(relationship.target_partname().map_err(crate::Error::from)?);
         }
     }
-    let mut names = seen.into_iter().collect::<Vec<_>>();
-    names.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    let mut names = seen.iter().map(PackURI::as_str).collect::<Vec<_>>();
+    names.sort_unstable();
     let mut reserved = receiver
         .iter_parts()
         .map(|part| part.partname().clone())
         .collect::<HashSet<_>>();
-    let mut mapping = HashMap::new();
-    for source_name in names {
+    let mut mapping = Vec::with_capacity(names.len());
+    for name in names {
+        let source_name = PackURI::new(name).map_err(crate::Error::Uri)?;
         let target_name = available_transfer_name(&source_name, &reserved)?;
         reserved.insert(target_name.clone());
-        mapping.insert(source_name, target_name);
+        mapping.push((source_name, target_name));
     }
     Ok(mapping)
+}
+
+/// The mapping is ordered by its source names.
+fn copied_name<'a>(mapping: &'a [(PackURI, PackURI)], source: &PackURI) -> Option<&'a PackURI> {
+    mapping
+        .binary_search_by(|(name, _)| name.as_str().cmp(source.as_str()))
+        .ok()
+        .map(|at| &mapping[at].1)
 }
 
 fn available_transfer_name(
@@ -333,18 +343,14 @@ fn available_transfer_name(
     ))
 }
 
+#[inline(never)]
 fn publish_part_closure(
     donor: &OpcPackage,
     receiver: &mut OpcPackage,
-    mapping: &HashMap<PackURI, PackURI>,
+    mapping: &[(PackURI, PackURI)],
 ) -> Result<(), TransactionError> {
     let mut staged = Vec::new();
-    let mut names = mapping.keys().collect::<Vec<_>>();
-    names.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-    for source_name in names {
-        let target_name = mapping.get(source_name).ok_or(TransactionError::Transfer(
-            TransferRefusal::InvalidParagraphXml,
-        ))?;
+    for (source_name, target_name) in mapping {
         let source = donor.get_part(source_name).map_err(crate::Error::from)?;
         let mut target = BlobPart::new_shared(
             target_name.clone(),
@@ -356,7 +362,7 @@ fn publish_part_closure(
                 relationship.target_ref().to_owned()
             } else {
                 let source_target = relationship.target_partname().map_err(crate::Error::from)?;
-                let copied_target = mapping.get(&source_target).ok_or_else(|| {
+                let copied_target = copied_name(mapping, &source_target).ok_or_else(|| {
                     TransactionError::Transfer(TransferRefusal::MissingDonorRelationship(
                         relationship.r_id().to_owned(),
                     ))
