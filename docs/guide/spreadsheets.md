@@ -298,6 +298,18 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
+## Moving XLSX sheets
+
+`SUM(Jan:Mar!A1)` includes every sheet from Jan through Mar in tab order.
+With Jan, Feb and Mar in that order, moving Jan after Mar changes the
+formula to `SUM(Feb:Mar!A1)`. Moving Mar before Jan instead gives
+`SUM(Jan:Feb!A1)`. Swapping Jan and Mar keeps both endpoints.
+
+Inserting a sheet between the endpoints includes it in the range.
+Removing an endpoint shortens the range to the remaining sheets.
+Excel recalculates changed ranges when it opens the workbook.
+New sheet names must fit in 31 UTF-16 code units and cannot contain tabs.
+
 ## Shifting XLSX cells
 
 Deleting a cell normally leaves a gap. To move the cells below it up,
