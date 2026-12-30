@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPT users can group and ungroup slide drawings, replay simple groups and add more pictures in a batch. `get` now reports the correct position and size of rotated group members.
+- PPT users can group drawings, preserve supported shape adjustments when ungrouping, replay simple groups and add more pictures in a batch. `get` now reports the correct position and size of rotated group members.
 - ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
 - DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
 - `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
