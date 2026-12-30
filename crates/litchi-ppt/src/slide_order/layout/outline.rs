@@ -267,6 +267,7 @@ impl Template {
         let mut shapes = wire::payload(group)?.to_vec();
         let mut count = 2u32; // patriarch and background
         let mut texts = 0u32;
+        let mut heading = None;
         let columns = geometry == Geometry::TwoColumns;
         let body_slot = if matches!(geometry, Geometry::TwoRowsColumn | Geometry::TwoColumnsRow) {
             3
@@ -317,7 +318,10 @@ impl Template {
                 size: AtomPlaceholderSize::Full,
                 unused: [0; 2],
             };
-            let bounds = placement::place(slots, geometry, &mut ph, self.centered)?;
+            let mut bounds = placement::place(slots, geometry, &mut ph, self.centered)?;
+            if i == 0 && title.is_some() {
+                heading = Some(bounds);
+            }
             let role = match kind {
                 P::SubTitle => TextType::CenterBody,
                 _ if ph.size == AtomPlaceholderSize::Half => TextType::HalfBody,
@@ -341,6 +345,7 @@ impl Template {
                 // A title-only layout has no second outline slot. Keep the
                 // additional body in its own unpositioned placeholder.
                 ph.position = -1;
+                bounds = placement::below_text(bounds, heading.as_mut_slice())?;
                 inline_text(role, &text)?
             };
             shapes.extend(slot.shape(base + count, ph, bounds, textbox)?);
