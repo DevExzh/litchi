@@ -110,7 +110,8 @@ pub(crate) fn blank(
 }
 
 // A compound file may be a protected OOXML package or a binary document
-// with the wrong extension. Probe its directory only after OPC failed.
+// with the wrong extension. It may also contain an embedded ZIP, so
+// identify the outer container before looking for an OPC directory.
 fn compound_error(path: &std::path::Path) -> Option<Error> {
     #[cfg(any(unix, windows))]
     let names = litchi_cfb::scan_root_stream_names_at(
@@ -167,8 +168,10 @@ impl File {
             )
             .with_suggestion("save the template in Office as DOTX, XLTX or POTX first"));
         }
-        let mut package = OpcPackage::open(path, litchi_opc::SourceLimits::default())
-            .map_err(|error| compound_error(path).unwrap_or_else(|| error.into()))?;
+        if let Some(error) = compound_error(path) {
+            return Err(error);
+        }
+        let mut package = OpcPackage::open(path, litchi_opc::SourceLimits::default())?;
         let main = package.main_document_part()?;
         let kind = KINDS
             .iter()

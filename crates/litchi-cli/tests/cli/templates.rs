@@ -167,7 +167,7 @@ fn template_errors_name_the_input_kind_or_the_requested_output() {
     let absent = dir.path().join("missing/copy.docx");
     let error = expect(6, ["create", arg(&absent), "--from", arg(&input)]);
     assert!(error.stderr.contains(arg(&absent)), "{}", error.stderr);
-    assert!(!error.stderr.contains(".tmp"));
+    assert!(!error.stderr.contains(".litchi-"));
 }
 
 #[test]
