@@ -75,7 +75,7 @@ impl BodyTables {
             .last()
             .is_some_and(|(prev, _)| prev.start == after)
         {
-            bytes.extend_from_slice(br"{\pard\par }");
+            bytes.extend_from_slice(br"{\pard\v\par }");
         }
         change.write_table(edit, &mut bytes, alignment, indent)?;
         let size = bytes.len();
@@ -95,9 +95,7 @@ impl BodyTables {
         } else {
             paragraph_ranges(source, std::str::from_utf8(src).map_err(|_| invalid())?)?
         };
-        let mut paragraphs = source.body().paragraphs().enumerate().peekable();
-        let mut pending = self.splices.iter_mut().peekable();
-        while let Some((at, data)) = pending.next() {
+        for (at, _) in &mut self.splices {
             let n = at.start;
             let offset = if n == 0 {
                 start
@@ -105,16 +103,6 @@ impl BodyTables {
                 ranges.get(n - 1).ok_or_else(invalid)?.end
             };
             *at = offset..offset;
-            // A mark closes the table when the next paragraph is empty.
-            // Before text that mark would be a visible blank line in Word.
-            while paragraphs.next_if(|(i, _)| *i < n).is_some() {}
-            if paragraphs
-                .peek()
-                .is_some_and(|(i, p)| *i == n && p.is_empty())
-                && pending.peek().is_none_or(|(next, _)| next.start != n)
-            {
-                data.extend_from_slice(br"{\pard\par }");
-            }
         }
         let output = splice_body_ranges(src, &self.splices, source.limits())?;
         let result = Package::from_bytes_with_options(&output, source.options())?;

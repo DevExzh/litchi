@@ -78,14 +78,19 @@ fn formula_fixture() -> Vec<u8> {
     builder
         .write_formula(data, 0, 1, "A1*2")
         .expect("formula cell");
+    for (col, formula) in [(2, "B1+1"), (3, "C1*2"), (4, "A1+5")] {
+        builder.write_formula(data, 0, col, formula).unwrap();
+    }
     let package = builder.build().expect("build formula fixture");
     let mut edit = package.edit().expect("start formula cache edit");
-    edit.set_value(
-        "Data",
-        Reference::new(0, 1).expect("formula reference"),
-        XlsValue::FormulaCache(litchi_xls::cell_values::FormulaCache::Number(6.0)),
-    )
-    .expect("set formula cache");
+    for (column, result) in [(1, 6.), (2, 7.), (3, 14.), (4, 8.)] {
+        edit.set_value(
+            "Data",
+            Reference::new(0, column).unwrap(),
+            XlsValue::FormulaCache(litchi_xls::cell_values::FormulaCache::Number(result)),
+        )
+        .unwrap();
+    }
     edit.commit()
         .expect("commit formula cache")
         .into_package()
@@ -374,17 +379,34 @@ fn duplicate_query_matches_are_removed_once_across_worksheets() {
 }
 
 #[test]
-fn formula_cells_are_refused_and_other_targets_remain_untouched() {
+fn removing_a_formula_keeps_references_and_only_unrelated_results() {
+    let bytes = formula_fixture();
     for eager in [false, true] {
-        let original = open_owner(&formula_fixture(), eager);
-        let before = original.to_bytes().expect("publish formula source");
-        let cached_text = cell_text(&original, "/sheet[1]/B1");
-        let error = original
-            .remove("/sheet[1]/B1")
-            .expect_err("pure formula removal must be refused");
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(original.to_bytes().expect("publish refused source"), before);
-        assert_eq!(cell_text(&original, "/sheet[1]/B1"), cached_text);
+        let book = open_owner(&bytes, eager);
+        let commit = book.edit(|e| e.remove(B1)).unwrap();
+        let changed = commit.file();
+        assert_eq!(
+            native_cell_value(&changed.to_bytes().unwrap(), 0, 0, 1),
+            None
+        );
+        for path in [C1, D1] {
+            assert_eq!(
+                cell_property(changed, path, "formula"),
+                cell_property(&book, path, "formula")
+            );
+            assert_eq!(cell_property(changed, path, "cachedValue"), None);
+        }
+        assert_eq!(cell_text(changed, "/Data/E1").as_deref(), Some("8"));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(changed)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
     }
 }
 

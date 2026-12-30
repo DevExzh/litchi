@@ -120,7 +120,14 @@ pub(super) fn set_cells_with_limits(
         .path()
         .and_then(|p| p.path().steps().last())
         .is_some_and(|s| s.name().contains(':'));
-    let (plan, format) = typed::prepare(file, props, limits).map_err(|e| {
+    let prepared = typed::prepare(file, props, limits);
+    if let Err(e) = &prepared
+        && e.code() == Code::InvalidArgument
+        && props.len() > 1
+    {
+        check_group_content(file, &target, props, limits)?;
+    }
+    let (plan, format) = prepared.map_err(|e| {
         if range_path
             && let Some(name) = e.property_wire()
             && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -198,6 +205,15 @@ pub(super) fn set_cells_with_limits(
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
+    let key = super::table_cells::key(props);
+    let commit_error = |error| match error {
+        litchi_xls::package::edit::Error::CellValues(litchi_xls::Error::UnsupportedFeature(
+            reason,
+        )) => Error::new(Code::UnsupportedProperty, reason)
+            .with_property_wire(key)
+            .with_format(FileFormat::Xls),
+        other => native_edit_error(other),
+    };
     if let CellAssignment::Runs(runs) = &plan.assignment {
         if runs.format.is_none()
             && let Some(path) = target.path()
@@ -234,7 +250,7 @@ pub(super) fn set_cells_with_limits(
             edit.set_value(sheet, cell, empty)
                 .map_err(native_edit_error)?;
         }
-        let native = edit.commit().map_err(native_edit_error)?;
+        let native = edit.commit().map_err(commit_error)?;
         let target = litchi_xls::sheet_features::edit::RichCell {
             sheet,
             cell,
@@ -250,7 +266,6 @@ pub(super) fn set_cells_with_limits(
         );
     }
     let mut tables = super::table_cells::Changes::default();
-    let key = super::table_cells::key(props);
     if let CellAssignment::Formula(expression) = &plan.assignment {
         // Each coordinate is written once: an absent cell gains a Formula,
         // and a scalar cell is replaced with one keeping its XF.
@@ -263,7 +278,7 @@ pub(super) fn set_cells_with_limits(
             )
             .map_err(|e| formula_error(e).with_property_wire(props.as_slice()[0].0.as_str()))?;
         }
-        let native = edit.commit().map_err(native_edit_error)?;
+        let native = edit.commit().map_err(commit_error)?;
         return tables.finish(finish_commit(file, native, 1, limits)?, Some(key), limits);
     }
     let explicit = format.is_some() && props.get(crate::Key::wire("numberformat")).is_some();
@@ -355,8 +370,44 @@ pub(super) fn set_cells_with_limits(
                 .map_err(native_edit_error)?;
         }
     }
-    let native = edit.commit().map_err(native_edit_error)?;
+    let native = edit.commit().map_err(commit_error)?;
     tables.finish(styled.publish(file, native, limits)?, Some(key), limits)
+}
+
+// If a single cell cannot take the content assignment, name that key in
+// either order so warning mode can keep the formatting.
+fn check_group_content(
+    file: &Xls,
+    target: &TargetArg<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<()> {
+    let mut content = props
+        .iter()
+        .filter(|(key, _)| !is_format_field(key.as_str()));
+    let (Some((key, value)), None, Some(path)) = (content.next(), content.next(), target.path())
+    else {
+        return Ok(());
+    };
+    if !key.eq_ignore_ascii_case("value") && !key.eq_ignore_ascii_case("clear") {
+        return Ok(());
+    }
+    let node = crate::path::resolve::get(&super::Nav::new(file), path)?;
+    if let Some((col, row)) = node.cell()
+        && let Some(sheet) = super::super::owner::SheetHandle::at(file, node.sheet_position())?
+        && let Some(cell) = sheet.eager_worksheet()?.get_cell(row, col)
+        && (cell.is_array_formula() || matches!(cell.formula_bytes(), Some([2, ..])))
+    {
+        let single = Props::new().with(key.reborrow(), value.reborrow());
+        admit_cell_property(&single, limits).map_err(|e| e.with_property_wire(key.as_str()))?;
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "set the entire formula range separately from formatting",
+        )
+        .with_property_wire(key.as_str())
+        .with_format(FileFormat::Xls));
+    }
+    Ok(())
 }
 
 // A color accepted by admission can still be missing from this workbook's

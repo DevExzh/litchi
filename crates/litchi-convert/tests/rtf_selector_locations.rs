@@ -30,7 +30,7 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
     (
         "b2b-three",
         r#"\trowd\cellx2000\pard\intbl\cf80 T0\cell\row\pard\par\trowd\cellx2000\pard\intbl\cf81 T1\cell\row\pard\par\trowd\cellx2000\pard\intbl\cf82 T2\cell\row\pard\par\cf86 Body\par}"#,
-        Some("80=C0.0.0,81=C1.0.0,82=C2.0.0,86=Main0"),
+        Some("80=C0.0.0,81=C1.0.0,82=C2.0.0,86=Main3"),
     ),
     (
         "blank",
@@ -155,7 +155,7 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
     (
         "empty-par",
         r#"\trowd\cellx2200\cellx4400\pard\intbl\cf91 A\cell\cf92 B\cell\row\pard\par\trowd\cellx2200\cellx4400\pard\intbl\cf94 D\cell\cf95 E\cell\row\pard\cf96 Body}"#,
-        Some("91=C0.0.0,92=C0.0.1,94=C1.0.0,95=C1.0.1,96=Main0"),
+        Some("91=C0.0.0,92=C0.0.1,94=C1.0.0,95=C1.0.1,96=Main1"),
     ),
     (
         "end-no-row",
@@ -678,7 +678,7 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
     (
         "field-after-table",
         r#"\trowd\cellx2000\pard\intbl A\cell\row\pard{\field{\*\fldinst PAGE}{\fldrslt 1}}\par\cf99 X\par\cf98 Y\par}"#,
-        Some("99=Main0,98=Main1"),
+        Some("99=Main1,98=Main2"),
     ),
     // Row and cell shading outside a row definition stays with its paragraph.
     (
