@@ -1,7 +1,6 @@
 //! PowerPoint file objects remain distinct from their picture previews.
 #![cfg(feature = "ppt")]
 
-#[cfg(feature = "xlsx")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_core::FileFormat;
 use litchi_ops::{
@@ -300,4 +299,53 @@ fn duplicated_frames_share_dump_payloads_and_change_independently() {
             .unwrap(),
         expected
     );
+}
+
+#[test]
+fn an_unknown_class_with_a_package_stream_keeps_its_program() {
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.set_root_clsid([42; 16]);
+    writer
+        .create_stream_owned(&["Package"], b"custom data".to_vec())
+        .unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    let storage_bytes = out.into_inner();
+    let src = format!(
+        "data:application/octet-stream;base64,{}",
+        STANDARD.encode(&storage_bytes)
+    );
+    let props = Props::from_wire([("src", src.as_str()), ("progId", "Example.Diagram")]);
+    let file = blank()
+        .add("/slide[1]", NewNode::wire("ole").with_props(props).unwrap())
+        .unwrap()
+        .file;
+    assert_eq!(read(&file, FRAME, "progId"), "Example.Diagram");
+    assert_eq!(storage(&file).1, storage_bytes);
+    let replay = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(storage(replay.file()).1, storage_bytes);
+}
+
+#[cfg(feature = "images")]
+#[test]
+fn a_stored_bitmap_regains_its_file_header_on_replay() {
+    let bitmap = "data:image/bmp;base64,Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAQIDAA==";
+    let object = NewNode::wire("ole")
+        .with_props(Props::from_wire([("src", SOURCE), ("preview", bitmap)]))
+        .unwrap();
+    let file = blank().add("/slide[1]", object).unwrap().file;
+    let dump = file.dump().unwrap();
+    let copy = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = copy.file().to_bytes().unwrap();
+    let same = copy
+        .file()
+        .set(FRAME, Props::from_wire([("preview", bitmap)]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), bytes);
 }

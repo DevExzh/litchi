@@ -171,6 +171,28 @@ impl Input {
     }
 }
 
+/// A DIB in the picture store lacks the standalone BMP file header.
+pub(crate) fn preview(
+    kind: litchi_ppt::writer::PictureKind,
+    data: &[u8],
+) -> Option<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    let bytes = Cow::Borrowed(data);
+    #[cfg(feature = "images")]
+    let bytes = if kind == litchi_ppt::writer::PictureKind::Dib {
+        Cow::Owned(
+            litchi_imgconv::dib::Dib::parse(data, Default::default())
+                .ok()?
+                .to_bmp()
+                .ok()?
+                .into_bytes(),
+        )
+    } else {
+        bytes
+    };
+    (litchi_ppt::writer::blip::replacement_kind(&bytes).ok()? == kind).then_some(bytes)
+}
+
 /// A repeat in a dump points to an earlier accepted frame, never to the
 /// original file's object or image number.
 fn prior(file: &Ppt, path: &str, key: &str, limit: usize) -> Result<Vec<u8>> {
@@ -185,12 +207,14 @@ fn prior(file: &Ppt, path: &str, key: &str, limit: usize) -> Result<Vec<u8>> {
         .ok_or_else(missing)?;
     let reader = file.reader()?;
     if key == "preview" {
-        return reader
+        let image = reader
             .image(picture.blip_id().ok_or_else(missing)?)?
+            .ok_or_else(missing)?;
+        let bytes = image.data().map_err(|_| missing())?;
+        bound(LimitKind::StagedBytes, bytes.len(), limit)?;
+        return Ok(preview(image.kind(), bytes)
             .ok_or_else(missing)?
-            .owned_file_data_within(limit as u64)
-            .map_err(|_| missing())?
-            .ok_or_else(missing);
+            .into_owned());
     }
     let id = picture.external_object_id().ok_or_else(missing)?;
     let list = reader.ole_objects()?.ok_or_else(missing)?;

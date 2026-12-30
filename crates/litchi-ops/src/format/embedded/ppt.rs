@@ -7,28 +7,35 @@ use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
 
 struct Class {
     program: &'static str,
-    clsid: [u8; 16],
+    clsid: &'static str,
     name: &'static str,
     clipboard: &'static str,
 }
 
 // The program's class identifier, user type and clipboard format in PowerPoint.
-// Class identifiers use the byte order of the compound file directory.
+// The root class also identifies an existing Office Package without opening its ZIP.
 #[rustfmt::skip]
 static CLASSES: &[Class] = &[
-    Class { program: "Excel.Sheet.12", clsid: 0x3008020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Worksheet", clipboard: "ExcelML12" },
-    Class { program: "Excel.SheetMacroEnabled.12", clsid: 0x3208020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Macro-Enabled Worksheet", clipboard: "ExcelML12" },
-    Class { program: "Excel.SheetBinaryMacroEnabled.12", clsid: 0x3308020000000000c000000000000046u128.to_be_bytes(), name: "Microsoft Excel Binary Worksheet", clipboard: "Biff12" },
-    Class { program: "Word.Document.12", clsid: 0x9b4c75f4f564404b8af4679732ac0607u128.to_be_bytes(), name: "Microsoft Word Document", clipboard: "MSWordDocx" },
-    Class { program: "Word.DocumentMacroEnabled.12", clsid: 0x6b6ba0183f2f2b4ea61152be631b2d22u128.to_be_bytes(), name: "Microsoft Word Macro-Enabled Document", clipboard: "MSWordDocm" },
-    Class { program: "PowerPoint.Show.12", clsid: 0xf4554fcf878f474d80bb5808164bb3f8u128.to_be_bytes(), name: "Microsoft PowerPoint Presentation", clipboard: "MSPresentation" },
-    Class { program: "PowerPoint.ShowMacroEnabled.12", clsid: 0x170302dce2e6624ab9fab3efe16626f4u128.to_be_bytes(), name: "Microsoft PowerPoint Macro-Enabled Presentation", clipboard: "MSPresentation" },
+    Class { program: "Excel.Sheet.12", clsid: "00020830-0000-0000-C000-000000000046", name: "Microsoft Excel Worksheet", clipboard: "ExcelML12" },
+    Class { program: "Excel.SheetMacroEnabled.12", clsid: "00020832-0000-0000-C000-000000000046", name: "Microsoft Excel Macro-Enabled Worksheet", clipboard: "ExcelML12" },
+    Class { program: "Excel.SheetBinaryMacroEnabled.12", clsid: "00020833-0000-0000-C000-000000000046", name: "Microsoft Excel Binary Worksheet", clipboard: "Biff12" },
+    Class { program: "Word.Document.12", clsid: "F4754C9B-64F5-4B40-8AF4-679732AC0607", name: "Microsoft Word Document", clipboard: "MSWordDocx" },
+    Class { program: "Word.DocumentMacroEnabled.12", clsid: "18A06B6B-2F3F-4E2B-A611-52BE631B2D22", name: "Microsoft Word Macro-Enabled Document", clipboard: "MSWordDocm" },
+    Class { program: "PowerPoint.Show.12", clsid: "CF4F55F4-8F87-4D47-80BB-5808164BB3F8", name: "Microsoft PowerPoint Presentation", clipboard: "MSPresentation" },
+    Class { program: "PowerPoint.ShowMacroEnabled.12", clsid: "DC020317-E6E2-4A62-B9FA-B3EFE16626F4", name: "Microsoft PowerPoint Macro-Enabled Presentation", clipboard: "MSPresentation" },
 ];
 
 impl Class {
     fn store(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
         let mut writer = OleWriter::new();
-        writer.set_root_clsid(self.clsid);
+        let mut clsid = u128::from_str_radix(&self.clsid.replace('-', ""), 16)
+            .map_err(|_| invalid("invalid Office class identifier"))?
+            .to_be_bytes();
+        // COM stores the first three fields of a GUID little-endian.
+        clsid[..4].reverse();
+        clsid[4..6].reverse();
+        clsid[6..8].reverse();
+        writer.set_root_clsid(clsid);
         // CompObjStream ([MS-OLEDS] 2.3.8), with the empty Unicode fields
         // PowerPoint writes for these ASCII names.
         let mut info = b"\x01\x00\xfe\xff\x03\x0a\x00\x00\xff\xff\xff\xff".to_vec();
@@ -102,11 +109,19 @@ pub(crate) fn stored_program<'a>(bytes: &[u8], hint: Option<&'a str>) -> Result<
         })
     {
         return Ok(Some(PACKAGE));
-    } else if exists("Package") {
-        return Ok(office_archive(ole.open_stream(&["Package"])?)
-            .1
-            .map(|o| o.1));
     } else {
+        if exists("Package") {
+            if let Some(class) = ole.root_entry().and_then(|root| {
+                CLASSES
+                    .iter()
+                    .find(|c| root.clsid.eq_ignore_ascii_case(c.clsid))
+            }) {
+                return Ok(Some(class.program));
+            }
+            if let Some(office) = office_archive(ole.open_stream(&["Package"])?).1 {
+                return Ok(Some(office.1));
+            }
+        }
         // Only an existing server-specific storage can take a custom
         // program. A plain file needs the Windows Package handler.
         return Ok(hint.filter(|id| {

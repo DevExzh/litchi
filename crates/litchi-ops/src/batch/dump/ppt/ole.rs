@@ -121,9 +121,9 @@ impl Objects {
             let mut size = data.1;
             let mut saved = None;
             if let Some(slot) = slot
-                && let Some((_, bytes)) = pictures.get(slot)
+                && let Some((kind, bytes)) = pictures.get(slot)
                 && bytes.len() <= maximum
-                && litchi_ppt::writer::blip::replacement_kind(&bytes).is_ok()
+                && let Some(bytes) = crate::format::ppt::write::ole::preview(kind, &bytes)
             {
                 size += bytes.len();
                 if bytes.as_ref() != PLACEHOLDER {
