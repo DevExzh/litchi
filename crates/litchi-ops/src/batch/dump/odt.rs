@@ -291,7 +291,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
-    if raw.len() >= blocks::CHUNK && out.marks.blocks.expanded {
+    if raw.len() >= blocks::CHUNK && out.marks.blocks.writing {
         let text = super::text(paragraph)?;
         let mut rest = text.as_str();
         while !rest.is_empty() {

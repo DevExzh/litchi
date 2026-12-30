@@ -15,7 +15,7 @@ fn source(body: &str, header: &str) -> File {
     };
     open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
         xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
-        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
         xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
         {styles}{automatic}{header}
         <office:body><office:text>{body}</office:text></office:body></office:document>"#).into_bytes()).unwrap()
@@ -238,4 +238,81 @@ fn a_hidden_header_section_names_the_exposure() {
             .iter()
             .any(|w| w.to_string().contains("Private") && w.to_string().contains("visible"))
     );
+}
+
+#[test]
+fn extra_blocks_cannot_displace_colours_at_the_command_limit() {
+    let red = r#"<text:p><text:span text:style-name="Red">red</text:span></text:p>"#;
+    let section = format!(
+        r#"<text:section text:name="Spare">{}</text:section>"#,
+        "<text:p>extra</text:p>".repeat(6)
+    );
+    for extra in [
+        r#"<text:h text:outline-level="1">Title</text:h>"#.repeat(20),
+        section.repeat(5),
+        "<text:p>x<text:page-number>1</text:page-number>y</text:p>".repeat(3),
+    ] {
+        let file = source(&format!("{}{extra}", red.repeat(4995)), RED);
+        let dump = file.dump().unwrap();
+        assert!(dump.items().len() <= 10_000);
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(litchi_ops::Key::wire("color")).is_some()))
+                .count(),
+            4995
+        );
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("limit"))
+        );
+    }
+}
+
+#[test]
+fn required_metadata_and_marks_survive_large_sections() {
+    let text = "<text:p>Word</text:p>".repeat(2000);
+    let host = r#"<text:p text:style-name="Page">Host<office:annotation><text:p>keep</text:p></office:annotation></text:p>"#;
+    let style = r#"<office:styles><style:default-style style:family="paragraph"><style:text-properties fo:font-size="12pt"/></style:default-style><style:style style:name="Page" style:family="paragraph"><style:paragraph-properties fo:break-after="page"/></style:style></office:styles>"#;
+    let main = source(host, style).dump().unwrap();
+    let augmented = source(
+        &format!(r#"{host}<text:section text:name="Big">{text}</text:section>"#),
+        style,
+    )
+    .dump()
+    .unwrap();
+    let items = serde_json::to_value(&main).unwrap();
+    let added = serde_json::to_value(&augmented).unwrap();
+    for command in items.as_array().unwrap() {
+        assert!(
+            added.as_array().unwrap().contains(command),
+            "missing {command}"
+        );
+    }
+    assert!(items.to_string().contains("docDefaults.fontSize"));
+    assert!(items.to_string().contains("breakAfter"));
+    assert!(items.to_string().contains("comment"));
+}
+
+#[test]
+fn headings_keep_their_anchors_around_a_section_and_cached_index() {
+    let file = source(
+        r#"<text:table-of-content text:name="Contents"><text:table-of-content-source text:outline-level="3"/><text:index-body><text:p>Entries</text:p></text:index-body></text:table-of-content>
+    <text:h text:outline-level="1">Before</text:h>
+    <text:section text:name="Body"><text:h text:outline-level="2">Inside</text:h></text:section>
+    <text:h text:outline-level="1"><text:bookmark text:name="_TocEnd"/>After</text:h><text:p>Last</text:p>"#,
+        "",
+    );
+    check(&file, |copy| {
+        assert_eq!(
+            copy.text().unwrap().split_whitespace().collect::<Vec<_>>(),
+            ["Entries", "Before", "Inside", "After", "Last"]
+        );
+        assert_eq!(text(copy, "/body/h[2]"), "After");
+        copy.get("/body/h[2]/bookmark[1]").unwrap();
+    });
 }

@@ -137,13 +137,7 @@ pub(in crate::batch::dump) fn document_properties(
     // A settings-only edit must not consume a slot or snapshot needed by
     // an existing definition, header or footer. Reuse the root set if present.
     super::definitions(out, root, blank)?;
-    if !settings.is_empty() && out.marks.blocks.limited {
-        warn(
-            out,
-            "dump skipped ODT defaults and page settings to stay within replay limits",
-            Some("docDefaults"),
-        );
-    } else if !settings.is_empty() {
+    if !settings.is_empty() {
         limits::append_settings(out, settings, root_set);
     }
     Ok(())

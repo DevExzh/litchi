@@ -6,15 +6,9 @@ use crate::Key;
 use crate::transaction::SemanticLimits;
 use litchi_odt::body::{Attribute, Kind};
 
-/// A smaller replay can reuse the same walk and source ordinals.
-#[derive(Default)]
-pub(super) struct Budget {
-    pub(super) expanded: bool,
-    sections: bool,
-    oversized: bool,
-    pub(super) limited: bool,
-    plain_cells: bool,
-}
+mod plan;
+pub(super) use plan::Plan;
+pub(in crate::batch::dump) use plan::finish;
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Blocks {
@@ -23,6 +17,8 @@ pub(in crate::batch::dump) struct Blocks {
     headings: usize,
     sections: usize,
     blank: bool,
+    started: bool,
+    waiting: Vec<usize>,
 }
 
 impl Blocks {
@@ -57,32 +53,6 @@ impl Blocks {
         path: &str,
         doc: &Doc,
     ) -> Result<()> {
-        if out.marks.blocks.plain_cells
-            && node.kind() == K::Cell
-            && node.as_odt().and_then(|n| n.leaf()).is_some_and(|cell| {
-                ![
-                    ":section",
-                    ":note",
-                    ":frame",
-                    ":annotation",
-                    ":table ",
-                    ":h ",
-                    ":a ",
-                ]
-                .iter()
-                .any(|tag| cell.xml().contains(tag))
-            })
-        {
-            let value = super::super::text(node)?;
-            if value.len() <= CHUNK && !value.is_empty() {
-                out.add(
-                    &format!("{path}/p[1]"),
-                    K::Run,
-                    Props::new().with(Key::wire("text"), super::super::break_lines(&value)),
-                );
-                return Ok(());
-            }
-        }
         Self {
             blank: true,
             ..Self::default()
@@ -113,8 +83,13 @@ impl Blocks {
         depth: usize,
     ) -> Result<()> {
         let kind = node.kind();
-        if kind == K::Section || kind == K::Heading || (kind != K::Paragraph && path != "/body") {
-            out.marks.blocks.expanded = true;
+        if !out.marks.blocks.writing {
+            if kind == K::Paragraph {
+                self.anchor(out, kind);
+            } else if path != "/body" || !matches!(kind, K::List | K::ListItem) {
+                self.defer(out, node, path);
+                return Ok(());
+            }
         }
         if matches!(kind, K::List | K::ListItem) {
             if depth < 20 {
@@ -128,21 +103,13 @@ impl Blocks {
             return Ok(());
         };
         if kind == K::Section {
-            out.marks.blocks.sections = true;
-            let name = leaf.attribute(Attribute::Name);
-            let protected = leaf.attribute(Attribute::Protected).is_some();
-            let hidden = leaf.attribute(Attribute::Display);
-            let valid = name
-                .as_deref()
-                .is_some_and(|s| !s.is_empty() && s.len() <= 1024)
-                && !(out.marks.blocks.limited && !protected && hidden.is_none());
+            let valid = leaf
+                .attribute(Attribute::Name)
+                .is_some_and(|s| !s.is_empty() && s.len() <= 1024);
             warn(out, leaf, !valid);
             if !valid {
                 if depth < 20 {
-                    let old = out.marks.blocks.plain_cells;
-                    out.marks.blocks.plain_cells = out.marks.blocks.limited;
                     self.walk(out, node, path, doc, depth + 1)?;
-                    out.marks.blocks.plain_cells = old;
                 } else {
                     out.marks.blocks.oversized = true;
                 }
@@ -169,15 +136,8 @@ impl Blocks {
                 let target = format!("{path}/p[{}]", self.paragraphs);
                 let at = out.items.len();
                 paragraph(out, node, path, &target, blank, doc)?;
-                if !blank && (path != "/body" || depth > 0 && out.marks.blocks.expanded) {
+                if !blank && out.marks.blocks.writing {
                     super::pack_text(out, at, false);
-                    if out.marks.blocks.plain_cells
-                        && let Some(props) = &mut out.items[at].props
-                    {
-                        props.retain(&mut |key, _| {
-                            matches!(key, "text" | "listStyle" | "numLevel" | "numId" | "start")
-                        });
-                    }
                 }
             },
             K::Section => {
@@ -295,18 +255,22 @@ pub(in crate::batch::dump) fn field_text(
     else {
         return false;
     };
-    let mut runs = out.items.split_off(first).into_iter();
-    let mut done = 0;
-    for (before, text) in gaps {
-        out.items.extend(runs.by_ref().take(before - done));
-        done = before;
-        out.add(
-            path,
-            K::Run,
-            Props::new().with(Key::wire("text"), super::super::break_lines(&text)),
-        );
+    if out.marks.blocks.writing {
+        let mut runs = out.items.split_off(first).into_iter();
+        let mut done = 0;
+        for (before, text) in gaps {
+            out.items.extend(runs.by_ref().take(before - done));
+            done = before;
+            out.add(
+                path,
+                K::Run,
+                Props::new().with(Key::wire("text"), super::super::break_lines(&text)),
+            );
+        }
+        out.items.extend(runs);
+    } else {
+        out.marks.blocks.field(path, gaps);
     }
-    out.items.extend(runs);
     out.warnings.push(Error::new(
         Code::UnsupportedElement,
         format!(
@@ -315,42 +279,6 @@ pub(in crate::batch::dump) fn field_text(
         ),
     ));
     true
-}
-
-/// A section's paragraphs cannot join a batch of body appends. When
-/// their separate snapshots would exhaust the replay budget, promote
-/// the text and keep room for earlier pictures, marks and stories.
-pub(in crate::batch::dump) fn fit(
-    out: &mut Out,
-    node: &Node<'_>,
-    doc: &Doc,
-    blank: &crate::File,
-    warnings: usize,
-) -> Result<()> {
-    if !out.marks.blocks.expanded
-        || super::history::fits(
-            out,
-            blank,
-            0,
-            SemanticLimits::default().max_snapshot_bytes(),
-        )?
-    {
-        return Ok(());
-    }
-    if out.marks.blocks.sections {
-        out.items.truncate(1);
-        out.warnings.truncate(warnings);
-        out.marks = Default::default();
-        out.frames = Default::default();
-        out.omitted_odt = 0;
-        out.omitted_odt_urls = false;
-        out.list_counts = Default::default();
-        out.marks.blocks.limited = true;
-        out.warnings.push(Error::new(Code::UnsupportedProperty, "dump simplified ODT section formatting and list and paragraph layout in table cells to stay within replay limits"));
-        super::super::body(out, node, "/body", doc, true)?;
-    }
-    out.marks.blocks.limited = true;
-    Ok(())
 }
 
 /// With more blocks than commands, keep visible text in order. A single
@@ -363,7 +291,7 @@ pub(in crate::batch::dump) fn compact(
     warnings: usize,
 ) -> Result<()> {
     let limit = SemanticLimits::default().max_operations();
-    if !out.marks.blocks.expanded || out.items.len() <= limit && !out.marks.blocks.oversized {
+    if out.marks.blocks.is_empty() || out.items.len() <= limit {
         return Ok(());
     }
     let Some(leaf) = body.as_odt().and_then(|node| node.leaf()) else {
@@ -371,8 +299,7 @@ pub(in crate::batch::dump) fn compact(
     };
     out.items.truncate(first);
     out.warnings.truncate(warnings);
-    out.marks = Default::default();
-    out.marks.blocks.limited = true;
+    out.marks.blocks.discard();
     out.frames = Default::default();
     out.omitted_odt = 0;
     out.warnings.push(Error::new(Code::UnsupportedElement,
@@ -401,7 +328,7 @@ pub(in crate::batch::dump) fn compact(
                 .and_then(|v| v.parse::<i64>().ok())
                 .filter(|v| (1..=10).contains(v))
         {
-            flush(out, &mut text);
+            flush(out, &mut text, "/body");
             out.add(
                 "/body",
                 K::Heading,
@@ -412,7 +339,7 @@ pub(in crate::batch::dump) fn compact(
         } else {
             // Start a new batch paragraph at a source paragraph boundary.
             if text.len() + content.len() >= CHUNK {
-                flush(out, &mut text);
+                flush(out, &mut text, "/body");
             }
             if !text.is_empty() {
                 text.push('\n');
@@ -420,20 +347,27 @@ pub(in crate::batch::dump) fn compact(
             text.push_str(&content);
         }
     }
-    flush(out, &mut text);
+    flush(out, &mut text, "/body");
     Ok(())
 }
 
 pub(super) const CHUNK: usize = 64 * 1024;
 
-fn flush(out: &mut Out, text: &mut String) {
+fn flush(out: &mut Out, text: &mut String, path: &str) {
     let mut rest = text.as_str();
     while !rest.is_empty() {
-        let (chunk, tail) = rest.split_at(rest.floor_char_boundary(CHUNK));
+        let mut end = rest.floor_char_boundary(CHUNK);
+        if end < rest.len()
+            && let Some(pos) = rest[..end].rfind(char::is_whitespace)
+            && pos > 0
+        {
+            end = pos;
+        }
+        let (chunk, tail) = rest.split_at(end);
         out.add(
-            "/body",
+            path,
             K::Paragraph,
-            Props::new().with(Key::wire("text"), chunk.to_owned()),
+            Props::new().with(Key::wire("text"), chunk.replace('\u{b}', "\n")),
         );
         rest = tail;
     }
@@ -456,5 +390,33 @@ fn short_section_beside_body_paragraphs_needs_no_trial() {
         dump.items()
             .iter()
             .any(|i| i.kind.as_deref() == Some("section"))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn optional_tables_do_not_trigger_comment_trials() {
+    use crate::batch::dump::trial::REPLAYS;
+    let cell = "<table:table-cell><text:p>v</text:p></table:table-cell>".repeat(3);
+    let rows = format!("<table:table-row>{cell}</table:table-row>").repeat(5);
+    let mut blocks =
+        "<text:p>a<office:annotation><text:p>comment</text:p></office:annotation></text:p>"
+            .repeat(50);
+    for i in 0..100 {
+        blocks.push_str(&format!(r#"<text:section text:name="S{i}"><text:p>x</text:p><table:table table:name="T{i}">{rows}</table:table></text:section>"#));
+    }
+    let xml = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text>{blocks}</office:text></office:body></office:document>"#
+    );
+    let file = crate::open_bytes(xml.into_bytes()).unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("comment"))
+            .count(),
+        50
     );
 }

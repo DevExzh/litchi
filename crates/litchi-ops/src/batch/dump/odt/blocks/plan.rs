@@ -1,0 +1,259 @@
+//! Additions follow the required replay. Save each source node and its
+//! next required sibling as the body walk reaches them.
+use super::{Blocks, Code, Doc, Error, K, Key, Node, Out, Props, Result, SemanticLimits};
+use crate::format::odt::BlockRef;
+
+#[derive(Default)]
+pub(in crate::batch::dump::odt) struct Plan {
+    pub(in crate::batch::dump::odt) writing: bool,
+    pub(super) oversized: bool,
+    pub(in crate::batch::dump::odt) discarded: bool,
+    pending: Vec<Extra>,
+}
+
+enum Extra {
+    Block {
+        source: BlockRef,
+        parent: String,
+        paragraphs: usize,
+        tables: usize,
+        before: Option<K>,
+    },
+    Note(BlockRef, String),
+    Field(String, Vec<(usize, String)>),
+}
+
+impl Plan {
+    pub(super) fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+    pub(super) fn discard(&mut self) {
+        self.pending.clear();
+        self.discarded = true;
+    }
+    pub(in crate::batch::dump::odt) fn note(&mut self, node: &Node<'_>, path: String) {
+        if let Some(source) = node.as_odt().and_then(|n| n.block_ref()) {
+            self.pending.push(Extra::Note(source, path));
+        }
+    }
+
+    pub(super) fn field(&mut self, path: &str, gaps: Vec<(usize, String)>) {
+        self.pending.push(Extra::Field(path.to_owned(), gaps));
+    }
+}
+
+impl Blocks {
+    pub(super) fn defer(&mut self, out: &mut Out, node: &Node<'_>, path: &str) {
+        let plan = &mut out.marks.blocks;
+        if let Some(source) = node.as_odt().and_then(|n| n.block_ref()) {
+            self.waiting.push(plan.pending.len());
+            plan.pending.push(Extra::Block {
+                source,
+                parent: path.to_owned(),
+                paragraphs: self.paragraphs,
+                tables: self.tables,
+                before: None,
+            });
+        }
+    }
+
+    pub(in crate::batch::dump) fn anchor(&mut self, out: &mut Out, kind: K) {
+        for i in self.waiting.drain(..) {
+            if let Extra::Block { before, .. } = &mut out.marks.blocks.pending[i] {
+                *before = Some(kind);
+            }
+        }
+    }
+}
+
+pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) -> Result<()> {
+    let pending = std::mem::take(&mut out.marks.blocks.pending);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let Some(source) = root.as_odt() else {
+        return Ok(());
+    };
+    let limit = SemanticLimits::default().max_operations();
+    out.marks.blocks.writing = true;
+    let mut parents = std::collections::HashMap::<String, Blocks>::new();
+    let mut omitted = false;
+    for extra in pending {
+        let start = out.items.len();
+        let mut section = None;
+        match extra {
+            Extra::Field(path, gaps) => {
+                for (i, (before, text)) in gaps.into_iter().enumerate() {
+                    out.add(
+                        &path,
+                        K::Run,
+                        Props::new()
+                            .with(Key::wire("text"), super::super::super::break_lines(&text)),
+                    );
+                    out.items.last_mut().unwrap().index = Some((i + before) as i32);
+                }
+            },
+            Extra::Note(saved, path) => {
+                if !out.marks.emitted {
+                    continue;
+                }
+                let node = saved.resolve(source)?;
+                out.remove(&format!("{path}/p[1]"));
+                Blocks::default().walk(out, &node, &path, doc, 0)?;
+            },
+            Extra::Block {
+                source: saved,
+                parent,
+                paragraphs,
+                tables,
+                before,
+            } => {
+                let node = saved.resolve(source)?;
+                let at = parents.entry(parent.clone()).or_default();
+                if node.kind() == K::Section {
+                    section = Some(format!("{parent}/section[{}]", at.sections + 1));
+                }
+                if parent != "/body" && paragraphs == 0 && before.is_none() && !at.started {
+                    out.remove(&format!("{parent}/p[1]"));
+                }
+                at.started = true;
+                let (mut p, mut t) = (at.paragraphs + paragraphs, at.tables + tables);
+                at.paragraphs = p;
+                at.tables = t;
+                at.block(out, &node, &parent, doc, 0)?;
+                at.paragraphs -= paragraphs;
+                at.tables -= tables;
+                if let Some(anchor) = before {
+                    // Only promoted blocks change a required sibling's ordinal.
+                    for item in &mut out.items[start..] {
+                        if item.parent.as_deref() != Some(&parent) {
+                            continue;
+                        }
+                        let (kind, n) = if anchor == K::Paragraph {
+                            ("p", p + 1)
+                        } else {
+                            ("tbl", t + 1)
+                        };
+                        item.before = Some(format!("{parent}/{kind}[{n}]").into());
+                        p += usize::from(item.kind.as_deref() == Some("paragraph"));
+                        t += usize::from(item.kind.as_deref() == Some("table"));
+                    }
+                }
+            },
+        }
+        if out.items.len() > limit
+            && let Some(path) = section
+        {
+            simplify(out, start, &path);
+        }
+        if out.items.len() > limit || out.marks.blocks.oversized {
+            out.items.truncate(start);
+            omitted = true;
+            break;
+        }
+    }
+    if omitted {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump skipped ODT sections, headings or fields at the replay limit",
+        ));
+    } else {
+        super::super::marks::finish(out);
+    }
+    Ok(())
+}
+/// Keep the section, text and outline when the individual edits would
+/// consume too much history. Use the already emitted runs, never a replay.
+fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
+    use super::super::BatchItem;
+    use crate::PropValue;
+    let Some(header) = out
+        .items
+        .get(start)
+        .filter(|i| i.kind.as_deref() == Some("section"))
+    else {
+        return false;
+    };
+    let name = header
+        .props
+        .as_ref()
+        .and_then(|p| p.get(Key::wire("name")))
+        .and_then(PropValue::as_text)
+        .unwrap_or_default();
+    out.warnings.push(Error::new(Code::UnsupportedProperty,format!(
+        "dump combined paragraphs of ODT section {name:?} without formatting, table and list layout, drawings or marks to stay within replay limits")));
+    let mut original = out.items.split_off(start + 1);
+    let flags = if original
+        .last()
+        .is_some_and(|i| i.path.as_deref() == Some(path))
+    {
+        original.pop()
+    } else {
+        None
+    };
+    out.remove(&format!("{path}/p[1]"));
+    let mut heading = None;
+    let mut words = String::new();
+    let flush = |out: &mut Out, words: &mut String, heading: &mut Option<BatchItem<'static>>| {
+        if let Some(mut item) = heading.take() {
+            if !words.is_empty() {
+                if words.len() > super::CHUNK || words.contains(['\n', '\u{b}']) {
+                    return false;
+                }
+                item.props
+                    .get_or_insert_default()
+                    .push(Key::wire("text"), std::mem::take(words));
+            }
+            out.items.push(item);
+        } else {
+            super::flush(out, words, path);
+        }
+        true
+    };
+    let mut last = None;
+    for item in original {
+        let parent = item
+            .parent
+            .as_deref()
+            .or(item.path.as_deref())
+            .unwrap_or_default();
+        if parent.contains("/footnote[") || parent.contains("/endnote[") {
+            continue;
+        }
+        match item.kind.as_deref() {
+            Some("heading") if parent == path => {
+                if !flush(out, &mut words, &mut heading) {
+                    return false;
+                }
+                heading = Some(item);
+                last = None;
+                continue;
+            },
+            Some("paragraph" | "table" | "section") => {
+                if heading.is_some() && !flush(out, &mut words, &mut heading) {
+                    return false;
+                }
+                last = None;
+            },
+            Some("run" | "hyperlink") | None => {},
+            _ => continue,
+        }
+        if let Some(text) = item
+            .props
+            .as_ref()
+            .and_then(|p| p.get(Key::wire("text")))
+            .and_then(PropValue::as_text)
+        {
+            if !words.is_empty() && last.as_deref() != Some(parent) && heading.is_none() {
+                words.push('\n');
+            }
+            words.push_str(text);
+            last = Some(parent.to_owned());
+        }
+    }
+    if !flush(out, &mut words, &mut heading) {
+        return false;
+    }
+    out.items.extend(flags);
+    true
+}

@@ -11,8 +11,7 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
-    structured_notes: bool,
-    pub(super) blocks: super::blocks::Budget,
+    pub(super) blocks: super::blocks::Plan,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
     comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
@@ -36,7 +35,7 @@ fn warn(out: &mut Out, bit: u16, message: &'static str) {
 /// Give up the marks when replaying them would exceed a limit, so that the
 /// text around them still replays.
 pub(super) fn remove(out: &mut Out) {
-    if !out.marks.structured_notes && std::mem::take(&mut out.marks.emitted) {
+    if std::mem::take(&mut out.marks.emitted) {
         out.items.retain(|item| {
             !item
                 .kind
@@ -97,14 +96,6 @@ pub(in crate::batch::dump) fn mark(
             return Ok(());
         }
         let ordinal = &mut notes[usize::from(kind == ElementKind::Endnote)];
-        if leaf.xml().contains(":section") {
-            *ordinal += 1;
-            out.marks.structured_notes = true;
-            out.marks.blocks.expanded = true;
-            out.add(path, kind, Props::new());
-            let target = format!("{path}/{}[{ordinal}]", kind.as_str());
-            return super::blocks::Blocks::story(out, node, &target, doc);
-        }
         let text = super::super::text(node)?;
         // A replay refuses longer text.
         if text.len() > MAX_TEXT {
@@ -112,6 +103,14 @@ pub(in crate::batch::dump) fn mark(
             return Ok(());
         }
         *ordinal += 1;
+        if leaf.xml().contains(":section") {
+            let target = format!("{path}/{}[{ordinal}]", kind.as_str());
+            if out.marks.blocks.writing {
+                out.add(path, kind, Props::new());
+                return super::blocks::Blocks::story(out, node, &target, doc);
+            }
+            out.marks.blocks.note(node, target);
+        }
         props.push(crate::Key::wire("text"), super::super::break_lines(&text));
         if story::note_loses(leaf) {
             warn(
@@ -261,12 +260,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
         return;
     }
-    if out.marks.blocks.limited {
-        super::metadata::warn(
-            out,
-            "dump skipped deferred ODT comments and breaks to stay within the replay limits",
-            None,
-        );
+    if out.marks.blocks.discarded {
         return;
     }
     // A flattened native list inserts paragraphs in the replay. Shift
@@ -301,6 +295,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         let key = if after { "breakAfter" } else { "breakBefore" };
         let kind = if column { "column" } else { "page" };
         out.set(&path, Props::new().with(crate::Key::wire(key), kind));
+    }
+    if out.marks.blocks.writing {
+        return;
     }
     super::metadata::limits::settle_tail(out, before);
     if requested > count && out.items.len() - before < requested {

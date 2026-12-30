@@ -1233,13 +1233,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
-            #[cfg(feature = "odt")]
-            let warnings = out.warnings.len();
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
-            #[cfg(feature = "odt")]
-            if format == FileFormat::Odt {
-                odt::blocks::fit(out, &child, &doc, &blank, warnings)?;
-            }
             #[cfg(feature = "rtf")]
             if let Node::Rtf(node) = &child {
                 let file = node.file();
@@ -1278,6 +1272,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
         odt::marks::finish(out);
+        odt::blocks::finish(out, root, &doc)?;
     }
     Ok(())
 }
@@ -1498,6 +1493,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         }
         match child.kind() {
             ElementKind::Paragraph => {
+                #[cfg(feature = "odt")]
+                blocks.anchor(out, ElementKind::Paragraph);
                 let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
                 #[cfg(feature = "doc")]
                 if let Node::Doc(node) = &child
@@ -1526,6 +1523,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             ElementKind::Table => {
                 let before = out.items.len();
                 table(out, &child, path, tables + 1, doc)?;
+                #[cfg(feature = "odt")]
+                if out.items.len() != before {
+                    blocks.anchor(out, ElementKind::Table);
+                }
                 tables += usize::from(out.format != FileFormat::Docx || out.items.len() != before);
             },
             #[cfg(feature = "odt")]
@@ -1597,10 +1598,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         doc::limit_run_settings(out);
     }
     #[cfg(feature = "odt")]
-    if out.format == FileFormat::Odt {
-        odt::blocks::compact(out, body, first_item, warnings)?;
-        odt::group(out, first_item);
-    }
+    odt::group(out, first_item);
     #[cfg(feature = "odt")]
     if _lists
         && native
@@ -1613,6 +1611,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.list_counts.0.clear();
         out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
+    }
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt {
+        odt::blocks::compact(out, body, first_item, warnings)?;
     }
     Ok(())
 }
