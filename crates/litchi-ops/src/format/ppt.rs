@@ -65,6 +65,7 @@ pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] = &spec::TABLE_FRAME.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
+pub(crate) static OLE_ALIASES: &[crate::registry::PropAlias] = &spec::OLE_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[

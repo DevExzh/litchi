@@ -919,7 +919,9 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     for (i, (key, requested)) in props.iter().enumerate() {
         if (kind == Kind::Ole
             && key.eq_ignore_ascii_case("progId")
-            && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("src")))
+            && props
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("src") || k.eq_ignore_ascii_case("path")))
             || (kind == Kind::Picture
                 && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
             || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))

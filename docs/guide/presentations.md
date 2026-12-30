@@ -200,8 +200,8 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 ## Embedded files in binary PPT
 
 Add an `ole` directly to a slide. Supply a local file or base64 data URI
-in `src`. Word, Excel and PowerPoint files use the program detected from
-the file, even if the name or `progId` suggests another type. For other
+in `src` (also `path`). Word, Excel and PowerPoint files use the program
+detected from the file, even if the name or `progId` suggests another type. For other
 compound objects with a registered class, supply the server's `progId`
 with `src`. Ordinary files use Windows Package.
 
@@ -219,8 +219,8 @@ Use `query` with `ole` to find frames and see their programs. A dump can
 refer to an earlier object with `ppt:/slide[1]/ole[1]` to reuse its file
 or preview. It warns about objects and previews it cannot restore.
 
-Removing the last frame releases its file from the current presentation.
-Earlier incremental saves can still contain the original bytes.
+Removing or replacing an embedded file does not erase it: the old bytes
+stay in the PPT file until PowerPoint saves it again.
 
 ## Embedded files in PPTX
 

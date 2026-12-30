@@ -3430,6 +3430,9 @@
         },
         "src": {
           "type": "string",
+          "aliases": [
+            "path"
+          ],
           "constraint": {
             "notEmpty": true
           },

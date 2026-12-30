@@ -2,10 +2,10 @@
 use super::{
     Kind, OLE_PROPS, PropSpec, ShapeSetter, ValueType, same_name, set_only, shape_write_entries,
 };
-use crate::registry::{Access, Constraint, Table};
+use crate::registry::{Access, Alias, Constraint, Table};
 
 const COUNT: usize = OLE_PROPS.len() + 2;
-pub(in crate::format::ppt) static OLE_FRAME: Table<ShapeSetter, COUNT, 0> = {
+pub(in crate::format::ppt) static OLE_FRAME: Table<ShapeSetter, COUNT, 1> = {
     let mut entries = shape_write_entries::<COUNT>(OLE_PROPS, Kind::Ole);
     let mut i = 0;
     while i < COUNT {
@@ -28,5 +28,5 @@ pub(in crate::format::ppt) static OLE_FRAME: Table<ShapeSetter, COUNT, 0> = {
         }
         i += 1;
     }
-    Table::new(entries, [])
+    Table::new(entries, [Alias::of(&entries, "path", "src")])
 };

@@ -4,7 +4,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_core::FileFormat;
 use litchi_ops::{
-    BatchItem, BatchMode, Code, File, ItemResult, NewNode, Props,
+    BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, Props,
     batch::{Options, Unsupported},
 };
 
@@ -182,7 +182,7 @@ fn rejected_inputs_are_named_and_warning_mode_keeps_valid_properties() {
     let file = blank()
         .add(
             "/slide[1]",
-            NewNode::wire("ole").prop(litchi_ops::Key::wire("src"), SOURCE),
+            NewNode::wire("ole").prop(Key::wire("src"), SOURCE),
         )
         .unwrap()
         .file;
@@ -408,5 +408,44 @@ fn a_shared_preview_replays_between_print_settings_and_metadata() {
             assert_eq!(read(copy, "/", "title"), "Minutes");
             assert!(storage(copy).1.windows(5).any(|s| s == b"Other"));
         }
+    }
+}
+
+#[test]
+fn the_file_of_an_object_is_also_named_path() {
+    let source = blank();
+    let node = |file: &'static str| {
+        NewNode::wire("ole")
+            .prop(Key::wire(file), SOURCE)
+            .prop(Key::wire("preview"), PREVIEW)
+    };
+    let added = source.add("/slide[1]", node("path")).unwrap().file;
+    let bytes = added.to_bytes().unwrap();
+    assert_eq!(
+        bytes,
+        source
+            .add("/slide[1]", node("src"))
+            .unwrap()
+            .file
+            .to_bytes()
+            .unwrap()
+    );
+    let other = "data:text/plain;base64,T3RoZXI=";
+    for program in [None, Some("Package")] {
+        let set = |file: &str, data: &str| {
+            let mut set = BatchItem::new("set");
+            set.path = Some(FRAME.into());
+            let program = program.map(|program| ("progId", program));
+            set.props = Some(Props::from_wire(
+                program
+                    .into_iter()
+                    .chain([(file, data)])
+                    .collect::<Vec<_>>(),
+            ));
+            added.apply(&set).unwrap().file().to_bytes().unwrap()
+        };
+        assert_eq!(set("path", SOURCE), bytes);
+        assert_eq!(set("path", other), set("src", other));
+        assert_ne!(set("path", other), bytes);
     }
 }
