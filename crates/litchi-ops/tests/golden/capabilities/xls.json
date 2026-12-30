@@ -160,48 +160,56 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -232,12 +240,14 @@
         },
         "extended.manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -434,12 +444,14 @@
         },
         "freeze": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "protect": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -474,42 +486,49 @@
         },
         "printArea": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "printTitleRows": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "printTitleCols": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "header": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "footer": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "tabColor": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "autoFilter": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -528,144 +547,168 @@
         },
         "evenHeader": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenFooter": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstHeader": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstFooter": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "header.left": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "header.center": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "header.right": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "footer.left": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "footer.center": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "footer.right": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenHeader.left": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenHeader.center": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenHeader.right": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenFooter.left": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenFooter.center": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "evenFooter.right": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstHeader.left": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstHeader.center": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstHeader.right": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstFooter.left": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstFooter.center": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "firstFooter.right": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "password": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
         },
         "merge": {
           "type": "scalar",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -795,6 +838,7 @@
             "singleAccounting",
             "doubleAccounting"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -874,6 +918,7 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -896,6 +941,7 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -918,6 +964,7 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -940,36 +987,42 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.left.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.right.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.top.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.bottom.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.diagonal.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -992,24 +1045,28 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.diagonalUp": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.diagonalDown": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "alignment.textRotation": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1021,6 +1078,7 @@
             "ltr",
             "rtl"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1086,30 +1144,35 @@
         },
         "numberformat": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "display": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "link": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "merge": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1122,6 +1185,7 @@
         },
         "quotePrefix": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1134,6 +1198,7 @@
         },
         "value": {
           "type": "scalar",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1180,6 +1245,7 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1202,18 +1268,21 @@
             "slantDashDot",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
         },
         "border.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
         },
         "border.all.color": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1260,6 +1329,7 @@
       "properties": {
         "merge": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -1278,6 +1348,7 @@
         },
         "numberformat": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1300,6 +1371,7 @@
         },
         "value": {
           "type": "scalar",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1341,6 +1413,7 @@
       "properties": {
         "height": {
           "type": "length",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1353,12 +1426,14 @@
         },
         "outlineLevel": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -1371,6 +1446,7 @@
         },
         "outline": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1434,18 +1510,21 @@
         },
         "outlineLevel": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "collapsed": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "outline": {
           "type": "int",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1524,6 +1603,7 @@
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1629,6 +1709,7 @@
         },
         "comment": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2712,12 +2793,14 @@
         },
         "formula1": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "formula2": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2742,24 +2825,28 @@
         },
         "errorTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "error": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "promptTitle": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "prompt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3141,24 +3228,28 @@
         },
         "url": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "location": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "display": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3237,6 +3328,7 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3255,6 +3347,7 @@
         },
         "hyperlink": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3551,6 +3644,7 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3777,18 +3871,21 @@
         },
         "bold": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3802,18 +3899,21 @@
             "doubleAccounting",
             "none"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3992,114 +4092,133 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastPrinted": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "version": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "application": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "contentStatus": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "contentType": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true

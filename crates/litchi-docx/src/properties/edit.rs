@@ -1975,7 +1975,7 @@ fn edit_container(
             (Some(node), None) => {
                 if container.is("trPr")
                     || container.is("tcPr")
-                    || matches!(change.local, "shd" | "framePr")
+                    || matches!(change.local, "shd" | "framePr" | "tblStyle")
                 {
                     row::check_clear(context, node, change.local)?;
                 }

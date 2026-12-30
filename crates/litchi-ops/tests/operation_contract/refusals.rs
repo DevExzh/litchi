@@ -64,12 +64,8 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
             &b,
             match context {
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
-                "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
-                "move-properties" => {
-                    r#"[{"command":"move","path":"/body/p[1]","index":1,"props":{"text":"New"}}]"#
-                },
-                "move-parent-and-relative-anchor" => {
-                    r#"[{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}]"#
+                "add-from-related-content" => {
+                    r#"[{"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":"Start"}},{"command":"add","parent":"/body","from":"/body/p[1]"}]"#
                 },
                 _ => panic!("DOCX batch {context}"),
             },
@@ -276,8 +272,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             change(&a, "/slide[1]/shape[1]/p[1]", &["marginLeft=1cm"])
         },
-        ("add", "object-storage" | "media-objects") => insert(&deck, s, element, &[]),
-        ("set", "object-storage") => change(&shapes(), "/slide[1]/ole[1]", &["src=object.bin"]),
+        ("add", "media-objects") => insert(&deck, s, element, &[]),
         ("set", "media-objects") => change(
             &fixture("poi/test-data/slideshow/sound.ppt"),
             "/slide[1]/media[1]",
@@ -514,19 +509,10 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             let data = xml(
                 &set(f, a, &["fill=FF0000"]),
                 "/xl/styles.xml",
-                "</patternFill>",
-                "<extra/></patternFill>",
+                r#"<fgColor rgb="FFFF0000""#,
+                r#"<fgColor custom="keep" rgb="FFFF0000""#,
             );
             change(&data, a, &["fill=gradient;FF0000;0000FF;45"])
-        },
-        ("set", "cell", "border-opaque-content") => {
-            let data = xml(
-                &set(f, a, &["border.left=thin"]),
-                "/xl/styles.xml",
-                "</left>",
-                r#"<color rgb="FF123456" custom="keep"/></left>"#,
-            );
-            data.set(a, litchi_ops::props! {litchi_ops::Key::wire("border.left.color") => litchi_ops::PropValue::Null}).map(drop)
         },
         ("set", "cell", "font-authoring-profile") => {
             let data = xml(
@@ -545,9 +531,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "workbook", "row-column-table-targets") => {
             change(f, "/Sheet1/row[1]", &["value=Hi"])
         },
-        ("set", "cell", "number-format-input-repair") => change(f, a, &["numberformat=0\""]),
-        ("set", "cell", "border-color-without-line") => change(f, a, &["border.left.color=112233"]),
-        ("set", "cell", "border-native-only-edges") => change(f, a, &["border.start=thin"]),
         ("remove", "sheet", "non-worksheet-tabs") => {
             fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx")
                 .remove(tab)
