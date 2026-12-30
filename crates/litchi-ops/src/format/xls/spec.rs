@@ -601,17 +601,9 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
-    operation_gap(
-        Code::PathNotFound,
-        "get",
-        "metadata",
-        "path-read",
-        "File::metadata()",
-        "Use File::metadata() to read properties because get treats /metadata as a sheet name.",
-    ),
     operation_gap(
         Code::UnsupportedCapability,
         "remove",

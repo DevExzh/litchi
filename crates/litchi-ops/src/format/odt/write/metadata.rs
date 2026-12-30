@@ -32,6 +32,9 @@ pub(super) fn set(
         ));
     }
     bound(LimitKind::Operations, props.len(), limits.max_operations())?;
+    if kind == Kind::Metadata {
+        crate::node::metadata::check_keys(props, file.format())?;
+    }
     let mut page = super::page::Page::default();
     let mut defaults = super::defaults::Assignments::new(replay);
     let has = |table: &[crate::node::spec::PropSpec]| {
