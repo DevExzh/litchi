@@ -589,3 +589,43 @@ fn excel_formulas_retain_deleted_sheet_addresses_after_reopen() {
         }
     }
 }
+
+#[test]
+fn deleting_a_query_backed_table_sheet_keeps_the_other_query_and_connections() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsb");
+    let source = litchi_xlsb::Package::from_bytes(bytes).unwrap();
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch([remove_batch(FIRST)], mode).unwrap();
+            let saved = commit.file().to_bytes().unwrap();
+            let after = litchi_xlsb::Package::from_bytes(&saved).unwrap();
+            let opc = after.opc_package();
+            for name in ["/xl/tables/table1.bin", "/xl/queryTables/queryTable1.bin"] {
+                assert!(
+                    opc.part_metadata(&litchi_opc::PackURI::new(name).unwrap())
+                        .is_none()
+                );
+            }
+            for name in [
+                "/xl/connections.bin",
+                "/xl/queryTables/queryTable2.bin",
+                "/customXml/item1.xml",
+            ] {
+                let uri = litchi_opc::PackURI::new(name).unwrap();
+                assert_eq!(
+                    opc.get_part(&uri).unwrap().blob(),
+                    source.opc_package().get_part(&uri).unwrap().blob()
+                );
+            }
+            let reopened = open_owner(&saved, eager);
+            assert_eq!(sheet_names(&reopened), ["Sheet1"]);
+            create(FileFormat::Xlsb)
+                .unwrap()
+                .batch(reopened.dump().unwrap().items(), mode)
+                .unwrap();
+            let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+        }
+    }
+}
