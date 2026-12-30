@@ -85,7 +85,29 @@ fn scan_xml(
     sheets: &[Sheet<'_>],
     visit: &mut dyn FnMut(&str),
 ) -> Result<Option<Hit>> {
-    let mut reader = NsReader::from_reader(content);
+    // Excel writes its Power Query custom XML as UTF-16. Decode only for
+    // the scan, leaving the source bytes and declaration intact.
+    let decoded;
+    let mut reader = if matches!(content, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        let (pairs, tail) = content[2..].as_chunks::<2>();
+        let malformed = || invalid("invalid UTF-16 in worksheet dependency XML");
+        if !tail.is_empty() {
+            return Err(malformed());
+        }
+        let units = pairs.iter().map(|&pair| {
+            if content[0] == 0xff {
+                u16::from_le_bytes(pair)
+            } else {
+                u16::from_be_bytes(pair)
+            }
+        });
+        decoded = char::decode_utf16(units)
+            .collect::<std::result::Result<String, _>>()
+            .map_err(|_| malformed())?;
+        NsReader::from_str(&decoded)
+    } else {
+        NsReader::from_reader(content)
+    };
     let mut stack = Vec::<Frame>::new();
     let mut captured_text_bytes = 0usize;
 
@@ -480,6 +502,30 @@ mod tests {
                 dependency: Dependency::Modeled,
             })
         );
+    }
+
+    #[test]
+    fn checks_references_and_rejects_malformed_utf16_in_either_byte_order() {
+        let catalog = ["One", "Middle", "Three"];
+        let xml = format!(r#"<?xml version="1.0" encoding="utf-16"?><f xmlns="{S}">Middle!A1</f>"#);
+        for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+            let mut bytes: Vec<_> = std::iter::once(0xfeff)
+                .chain(xml.encode_utf16())
+                .flat_map(encode)
+                .collect();
+            assert_eq!(
+                dependency(&bytes, &catalog).unwrap(),
+                Some(Dependency::Modeled)
+            );
+            let mut formula = String::new();
+            visit_formulas(&bytes, &mut |text| formula.push_str(text)).unwrap();
+            assert_eq!(formula, "Middle!A1");
+            bytes.extend(encode(0xd800));
+            assert!(dependency(&bytes, &catalog).is_err());
+            assert!(visit_formulas(&bytes, &mut |_| {}).is_err());
+            bytes.pop();
+            assert!(dependency(&bytes, &catalog).is_err());
+        }
     }
 
     #[test]

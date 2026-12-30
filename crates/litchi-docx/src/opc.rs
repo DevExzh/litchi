@@ -80,6 +80,32 @@ impl Edit {
         self.candidate = None;
     }
 
+    /// Commit reviewed XML and release its unused resources. Reference
+    /// inventories come only from this edit's immutable source package.
+    #[doc(hidden)]
+    pub fn commit_review(
+        self,
+        stories: &[&litchi_opc::PackURI],
+        options: crate::document::EditOptions,
+    ) -> crate::document::Result<crate::document::Commit> {
+        let source = self.source.clone();
+        source.check_revision_review_policy()?;
+        let reviewed = self.commit()?.into_package();
+        let graph = source.opc_package();
+        let main = graph.main_document_part().map_err(crate::Error::from)?;
+        let current = reviewed
+            .opc_package()
+            .main_document_part()
+            .map_err(crate::Error::from)?;
+        let before = (main.blob() != current.blob()).then_some(main.blob());
+        let mut previous = Vec::with_capacity(stories.len());
+        for name in stories {
+            let part = graph.get_part(name).map_err(crate::Error::from)?;
+            previous.push((name.as_str(), part.blob()));
+        }
+        reviewed.release_reviewed_content(before, &previous, options)
+    }
+
     /// Validate the staged graph and publish it as a new package with its
     /// exact patch. An unchanged graph publishes the source package.
     ///
