@@ -153,6 +153,25 @@ fn what_if_inputs_require_exact_outputs_and_keep_the_table() {
             set(&changed, after).to_bytes().unwrap()
         );
         assert_eq!(records(&set(&changed, before), kind::TABLE), old);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let items = [after, before].map(|formula| {
+                let mut item = BatchItem::new("set");
+                item.path = Some(path.into());
+                item.props =
+                    Some(Props::from_props(props! {Key::wire("formula")=>formula}).unwrap());
+                item
+            });
+            let result = file.batch(items, mode).unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|item| matches!(item,ItemResult::Applied(a) if a.changed))
+            );
+            assert_eq!(records(result.file(), kind::TABLE), old);
+            let undo = result.patch().inverse().apply(result.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), OWNERS);
+        }
     }
     let warn = Options::new().unsupported(Unsupported::Warn);
     for (path, value) in [
