@@ -629,7 +629,7 @@ fn original_names_match(links: &CellLinks, cell: &crate::Cell) -> bool {
         return false;
     };
     let mut matches = true;
-    crate::formula_metadata::visit_formula_names(tokens, 0x0006, &mut |xti, n| {
+    crate::formula_metadata::visit_formula_names(tokens, 0x0006, &mut |xti, n, _| {
         if xti.is_none()
             && let Some(binding) = names.indexed((n as usize).wrapping_sub(1))
             && !binding.kind.is_procedure()
