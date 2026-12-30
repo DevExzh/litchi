@@ -1000,7 +1000,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Best-effort replay uses less history for DOCX paragraphs and XLS cells. Large PPTX tables and XLSX pivot reports dump faster, and PPTX names the first slide omitted at the history limit.
+- Best-effort replay uses less history for DOCX paragraphs and XLS cells. Large Word reports, PowerPoint tables and Excel pivot reports dump faster. PPTX dumps name the range of slides omitted at the history limit.
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
