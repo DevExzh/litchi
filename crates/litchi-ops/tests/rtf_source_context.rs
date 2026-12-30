@@ -910,3 +910,17 @@ fn paragraph_replacements_resolve_each_command_against_its_input() {
         }
     }
 }
+
+#[test]
+fn a_swap_restores_an_unset_complex_script_weight() {
+    let file = open_bytes(br"{\rtf1\ansi\pard {\rtlch\fcs1\ab\ltrch\fcs0\b One}\par {\rtlch\fcs1\ltrch\fcs0 Three}\par}").unwrap();
+    let left = "/body/p[1]/r[1]";
+    let right = "/body/p[2]/r[1]";
+    let changed = file.swap(left, right).unwrap();
+    let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, left), "Three");
+    assert_eq!(text(&reopened, right), "One");
+    let mut bold = reopened.query("r[bold.cs=true]").unwrap();
+    assert_eq!(bold.next().unwrap().unwrap().path().to_string(), right);
+    assert!(bold.next().is_none());
+}
