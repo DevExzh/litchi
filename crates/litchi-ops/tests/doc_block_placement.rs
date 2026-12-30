@@ -249,3 +249,21 @@ fn enclosing_bookmark_keeps_both_swapped_paragraphs() {
         );
     }
 }
+
+#[test]
+fn swap_cannot_assume_an_unresolved_bookmark_ends_before_the_selection() {
+    let mut b = litchi_doc::Builder::new();
+    for label in ["First", "Two", "Three", "Last", "Final"] {
+        b.add_paragraph(label).unwrap();
+    }
+    b.add_bookmark(litchi_doc::BookmarkEntry::new("Multi", 0, 15));
+    let mut bytes = b.build().unwrap().to_bytes().unwrap();
+    // The only FBKF now points to the terminal CP instead of a bookmark end.
+    let start = [0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0x40];
+    let at = bytes.windows(start.len()).position(|w| w == start).unwrap();
+    bytes[at + 8] = 1;
+    let file = open_bytes(bytes.clone()).unwrap();
+    let err = file.swap("/body/p[2]", "/body/p[3]").unwrap_err();
+    assert!(err.message().contains("bookmark"), "{err}");
+    assert!(file.to_bytes().unwrap() == bytes);
+}

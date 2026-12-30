@@ -44,30 +44,39 @@ fn invalid() -> crate::package::Error {
 
 impl RevisionEditor {
     // The bookmark may end just before the last paragraph mark.
-    pub(crate) fn enclosing_bookmark(&self, left: CpRange, right: CpRange) -> Option<CpRange> {
+    pub(crate) fn enclosing_bookmark(
+        &self,
+        left: CpRange,
+        right: CpRange,
+    ) -> Result<Option<CpRange>> {
         let span = CpRange {
             start: left.start,
             end: right.end - 1,
         };
-        let starts = self.anchor_table(PLCFBKF).ok()?;
-        starts
-            .records
-            .chunks_exact(4)
-            .enumerate()
-            .any(|(i, _)| self.covers(starts, i, span))
-            .then_some(span)
+        if let Some(starts) = self.cp_tables.iter().find(|t| t.index == PLCFBKF) {
+            for i in 0..starts.cps.len() - 1 {
+                if starts.cps[i] > span.start {
+                    break;
+                }
+                if self.bookmark_limit(starts, i)? >= span.end {
+                    return Ok(Some(span));
+                }
+            }
+        }
+        Ok(None)
     }
 
-    fn covers(&self, starts: &CpTable, i: usize, span: CpRange) -> bool {
-        starts.index == PLCFBKF
-            && starts.cps[i] <= span.start
-            && u16_at(&starts.records, 4 * i)
-                .ok()
-                .and_then(|j| {
-                    let (_, ends) = self.anchor_table(PLCFBKL).ok()?.cps.split_last()?;
-                    ends.get(usize::from(j))
-                })
-                .is_some_and(|&end| end >= span.end)
+    fn bookmark_limit(&self, starts: &CpTable, i: usize) -> Result<u32> {
+        let j = usize::from(u16_at(&starts.records, 4 * i)?);
+        let (_, ends) = self
+            .anchor_table(PLCFBKL)?
+            .cps
+            .split_last()
+            .ok_or_else(invalid)?;
+        ends.get(j)
+            .copied()
+            .filter(|&end| end >= starts.cps[i])
+            .ok_or_else(invalid)
     }
 
     pub(crate) fn has_block_anchor(&self, range: CpRange) -> bool {
@@ -86,14 +95,7 @@ impl RevisionEditor {
                     // here. The ordinary splice leaves that boundary in place.
                     t.index != PLCFBKF
                         || cp != range.start
-                        || u16_at(&t.records, (first + i) * 4)
-                            .ok()
-                            .and_then(|j| {
-                                let (_, ends) =
-                                    self.anchor_table(PLCFBKL).ok()?.cps.split_last()?;
-                                ends.get(usize::from(j))
-                            })
-                            .is_none_or(|&end| end <= range.end)
+                        || !matches!(self.bookmark_limit(t, first + i), Ok(end) if end > range.end)
                 })
         })
     }
@@ -224,7 +226,11 @@ impl RevisionEditor {
             let shifted = &self.anchor_table(index)?.cps;
             let mut order = Vec::with_capacity(old.len());
             for (i, &cp) in old.iter().enumerate() {
-                if swap.is_some_and(|span| original.covers(table, i, span)) {
+                if index == PLCFBKF
+                    && let Some(span) = swap
+                    && cp <= span.start
+                    && original.bookmark_limit(table, i)? >= span.end
+                {
                     order.push(Entry {
                         index: i,
                         at: cp,
