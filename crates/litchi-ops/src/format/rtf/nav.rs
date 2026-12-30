@@ -57,10 +57,15 @@ impl<'f> Nav<'f> {
     ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
         let plan = selector.into_plan::<Self>()?;
         let named = |k: Kind| 1_u128 << k as u8;
-        self.cells =
-            plan.is_scoped() || plan.compounds.iter().any(|c| c.kinds == named(Kind::Cell));
-        let table = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
-        self.skip_tables = !plan.is_scoped() && plan.compounds.iter().all(|c| c.kinds & table == 0);
+        let table_scope = matches!(&plan.scope, crate::query::plan::ScopePlan::Path(path)
+            if path.steps().iter().any(|step| step.name().eq_ignore_ascii_case("tbl") || step.name().eq_ignore_ascii_case("table")));
+        let tables = named(Kind::Table) | named(Kind::Row) | named(Kind::Cell);
+        self.cells = table_scope
+            || plan
+                .compounds
+                .iter()
+                .any(|c| !c.any && c.kinds & tables != 0);
+        self.skip_tables = !table_scope && plan.compounds.iter().all(|c| c.kinds & tables == 0);
         crate::query::walk::Walk::new(self, plan)
     }
 }

@@ -572,7 +572,6 @@ pub(super) fn encode_text(text: &str, paragraphs: bool, output: &mut Vec<u8>) ->
 #[derive(Default)]
 struct Overrides<'a> {
     cells: HashMap<(usize, usize, usize), &'a str>,
-    paragraph_target: Option<crate::model::provenance::CellKey>,
     stories: HashMap<(usize, usize, usize), &'a str>,
     notes: HashMap<usize, &'a str>,
     comments: HashMap<usize, &'a str>,
@@ -629,7 +628,6 @@ pub(super) fn verify_cell(
 ) -> Result<(), Error> {
     let mut targets = Overrides::default();
     targets.cells.insert(key, text);
-    targets.paragraph_target = Some(key);
     verify(source, candidate, &targets)
 }
 
@@ -655,16 +653,12 @@ fn verify(source: &Package, candidate: &Package, overrides: &Overrides<'_>) -> R
                 return Err(changed("destination edit changed the table structure"));
             }
             for (cell_index, (left, right)) in left.cells().iter().zip(right.cells()).enumerate() {
-                let expected = overrides
-                    .cells
-                    .get(&(table_index, row_index, cell_index))
-                    .copied()
-                    .unwrap_or_else(|| left.text());
+                let replacement = overrides.cells.get(&(table_index, row_index, cell_index));
+                let expected = replacement.copied().unwrap_or_else(|| left.text());
                 if right.text() != expected
-                    || overrides.paragraph_target.is_some_and(|k| {
-                        k != (table_index, row_index, cell_index)
-                            && left.paragraphs() != right.paragraphs()
-                    })
+                    || (!overrides.cells.is_empty()
+                        && replacement.is_none()
+                        && left.paragraphs() != right.paragraphs())
                     || left.nested_tables().len() != right.nested_tables().len()
                     || left.right_boundary() != right.right_boundary()
                     || left.merge() != right.merge()
