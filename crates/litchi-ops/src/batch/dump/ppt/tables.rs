@@ -85,12 +85,36 @@ impl Tables {
         true
     }
 
+    pub(super) fn has_merged(&self) -> bool {
+        !self.merged.is_empty()
+    }
+
     pub(super) fn write_merged(
         mut self,
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
     ) {
+        if let Some(item) = out.items.last()
+            && item.path.as_deref() == Some("/metadata")
+            && let Some(props) = &item.props
+        {
+            // A property set adds two streams with UTF-16 strings, property
+            // directories and sector padding. Charge the added bytes to
+            // the document so each following revision includes them.
+            let mut bytes = 8192;
+            for (key, value) in props.iter() {
+                let text = match value {
+                    crate::PropValue::List(items) => items.iter().map(|s| s.len() + 4).sum(),
+                    _ => value.as_text().map_or(0, str::len),
+                };
+                bytes += 256 + 4 * (key.as_str().len() + text);
+            }
+            if !history.revision(&[], 0, Some(bytes)) {
+                losses.add(Loss::Shapes);
+                return;
+            }
+        }
         let merged = std::mem::take(&mut self.merged);
         self.write(merged, out, history, losses);
     }
@@ -303,6 +327,9 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .set(path, props! {Key::wire("colspan") => 2})
             .unwrap();
     }
+    source = source
+        .set("/metadata", props! { Key::wire("title") => "Stock" })
+        .unwrap();
     trial::REPLAYS.set(0);
     let dump = source.dump().unwrap();
     assert_eq!(trial::REPLAYS.get(), 0);
@@ -329,6 +356,17 @@ fn separated_merges_restore_after_plain_tables_without_a_trial() {
             .batch(dump.items(), mode)
             .unwrap();
         assert_eq!(picture_order(saved.file()), picture_order(&source));
+        let metadata = saved.file().get("/metadata").unwrap();
+        assert_eq!(
+            metadata
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "title")
+                .unwrap()
+                .to_string(),
+            "Stock"
+        );
         for path in [
             "/slide[1]/table[2]/tr[1]/tc[1]",
             "/slide[1]/table[2]/tr[3]/tc[2]",

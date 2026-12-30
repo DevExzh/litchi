@@ -242,9 +242,16 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         &mut losses,
         complete && tables_complete,
     );
-    tables.write_merged(out, &mut history, &mut losses);
-    losses.warn(out);
-    super::metadata::emit(out, source, history.total());
+    // Keep the existing metadata command even when an optional merged
+    // table would take the last slot or exhaust replay history.
+    if tables.has_merged() {
+        super::metadata::emit(out, source, history.total());
+        tables.write_merged(out, &mut history, &mut losses);
+        losses.warn(out);
+    } else {
+        losses.warn(out);
+        super::metadata::emit(out, source, history.total());
+    }
     file.check_source()
 }
 
