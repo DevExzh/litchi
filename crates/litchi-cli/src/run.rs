@@ -138,11 +138,14 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             let mut item = BatchItem::new("move");
             item.path = Some(args.path.as_str().into());
             item.to = args.to.as_deref().map(Into::into);
+            if !args.props.is_empty() {
+                item.props = Some(props(&args.props)?);
+            }
             position(&mut item, &args.position);
             write(
                 &args.file,
                 item,
-                cli::UnsupportedArg::Refuse,
+                args.policy.unsupported,
                 &args.output,
                 "move",
                 json,
