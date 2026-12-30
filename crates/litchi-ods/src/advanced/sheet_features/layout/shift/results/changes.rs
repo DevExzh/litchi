@@ -148,8 +148,18 @@ pub(crate) fn refresh(
     previous: Option<&str>,
     limit: usize,
 ) -> Result<Option<Vec<u8>>> {
+    refresh_with(package, writes, previous, limit, None)
+}
+
+pub(super) fn refresh_with(
+    package: &sf::Archive,
+    writes: &[Input],
+    previous: Option<&str>,
+    limit: usize,
+    binding: Option<super::bindings::Binding<'_>>,
+) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
-    if !xml.contains(":formula") {
+    if !xml.contains(":formula") && !(binding.is_some() && xml.contains(":named-expression ")) {
         return Ok(None);
     }
     #[cfg(test)]
@@ -252,6 +262,9 @@ pub(crate) fn refresh(
         tracker.tabs = Some(tabs);
     }
     let mut edits = Vec::new();
+    if let Some(change) = binding {
+        tracker.rebind(&grid, change, &mut edits)?;
+    }
     tracker.finish(&grid, Change::Reorder, &mut edits, &[])?;
     if edits.is_empty() {
         return Ok(None);

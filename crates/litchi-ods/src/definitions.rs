@@ -268,7 +268,7 @@ impl Edit {
     ///
     /// Returns an error when validation, package rebuilding, or typed
     /// readback fails.
-    pub(crate) fn commit(self) -> Result<Commit> {
+    pub(crate) fn commit(mut self) -> Result<Commit> {
         crate::model::names::validate_collection(&self.draft)?;
         if self.draft.as_slice() == self.before.definitions() {
             return Ok(Commit::unchanged(self.before));
@@ -278,6 +278,19 @@ impl Edit {
             self.before.source.as_ref().to_vec(),
             self.before.xml_limits,
         )?;
+        let package = match crate::advanced::sheet_features::layout::shift::results::definitions(
+            &package,
+            self.before.definitions(),
+            &mut self.draft,
+        )? {
+            Some(bytes) => Archive::from_bytes_with_xml_limits(bytes, self.before.xml_limits)?,
+            None => package,
+        };
+        let package = if codec::order::has_early(package.content_xml()) {
+            codec::splice::publish(&package, &codec::order::repair(package.content_xml())?)?
+        } else {
+            package
+        };
         let changes = codec::changes(package.content_xml(), &self.draft)?;
         let target_package = codec::splice::publish(&package, &changes)?;
         let target = Snapshot::from_bytes_with_xml_limits(
@@ -388,4 +401,12 @@ fn bounds(position: usize, length: usize) -> Error {
 /// global ones.
 fn same_by_scope(left: &[Definition], right: &[Definition]) -> bool {
     left == right || crate::codec::names::groups(left) == crate::codec::names::groups(right)
+}
+
+/// Read workbook and sheet names directly from an ODS or flat spreadsheet.
+///
+/// # Errors
+/// Rejects malformed catalogs and invalid definition references.
+pub fn from_content(xml: &str) -> Result<Vec<Definition>> {
+    codec::parse(xml)
 }
