@@ -12,6 +12,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
     }
     let mut seen = 0_u64;
     let mut claimed = 0_u64;
+    let mut resets = 0_u64;
     let mut aliases = 0_u64;
     for (key, input) in props.iter() {
         let found = match kind {
@@ -24,6 +25,9 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             continue;
         };
         let mask = 1u64 << index;
+        if input.is_null() {
+            resets |= mask;
+        }
         if !key.eq_ignore_ascii_case(entry.spec.name) {
             aliases |= mask;
         }
@@ -60,6 +64,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         // Existing setters accept repeated keys in wire order. Only a
         // newly writable property can introduce a new conflict.
         if seen & mask != 0
+            && resets & mask == 0
             && !(entry.spec.name == "fill" && aliases & mask != 0)
             && !matches!(
                 (kind, entry.spec.name),
@@ -171,7 +176,9 @@ pub(super) fn format_story(
         TargetKind::Table => {
             let change: &mut dyn FnMut(&mut litchi_docx::properties::Table) =
                 &mut |t| apply(&mut |s, v| s.apply_table(t, v));
-            story.format_table_at(path, change)?;
+            story
+                .format_table_at(path, change)
+                .map_err(|e| direct_error(e.into(), assignments))?;
         },
         _ => {},
     }
@@ -217,6 +224,7 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
     {
         let local = refusal.operation();
         if let Some(a) = assignments.iter().find(|a| match local {
+            "tblStyle" => a.setter() == Setter::TableStyle,
             "trHeight" => matches!(
                 a.setter(),
                 Setter::RowHeight | Setter::RowHeightExact | Setter::RowHeightAtLeast

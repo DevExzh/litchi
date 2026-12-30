@@ -525,13 +525,13 @@ pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
 pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[create("name", ValueType::Text)];
 
 pub(crate) static METADATA_PROPS: &[PropSpec] = &[
-    write("title", ValueType::Text),
-    write("subject", ValueType::Text),
-    write("description", ValueType::Text),
-    write("author", ValueType::Text),
-    write("lastModifiedBy", ValueType::Text),
-    write("language", ValueType::Text),
-    write("keywords", ValueType::List),
+    write("title", ValueType::Text).clearable(),
+    write("subject", ValueType::Text).clearable(),
+    write("description", ValueType::Text).clearable(),
+    write("author", ValueType::Text).clearable(),
+    write("lastModifiedBy", ValueType::Text).clearable(),
+    write("language", ValueType::Text).clearable(),
+    write("keywords", ValueType::List).clearable(),
     read("created", ValueType::Text),
     read("modified", ValueType::Text),
     read("application", ValueType::Text),

@@ -13,6 +13,8 @@ mod cell_format;
 mod fields;
 #[path = "docx_batches/frames.rs"]
 mod frames;
+#[path = "docx_batches/property_reset.rs"]
+mod property_reset;
 #[path = "docx_batches/sections.rs"]
 mod sections;
 #[path = "docx_batches/spellings.rs"]
