@@ -43,6 +43,7 @@ pub(super) mod appearance;
 mod control_names;
 mod controls;
 mod inheritance;
+pub(super) use inheritance::RowCharacters;
 mod insert;
 pub(super) mod labels;
 pub(super) mod order;
@@ -2456,16 +2457,7 @@ fn segment_tokens(
         {
             let raw = bytes.get(span.clone()).unwrap_or_default();
             if sets_state(raw) {
-                let reset = match control {
-                    ControlWord::Pard => Reset::Paragraph,
-                    ControlWord::Plain => Reset::Character,
-                    ControlWord::InsertRsid(_)
-                    | ControlWord::CharStyleRsid(_)
-                    | ControlWord::UnicodeSkip(_) => Reset::None,
-                    _ if control.is_character_formatting() => Reset::CharacterProperty,
-                    _ => Reset::None,
-                };
-                controls.push((span.clone(), reset));
+                controls.push((span.clone(), Reset::of(control)));
             }
         }
         if matches!(token, Token::Control(ControlWord::Unknown(..)))

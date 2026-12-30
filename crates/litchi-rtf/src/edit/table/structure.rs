@@ -214,6 +214,7 @@ impl TableChange<'_> {
         let provenance = source.model().text_provenance();
         let mut edits = Vec::new();
         let mut removed = 0;
+        let mut characters = super::super::producer_paragraphs::RowCharacters::default();
         for (t, table) in source.tables().iter().enumerate() {
             let whole = self.removes(t, None);
             removed += usize::from(whole);
@@ -259,6 +260,9 @@ impl TableChange<'_> {
                 let (mut end, depth) = loop {
                     let w = words.next().ok_or_else(unsafe_row)?;
                     let pos = w.span.start;
+                    if (remove || whole) && w.depth == 1 {
+                        characters.record(w.control, w.span);
+                    }
                     match w.control {
                         C::TableRow if pos < first => {
                             start = None;
@@ -395,7 +399,8 @@ impl TableChange<'_> {
                                 },
                             ));
                         }
-                        edits.push((start..end, Vec::new()));
+                        let keep = characters.after_removal(input.as_bytes(), start..end);
+                        edits.push((start..end, keep));
                         // Remove only the hidden mark separating adjacent grids.
                         if r + 1 == table.row_count()
                             && (whole || (0..table.row_count()).all(|r| self.removes(t, Some(r))))

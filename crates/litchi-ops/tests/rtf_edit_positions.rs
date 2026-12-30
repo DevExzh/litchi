@@ -654,3 +654,14 @@ fn first_body_controls_can_inherit_a_font_before_the_first_paragraph_reset() {
         inherited_at(&file, r"\trowd\cellx2000")
     );
 }
+
+#[test]
+fn removing_a_grid_preserves_the_font_of_the_next_empty_mark() {
+    let input = FONT_BODY.replace(r"\pard\intbl", r"\pard\plain\f0\fs30\b\cf1\intbl");
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let at = r"\pard\qc{\par}";
+    let want = inherited_at(&file, at);
+    assert_eq!((want.1, want.2), (30, true));
+    let removed = file.remove("/body/tbl[1]").unwrap();
+    assert_eq!(inherited_at(&removed, at), want);
+}
