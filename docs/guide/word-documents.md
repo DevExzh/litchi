@@ -434,7 +434,7 @@ change inside it.
 In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
 text keeps tracked deletions. You can remove the entire header, footer or
 note with its tracked changes. Removing just a paragraph containing a tracked
-deletion is refused. Ordinary text edits in comments and text boxes are read-only.
+deletion is refused. Text boxes and individual runs inside comments are read-only.
 
 A note whose reference is marked for deletion keeps its original
 `/footnote[N]` or `/endnote[N]` path and shows `referenceDeleted=true`.
@@ -452,6 +452,29 @@ preceding body paragraph, including a paragraph in a table cell. DOC-to-DOCX
 conversion writes a repaired reference at the end of that paragraph and
 reports an approximated comment attachment. A range that crosses out of the
 main story becomes a point comment.
+
+To add a DOC comment, use `comment` under a body paragraph or a direct run.
+Supply `author` and optionally `text`, `initials` and `date`. Use line feeds
+between paragraphs of the comment. DOC stores up to 55 UTF-16 units for the
+author and nine for the initials. Dates such as `2025-02-28T14:07:00` have
+minute precision and require the Word 2002 or later date table.
+
+By default the comment covers the paragraph or run. Use `range=false` for
+a point at its end. On a paragraph, `runStart` and `runEnd` count runs
+before each boundary. Alternatively `start` and `end` count UTF-16 units
+from the beginning of their respective paragraphs, including stored reference
+marks. The end is exclusive. For example, on `/body/p[1]`, `start=6`,
+`endParagraph=2` and `end=5` select from the seventh unit of the first
+paragraph through the first five units of the second.
+
+Set the four comment fields at `/comments/comment[N]`. Comments are numbered
+in reference order, so adding one earlier can change later paths. Remove
+that path for one comment or `/comments` for all of them. DOC dumps restore
+plain comments and their ranges in body paragraphs. A comment can be
+skipped if either boundary or its reference lies in a paragraph containing
+a hyperlink or another field, even when the selected text follows the field.
+Warnings give the number skipped and up to three original comment paths.
+A separate warning identifies replies restored as independent comments.
 
 The DOC comment count includes every stored reference. A comment whose
 annotation marker or final paragraph mark fails validation has no readable
@@ -1416,6 +1439,13 @@ fn main() -> litchi::Result<()> {
 Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
 formatting can override these values. Reading `/` returns the explicit defaults,
 including false flags.
+
+Read or set `locale` on `/` to use the default Latin-script language
+in `docDefaults`, for example `fr-CA`. East Asian and complex-script
+languages and explicit run languages keep their own values. Use `null`
+to clear the default. On a run that begins a field, `dirty` reports
+the stored request to update that field. Each `/numbering/num[N]` reports
+its own `abstractNumId`.
 
 Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
 Asian and complex-script text. Reading it returns the ASCII name. To override

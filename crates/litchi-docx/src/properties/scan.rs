@@ -135,6 +135,8 @@ pub(super) fn split<'n>(name: QName<'n>) -> (&'n [u8], Option<&'n [u8]>) {
 /// Where a visited element sits.
 #[derive(Clone, Copy)]
 pub(super) enum Site<'p> {
+    /// A field character directly in a run.
+    Field,
     /// A direct child of the container `containers[index]`.
     Property(usize),
     /// A direct child of a WordprocessingML property element; the value is
@@ -338,6 +340,22 @@ pub(super) fn walk<'i>(
                 fragment = Some(written);
             },
             2 => {
+                if local == b"fldChar" && root == b"r" {
+                    if let Some(written) = fragment.as_ref()
+                        && written.is_word(
+                            prefix,
+                            resolve_name(reader.resolver(), element.name(), true),
+                        )
+                    {
+                        let context = Context {
+                            resolver: reader.resolver(),
+                            decoder: reader.decoder(),
+                            root: written,
+                        };
+                        visit(&context, Site::Field, local, &element)?;
+                    }
+                    continue;
+                }
                 let Some(index) = containers.iter().position(|name| *name == local) else {
                     continue;
                 };
