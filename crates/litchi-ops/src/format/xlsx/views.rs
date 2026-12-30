@@ -134,6 +134,16 @@ fn same_sheet(name: &str, wanted: &str) -> bool {
     crate::path::vocabulary::Case::Caseless.matches(name, wanted)
 }
 
+// Replaying a formula restores its expression without copying a possibly
+// stale result. Keep that expression visible until recalculation. A cached
+// empty string, in contrast, is a result and must stay empty.
+fn text_value(cell: &litchi_xlsx::Cell) -> &str {
+    match cell {
+        litchi_xlsx::Cell::Formula(f) if f.cached().is_none() => f.text(),
+        _ => display_text(cell),
+    }
+}
+
 fn text(file: &Xlsx, options: &Options, out: &mut impl fmt::Write) -> Result<()> {
     let sheets = worksheets(file)?;
     let clip = options.range.as_ref();
@@ -189,7 +199,7 @@ fn text(file: &Xlsx, options: &Options, out: &mut impl fmt::Write) -> Result<()>
                     out,
                     "{}={}",
                     Label::cell(column, at.row().get()).as_str(),
-                    display_text(cell)
+                    text_value(cell)
                 )
                 .map_err(sink)?;
             }
@@ -566,7 +576,7 @@ fn text_json(file: &Xlsx, options: &Options) -> Result<TextJson> {
                 }
                 cells.push((
                     Label::cell(column, at.row().get()).as_str().to_owned(),
-                    display_text(cell).to_owned(),
+                    text_value(cell).to_owned(),
                 ));
             }
             rows.push(TextRow {

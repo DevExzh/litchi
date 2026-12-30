@@ -139,6 +139,13 @@ fn shared_formula_uses_the_member_with_text_as_its_origin() {
             .batch(book.dump().unwrap().items(), litchi_ops::BatchMode::Atomic)
             .unwrap()
             .into_file();
+        assert!(book.view(Mode::Text).unwrap().contains("C1=3"));
+        assert!(replay.view(Mode::Text).unwrap().contains("C1=E1+$E$1"));
+        assert!(
+            serde_json::to_string(&replay.view_json(Mode::Text).unwrap())
+                .unwrap()
+                .contains("E1+$E$1")
+        );
         for file in [&book, &replay] {
             assert_eq!(file.query("cell[formula]").unwrap().count(), 4);
             for (cell, formula) in [
