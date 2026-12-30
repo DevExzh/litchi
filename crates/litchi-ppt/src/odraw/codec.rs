@@ -896,7 +896,7 @@ pub(crate) fn shape_text_from_payload(
             append_text(&mut display, &piece);
         }
     })?;
-    if let Some(mut original) = first {
+    if let Some(original) = first {
         let start = original.len() - original.trim_start().len();
         let end = original.trim_end().len();
         // An outer line break belongs to a paragraph, as an outer blank
@@ -904,8 +904,9 @@ pub(crate) fn shape_text_from_payload(
         if original[..start].contains(['\r', '\u{b}']) || original[end..].contains('\u{b}') {
             return Ok(ShapeText::Leading(original));
         }
-        original.truncate(end);
-        original.drain(..start.min(original.len()));
+        if start != 0 || end != original.len() {
+            return Ok(ShapeText::Padded(original));
+        }
         display = original;
     }
     Ok(if display.is_empty() {
