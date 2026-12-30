@@ -317,8 +317,8 @@ impl Summary {
         {
             props.push(Key::wire("invertIfNeg"), value.to_string());
         }
-        // Reapplying the inherited green, for example, as an explicit fill
-        // would turn off inversion on a negative column with a new outline.
+        // Reapplying the inherited fill explicitly would turn off inversion
+        // on a negative column with a new outline.
         if series.invert_if_negative {
             for point in &series.data_points {
                 if point.invert_if_negative && point.index < u32::from(SERIES / 4) {
@@ -337,8 +337,8 @@ impl Summary {
         let Some(symbol) = series.marker_symbol else {
             return;
         };
-        let mut marker = symbol.xml_value().to_owned();
-        if let Some(size) = series.marker_size {
+        let symbol = symbol.xml_value();
+        let marker = if let Some(size) = series.marker_size {
             let Some(start) = find(prefix, b"<c:marker>") else {
                 return;
             };
@@ -352,12 +352,14 @@ impl Summary {
             let Some(color) = self.series_value(0, "markerColor") else {
                 return;
             };
-            marker = format!("{marker}:{size}:{color}");
-            props.retain(&mut |k, _| !matches!(k, "markerColor" | "markerSize"));
-        }
+            format!("{symbol}:{size}:{color}")
+        } else {
+            symbol.to_owned()
+        };
         props.retain(&mut |k, _| {
-            !(k.starts_with("series") && k.ends_with(".marker"))
-                && !matches!(k, "marker" | "showMarker" | "showMarkers")
+            !(matches!(k, "marker" | "showMarker" | "showMarkers")
+                || k.starts_with("series") && k.ends_with(".marker")
+                || series.marker_size.is_some() && matches!(k, "markerColor" | "markerSize"))
         });
         props.push(Key::wire("marker"), marker);
     }
