@@ -2304,6 +2304,12 @@ fn allocation(resource: &'static str) -> Error {
 
 #[cold]
 pub(super) fn native_error(error: litchi_xlsb::package::PackageError) -> Error {
+    if let litchi_xlsb::package::PackageError::Refused(reason) = &error
+        && reason.operation() == "edit_formula_group"
+    {
+        return Error::new(Code::UnsupportedCapability, reason.reason())
+            .with_format(FileFormat::Xlsb);
+    }
     Error::from(error).with_format(FileFormat::Xlsb)
 }
 

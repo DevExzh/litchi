@@ -212,7 +212,9 @@ fn removing_a_cell_preserves_a_different_row_with_a_reserved_record() {
     let removed = file.remove("/Sheet1/D5").unwrap();
     assert_eq!(records(&removed, Kind::new(12).unwrap()), [vec![0; 4]]);
     assert_eq!(text(&removed, "/Sheet1/D5").as_deref(), Some("(empty)"));
-    assert!(file.remove("/Sheet1/D102:D103").is_err());
+    let err = file.remove("/Sheet1/D102:D103").unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("reserved cell record"), "{err}");
 }
 
 #[test]

@@ -341,6 +341,16 @@ impl Draft {
     fn members(&self, group: FormulaGroupRange) -> Result<Vec<usize>> {
         let metadata = self.metadata.as_ref().ok_or_else(inconsistent)?;
         let range = group.range;
+        if metadata
+            .reserved_rows
+            .range(range.row_first..=range.row_last)
+            .next()
+            .is_some()
+        {
+            return Err(unsupported(
+                "a result row contains a reserved cell record, so resave it in Excel first",
+            ));
+        }
         let first = Reference::new(range.row_first, range.col_first)?;
         let last = Reference::new(range.row_last, range.col_last)?;
         let mut members = Vec::new();
