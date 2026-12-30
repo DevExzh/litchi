@@ -18,13 +18,15 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
-In XLS, you can change or remove any cell in a shared formula. The other
-cells keep their formulas. This also works for shared columns with more
-than 255 cells. When you shift cells through a shared formula, surviving
-formulas follow their inputs. If a referenced cell is deleted, Excel shows
-`#REF!` for that reference.
+In XLS and XLSB, you can change or remove one cell in a shared formula.
+The other cells keep their formulas, even in shared columns with more
+than 255 cells.
 
-To replace an array or a what-if data table
+In XLS, when you shift cells through a shared formula, surviving formulas
+follow their inputs. If a referenced cell is deleted, Excel shows `#REF!`
+for that reference.
+
+In XLS and XLSB, to replace an array or a what-if data table
 with ordinary values or formulas, select its entire output range, such as
 `/Sheet1/C4:C7`. Use the same range to clear or remove the results.
 Selecting only part of the group reports the range to use.
@@ -402,12 +404,18 @@ clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
 
 ## Editing sheets and formulas in XLSB
 
-Adding, moving, swapping or removing a sheet and deleting an ordinary
-formula cell discard Excel’s optional calculation chain. Rebuilding the chain
-alone does not recalculate cached results. Deleting a formula also requests
-a full calculation when Excel next opens the workbook, even if it had no
-chain. Deleting a value cell keeps the chain.
-Shared formulas, array formulas and data tables still block cell removal.
+For an array in C4:C7, select `/Sheet1/C4:C7` or a larger range containing
+all four cells. Use `clear=true` to keep cell formats or `remove` to delete
+the selected cells. An ordinary `formula` or `value` replaces the group
+with individual cells. The same rule applies to the output of a what-if
+table. Each batch command and each import must cover the whole output.
+
+Changing formulas or removing a group discards Excel’s optional calculation
+chain. Excel recalculates on opening the workbook. Removing a plain value
+keeps the chain. Adding, moving, swapping or removing a sheet discards it.
+
+A dump writes the cells individually and warns about array ranges and
+what-if tables that it cannot recreate.
 
 Moving or swapping sheets preserves VBA modules. To add or remove a sheet
 in a workbook with VBA, use Excel so it can update the sheet modules.
