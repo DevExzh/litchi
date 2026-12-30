@@ -72,8 +72,7 @@ impl Edit {
     // Decide on the entire selection before updating any templates. Shared
     // groups are indexed once per affected sheet, in row-major order.
     pub(super) fn finish_groups(&mut self, caches: &Caches) -> Result<()> {
-        let mut shared = BTreeMap::<usize, BTreeMap<Reference, Vec<Reference>>>::new();
-        let mut outputs = BTreeMap::new();
+        let mut edits = Vec::new();
         for op in &self.structural_changes {
             let StructuralChange::Cell {
                 sheet,
@@ -95,32 +94,40 @@ impl Edit {
             if records.as_deref().and_then(pointer).is_some() {
                 continue;
             }
-            if kind == SHARED {
-                shared.entry(*sheet).or_default().entry(anchor).or_default();
-            } else {
+            edits.push((*sheet, kind, anchor, *reference));
+        }
+        edits.sort_unstable();
+        for tab in edits.chunk_by(|a, b| a.0 == b.0) {
+            let sheet = tab[0].0;
+            let mut groups = BTreeMap::<Reference, Vec<Reference>>::new();
+            for changes in tab.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
+                let (_, kind, anchor, _) = changes[0];
+                if kind == SHARED {
+                    groups.insert(anchor, Vec::new());
+                    continue;
+                }
                 let area = range(owner(
-                    record_group::source(&self.source, *sheet, anchor)?,
+                    record_group::source(&self.source, sheet, anchor)?,
                     kind,
                 )?)?;
-                if area.start() != anchor || !area.contains(*reference) {
+                if area.start() != anchor || changes.iter().any(|c| !area.contains(c.3)) {
                     return Err(invalid());
                 }
-                *outputs.entry((*sheet, kind, area)).or_insert(0usize) += 1;
+                if area.cell_count() != Some(changes.len()) {
+                    let name = if kind == ARRAY { "array" } else { "data table" };
+                    let label = |at: Reference| {
+                        crate::utils::cell_reference(at.row.into(), at.column.into())
+                    };
+                    return Err(Error::UnsupportedFeature(format!(
+                        "edit the entire {name} range {}:{}",
+                        label(area.start()),
+                        label(area.end())
+                    )));
+                }
             }
-        }
-        for ((_, kind, area), count) in outputs {
-            if area.cell_count() != Some(count) {
-                let name = if kind == ARRAY { "array" } else { "data table" };
-                let label =
-                    |at: Reference| crate::utils::cell_reference(at.row.into(), at.column.into());
-                return Err(Error::UnsupportedFeature(format!(
-                    "edit the entire {name} range {}:{}",
-                    label(area.start()),
-                    label(area.end())
-                )));
+            if groups.is_empty() {
+                continue;
             }
-        }
-        for (sheet, mut groups) in shared {
             let data = &self.source.inner.sheets[sheet];
             for index in &data.cell_index.by_reference {
                 let entry = &data.entries[index.entry];

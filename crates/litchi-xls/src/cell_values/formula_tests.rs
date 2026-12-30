@@ -247,10 +247,23 @@ fn shared_members_retarget_the_template_and_replay_both_ways() {
         .unwrap();
     }
     let source = fill.commit().unwrap().into_parts().0;
+    let owner = |book: &Snapshot| {
+        let stream = book.workbook_stream();
+        let record = Records::new(stream, litchi_biff::Limits::default())
+            .unwrap()
+            .map(|record| record.unwrap())
+            .find(|record| record.kind().get() == groups::SHARED)
+            .unwrap();
+        crate::formula_metadata::shared::parse(record.payload(), &crate::SourceLimits::default())
+            .unwrap()
+    };
     for row in [0, 1, 3] {
         let mut edit = source.edit();
         edit.remove_cell(0.into(), reference(row, 1)).unwrap();
         let (target, patch) = edit.commit().unwrap().into_parts();
+        let shared = owner(&target);
+        assert_eq!(shared.count, 3);
+        assert_eq!(shared.tokens, owner(&source).tokens);
         assert_eq!(
             patch.inverse().apply(&target).unwrap().bytes(),
             source.bytes()
@@ -261,6 +274,7 @@ fn shared_members_retarget_the_template_and_replay_both_ways() {
             target.bytes()
         );
         let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+        assert_eq!(owner(&restored), owner(&source));
         for r in 0..4 {
             assert_eq!(formula_at(&restored, r, 1), formula_at(&source, r, 1));
             if r == row {
