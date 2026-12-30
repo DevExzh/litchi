@@ -603,6 +603,9 @@ impl Results<'_> {
                     pending.push(index);
                     break;
                 }
+                if matches!(addr, "[#REF!]" | "[.#REF!]") {
+                    continue;
+                }
                 // The quoted IRI and its following # select another file,
                 // even when that file has a sheet with a local name.
                 if let Some(source) = addr.strip_prefix('[').map(str::trim_start)

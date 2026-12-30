@@ -885,3 +885,21 @@ fn a_projection_into_an_external_file_cannot_extend_into_local_cells() {
         assert_eq!(cache(edited.file(), "/Refs/B1").as_deref(), Some("1"));
     }
 }
+
+#[test]
+fn a_broken_reference_has_no_cell_dependency() {
+    let names = r##"<table:named-expressions><table:named-range table:name="Gone" table:base-cell-address="$Data.$A$1" table:cell-range-address="#REF!"/></table:named-expressions>"##;
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell("IFERROR(Gone;9)", 9),
+            cell("IFERROR([.#REF!];[Data.B1])", 10)
+        ),
+        names,
+    );
+    for at in ["/Data/A1", "/Data/B1"] {
+        let edited = file.apply(set(at, "value", 42)).must();
+        assert_eq!(cache(edited.file(), "/Refs/A1").as_deref(), Some("9"));
+        assert_eq!(cache(edited.file(), "/Refs/B1").is_none(), at == "/Data/B1");
+    }
+}
