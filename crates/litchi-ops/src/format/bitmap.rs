@@ -1,3 +1,5 @@
+//! Standalone BMP files for embedded device-independent bitmaps.
+
 /// A BMP file of the packed device-independent bitmap `dib`: the 14-byte
 /// `BITMAPFILEHEADER` in front of it.
 pub(crate) fn bmp(dib: &[u8]) -> Option<Vec<u8>> {

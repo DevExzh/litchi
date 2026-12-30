@@ -51,11 +51,62 @@ fn validate_text(paragraph: usize, text: &str) -> Result<()> {
 /// compiled once.
 pub(super) type Format<'f> = &'f mut dyn FnMut(&mut properties::Run);
 
+/// Write a changed run fragment from its old and new XML. An empty new
+/// fragment represents a deletion. The callback appends to the run splice.
+type RunWriter<'a> = &'a mut dyn FnMut(usize, &[u8], &[u8], &mut Vec<u8>) -> Result<()>;
+
+struct Tracking<'a> {
+    write: RunWriter<'a>,
+    staged: usize,
+}
+
+impl Story {
+    /// Render text substitutions with a caller-supplied writer for the matched
+    /// runs, for example to record a tracked replacement. The ranges refer to
+    /// the original main part. Unmatched content stays outside the callback.
+    /// The writer receives the original run's byte offset, the matched run
+    /// fragment, its proposed replacement (empty for a deletion) and the
+    /// buffer to append to. A match spanning runs visits each of them.
+    ///
+    /// # Errors
+    /// Returns a checked range, formatting, limit or writer error.
+    pub fn replacement_splices(
+        &self,
+        replacements: &[Replacement],
+        format: &mut dyn FnMut(&mut properties::Run),
+        write: RunWriter<'_>,
+    ) -> Result<impl Iterator<Item = (Range<usize>, Vec<u8>)> + use<>> {
+        if self.part.is_some() {
+            return Err(refused(0, Refusal::StoryReference));
+        }
+        let plan = plan_runs(
+            self,
+            replacements,
+            format,
+            &mut Some(Tracking { write, staged: 0 }),
+        )?;
+        Ok(plan
+            .changes
+            .into_iter()
+            .flat_map(|c| c.splices)
+            .map(|(start, end, xml)| (start..end, xml)))
+    }
+}
+
 /// Plan `replacements` (sorted by paragraph, then range) over `story`.
 pub(super) fn plan(
     story: &Story,
     replacements: &[Replacement],
     format: Format<'_>,
+) -> Result<Plan> {
+    plan_runs(story, replacements, format, &mut None)
+}
+
+fn plan_runs(
+    story: &Story,
+    replacements: &[Replacement],
+    format: Format<'_>,
+    writer: &mut Option<Tracking<'_>>,
 ) -> Result<Plan> {
     let mut changes = Vec::new();
     let mut outcome = Outcome::default();
@@ -115,7 +166,7 @@ pub(super) fn plan(
             new_text.push_str(&paragraph.text[cursor..range.start]);
             new_text.push_str(replaced.unwrap_or(&paragraph.text[range.clone()]));
             cursor = range.end;
-            let field = (!replacement.formatted)
+            let field = (writer.is_none() && !replacement.formatted)
                 .then(|| paragraph.fields.iter().find(|field| field.range == range))
                 .flatten();
             if let (Some(field), Some(text)) = (field, replaced) {
@@ -137,7 +188,8 @@ pub(super) fn plan(
             }
         }
         new_text.push_str(&paragraph.text[cursor..]);
-        let formatted = rewrite_nodes(story, paragraph, &text_ranges, format, &mut splices)?;
+        let formatted =
+            rewrite_nodes(story, paragraph, &text_ranges, format, writer, &mut splices)?;
         if splices.is_empty() {
             continue;
         }
@@ -165,7 +217,8 @@ pub(super) fn plan(
 struct NodeChange {
     piece: usize,
     content: String,
-    isolate: Vec<Range<usize>>,
+    // Byte ranges in the new text node and in the original paragraph.
+    isolate: Vec<(Range<usize>, Range<usize>)>,
 }
 
 /// Rewrite every `w:t` element whose text the replacements change, and
@@ -176,6 +229,7 @@ fn rewrite_nodes(
     paragraph: &Paragraph,
     replacements: &[&Replacement],
     format: Format<'_>,
+    writer: &mut Option<Tracking<'_>>,
     splices: &mut Vec<(usize, usize, Vec<u8>)>,
 ) -> Result<usize> {
     if replacements.is_empty() {
@@ -191,9 +245,11 @@ fn rewrite_nodes(
             continue;
         }
         let (start, end) = (piece.text.start, piece.text.end);
-        let mut overlapping = replacements
+        let first_match =
+            replacements.partition_point(|replacement| replacement.range.end <= start);
+        let mut overlapping = replacements[first_match..]
             .iter()
-            .filter(|replacement| replacement.range.start < end && replacement.range.end > start)
+            .take_while(|replacement| replacement.range.start < end)
             .peekable();
         if overlapping.peek().is_none() {
             if replacements
@@ -213,21 +269,15 @@ fn rewrite_nodes(
                 content.push_str(&paragraph.text[cursor..from]);
             }
             let to = replacement.range.end.min(end);
-            match replacement.replaced() {
-                Some(text) => {
-                    if replacement.range.start >= start {
-                        if replacement.formatted && !text.is_empty() {
-                            isolate.push(content.len()..content.len() + text.len());
-                        }
-                        content.push_str(text);
-                    }
-                },
-                None => {
-                    if replacement.formatted {
-                        isolate.push(content.len()..content.len() + (to - from));
-                    }
-                    content.push_str(&paragraph.text[from..to]);
-                },
+            let at = content.len();
+            let value = match replacement.replaced() {
+                Some(_) if replacement.range.start < start => "",
+                Some(text) => text,
+                None => &paragraph.text[from..to],
+            };
+            content.push_str(value);
+            if writer.is_some() || replacement.formatted && !value.is_empty() {
+                isolate.push((at..content.len(), from..to));
             }
             cursor = to;
         }
@@ -275,7 +325,7 @@ fn rewrite_nodes(
                 .runs
                 .get(run)
                 .ok_or_else(|| super::scan::xml_error("a text node lost its run"))?;
-            let (bytes, count) = split_run(story, paragraph, slot, run, in_run, format)?;
+            let (bytes, count) = split_run(story, paragraph, slot, run, in_run, format, writer)?;
             splices.push((slot.element.start, slot.element.end, bytes));
             formatted += count;
         }
@@ -295,6 +345,7 @@ fn split_run(
     run: usize,
     changes: &[NodeChange],
     format: Format<'_>,
+    writer: &mut Option<Tracking<'_>>,
 ) -> Result<(Vec<u8>, usize)> {
     let xml = story.xml.as_slice();
     let open = &xml[slot.element.start..slot.open_end];
@@ -311,17 +362,27 @@ fn split_run(
     let mut output = Vec::new();
     let mut current: Vec<u8> = Vec::new();
     let mut formatted = 0usize;
-    let mut flush = |current: &mut Vec<u8>, isolated: bool| -> Result<()> {
-        if current.is_empty() {
-            return Ok(());
-        }
+    let assemble = |content: &[u8]| {
         let mut part =
-            Vec::with_capacity(open.len() + properties.len() + current.len() + close.len());
+            Vec::with_capacity(open.len() + properties.len() + content.len() + close.len());
         part.extend_from_slice(open);
         part.extend_from_slice(properties);
-        part.append(current);
+        part.extend_from_slice(content);
         part.extend_from_slice(close);
-        if isolated {
+        part
+    };
+    let mut changed = false;
+    let mut flush = |current: &mut Vec<u8>, original: Option<(&TextNode, &str)>| -> Result<()> {
+        if current.is_empty() && original.is_none() {
+            return Ok(());
+        }
+        let mut part = if current.is_empty() {
+            Vec::new()
+        } else {
+            assemble(current)
+        };
+        current.clear();
+        if original.is_some() && !part.is_empty() {
             let before = properties::parse_run(&part, bindings)?;
             let mut target = before.clone();
             format(&mut target);
@@ -332,13 +393,43 @@ fn split_run(
             }
             formatted += 1;
         }
-        output.extend_from_slice(&part);
+        let start = output.len();
+        if let (Some((node, text)), Some(track)) = (original, writer.as_mut()) {
+            let old = assemble(&text_elements(xml, node, text));
+            changed |= old != part;
+            (track.write)(slot.element.start, &old, &part, &mut output)?;
+        } else {
+            output.extend_from_slice(&part);
+        }
+        if let Some(track) = writer {
+            track.staged = track
+                .staged
+                .saturating_add(output.len().saturating_sub(start));
+            if track.staged > MAX_REPLACEMENT_TEXT_BYTES {
+                return Err(Error::Limit {
+                    kind: crate::document::LimitKind::ReplacementTextBytes,
+                    maximum: MAX_REPLACEMENT_TEXT_BYTES,
+                    observed: track.staged,
+                });
+            }
+        }
         Ok(())
     };
+    let mut first = changes[0].piece;
+    while first > 0
+        && paragraph.pieces[first - 1]
+            .node
+            .as_ref()
+            .is_none_or(|n| n.run == run)
+    {
+        first -= 1;
+    }
     let nodes = paragraph
         .pieces
         .iter()
         .enumerate()
+        .skip(first)
+        .take_while(|(_, p)| p.node.as_ref().is_none_or(|n| n.run <= run))
         .filter_map(|(index, piece)| {
             piece
                 .node
@@ -346,15 +437,16 @@ fn split_run(
                 .filter(|node| node.run == run)
                 .map(|node| (index, node))
         });
+    let mut pending = changes.iter().peekable();
     for (index, node) in nodes {
         current.extend_from_slice(&xml[cursor..node.element.start]);
         cursor = node.element.end;
-        let Some(change) = changes.iter().find(|change| change.piece == index) else {
+        let Some(change) = pending.next_if(|change| change.piece == index) else {
             current.extend_from_slice(&xml[node.element.clone()]);
             continue;
         };
         let mut at = 0;
-        for range in &change.isolate {
+        for (range, old) in &change.isolate {
             if range.start > at {
                 current.extend_from_slice(&text_elements(
                     xml,
@@ -362,9 +454,15 @@ fn split_run(
                     &change.content[at..range.start],
                 ));
             }
-            flush(&mut current, false)?;
-            current.extend_from_slice(&text_elements(xml, node, &change.content[range.clone()]));
-            flush(&mut current, true)?;
+            flush(&mut current, None)?;
+            if !range.is_empty() {
+                current.extend_from_slice(&text_elements(
+                    xml,
+                    node,
+                    &change.content[range.clone()],
+                ));
+            }
+            flush(&mut current, Some((node, &paragraph.text[old.clone()])))?;
             at = range.end;
         }
         if at < change.content.len() || change.isolate.is_empty() {
@@ -372,7 +470,11 @@ fn split_run(
         }
     }
     current.extend_from_slice(&xml[cursor..slot.close_start]);
-    flush(&mut current, false)?;
+    flush(&mut current, None)?;
+    if writer.is_some() && !changed {
+        output.clear();
+        output.extend_from_slice(&xml[slot.element.clone()]);
+    }
     Ok((output, formatted))
 }
 

@@ -88,6 +88,7 @@ impl Drawings {
         slide: usize,
         placeholders: &[Option<&Placed>],
         losses: &mut Losses,
+        front: Option<&mut Vec<Option<usize>>>,
     ) -> Result<()> {
         let shapes = page.shapes()?;
         if !shapes.iter().any(supported) {
@@ -198,6 +199,9 @@ impl Drawings {
                 &mut self.shapes
             };
             items.push((slide, kind, props));
+        }
+        if let Some(front) = front {
+            front.extend(stack.iter().rev().map(|s| s.source));
         }
         for (id, props) in linked {
             if let Some(path) = path(&stack, slide, id) {
@@ -317,7 +321,7 @@ impl Drawings {
 
     /// Adds the shapes, their links and then the connectors, as far as a
     /// replay has room for them.
-    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) {
+    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) -> bool {
         let mut links = Some(self.links);
         // Later items may refer to those that are left out.
         let mut full = false;
@@ -365,6 +369,7 @@ impl Drawings {
                 }
             }
         }
+        !full
     }
 }
 

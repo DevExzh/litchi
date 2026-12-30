@@ -353,7 +353,7 @@ impl<'a> From<Scalar<'a>> for Value<'a> {
 
 /// The integer an integral finite double equals, when it is exactly
 /// representable (|value| ≤ 2^53).
-fn integral(value: f64) -> Option<i64> {
+pub(crate) fn integral(value: f64) -> Option<i64> {
     const LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53
     // Integral and within ±2^53, so the cast is exact.
     (value.is_finite() && value.fract() == 0.0 && value.abs() <= LIMIT).then_some(value as i64)
