@@ -332,7 +332,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name(),
                     "revision.author" | "revision.date" | "revision.id" | "revision.type"
                 ) {
-                    assert!(property.add() && !property.set() && !property.get());
+                    assert!(property.add() && property.set() && !property.get());
                 } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
