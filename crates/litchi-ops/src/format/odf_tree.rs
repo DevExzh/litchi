@@ -720,24 +720,6 @@ impl fmt::Debug for OdfTree {
     }
 }
 
-/// The `/metadata` path of the object formats: set-only.
-#[cfg(any(
-    feature = "odg",
-    feature = "odc",
-    feature = "odb",
-    feature = "odf-formula"
-))]
-pub(crate) const METADATA_PATH_GAP: crate::node::spec::GapSpec = crate::node::spec::GapSpec {
-    subject: crate::node::spec::Subject::OperationWire {
-        verb: "get",
-        element: "metadata",
-        context: "path-read",
-    },
-    code: crate::Code::UnsupportedCapability,
-    follow_up: "ODF object metadata node",
-    reason: "`set(\"/metadata\", ..)` writes meta.xml through the ODF metadata family; the path is set-only, and reads go through File::metadata()",
-};
-
 /// One element of a flavor's spec table.
 pub(crate) const fn element<K: Copy>(
     kind: K,
