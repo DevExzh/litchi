@@ -141,6 +141,38 @@ pub(super) fn set_sheet_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    // Keep the resolved position across a rename, including for a query
+    // whose spelling or visibility would no longer match the changed tab.
+    if let [a, b] = props.as_slice() {
+        let (name, visibility) = if a.0.eq_ignore_ascii_case("name") {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        if name.0.eq_ignore_ascii_case("name")
+            && (visibility.0.eq_ignore_ascii_case("hidden")
+                || visibility.0.eq_ignore_ascii_case("visibility"))
+        {
+            let positions = resolve_sheet_targets(file, &target, limits)?;
+            if let [position] = positions.as_slice() {
+                let (_, n) = admit_sheet_property(std::slice::from_ref(name), limits)?;
+                let (_, v) = admit_sheet_property(std::slice::from_ref(visibility), limits)?;
+                super::super::structure::admit(1, n.saturating_add(v), limits)?;
+                let path = super::super::structure::sheet_path(*position);
+                let renamed = set_sheet_with_limits(
+                    file,
+                    target,
+                    &Props::new().with(name.0.reborrow(), name.1.reborrow()),
+                    limits,
+                )?;
+                return renamed.with_visibility(
+                    &path,
+                    Props::new().with(visibility.0.reborrow(), visibility.1.reborrow()),
+                    limits,
+                );
+            }
+        }
+    }
     if let Some((key, value)) = props
         .iter()
         .find(|(key, _)| SHEET_WRITE_TABLE.lookup(key.as_str()).is_some_and(|(_,entry)|

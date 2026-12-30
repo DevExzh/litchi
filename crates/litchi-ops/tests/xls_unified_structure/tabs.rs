@@ -22,6 +22,27 @@ fn chart_and_macro_tab_toggles_rename_and_removal_use_the_catalog_position() {
                 })
                 .unwrap();
             let renamed = reopen(commit.file());
+            for pair in [
+                [("name", "Renamed"), ("visibility", "veryHidden")],
+                [("visibility", "veryHidden"), ("name", "Renamed")],
+            ] {
+                let both = file.set("/sheet[1]", Props::from_wire(pair)).unwrap();
+                assert_eq!(names(&both)[0], "Renamed");
+                assert_eq!(
+                    both.query("sheet[visibility=veryHidden]").unwrap().count(),
+                    1
+                );
+                for fields in [vec![("hidden", "true")], pair.to_vec()] {
+                    assert_eq!(
+                        both.set("/sheet[1]", Props::from_wire(fields))
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        both.to_bytes().unwrap()
+                    );
+                }
+            }
+
             assert_eq!(names(&renamed)[0], "Renamed");
             assert_eq!(
                 renamed

@@ -24,7 +24,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
 /// Canonical `/sheet[N]` path of a catalog position.
-fn sheet_path(position: usize) -> Path<'static> {
+pub(super) fn sheet_path(position: usize) -> Path<'static> {
     Path::from_steps([Step::new("sheet").with(Predicate::Index(Position::new(position)))])
 }
 
@@ -234,21 +234,40 @@ pub(crate) fn add_sheet(
     }
     let path = sheet_path(position);
     if hidden == Some(true) {
-        use crate::target::IntoTarget;
-        let remaining = limits
-            .max_snapshot_bytes()
-            .saturating_sub(commit.snapshot_bytes);
-        let visibility = commit.after.set_with_limits(
-            (&path).into_target()?,
-            crate::props! {crate::Key::wire("hidden")=>true},
-            &limits.with_snapshot_budget(remaining),
+        commit = commit.with_visibility(
+            &path,
+            crate::Props::new().with(crate::Key::wire("hidden"), true),
+            limits,
         )?;
-        commit.snapshot_bytes += visibility.snapshot_bytes;
-        commit.patch =
-            super::write::StepPatch::Sequence(Box::new((commit.patch, visibility.patch)));
-        commit.after = visibility.after;
     }
     Ok((commit, path))
+}
+
+impl WriteCommit {
+    pub(super) fn with_visibility(
+        mut self,
+        path: &Path<'_>,
+        props: crate::Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Self> {
+        use crate::target::IntoTarget;
+        let budget = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        let visibility = self
+            .after
+            .set_with_limits(path.into_target()?, props, &budget)?;
+        if visibility.operations != 0 {
+            self.snapshot_bytes += visibility.snapshot_bytes;
+            self.patch =
+                super::write::StepPatch::Sequence(Box::new((self.patch, visibility.patch)));
+            self.after = visibility.after;
+            self.operations = 1;
+        }
+        Ok(self)
+    }
 }
 
 fn add_position(file: &Xls, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
