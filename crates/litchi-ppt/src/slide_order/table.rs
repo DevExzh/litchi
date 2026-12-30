@@ -639,12 +639,14 @@ pub(super) fn format_grid(
     let mut borders = [None; 6];
     let mut header = grid.header.to_vec();
     let mut resized = [None, None];
+    let mut requested_size = false;
     let mut remaining = 0;
     let mut direct = Vec::new();
     for change in changes {
         let (edge, stroke) = match change {
             DrawingChange::TableBorder(edge, stroke) => (edge, stroke),
             DrawingChange::ResizeRow(pos, n) | DrawingChange::ResizeColumn(pos, n) => {
+                requested_size = true;
                 let row = matches!(change, DrawingChange::ResizeRow(..));
                 let sizes = if row {
                     &mut grid.heights
@@ -660,6 +662,7 @@ pub(super) fn format_grid(
                 continue;
             },
             DrawingChange::ColumnWidths(widths) => {
+                requested_size = true;
                 if widths.len() != cols {
                     return Err(invalid());
                 }
@@ -670,6 +673,7 @@ pub(super) fn format_grid(
                 continue;
             },
             DrawingChange::RowHeight(height) => {
+                requested_size = true;
                 if grid.heights.iter().any(|n| n != height) {
                     grid.heights.fill(*height);
                     resized[1] = Some(resize_axis(&mut header, 1, &grid.heights)?);
@@ -702,18 +706,14 @@ pub(super) fn format_grid(
     }
     let start = original.as_ptr() as usize - slide.as_ptr() as usize;
     let mut out = slide[..start + wire::HEADER_LEN].to_vec();
-    if grid.mirror && resized.iter().any(Option::is_some) {
-        let merges = table
-            .merged_cells()
-            .map(|(r, c, w, h)| [c, r, c + w, r + h])
-            .collect::<Vec<_>>();
+    if grid.mirror && requested_size {
         header = metro::update(
             &header,
             table,
             metro::Layout {
                 widths: &grid.widths,
                 heights: &grid.heights,
-                merges: &merges,
+                merges: &[],
                 change: None,
                 texts: &[],
             },

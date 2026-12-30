@@ -119,13 +119,26 @@ fn parts<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
     }
 }
 
-fn change_attr(out: &mut String, xml: &str, name: &str, value: i32) -> Option<()> {
+fn change_attr(out: &mut String, xml: &str, name: &str, value: i32, original: i32) -> Option<()> {
     let mut reader = Reader::from_str(xml);
     let tag = match reader.read_event().ok()? {
         Event::Start(e) | Event::Empty(e) => e,
         _ => return None,
     };
     let attr = tag.try_get_attribute(name).ok()??;
+    // Native edges round independently to 1/576 inch. Keep Office's
+    // more precise sizes when they agree to within a master unit.
+    if value == original
+        && std::str::from_utf8(&attr.value)
+            .ok()?
+            .parse::<i64>()
+            .ok()?
+            .abs_diff(emu(value))
+            < 1587
+    {
+        out.push_str(xml);
+        return Some(());
+    }
     let at = (attr.value.as_ptr() as usize).checked_sub(xml.as_ptr() as usize)?;
     out.push_str(xml.get(..at)?);
     write!(out, "{}", emu(value)).ok()?;
@@ -197,17 +210,31 @@ impl Layout<'_> {
             }
             out.push_str(&xml[start..offset(ext)]);
             let mut sized = String::new();
-            change_attr(&mut sized, ext, "cx", self.widths.iter().sum())?;
-            change_attr(&mut out, &sized, "cy", self.heights.iter().sum())?;
+            change_attr(
+                &mut sized,
+                ext,
+                "cx",
+                self.widths.iter().sum(),
+                table.width(),
+            )?;
+            change_attr(
+                &mut out,
+                &sized,
+                "cy",
+                self.heights.iter().sum(),
+                table.height(),
+            )?;
             start = offset(ext) + ext.len();
         }
         out.push_str(&xml[start..first]);
+        let widths = table.column_widths();
+        let heights = table.row_heights();
         for (i, &width) in self.widths.iter().enumerate() {
             let (c, new) = self.source(false, i, cols.len());
             if new {
                 write!(out, "<a:gridCol w=\"{}\"/>", emu(width)).ok()?
             } else {
-                change_attr(&mut out, cols[c], "w", width)?
+                change_attr(&mut out, cols[c], "w", width, widths[c])?
             }
         }
         let last = *cols.last()?;
@@ -223,6 +250,10 @@ impl Layout<'_> {
         for (r, &height) in self.heights.iter().enumerate() {
             let (source_row, new_row) = self.source(true, r, rows.len());
             let row = rows[source_row];
+            if self.change.is_none() {
+                change_attr(&mut out, row, "h", height, heights[source_row])?;
+                continue;
+            }
             let cells = parts(row, "a:tc")?;
             if cells.len() != cols.len() {
                 return None;
@@ -231,7 +262,13 @@ impl Layout<'_> {
             if new_row {
                 write!(out, "<a:tr h=\"{}\">", emu(height)).ok()?
             } else {
-                change_attr(&mut out, &xml[offset(row)..first], "h", height)?
+                change_attr(
+                    &mut out,
+                    &xml[offset(row)..first],
+                    "h",
+                    height,
+                    heights[source_row],
+                )?
             }
             for c in 0..self.widths.len() {
                 let (source_col, new_col) = self.source(false, c, cols.len());
@@ -390,12 +427,29 @@ fn patch(
             let source = archive(old)?;
             for name in source.member_names().ok()? {
                 if name != FRAME {
-                    put(&name, &source.read_member(&name).ok()?)?;
+                    let mut member = source.read_member(&name).ok()?;
+                    // This checksum describes the original group bounds.
+                    // A stale value can make PowerPoint reconstruct the
+                    // table as ordinary shapes when no inner edge is visible.
+                    // Keep the independent checksums on individual shapes.
+                    if name == "drs/downrev.xml" {
+                        let prefix = " shapeCheckSum=\"";
+                        let xml = std::str::from_utf8(&member).ok()?;
+                        if let Some(at) = xml.find(prefix) {
+                            let start = at + prefix.len();
+                            let end = start + xml[start..].find('"')?;
+                            member.drain(start..end);
+                        }
+                    }
+                    put(&name, &member)?;
                 }
             }
             String::from_utf8(source.read_member(FRAME).ok()?).ok()?
         };
         let result = change(&xml)?;
+        if !create && result == xml {
+            return Some(old.to_vec());
+        }
         put(FRAME, result.as_bytes())?;
         zip.finish().ok()
     };
