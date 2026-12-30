@@ -1,6 +1,7 @@
 //! Row and column style inheritance in framed tables.
 use super::{BatchItem, FLAT, exercise, presentations, xml};
 
+const TABLE: &str = "/slide[1]/table[1]";
 const ROW: &str = "/slide[1]/table[1]/tr[1]";
 const COL: &str = "/slide[1]/table[1]/col[1]";
 
@@ -37,5 +38,30 @@ fn promotion_accepts_covered_cell_styles_but_protects_payloads() {
     }
     for file in presentations(&deck(r#" xml:lang="fr""#, "<text:p>Here</text:p>")) {
         assert!(file.remove(ROW).is_err());
+    }
+}
+
+#[test]
+fn inserting_a_column_row_or_cell_inherits_dimensions() {
+    for file in presentations(&deck("", "<text:p>Text</text:p>")) {
+        for (kind, parent, style) in [
+            ("col", TABLE, "wide"),
+            ("tc", ROW, "wide"),
+            ("tr", TABLE, "high"),
+        ] {
+            let mut add = BatchItem::new("add");
+            add.parent = Some(parent.into());
+            add.kind = Some(kind.into());
+            if kind == "tr" {
+                add.index = Some(0);
+            }
+            let raw = xml(&exercise(&file, &[add]));
+            assert_eq!(
+                raw.matches(&format!("t:style-name=\"{style}\"")).count(),
+                2,
+                "{kind}"
+            );
+            assert_eq!(raw.matches("number-columns-repeated").count(), 1);
+        }
     }
 }

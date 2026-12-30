@@ -246,7 +246,10 @@ impl Planner<'_> {
         if !horizontal {
             let mut line = String::new();
             if matches!(edit, GridEdit::Insert(_)) {
-                line.push_str(&format!("<{t}:table-row>"));
+                let like = rows[index.saturating_sub(1)].range();
+                let like = parts::start_tag(self.xml, like).ok_or_else(|| missing("row tag"))?;
+                line.push_str(&self.blank(like, t, "table-row"));
+                line.push('>');
                 for c in covered {
                     line.push_str(if c { &hidden } else { &empty });
                 }
@@ -302,6 +305,20 @@ impl Planner<'_> {
         Ok(())
     }
 
+    /// The open start tag of a new row or column with the styles of its neighbour.
+    fn blank(&self, like: Range<usize>, prefix: &str, name: &str) -> String {
+        let mut tag = format!("<{prefix}:{name}");
+        for key in ["style-name", "default-cell-style-name"] {
+            if let Some(value) = parts::property_value(&self.xml[like.clone()], prefix, key) {
+                tag.push_str(&format!(
+                    r#" {prefix}:{key}="{}""#,
+                    super::escape_attribute(&value)
+                ));
+            }
+        }
+        tag
+    }
+
     fn line(
         &mut self,
         slots: &[Range<usize>],
@@ -337,6 +354,7 @@ impl Planner<'_> {
         for (i, c) in columns.iter().enumerate() {
             ids.extend(std::iter::repeat_n(i, c.repeat() as usize));
         }
+        let like = columns[ids[index.saturating_sub(1).min(ids.len() - 1)]].range();
         match edit {
             GridEdit::Insert(_) => ids.insert(index, columns.len()),
             GridEdit::Remove => {
@@ -377,7 +395,8 @@ impl Planner<'_> {
                         ));
                     }
                 } else {
-                    out.push_str(&format!("<{t}:table-column/>"));
+                    out.push_str(&self.blank(like.clone(), t, "table-column"));
+                    out.push_str("/>");
                 }
                 if slot + 1 != columns.len() {
                     break;
