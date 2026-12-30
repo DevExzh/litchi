@@ -8,7 +8,7 @@ use crate::slide_order::{
     stacking::identity,
 };
 use crate::{RecordType, record_wire as wire, writer::escher};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 const ROOT: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 
@@ -85,7 +85,7 @@ fn relocate(
 pub(super) fn promote(record: &[u8], group: &Shape<'_>, output: &mut Vec<u8>) -> Result<()> {
     let frame = Frame::read(group)?;
     let bounds = group.group_bounds().ok_or_else(ambiguous)?;
-    let mut members: BTreeMap<_, _> = group.children().iter().map(|s| (s.id(), s)).collect();
+    let mut members: HashMap<_, _> = group.children().iter().map(|s| (s.id(), s)).collect();
     if members.is_empty() || members.len() != group.children().len() {
         return Err(ambiguous());
     }
@@ -129,7 +129,7 @@ impl Transaction {
         let page = reader.slide_at(at)?.ok_or_else(ambiguous)?;
         let shapes = page.shapes()?;
         let art = page.officeart_drawing()?.ok_or_else(ambiguous)?;
-        let mut members = BTreeMap::new();
+        let mut members = HashMap::new();
         for p in positions {
             let s = shapes.get(p.get()).ok_or_else(ambiguous)?;
             if s.as_placeholder().is_some() {

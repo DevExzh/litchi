@@ -13,7 +13,7 @@ use crate::{NewNode, node::Node, transaction::SemanticLimits};
 use litchi_ppt::shapes::ShapeEnum;
 use litchi_ppt::text_edit::TextRuns;
 use litchi_ppt::{Presentation, Slide, odraw};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// What `get` reports, without the values that depend on the deck.
 type Format = BTreeMap<String, String>;
@@ -118,8 +118,7 @@ impl Drawings {
         let parent = source.get(&format!("/slide[{}]", index + 1))?;
         // The shapes first: the paths of connected shapes count them all.
         let mut nodes = [Vec::new(), Vec::new()];
-        let mut groups = BTreeMap::new();
-        let mut members = BTreeMap::new();
+        let mut members = HashMap::new();
         for node in children(&parent) {
             let node = node?;
             let Some(ppt) = node.as_ppt() else { continue };
@@ -128,7 +127,7 @@ impl Drawings {
             };
             if supported(shape) {
                 let at = target.shape().get();
-                if let Some(group) = shape.as_group() {
+                if shape.as_group().is_some() {
                     let native = art
                         .iter()
                         .flat_map(|d| d.shapes())
@@ -140,15 +139,14 @@ impl Drawings {
                     if let Some(client) = native.client_data() {
                         losses.client(client.data(), false);
                     }
-                    let look = format(&node)?;
+                    use odraw::{Flags, prop::Id};
                     let hidden = native
                         .props()
-                        .get_int(odraw::prop::Id::from(0x03bf))
+                        .get_int(Id::from(0x03bf))
                         .is_some_and(|bits| bits & 0x20002 == 0x20002);
                     if hidden
-                        || look.get("rotation").is_some_and(|angle| angle != "0")
-                        || look.contains_key("flipH")
-                        || look.contains_key("flipV")
+                        || native.props().get_int(Id::Rotation).unwrap_or_default() != 0
+                        || native.flags().intersects(Flags::FLIP_H | Flags::FLIP_V)
                     {
                         losses.add(Loss::Shapes);
                         continue;
@@ -161,7 +159,6 @@ impl Drawings {
                         losses.add(Loss::Drawings);
                     }
                     members.extend(native.children().iter().map(|s| (s.id(), s)));
-                    groups.insert(at, (group.children().len(), look));
                     for (i, child) in children(&node).enumerate() {
                         let child = child?;
                         if let Some(s) = child.as_ppt().and_then(|n| n.shape()) {
@@ -182,7 +179,7 @@ impl Drawings {
                 continue;
             };
             let id = shape.id();
-            let native = if groups.contains_key(at) {
+            let native = if shapes[*at].as_group().is_some() {
                 members.get(&id).copied()
             } else {
                 art.iter()
@@ -271,14 +268,14 @@ impl Drawings {
                 self.links.push((slide, path, props, Kept::Link));
             }
         }
-        if !groups.is_empty() {
+        if !members.is_empty() {
             // Number the replayed drawings without placeholders.
             // Group from front to back so earlier ordinals stay unchanged.
             let mut number = 0;
             let first = self.groups.len();
             let mut collapsed = Vec::new();
             for part in stack.chunk_by(|a, b| a.source == b.source) {
-                let group = part[0].source.and_then(|at| groups.remove(&at));
+                let group = part[0].source.and_then(|at| shapes[at].as_group());
                 let mut members = Vec::new();
                 for obj in part {
                     if obj
@@ -291,15 +288,15 @@ impl Drawings {
                         }
                     }
                 }
-                if let Some((n, look)) = group {
-                    if n == members.len() {
+                if let Some(group) = group {
+                    if group.children().len() == members.len() {
                         let mut props = Props::new();
-                        if let Some(name) = look.get("name").filter(|name| {
+                        if let Some(name) = group.name().filter(|name| {
                             !name.is_empty()
                                 && name.encode_utf16().count() <= 32767
                                 && !name.contains('\0')
                         }) {
-                            push(&mut props, "name", name.clone().into());
+                            push(&mut props, "name", name.to_owned().into());
                         }
                         push(&mut props, "shapes", members.join(",").into());
                         self.groups.push((slide, props));

@@ -286,8 +286,7 @@ impl Transaction {
         };
         let parent = if promote {
             Some(
-                art
-                    .as_ref()
+                art.as_ref()
                     .and_then(|d| d.shapes().iter().find(|s| s.id() == id))
                     .ok_or_else(unsupported)?,
             )
