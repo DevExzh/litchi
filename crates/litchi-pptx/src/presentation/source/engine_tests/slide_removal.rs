@@ -597,11 +597,13 @@ fn formatted_source_root_preserves_every_byte_outside_selected_binding() {
 }
 
 #[test]
-fn numeric_presentation_properties_range_and_custom_show_reference_refuse_selected_slide() {
+fn numeric_show_ranges_stay_while_custom_show_references_require_an_owner_edit() {
     let properties = r#"<p:presentationPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:showPr><p:sldRg st="1" end="2"/></p:showPr></p:presentationPr>"#;
-    assert_refusal(
-        &with_presentation_properties(&fixture(), properties),
-        SlideRemovalRefusal::SharedOwner,
+    let source = with_presentation_properties(&fixture(), properties);
+    let removed = write_removal(&source, 1).unwrap();
+    assert_eq!(
+        member(&removed, "ppt/presProps.xml"),
+        member(&source, "ppt/presProps.xml")
     );
     assert_refusal(
         &with_custom_show_reference(&fixture()),

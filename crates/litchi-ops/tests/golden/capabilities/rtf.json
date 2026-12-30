@@ -4350,7 +4350,7 @@
       "context": "native-source-closure",
       "code": "unsupported_property",
       "followUp": "RTF rich paragraph preservation",
-      "reason": "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately."
+      "reason": "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately."
     },
     {
       "subject": "operation",
@@ -4387,24 +4387,6 @@
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
       "reason": "A detached field result cannot be removed as a run, so delete the result in Word."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "run",
-      "context": "native-run-edit",
-      "code": "unsupported_type",
-      "followUp": "RTF atomic native run edits",
-      "reason": "Runs cannot be moved between paragraphs, so choose a position in the same paragraph."
-    },
-    {
-      "subject": "operation",
-      "verb": "swap",
-      "element": "run",
-      "context": "native-run-edit",
-      "code": "unsupported_type",
-      "followUp": "RTF atomic native run edits",
-      "reason": "Runs in different paragraphs cannot be swapped, so choose two runs in the same paragraph."
     },
     {
       "subject": "operation",

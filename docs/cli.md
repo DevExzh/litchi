@@ -270,8 +270,10 @@ opens a gap in columns B and C. Use `shift=right` to move cells in rows
 2 through 4 instead. For a single cell you can include a value or formatting
 in the same command. Use `remove book.xls /Sheet1/B2:C4 --shift up` or
 `--shift left` to close a gap. Excel recalculates formulas when it opens
-the edited workbook. A shift that would push a stored cell off the sheet
-or split a formula group fails without changing the file.
+the edited workbook. A shift can split a shared formula. To delete an array
+or what-if table, select the entire output range. A shift that would split
+one of those ranges or push a stored cell off the sheet fails without
+changing the file.
 
 To set a whole band in XLSX, use `set book.xlsx /Sheet1/B:D --prop width=15`
 or `set book.xlsx /Sheet1/2:5 --prop height=24pt`. Both ranges include their
