@@ -34,6 +34,7 @@ pub(super) fn locate(
     let Some(grid) = provenance.grid.as_deref() else {
         return Ok(Vec::new());
     };
+    let grid = grid.for_edit(source_bytes(package)?, package.options())?;
     let mut places = Vec::new();
     for (index, &edges) in grid.edges.iter().enumerate() {
         let Some((key, Some(at))) = provenance.cell_end(index) else {

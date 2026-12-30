@@ -8,6 +8,9 @@ use crate::{Formatting, Paragraph, table::CellParagraphFormat};
 pub(crate) struct Grid {
     cells: Vec<u32>,
     pub(crate) edges: Vec<Edges>,
+    // A read snapshot has no edges. Its first edit fills this once,
+    // including for no-ops and retries against the same snapshot.
+    edit_index: std::sync::OnceLock<Box<Grid>>,
     cursor: Option<Cursor>,
     states: Vec<State>,
     paragraphs: Vec<Mark>,
@@ -88,6 +91,30 @@ fn same_layout(a: &Paragraph, b: &Paragraph) -> bool {
 }
 
 impl Grid {
+    pub(crate) fn has_edit_index(&self) -> bool {
+        !self.edges.is_empty() || self.edit_index.get().is_some()
+    }
+
+    pub(crate) fn for_edit(
+        &self,
+        bytes: &[u8],
+        mut options: crate::OpenOptions,
+    ) -> crate::Result<&Self> {
+        if !self.has_edit_index() {
+            options.cell_edits = true;
+            let model = crate::raw::Tree::parse_transport(bytes, options, None, None)?;
+            if let Some(mut index) = model.text_provenance.grid {
+                // The original already owns the text spans and paragraph map.
+                index.cells = Vec::new();
+                index.runs = Vec::new();
+                index.paragraphs = Vec::new();
+                index.summaries = Vec::new();
+                let _ = self.edit_index.set(index);
+            }
+        }
+        Ok(self.edit_index.get().map_or(self, Box::as_ref))
+    }
+
     pub(crate) fn run(
         &mut self,
         raw: &Formatting,
@@ -251,6 +278,9 @@ impl Grid {
     }
 
     pub(crate) fn properties(&self, index: u32) -> Option<(&Paragraph, &Formatting, i32, bool)> {
+        if let Some(grid) = self.edit_index.get() {
+            return grid.properties(index);
+        }
         let state = self.states.get(index as usize)?;
         Some((
             self.layouts.get(state.layout as usize)?,
@@ -331,7 +361,7 @@ fn literal_cell_text_reuses_formats_until_a_control_or_group_changes_them() {
     let package = crate::Package::from_bytes(format!(r"{{\rtf1{row}}}").as_bytes()).unwrap();
     let grid = package.model().text_provenance().grid.as_ref().unwrap();
     assert!(
-        grid.layout_lookups <= 6,
+        grid.layout_lookups <= 4,
         "{} layout comparisons",
         grid.layout_lookups
     );
@@ -347,4 +377,56 @@ fn literal_cell_text_reuses_formats_until_a_control_or_group_changes_them() {
             }
         );
     }
+}
+#[test]
+fn reads_skip_edit_boundaries_and_cell_edits_keep_them_on_the_next_snapshot() {
+    use crate::{Package, edit::StoryPlaces};
+    let original =
+        Package::from_bytes(br"{\rtf1\trowd\cellx1000\cellx2000\pard\intbl A\cell B\cell\row}")
+            .unwrap();
+    assert_eq!(
+        original
+            .cell_paragraph(0, 0, 1, 0)
+            .unwrap()
+            .run(0)
+            .unwrap()
+            .text(),
+        "B"
+    );
+    let grid = original.model().text_provenance().grid.as_ref().unwrap();
+    assert!(grid.edges.is_empty() && grid.states.is_empty());
+    let mut current = original.clone();
+    for i in 0..24 {
+        let places = StoryPlaces::for_cells(&current).unwrap();
+        let old = current.model().text_provenance().grid.as_ref().unwrap();
+        // Only the original read snapshot needs the extra parse. Every
+        // edited candidate already has its boundaries when published.
+        assert_eq!(old.edit_index.get().is_some(), i == 0);
+        let value = if i % 2 == 0 { "X" } else { "A" };
+        let content = format!(r"\pard {value}\par ");
+        let doc = places.assemble(content.as_bytes(), None).unwrap();
+        let next = current
+            .edit()
+            .commit_cell_document(&places, (0, 0, 0), &doc)
+            .unwrap()
+            .into_parts()
+            .0;
+        assert_eq!(next.open_options(), original.open_options());
+        assert_eq!(next.cell_paragraph(0, 0, 0, 0).unwrap().text(), value);
+        assert_eq!(next.cell_paragraph(0, 0, 1, 0).unwrap().text(), "B");
+        assert_eq!(
+            next.model()
+                .text_provenance()
+                .grid
+                .as_ref()
+                .unwrap()
+                .edges
+                .len(),
+            2
+        );
+        current = next;
+    }
+    let first = grid.edit_index.get().unwrap();
+    let _same = StoryPlaces::for_cells(&original).unwrap();
+    assert!(std::ptr::eq(first, grid.edit_index.get().unwrap()));
 }

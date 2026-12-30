@@ -64,7 +64,9 @@ impl Parser<'_> {
             .then(|| self.token_start(index))
             .flatten()
         });
-        self.cell_boundary(Edge::Mark);
+        if self.cell_edits {
+            self.cell_boundary(Edge::Mark);
+        }
         self.text_provenance
             .push_cell((table, row, cell), StorySource { text, terminator });
     }
@@ -239,12 +241,27 @@ pub(super) enum Edge {
 }
 
 impl Parser<'_> {
+    pub(crate) fn with_cell_edits(mut self, enabled: bool) -> Self {
+        self.cell_edits = enabled;
+        self
+    }
+
     pub(super) fn cell_boundary(&mut self, edge: Edge) {
         let Some(state) = self.states.last() else {
             return;
         };
         let known = self.text_provenance.grid.as_deref().map_or([None; 3], |g| {
-            [g.last_character, g.last_layout, g.last_state].map(|last| self.known(last))
+            // Advance the state cursor even over empty cells. Rechecking
+            // their whole prefix for a character format would be quadratic.
+            if let Some(id) = self.known(g.last_state) {
+                [None, None, Some(id)]
+            } else {
+                [
+                    self.known(g.last_character),
+                    self.known(g.last_layout),
+                    None,
+                ]
+            }
         });
         let grid = self.text_provenance.grid_mut();
         let slot = grid.state(
@@ -267,6 +284,10 @@ impl Parser<'_> {
 impl Parser<'_> {
     #[inline]
     pub(super) fn apply_content_state(&mut self, control: &ControlWord<'_>) -> crate::Result<()> {
+        if !self.cell_edits {
+            self.pos += 1;
+            return self.apply_control_word(control);
+        }
         // A cell inherits the state after its row definition or
         // the previous cell. Some producers give only a trailing
         // definition and enter table mode before the first row.
