@@ -244,7 +244,13 @@ impl Writer<'_, '_, '_> {
         }
         let mut children = self.para_properties(&p.props, props);
         children.push_str(&self.run_properties(&p.mark));
-        if p.mark.style.is_some() || p.mark.revision.is_some() {
+        if p.mark.revision.is_some() {
+            self.lost.note(
+                Category::TrackedChanges,
+                "paragraph break kept without its revision",
+            );
+        }
+        if p.mark.style.is_some() {
             self.loss(Category::ParagraphFormatting, loc)?;
         }
         let parent = self.paragraph_parent(p);

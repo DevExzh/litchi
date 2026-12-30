@@ -5,6 +5,35 @@ use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
 
 #[cfg(feature = "rtf")]
+pub(super) fn deleted(item: &Inline) -> bool {
+    item.run_properties()
+        .and_then(|props| props.revision.as_ref())
+        .is_some_and(|owner| owner.kind == RevisionKind::Deleted)
+}
+
+/// Text runs carry the deletion flag. Bare field controls and embedded
+/// destinations would expose the original content without it.
+#[cfg(feature = "rtf")]
+pub(super) fn omit_from_rtf(item: &Inline, lost: &mut super::loss::Ledger) -> bool {
+    if !matches!(
+        item,
+        Inline::Text { .. }
+            | Inline::Tab(_)
+            | Inline::Break { .. }
+            | Inline::NoBreakHyphen(_)
+            | Inline::SoftHyphen(_)
+    ) && deleted(item)
+    {
+        lost.note(
+            Category::TrackedChanges,
+            "deleted fields and objects omitted",
+        );
+        return true;
+    }
+    false
+}
+
+#[cfg(feature = "rtf")]
 pub(super) fn own_event(
     item: &mut Inline,
     owner: Option<&Revision>,

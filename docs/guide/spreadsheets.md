@@ -356,11 +356,26 @@ value to clear the saved setting without rearranging the rows.
 
 A number format ending in a literal unit such as `0.00" kg` gets its
 missing closing quote. Include both quotes when the suffix has digits,
-punctuation or more than one possible ending.
+punctuation or more than one possible ending. For incomplete codes, the
+error identifies a missing quote, bracket or character after an operator.
 
-A border color needs a visible line. For example, set `border.left=thin`
-and `border.left.color=#2370BA` together. If a targeted side has no line,
-`--unsupported warn` skips the color and applies the other properties.
+Excel drops a border color when the side has no line. Setting
+`border.left.color=#2370BA` adds a thin line where needed and keeps each
+cell’s existing line style. You can choose a different line in the same
+edit. A new diagonal created by a color alone runs from the top left to
+the bottom right. Use `border.left.color=none` to clear just the color.
+If you clear a line and set its color together, the edit fails. With
+`--unsupported warn`, the line clears and the color is skipped.
+
+Use `border.start` and `border.end` as aliases for `border.left` and
+`border.right`, including their `.style` and `.color` properties. Reads
+and dumps use the left and right names. Strict workbooks store the
+corresponding start and end edges.
+
+When you switch between a pattern and a gradient, the new fill keeps
+extension attributes and children on the pattern or gradient. If a color
+or stop itself carries extension data, keep the same fill kind and stop
+positions so the extension stays attached to its owner.
 
 ## XLSX column widths
 
@@ -824,6 +839,14 @@ out of Excel’s Unhide dialog.
 By default, a duplicate name fails (`ifExists=error`). With
 `ifExists=skip`, a matching name returns the existing tab’s path and
 leaves the entire workbook unchanged. Use `set` to change that tab.
+
+Removing an XLSX worksheet also removes the parts only that sheet used,
+including its drawings, charts and their cached values. Shared parts and
+parts that were already unlinked stay in the file. The shared string
+table can retain cell text, and `docProps/app.xml` can retain the sheet
+name. Before sharing the file, also check for pictures from cells in
+`xl/richData`, connection details in `xl/connections.xml` and Power Query
+data in `customXml`. These can outlive the sheet.
 
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape

@@ -863,7 +863,7 @@ impl CaptureBudget {
                     border: actions.borders.get(&address).is_some_and(|change| {
                         !border_change_matches_source(
                             change,
-                            effective_format.as_ref().and_then(Format::border),
+                            effective_format.as_ref().and_then(Format::border_record),
                         )
                     }),
                     protection: actions.protections.get(&address).is_some_and(|change| {
@@ -3438,7 +3438,10 @@ impl Edit {
                     fill_change_matches_source(change, format.as_ref().and_then(Format::fill))
                 });
                 let border_matches = actions.borders.get(&address).is_none_or(|change| {
-                    border_change_matches_source(change, format.as_ref().and_then(Format::border))
+                    border_change_matches_source(
+                        change,
+                        format.as_ref().and_then(Format::border_record),
+                    )
                 });
                 let protection_matches = actions.protections.get(&address).is_none_or(|change| {
                     protection_change_matches_source(
@@ -6091,6 +6094,7 @@ impl Edit {
                 content_types,
                 svg_parts: svg_parts.into_boxed_slice(),
                 graph: graph.into_boxed_slice(),
+                sheet_parts: None,
                 web: web_patch,
                 style_guard,
                 string_guard,
@@ -7724,7 +7728,7 @@ fn normalize_added_style_requests(base: &Workbook, actions: &mut SheetActions) -
                 .ok_or_else(|| invalid("worksheet fill retained bytes underflow"))?;
         }
         if actions.borders.get(&address).is_some_and(|change| {
-            border_change_matches_source(change, format.and_then(Format::border))
+            border_change_matches_source(change, format.and_then(Format::border_record))
         }) {
             actions.borders.remove(&address);
             actions.staged_border_bytes = actions

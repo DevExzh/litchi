@@ -47,6 +47,7 @@ mod model;
 mod package;
 mod planning;
 mod semantic;
+mod sheet_parts;
 mod strings;
 mod svg;
 mod svg_lifecycle;

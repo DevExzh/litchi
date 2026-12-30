@@ -341,9 +341,7 @@ impl PartPatch {
         crate::package::signature::refuse_signed_change(source)?;
         let part_bytes = self.validate_destination_source_limits(package)?;
         let mut target = (**source).clone();
-        for delta in &self.deltas {
-            delta.apply_to(&mut target)?;
-        }
+        Delta::apply_all_to(&self.deltas, &mut target)?;
         if let Some((before, after)) = &self.root {
             before.apply_root(after, &mut target)?;
         }
