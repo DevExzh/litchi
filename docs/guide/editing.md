@@ -461,6 +461,8 @@ For example, `50:FF0000:2.5:dash` sets a 2.5 pt stroke. To use a numeric
 label or a label containing a colon, supply the fifth field as in
 `50:FF0000::dash:Budget : 2026`. An empty width selects 1.5 pt.
 
+Use a fixed color such as `blue`, `#F00`, `#RRGGBBAA` or `AARRGGBB`.
+A label can also precede the color. A chart accepts one target line.
 Use `none` to remove the line. The chart reports the line separately from
 its data series, so their numbers stay the same when you add or remove it.
 When you replace the data and categories, the line spans the new categories.

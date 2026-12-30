@@ -2,13 +2,41 @@
 //! embedded workbook and resize it after the data series have changed.
 use super::{
     Chart, ChartEdit, Edited, Kind, ReferenceLine, Result, Scalar, Summary, TypeGroup, Variant,
-    admission::unsupported, argb, invalid, points, series, title_text,
+    admission::unsupported, invalid, points, series, title_text,
 };
 use crate::format::chart_attr::get;
 use litchi_drawingml::chart::Limits;
 use litchi_drawingml::line::PresetDash;
 
 pub(super) const KEY: &str = "referenceline";
+
+// A free-form second field can also be a label, but never reinterpret
+// a recognized theme or system color as text.
+fn paint(text: &str) -> Result<Option<super::Argb>> {
+    use crate::value::{Base, Color, ColorContext};
+    let Ok(color) = Color::parse(text, ColorContext::Drawing) else {
+        if text.starts_with('#') {
+            return Err(invalid(
+                "invalid reference line color, for example #FF0000",
+                KEY,
+            ));
+        }
+        return Ok(None);
+    };
+    if let Base::Rgb(c) = color.base()
+        && color.transforms().is_empty()
+    {
+        let rgb = super::Rgb::new(c.red(), c.green(), c.blue());
+        return Ok(Some(
+            if !c.is_opaque() || text.trim_start_matches('#').len() == 8 {
+                super::Argb::with_alpha(rgb, c.alpha())
+            } else {
+                super::Argb::opaque(rgb)
+            },
+        ));
+    }
+    Err(unsupported(KEY, "a reference line needs a fixed RGB color"))
+}
 
 pub(super) fn parse(
     value: Option<Scalar<'_>>,
@@ -26,18 +54,25 @@ pub(super) fn parse(
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(None);
     }
+    if text.contains(';') {
+        return Err(unsupported(KEY, "a chart can have only one reference line"));
+    }
     let mut parts = text.splitn(5, ':').map(str::trim);
     let value = parts
         .next()
         .and_then(|v| v.parse::<f64>().ok())
         .filter(|n| n.is_finite())
         .ok_or_else(bad)?;
-    let mut color = parts.next().unwrap_or_default();
+    let color = parts.next().unwrap_or_default();
     let third = parts.next().unwrap_or_default();
     let pattern = parts.next().unwrap_or_default();
     let tail = parts.next();
-    let dash = if pattern.is_empty() {
-        PresetDash::Dash
+    let dash = if pattern.is_empty() || pattern.eq_ignore_ascii_case("dash") {
+        PresetDash::SystemDash
+    } else if pattern.eq_ignore_ascii_case("dot") {
+        PresetDash::SystemDot
+    } else if pattern.eq_ignore_ascii_case("sysdash_dot") {
+        PresetDash::SystemDashDot
     } else {
         series::dash(pattern).map_err(|_| {
             invalid(
@@ -59,6 +94,7 @@ pub(super) fn parse(
             KEY,
         )
     };
+    let shorthand = tail.is_none() && width.is_empty();
     let width = if width.is_empty() {
         19_050
     } else {
@@ -68,14 +104,21 @@ pub(super) fn parse(
         }
         (points * 12_700.).round().max(1.) as u32
     };
-    if tail.is_none()
-        && !color.is_empty()
-        && argb(color, KEY).is_err()
-        && (label.is_empty() || argb(label, KEY).is_ok())
-    {
-        (color, label) = (label, color);
-    }
-    let color = argb(if color.is_empty() { "FF0000" } else { color }, KEY)?;
+    let red = super::Argb::opaque(super::Rgb::new(255, 0, 0));
+    let color = match paint(color)? {
+        Some(rgb) => rgb,
+        None if color.is_empty() => red,
+        None if shorthand => {
+            let rgb = if label.is_empty() {
+                red
+            } else {
+                paint(label)?.ok_or_else(|| invalid("expected a reference line color", KEY))?
+            };
+            label = color;
+            rgb
+        },
+        None => return Err(invalid("expected a reference line color", KEY)),
+    };
     if label.chars().any(char::is_control) {
         return Err(invalid(
             "a reference label cannot contain control characters",
@@ -189,7 +232,11 @@ pub(super) fn take(chart: &mut Chart) -> Option<Box<Target>> {
 
 pub(super) fn display(target: &Target) -> crate::node::Value<'static> {
     let line = &target.line;
-    let dash = line.dash.as_str();
+    let dash = match line.dash {
+        PresetDash::SystemDash => "dash",
+        PresetDash::SystemDot => "dot",
+        other => other.as_str(),
+    };
     super::text_value(
         if line.width == 19_050 && !line.label.contains(':') && line.label.parse::<f64>().is_err() {
             format!("{}:{}:{}:{dash}", line.value, line.color, line.label)
@@ -210,7 +257,16 @@ impl ChartEdit {
         variant: Option<Variant>,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
-        let next = parse(value, variant)?;
+        let mut next = parse(value, variant)?;
+        if let (Some(old), Some(line)) = (&summary.reference, &mut next)
+            && matches!(
+                (old.line.dash, line.dash),
+                (PresetDash::Dash, PresetDash::SystemDash)
+                    | (PresetDash::Dot, PresetDash::SystemDot)
+            )
+        {
+            line.dash = old.line.dash;
+        }
         if let Some(chart) = &summary.chart {
             for s in chart
                 .plot_area

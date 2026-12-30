@@ -451,3 +451,60 @@ fn numeric_labels_and_widths_are_unambiguous() {
         }
     }
 }
+
+#[test]
+fn named_colors_and_dash_aliases_are_not_labels() {
+    let (file, path) = column(FileFormat::Xlsx);
+    for (v, color, dash) in [
+        ("50:blue", "0000FF", "sysDash"),
+        ("50:#F00", "FF0000", "sysDash"),
+        ("50:#11223380::dot", "112233", "sysDot"),
+        ("50:008800::sysdash_dot", "008800", "sysDashDot"),
+    ] {
+        let edit = file.apply(set(&path, &[("refline", v)])).unwrap();
+        let part = xml(edit.file());
+        assert!(
+            part.contains("<c:v>Ref (50)</c:v>")
+                && part.contains(color)
+                && part.contains(&format!("prstDash val=\"{dash}\"")),
+            "{v}: {part}"
+        );
+        let reported = read_line(edit.file(), &path);
+        assert!(
+            !edit
+                .file()
+                .apply(set(&path, &[("targetline", &reported)]))
+                .unwrap()
+                .value()
+                .changed
+        );
+    }
+}
+
+#[test]
+fn unsupported_line_forms_are_named_and_skipped() {
+    let (file, path) = column(FileFormat::Xlsx);
+    for v in ["50:accent1", "50;80:00FF00:B"] {
+        let cmd = set(&path, &[("RefLine", v), ("title", "Updated")]);
+        let err = file.apply(&cmd).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("RefLine"))
+        );
+        use litchi_ops::batch::{Options, Unsupported};
+        let applied = file
+            .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(applied.value().warnings[0].property_wire(), Some("RefLine"));
+        check(applied.file(), &path, &[("title", "Updated")]);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file
+                .batch_with(
+                    [&cmd],
+                    &Options::new().unsupported(Unsupported::Warn).mode(mode),
+                )
+                .unwrap();
+            assert_eq!(xml(applied.file()), xml(batch.file()));
+        }
+    }
+}
