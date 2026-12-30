@@ -831,6 +831,35 @@ fn select_window2(stream: &mut [u8]) -> Result<()> {
     window2_flags(stream, WINDOW2_SELECTED | WINDOW2_PAGED, 0)
 }
 
+/// Sharing can be active without workbook protection. Excel retains the
+/// deleted cells in the revision history and cannot apply it after removal.
+pub(super) fn require_untracked(source: &super::Snapshot) -> Result<()> {
+    let mut ole = litchi_cfb::OleFile::open_slice(source.bytes(), source.inner.cfb_limits)?;
+    let log = &[crate::REVISION_LOG_STREAM_NAME];
+    if !ole.exists(&[crate::USER_NAMES_STREAM_NAME]) {
+        if !ole.exists(log) || ole.stream_len(log)? == 0 {
+            return Ok(());
+        }
+        // Custom views can leave an inactive log padded to a sector
+        // boundary. Read just RRDInfo, FileLock, UsrExcl and EOF.
+        let mut empty = [0; 54 + 166 + 166 + 4];
+        if ole.stream_len(log)? >= empty.len() as u64 {
+            ole.read_stream_range(log, 0, &mut empty)?;
+            if let Ok(history) = crate::revision_log::parse_revision_log_stream(&empty)
+                && !history.info().is_shared()
+                && history.headers().is_empty()
+            {
+                return Ok(());
+            }
+        }
+    }
+    Err(Error::refused(
+        RefusalKind::Protected,
+        "remove sheet",
+        "the workbook has tracked changes. To remove a sheet, stop sharing the workbook in Excel first",
+    ))
+}
+
 /// Refuse removing a tab whose dependencies this rewrite cannot close.
 pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Result<bool> {
     let stream = &workbook[tab.start..tab.end];

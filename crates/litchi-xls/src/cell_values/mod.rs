@@ -4357,6 +4357,7 @@ impl Edit {
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         let position = resolve_tab(&catalog, selector)?;
         let tab = &catalog[position];
+        tabs::require_untracked(&self.source)?;
         let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
             drawings,

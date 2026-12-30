@@ -660,3 +660,26 @@ fn saved_reorder_without_a_move_keeps_all_original_tabs_in_the_span() {
         source.bytes()
     );
 }
+
+#[test]
+fn revision_history_blocks_removal_but_allows_inserting_and_reordering() {
+    for path in [
+        "../../microsoft-office/excel/excel-revisions.xls",
+        "../../govdocs1/xls/216485.xls",
+    ] {
+        let source = Snapshot::from_bytes(fixture(path), Limits::default()).unwrap();
+        let mut edit = source.edit();
+        let error = edit.remove_sheet(0.into()).unwrap_err();
+        assert!(error.to_string().contains("stop sharing"), "{error}");
+        assert!(edit.tab_change.is_none());
+        edit.insert_sheet(Position::new(1), "New").unwrap();
+        edit.commit().unwrap();
+        let mut edit = source.edit();
+        edit.move_sheet(0, 1).unwrap();
+        edit.commit().unwrap();
+    }
+    let source = Snapshot::from_bytes(fixture("WithCustomViews.xls"), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    edit.commit().unwrap();
+}

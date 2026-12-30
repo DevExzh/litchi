@@ -211,8 +211,9 @@ becomes a workbook name. If a workbook name already has that spelling,
 the formula uses its definition. Other local names disappear with the sheet.
 
 Use Excel for removals involving pivot connections, embedded objects,
-shared drawing resources or a VBA project. Unlock protected workbooks
-and stop workbook sharing before changing the tab order.
+shared drawing resources or a VBA project. Unlock the workbook structure
+before changing the tab order. If Excel is tracking changes, stop sharing
+the workbook in Excel before removing a sheet.
 
 ## XLS worksheet tables
 
