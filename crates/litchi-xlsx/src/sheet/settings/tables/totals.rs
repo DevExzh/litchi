@@ -227,7 +227,13 @@ pub(super) fn matches_subtotal(
                 escaped.push(c);
             }
             escaped.push(']');
+            // Excel doubles the brackets around a name with outer spaces or
+            // other special characters: `Table[[Name ]]`.
             field.eq_ignore_ascii_case(&escaped)
+                || field
+                    .strip_prefix('[')
+                    .and_then(|field| field.strip_suffix(']'))
+                    .is_some_and(|field| field.eq_ignore_ascii_case(&escaped))
         },
         Expr::Reference(r) => {
             if !matches!(&r.scope, SheetScope::Local)

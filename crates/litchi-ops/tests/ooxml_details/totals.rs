@@ -1,7 +1,7 @@
 //! The declaration and the cell in an Excel totals row.
 use super::{
-    Code, File, FileFormat, Key, MODES, NewNode, Options, Unsupported, create, prop, props, set,
-    unchanged,
+    Code, File, FileFormat, Key, MODES, NewNode, Options, Unsupported, create, open_bytes, prop,
+    props, set, unchanged,
 };
 
 const TABLE: &str = "/Sheet1/table[1]";
@@ -236,4 +236,42 @@ fn showing_a_free_totals_row_restores_the_saved_declarations() {
             .unwrap()
             .contains("109,C2:C5")
     );
+}
+
+/// Excel writes `Table[[Field 4 ]]` for a heading with an outer space.
+#[test]
+fn totals_with_doubled_brackets_are_recognised_and_replayed() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ooxml/xlsx/table-sample.xlsx").to_vec())
+            .unwrap();
+    let node = "/sheet[1]/table[1]";
+    let functions = "none,average,sum,sum,sum";
+    let total = |file: &File, path: &str| prop(file, path, "totalFunction");
+    assert_eq!(total(&file, node).as_deref(), Some(functions));
+    let dump = file.dump().unwrap();
+    for mode in MODES {
+        let batch = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(total(batch.file(), node).as_deref(), Some(functions));
+    }
+    let edited = file
+        .apply(set(node, &[("totalFunction", "none,average,sum,max,sum")]))
+        .unwrap()
+        .into_file();
+    assert_eq!(
+        total(&edited, node).as_deref(),
+        Some("none,average,sum,max,sum")
+    );
+    let other = file
+        .set(
+            "/sheet[1]/F9",
+            props! {Key::wire("formula")=>"SUBTOTAL(109,Tabelle1[[Field 5]])"},
+        )
+        .unwrap();
+    let error = other
+        .apply(set(node, &[("totalFunction", "none,average,sum,max,sum")]))
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("totalFunction"));
 }
