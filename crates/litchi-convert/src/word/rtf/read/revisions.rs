@@ -105,7 +105,10 @@ pub(super) fn removed(
                 Category::TrackedChanges,
             )?,
         }),
-        ..styles.run(&run.formatting(), source.raw())
+        ..run
+            .formatting()
+            .map(|f| styles.run(&f, source.raw()))
+            .unwrap_or_default()
     };
     text_items(&mut items, &run.text, &props, budget)?;
     Ok((run.position, items))

@@ -272,7 +272,10 @@ fn replacing_visible_story_text_preserves_the_original_deletion_bytes() {
             "Oldα\tend"
         );
         assert!(runs.iter().all(|run| run.position == 1));
-        assert!(runs.iter().any(|r| r.text == "α" && r.formatting().bold));
+        assert!(
+            runs.iter()
+                .any(|r| r.text == "α" && r.formatting().is_some_and(|f| f.bold))
+        );
     }
     let mut edit = p.edit();
     edit.set_header_footer_text(

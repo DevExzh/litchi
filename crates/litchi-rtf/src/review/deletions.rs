@@ -32,9 +32,13 @@ pub struct DeletedRun {
 impl DeletedRun {
     /// Retained font, size, colour, bold, italic and underline of the deleted text.
     #[must_use]
-    pub fn formatting(&self) -> crate::Formatting {
+    pub fn formatting(&self) -> Option<crate::Formatting> {
+        // A plain deletion inherits the same defaults as adjacent text.
+        if self.format == Default::default() {
+            return None;
+        }
         let plain = crate::Formatting::default();
-        crate::Formatting {
+        Some(crate::Formatting {
             font_ref: self.format.font.unwrap_or(plain.font_ref),
             color_ref: self.format.color.unwrap_or(plain.color_ref),
             font_size: self.format.size.unwrap_or(plain.font_size),
@@ -42,7 +46,7 @@ impl DeletedRun {
             italic: self.format.italic.unwrap_or_default(),
             underline: self.format.underline.unwrap_or(plain.underline),
             ..plain
-        }
+        })
     }
 }
 
