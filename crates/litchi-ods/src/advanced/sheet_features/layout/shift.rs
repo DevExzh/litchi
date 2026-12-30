@@ -18,7 +18,7 @@ mod parts;
 mod pictures;
 mod references;
 mod removal;
-mod results;
+pub(crate) mod results;
 use references::Origin;
 
 use super::compact;
