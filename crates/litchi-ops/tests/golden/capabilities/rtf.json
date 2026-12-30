@@ -2947,36 +2947,42 @@
         },
         "border.bar": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.between": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.bottom": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.left": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.right": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "border.top": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -2989,6 +2995,7 @@
         },
         "direction": {
           "type": "enum",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true,
@@ -3005,6 +3012,7 @@
         },
         "fill": {
           "type": "color",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3041,6 +3049,7 @@
         },
         "lineRule": {
           "type": "enum",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true,
@@ -3052,6 +3061,7 @@
         },
         "lineSpacing": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3100,6 +3110,7 @@
         },
         "shd": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3130,6 +3141,7 @@
         },
         "tabs": {
           "type": "list",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
