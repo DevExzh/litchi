@@ -403,3 +403,42 @@ fn legacy_placement_respects_explicit_false_flags() {
         assert_eq!(prop(&edited, PATH, "anchor"), after, "{flags}");
     }
 }
+
+#[test]
+fn physical_heights_use_excels_displayed_row_pixels() {
+    let book = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    let file = book
+        .set("/Sheet1/row[1]", props! {Key::wire("height")=>"20pt"})
+        .unwrap()
+        .set("/Sheet1/row[3]", props! {Key::wire("height")=>"17pt"})
+        .unwrap();
+    let moved = run(&file, &format!("[{INSERT_ROW}]"), BatchMode::Atomic);
+    let vml = xml(&moved, "/xl/drawings/vmlDrawing1.vml");
+    assert!(
+        vml.contains("margin-top:34.5pt") && vml.contains("height:91.5pt"),
+        "{vml}"
+    );
+    let fixed = run(
+        &placement(&file, false),
+        &format!("[{INSERT_ROW}]"),
+        BatchMode::Atomic,
+    );
+    assert!(xml(&fixed, "/xl/worksheets/sheet1.xml").contains("<xdr:rowOff>57150</xdr:rowOff>"));
+}
+
+#[test]
+fn default_row_heights_are_rounded_before_summing() {
+    let book = run(&blank(), &format!("[{ADD}]"), BatchMode::Atomic);
+    let book = worksheet::change_part(&book, "xl/worksheets/sheet1.xml", |s| {
+        s.replace(
+            "<sheetData",
+            r#"<sheetFormatPr defaultRowHeight="20" customHeight="1"/><sheetData"#,
+        )
+    });
+    let moved = run(&book, &format!("[{INSERT_ROW}]"), BatchMode::Atomic);
+    let vml = xml(&moved, "/xl/drawings/vmlDrawing1.vml");
+    assert!(
+        vml.contains("margin-top:39pt") && vml.contains("height:117pt"),
+        "{vml}"
+    );
+}

@@ -230,8 +230,8 @@ pub(crate) fn relocate(
             }
         }
     }
-    let old = Grid::read_rows(source, 0..=litchi_sheet::ROWS - 1)?;
-    let new = Grid::read_rows(xml, 0..=litchi_sheet::ROWS - 1)?;
+    let old = Grid::for_relocation(source)?;
+    let new = Grid::for_relocation(xml)?;
     let (mut worksheet_edits, mut vml_edits) = (Vec::new(), Vec::new());
     for object in &objects {
         let id = object.shape_id;

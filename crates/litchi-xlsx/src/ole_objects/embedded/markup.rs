@@ -145,7 +145,17 @@ impl Grid {
         Self::read_rows(xml, top_row..=top_row.saturating_add(ROW_SPAN))
     }
 
-    pub(super) fn read_rows(xml: &[u8], rows: std::ops::RangeInclusive<u32>) -> Result<Self> {
+    /// Excel lays out each row in whole pixels before adding the heights.
+    pub(super) fn for_relocation(xml: &[u8]) -> Result<Self> {
+        const PT_PER_PIXEL: f64 = EMU_PER_PIXEL as f64 / EMU_PER_POINT;
+        let mut grid = Self::read_rows(xml, 0..=LAST_ROW)?;
+        for height in std::iter::once(&mut grid.default_row_pt).chain(grid.rows.values_mut()) {
+            *height = (*height / PT_PER_PIXEL).floor() * PT_PER_PIXEL;
+        }
+        Ok(grid)
+    }
+
+    fn read_rows(xml: &[u8], rows: std::ops::RangeInclusive<u32>) -> Result<Self> {
         let mut grid = Self {
             default_column_px: 64.0,
             columns: Vec::new(),
