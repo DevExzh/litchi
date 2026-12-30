@@ -274,6 +274,9 @@ pub(super) fn plan_in(
     {
         planner.separate_runs(story, *paragraph, *run)?;
     }
+    if let [Change::RemoveParagraph { story, paragraph }] = changes {
+        planner.keep_restart(story, *paragraph)?;
+    }
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
     planner.repair(changes, notices)?;

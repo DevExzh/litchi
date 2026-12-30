@@ -323,3 +323,51 @@ fn an_unmodeled_reference_keeps_its_owner_and_names_the_refused_key() {
         }
     }
 }
+
+#[test]
+fn local_bindings_and_numbering_survive_a_transfer() {
+    let body = r#"<text:list><text:list-item text:start-value="7"><text:p xmlns:q="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><q:span>X</q:span></text:p></text:list-item><text:list-item><text:p>Y</text:p></text:list-item></text:list>"#;
+    for file in presentations(&FLAT.replace("<text:p>Title</text:p>", body)) {
+        let p = "/slide[1]/shape[1]/paragraph[1]";
+        let dest = "/slide[1]/shape[1]/paragraph[2]";
+        let moved = file
+            .move_to(
+                format!("{p}/run[1]").as_str(),
+                Placement::inside(dest).unwrap(),
+            )
+            .unwrap();
+        let result = moved.remove(p).unwrap();
+        assert!(xml(&result).contains("text:start-value=\"7\""));
+        assert_eq!(text(&result, p), "YX");
+        assert!(xml(&result).contains("xmlns:q="));
+    }
+}
+
+#[test]
+fn a_copy_keeps_the_link_and_applies_other_overrides_in_warning_mode() {
+    use litchi_ops::{
+        Props,
+        batch::{Options, Unsupported},
+    };
+    let raw = r#"<text:a xlink:href="https://example.org">link</text:a>"#;
+    let shape = "/slide[1]/shape[1]";
+    for file in presentations(&FLAT.replace("Title", raw)) {
+        let mut copy = BatchItem::new("add");
+        copy.parent = Some(shape.into());
+        copy.from = Some("/slide[1]/shape[1]/paragraph[1]".into());
+        copy.props = Some(Props::from_wire([
+            ("TeXt", "overwrite"),
+            ("align", "center"),
+        ]));
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let after = file.apply_with(&copy, &warn).unwrap();
+        assert_eq!(after.value().warnings[0].property_wire(), Some("TeXt"));
+        assert_eq!(xml(after.file()).matches(raw).count(), 2);
+        super::check(
+            after.file(),
+            "/slide[1]/shape[1]/paragraph[2]",
+            "align",
+            "center",
+        );
+    }
+}

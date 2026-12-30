@@ -151,8 +151,29 @@ pub(super) fn copy(
     for change in &mut plan.changes {
         let (story, p, r) = match change {
             Change::SetParagraphText {
-                story, paragraph, ..
-            } => (story, paragraph, None),
+                story,
+                paragraph,
+                text,
+            } => {
+                if let Some(p) = source
+                    .scene()
+                    .story(story)
+                    .and_then(|s| s.paragraphs().get(*paragraph))
+                    && p.text() != text.as_str()
+                    && p.has_inline_objects()
+                {
+                    let key = node
+                        .props()
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+                        .map_or("text", |(k, _)| k.as_str());
+                    return Err(super::add_property(
+                        key,
+                        "copy the paragraph first and edit its runs to keep the inline content",
+                    ));
+                }
+                (story, paragraph, None)
+            },
             Change::SetRunText {
                 story,
                 paragraph,

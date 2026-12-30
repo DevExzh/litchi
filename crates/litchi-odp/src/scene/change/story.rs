@@ -3,7 +3,10 @@ use super::{
     Fragment, Planner, Range, Result, StartTag, StoryRef, encode, invalid, missing,
     paragraph_qname, template, unsupported,
 };
-use crate::scene::RunKind;
+use crate::{
+    attributes::{Bindings, Cursor},
+    scene::{Paragraph, RunKind},
+};
 use quick_xml::{Reader, events::Event};
 
 /// A paragraph in a story, or a run in one of its paragraphs.
@@ -33,6 +36,14 @@ pub enum TextAction {
     CopyBefore,
 }
 
+impl Paragraph {
+    /// Whether replacing all text would discard fields, links or other inline objects.
+    #[must_use]
+    pub fn has_inline_objects(&self) -> bool {
+        !self.objects.is_empty()
+    }
+}
+
 impl<'a> Planner<'a> {
     /// When a single span, link or field leaves its paragraph, the two
     /// literal neighbours must remain independently addressable.
@@ -52,6 +63,40 @@ impl<'a> Planner<'a> {
             let prefix = self.inline_prefix(&p.start_tag)?;
             let markup = format!("<{prefix}:span>{}</{prefix}:span>", &self.xml[left.clone()]);
             self.push(left, Fragment::Markup(markup));
+        }
+        Ok(())
+    }
+
+    // If a removed item started a numbered sequence, the next item in
+    // that list inherits the restart unless it already has its own.
+    pub(super) fn keep_restart(&mut self, owner: &StoryRef, index: usize) -> Result<()> {
+        let p = self.paragraph(owner, index)?;
+        if p.item.as_ref() != Some(&p.removal) {
+            return Ok(());
+        }
+        let Some(next) = self.story(owner)?.paragraphs.get(index + 1) else {
+            return Ok(());
+        };
+        let Some((item, parents)) = p.wrappers.split_last() else {
+            return Ok(());
+        };
+        let Some((other, enclosing)) = next.wrappers.split_last() else {
+            return Ok(());
+        };
+        if parents != enclosing || !other.item {
+            return Ok(());
+        }
+        let old = &self.xml[item.start_tag.clone()];
+        let new = &self.xml[other.start_tag.clone()];
+        if let Some((_, value)) = crate::scene::parts::raw_attributes(&old.as_bytes()[1..])
+            .find(|(k, _)| k.ends_with(b":start-value"))
+            && !new.contains(":start-value")
+        {
+            self.tag(
+                &other.start_tag,
+                format!("{}:start-value", self.inline_prefix(&other.start_tag)?),
+                Some(crate::scene::parts::unescape(value)),
+            );
         }
         Ok(())
     }
@@ -143,17 +188,66 @@ impl<'a> Planner<'a> {
 
     // Unwrapped character data on either side of a splice would become
     // one run. An explicit span keeps the new run addressable.
-    fn text_fragment(&self, pos: &TextPosition) -> Result<Fragment> {
+    fn text_fragment(&self, pos: &TextPosition, target: &TextPosition) -> Result<Fragment> {
         let (range, plain) = self.text_range(pos)?;
-        if plain {
-            let prefix = self.text_prefix()?;
-            Ok(Fragment::Markup(format!(
-                "<{prefix}:span>{}</{prefix}:span>",
-                &self.xml[range]
-            )))
-        } else {
-            Ok(Fragment::Relocated(range))
+        let raw = &self.xml[range.clone()];
+        if pos.paragraph.is_some()
+            && !plain
+            && (raw.contains(":bookmark-") || raw.contains(":reference-mark-"))
+        {
+            return Err(unsupported(
+                "move the whole paragraph containing the paired bookmark or reference mark",
+            ));
         }
+        let original = if plain {
+            let prefix = self.text_prefix()?;
+            Fragment::Markup(format!("<{prefix}:span>{raw}</{prefix}:span>"))
+        } else {
+            Fragment::Relocated(range.clone())
+        };
+        // A prefix used by an inline child can be declared on its old
+        // paragraph, frame or slide. Carry just the differing bindings.
+        if pos.story == target.story && pos.paragraph == target.paragraph {
+            return Ok(original);
+        }
+        let destination = if let Some(p) = target.paragraph {
+            self.paragraph(&target.story, p)?.start_tag.end
+        } else {
+            let story = self.story(&target.story)?;
+            story
+                .paragraphs
+                .get(target.index)
+                .map_or(story.range.end, |p| p.range.start)
+        };
+        let old = Cursor::new(self.xml).before(range.start)?;
+        let new = Cursor::new(self.xml).before(destination)?;
+        let raw = original.bytes(self.xml);
+        let start =
+            crate::scene::parts::start_tag(raw, 0..raw.len()).ok_or_else(|| missing("text tag"))?;
+        let mut local = Bindings::default();
+        local.enter(&raw[start.clone()]);
+        let mut changes = Vec::new();
+        for &(prefix, uri) in old.0.iter().rev() {
+            if local.uri(prefix).is_none()
+                && old.uri(prefix) == Some(uri)
+                && new.uri(prefix) != Some(uri)
+            {
+                let key = if prefix.is_empty() {
+                    "xmlns".to_owned()
+                } else {
+                    format!("xmlns:{prefix}")
+                };
+                if !changes.iter().any(|(k, _)| k == &key) {
+                    changes.push((key, Some(crate::scene::parts::unescape(uri.as_bytes()))));
+                }
+            }
+        }
+        if changes.is_empty() {
+            return Ok(original);
+        }
+        let tag = &raw[start.clone()];
+        let open = StartTag::parse(tag)?.write(&changes, tag.ends_with("/>"), false);
+        Ok(Fragment::Markup(open + &raw[start.end..]))
     }
 
     pub(super) fn transfer_text(
@@ -168,10 +262,10 @@ impl<'a> Planner<'a> {
         if let Some((row, col)) = to.story.cell {
             self.table_cell(&to.story.object, row, col)?;
         }
-        let source = self.text_fragment(from)?;
+        let source = self.text_fragment(from, to)?;
         if action == TextAction::Swap {
             if from != to {
-                self.push(self.text_range(from)?.0, self.text_fragment(to)?);
+                self.push(self.text_range(from)?.0, self.text_fragment(to, from)?);
                 self.push(self.text_range(to)?.0, source);
             }
             return Ok(());
@@ -188,7 +282,7 @@ impl<'a> Planner<'a> {
                 } else {
                     next.index -= 1;
                 }
-                self.push(self.text_range(&dest)?.0, self.text_fragment(&next)?);
+                self.push(self.text_range(&dest)?.0, self.text_fragment(&next, &dest)?);
                 dest.index = next.index;
             }
             if from != to {
@@ -202,6 +296,7 @@ impl<'a> Planner<'a> {
                 self.separate_runs(&from.story, p, from.index)?;
                 self.text_range(from)?.0
             } else {
+                self.keep_restart(&from.story, from.index)?;
                 self.paragraph(&from.story, from.index)?.removal.clone()
             };
             self.push(removal, Fragment::Delete);
@@ -237,7 +332,8 @@ impl<'a> Planner<'a> {
 /// Keep IDs on the original so animation and link targets stay unique.
 /// Only rewrite start tags that actually carry an identity.
 fn strip_ids(markup: &mut String) -> Result<()> {
-    if !markup.contains(":id") {
+    if !markup.contains(":id") && !markup.contains("bookmark") && !markup.contains("reference-mark")
+    {
         return Ok(());
     }
     let mut reader = Reader::from_str(markup);
@@ -246,7 +342,15 @@ fn strip_ids(markup: &mut String) -> Result<()> {
     loop {
         let start = reader.buffer_position() as usize;
         match reader.read_event().map_err(|e| invalid(e.to_string()))? {
-            Event::Start(_) | Event::Empty(_) => {
+            Event::Start(element) | Event::Empty(element) => {
+                let name = element.local_name();
+                if name.as_ref().starts_with(b"bookmark")
+                    || name.as_ref().starts_with(b"reference-mark")
+                {
+                    return Err(unsupported(
+                        "remove the named bookmark or reference mark before copying this text",
+                    ));
+                }
                 let end = reader.buffer_position() as usize;
                 let raw = &markup[start..end];
                 if raw.contains(":id") {
