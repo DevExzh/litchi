@@ -1092,6 +1092,14 @@ You can also specify individual edges with `cropLeft`, `cropTop`,
 `cropRight` and `cropBottom`. Read the result at a path such as
 `/header[1]/p[1]/picture[1]`.
 
+A DOC dump keeps inline pictures it can replay. If pictures would displace
+tables or comments, the dump keeps those first. A warning gives the number
+of skipped pictures and the first affected location.
+
+You cannot remove an inline picture directly. Replacing its bitmap with
+`set` and `src` requires the same image format and encoded byte length.
+Word pictures with unsupported storage layouts cannot be replaced this way.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`
