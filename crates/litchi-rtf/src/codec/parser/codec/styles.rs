@@ -1694,15 +1694,14 @@ impl<'a> Parser<'a> {
                 // the surrounding text uses a different code page.
                 Some(Token::Text(text)) if positions => value.push_str(text),
                 Some(Token::Text(text)) => {
-                    let mut text = text.as_ref();
+                    let mut chars = text.chars();
                     if strip_length
                         && value.is_empty()
-                        && let Some(length) = text.chars().next()
+                        && let Some(length) = chars.next()
                     {
                         value.push(length);
-                        text = &text[length.len_utf8()..];
                     }
-                    value.push_str(&self.decode_transport_text(text)?);
+                    value.push_str(&self.decode_transport_text(chars.as_str())?);
                 },
                 Some(Token::Control(ControlWord::Unicode(first))) => {
                     let decoded = self.parse_style_unicode(*first, unicode_skip)?;
