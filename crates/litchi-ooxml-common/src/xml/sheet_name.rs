@@ -4,10 +4,15 @@
 //! formula-like carriers and markup-compatibility alternatives are rejected
 //! before publication instead of being guessed at.
 
+mod formula;
+mod order;
+
+pub use order::{SheetOrder, ordered_endpoints};
+
 use std::collections::{BTreeSet, TryReserveError};
 use std::str::Utf8Error;
 
-use litchi_core::selector::sheet_name_needs_quotes;
+use self::formula::rename_formula_sheets;
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
 use quick_xml::XmlVersion;
@@ -28,6 +33,7 @@ const SML: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const STRICT_SML: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
 const CHART: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/chart";
 const STRICT_CHART: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/chart";
+const CHART_EX: &[u8] = b"http://schemas.microsoft.com/office/drawing/2014/chartex";
 const EXCEL_FORMULA: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const EXTENDED_PROPERTIES: &[u8] =
@@ -156,6 +162,7 @@ enum Mode {
 #[derive(Debug)]
 struct Frame {
     mode: Mode,
+    rule: bool,
     inner_start: usize,
     text: String,
     has_markup: bool,
@@ -273,9 +280,35 @@ pub fn rewrite<F>(
 where
     F: Fn(&str, &str) -> bool,
 {
-    if renames.is_empty() {
+    rewrite_with_order(content, renames, sheet_titles, &equivalent, None)
+}
+
+struct Mapping<'a> {
+    renames: &'a [Rename<'a>],
+    order: Option<&'a SheetOrder<'a>>,
+    equivalent: &'a dyn Fn(&str, &str) -> bool,
+}
+
+/// Apply simultaneous tab renames and catalog changes to one XML part.
+///
+/// # Errors
+///
+/// Returns the same XML, reference and editing errors as [`rewrite`].
+pub fn rewrite_with_order(
+    content: &[u8],
+    renames: &[Rename<'_>],
+    sheet_titles: &[&str],
+    equivalent: &dyn Fn(&str, &str) -> bool,
+    order: Option<&SheetOrder<'_>>,
+) -> Result<Option<Vec<u8>>> {
+    if renames.is_empty() && (order.is_none() || !formula::may_have_span(content)) {
         return Ok(None);
     }
+    let mapping = Mapping {
+        renames,
+        order,
+        equivalent,
+    };
     // Branches are recognized on namespace values as written; a binding
     // spelled with references could hide a reference inside one.
     if crate::mce::binds_namespace_by_reference(content) {
@@ -351,12 +384,15 @@ where
                         start: event_start,
                         end: event_end,
                     },
-                    renames,
-                    &equivalent,
+                    &mapping,
                     &mut replacements,
                 )?;
+                let rule = stack.last().is_some_and(|parent| parent.rule)
+                    || (matches!(local, "conditionalFormatting" | "dataValidation")
+                        && is_namespace(&namespace, &[SML, STRICT_SML, X14]));
                 stack.push(Frame {
                     mode: element_mode,
+                    rule,
                     inner_start: event_end,
                     text: String::new(),
                     has_markup: false,
@@ -407,14 +443,14 @@ where
                         start: event_start,
                         end: event_end,
                     },
-                    renames,
-                    &equivalent,
+                    &mapping,
                     &mut replacements,
                 )?;
                 if matches!(element_mode, Mode::SheetTitle(_)) {
                     finish_frame(
                         Frame {
                             mode: element_mode,
+                            rule: false,
                             inner_start: event_end,
                             text: String::new(),
                             has_markup: false,
@@ -422,9 +458,8 @@ where
                             titles,
                         },
                         event_end,
-                        renames,
+                        &mapping,
                         sheet_titles,
-                        &equivalent,
                         &mut replacements,
                     )?;
                 }
@@ -470,9 +505,8 @@ where
                 finish_frame(
                     frame,
                     event_start,
-                    renames,
+                    &mapping,
                     sheet_titles,
-                    &equivalent,
                     &mut replacements,
                 )?;
             },
@@ -2599,8 +2633,7 @@ fn attribute_replacement(
     empty: bool,
     alternate: bool,
     span: Span,
-    renames: &[Rename<'_>],
-    equivalent: &impl Fn(&str, &str) -> bool,
+    mapping: &Mapping<'_>,
     replacements: &mut Vec<Replacement>,
 ) -> Result<()> {
     let direct_carrier = spreadsheet && matches!(element_local, "worksheetSource" | "dataRef");
@@ -2631,12 +2664,15 @@ fn attribute_replacement(
             })?;
         let direct_name_attribute = direct_carrier && local == "sheet";
         let known_direct = direct_name_attribute && !has_relationship;
-        let known_formula = hyperlink && local == "location" && !has_relationship;
+        let known_formula = !has_relationship
+            && ((hyperlink && local == "location")
+                || (spreadsheet && element_local == "cfvo" && local == "val")
+                || (direct_carrier && matches!(local, "ref" | "name")));
         if direct_name_attribute && has_relationship {
             continue;
         }
         if known_direct {
-            if let Some(after) = direct_name(&value, renames, equivalent) {
+            if let Some(after) = direct_name(&value, mapping.renames, mapping.equivalent) {
                 ensure_direct(alternate)?;
                 changed.push((name.into(), after.to_owned()));
             }
@@ -2644,7 +2680,7 @@ fn attribute_replacement(
         }
         let suspicious_formula = formula_like(element_local) || formula_like(local);
         if known_formula || suspicious_formula {
-            let result = rename_formula_sheets(&value, renames, equivalent);
+            let result = rename_formula_sheets(&value, mapping, element_local == "cfvo");
             if known_formula {
                 if let Some(text) = result.text {
                     ensure_direct(alternate)?;
@@ -2656,7 +2692,7 @@ fn attribute_replacement(
         }
         if !known_direct
             && sheet_name_like(local)
-            && direct_name(&value, renames, equivalent).is_some()
+            && direct_name(&value, mapping.renames, mapping.equivalent).is_some()
         {
             if spreadsheet && element_local == "sheetProtection" && local == "sheet" {
                 continue;
@@ -2677,9 +2713,8 @@ fn attribute_replacement(
 fn finish_frame(
     frame: Frame,
     inner_end: usize,
-    renames: &[Rename<'_>],
+    mapping: &Mapping<'_>,
     sheet_titles: &[&str],
-    equivalent: &impl Fn(&str, &str) -> bool,
     replacements: &mut Vec<Replacement>,
 ) -> Result<()> {
     if frame.mode == Mode::Other {
@@ -2687,11 +2722,11 @@ fn finish_frame(
     }
     let (text, matched) = match frame.mode {
         Mode::Formula => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, mapping, frame.rule);
             (result.text, result.matched)
         },
         Mode::Suspicious => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, mapping, frame.rule);
             if result.matched {
                 return Err(unsupported(frame.alternate));
             }
@@ -2701,15 +2736,16 @@ fn finish_frame(
             let expected = sheet_titles.get(index).ok_or_else(|| {
                 invalid("extended-property sheet-title index escaped its checked catalog")
             })?;
-            if !equivalent(&frame.text, expected) {
+            if !(mapping.equivalent)(&frame.text, expected) {
                 return Err(unsupported(frame.alternate));
             }
-            let direct = direct_name(&frame.text, renames, equivalent).map(str::to_owned);
+            let direct =
+                direct_name(&frame.text, mapping.renames, mapping.equivalent).map(str::to_owned);
             let matched = direct.is_some();
             (direct, matched)
         },
         Mode::NamedRangeTitle => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, mapping, frame.rule);
             (result.text, result.matched)
         },
         Mode::Other => (None, false),
@@ -2738,241 +2774,12 @@ fn finish_frame(
 fn direct_name<'a>(
     value: &str,
     renames: &'a [Rename<'a>],
-    equivalent: &impl Fn(&str, &str) -> bool,
+    equivalent: &dyn Fn(&str, &str) -> bool,
 ) -> Option<&'a str> {
     renames
         .iter()
         .find(|rename| equivalent(value, rename.before))
         .map(|rename| rename.after)
-}
-
-/// Result of scanning one formula-like value. The allocation is deferred
-/// until a local prefix actually changes; `matched` still records a
-/// case-preserving or identity-equivalent match for conservative carriers.
-#[derive(Debug)]
-struct FormulaRenameResult {
-    text: Option<String>,
-    matched: bool,
-}
-
-/// Rewrite local single-sheet and 3-D prefixes in one pass.
-///
-/// String constants, structured-reference brackets, and nonzero/external
-/// workbook prefixes remain exact. All mappings observe the source formula,
-/// so swaps such as `One <-> Two` do not cascade.
-fn rename_formula_sheets(
-    formula: &str,
-    renames: &[Rename<'_>],
-    equivalent: &impl Fn(&str, &str) -> bool,
-) -> FormulaRenameResult {
-    if formula.is_empty() || renames.is_empty() {
-        return FormulaRenameResult {
-            text: None,
-            matched: false,
-        };
-    }
-    let bytes = formula.as_bytes();
-    let mut output = None::<String>;
-    let mut copied = 0usize;
-    let mut index = 0usize;
-    let mut matched = false;
-
-    while index < bytes.len() {
-        if bytes[index] == b'"' {
-            index = quoted_string_end(bytes, index);
-            continue;
-        }
-
-        let candidate = if bytes[index] == b'\'' {
-            quoted_sheet_prefix_end(bytes, index).map(|end| (end, true))
-        } else if is_prefix_start(bytes, index) {
-            unquoted_sheet_prefix_end(bytes, index).map(|end| (end, false))
-        } else {
-            None
-        };
-        if let Some((end, quoted)) = candidate {
-            let prefix_end = end - 1;
-            let raw = &formula[index..prefix_end];
-            if let Some(rewritten) = rewrite_sheet_prefix(raw, quoted, renames, equivalent) {
-                matched = true;
-                if rewritten != raw {
-                    let target = output.get_or_insert_with(|| {
-                        let mut value = String::with_capacity(formula.len());
-                        value.push_str(&formula[..index]);
-                        value
-                    });
-                    if copied != 0 {
-                        target.push_str(&formula[copied..index]);
-                    }
-                    target.push_str(&rewritten);
-                    target.push('!');
-                    copied = end;
-                }
-            }
-            index = end;
-            continue;
-        }
-
-        let Some(character) = formula[index..].chars().next() else {
-            break;
-        };
-        index += character.len_utf8();
-    }
-
-    if let Some(output) = output.as_mut() {
-        output.push_str(&formula[copied..]);
-    }
-    FormulaRenameResult {
-        text: output,
-        matched,
-    }
-}
-
-fn quoted_sheet_prefix_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut index = start + 1;
-    while index < bytes.len() {
-        if bytes[index] == b'\'' {
-            if bytes.get(index + 1) == Some(&b'\'') {
-                index += 2;
-                continue;
-            }
-            return (bytes.get(index + 1) == Some(&b'!')).then_some(index + 2);
-        }
-        index += 1;
-    }
-    None
-}
-
-fn unquoted_sheet_prefix_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut index = start;
-    while bytes.get(index).is_some_and(|byte| is_prefix_byte(*byte)) {
-        index += 1;
-    }
-    (index != start && bytes.get(index) == Some(&b'!')).then_some(index + 1)
-}
-
-fn is_prefix_start(bytes: &[u8], start: usize) -> bool {
-    is_prefix_byte(bytes[start]) && (start == 0 || !is_prefix_byte(bytes[start - 1]))
-}
-
-fn is_prefix_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
-}
-
-fn rewrite_sheet_prefix(
-    raw: &str,
-    quoted: bool,
-    renames: &[Rename<'_>],
-    equivalent: &impl Fn(&str, &str) -> bool,
-) -> Option<String> {
-    let decoded;
-    let prefix = if quoted {
-        let inner = raw.strip_prefix('\'')?.strip_suffix('\'')?;
-        decoded = if inner.contains("''") {
-            std::borrow::Cow::Owned(inner.replace("''", "'"))
-        } else {
-            std::borrow::Cow::Borrowed(inner)
-        };
-        decoded.as_ref()
-    } else {
-        raw
-    };
-    let (book, sheets) = local_workbook_prefix(prefix)?;
-    let (first, last) = sheets
-        .split_once(':')
-        .map_or((sheets, None), |(first, last)| (first, Some(last)));
-    if first.is_empty()
-        || last.is_some_and(str::is_empty)
-        || last.is_some_and(|last| last.contains(':'))
-    {
-        return None;
-    }
-
-    let mut matched = false;
-    let first = mapped_name(first, renames, &mut matched, equivalent);
-    let last = last.map(|last| mapped_name(last, renames, &mut matched, equivalent));
-    if !matched {
-        return None;
-    }
-
-    let quote =
-        quoted || sheet_name_needs_quotes(first) || last.is_some_and(sheet_name_needs_quotes);
-    let mut output = String::with_capacity(raw.len());
-    if quote {
-        output.push('\'');
-    }
-    output.push_str(book);
-    push_formula_name(&mut output, first, quote);
-    if let Some(last) = last {
-        output.push(':');
-        push_formula_name(&mut output, last, quote);
-    }
-    if quote {
-        output.push('\'');
-    }
-    Some(output)
-}
-
-fn local_workbook_prefix(prefix: &str) -> Option<(&str, &str)> {
-    if let Some(rest) = prefix.strip_prefix('[') {
-        let close = rest.find(']')?;
-        let workbook = &rest[..close];
-        if workbook.parse::<u32>().ok()? != 0 {
-            return None;
-        }
-        let book_end = close + 2;
-        return Some((&prefix[..book_end], &prefix[book_end..]));
-    }
-    // Local sheet names cannot contain these characters. Their presence here
-    // denotes an external path/book prefix rather than a local sheet.
-    if prefix.contains(['[', ']', '\\', '/']) {
-        return None;
-    }
-    Some(("", prefix))
-}
-
-fn mapped_name<'a>(
-    name: &'a str,
-    renames: &'a [Rename<'a>],
-    matched: &mut bool,
-    equivalent: &impl Fn(&str, &str) -> bool,
-) -> &'a str {
-    for rename in renames {
-        if equivalent(name, rename.before) {
-            *matched = true;
-            return rename.after;
-        }
-    }
-    name
-}
-
-fn push_formula_name(output: &mut String, name: &str, quoted: bool) {
-    if quoted {
-        for character in name.chars() {
-            output.push(character);
-            if character == '\'' {
-                output.push('\'');
-            }
-        }
-    } else {
-        output.push_str(name);
-    }
-}
-
-fn quoted_string_end(bytes: &[u8], start: usize) -> usize {
-    let mut index = start + 1;
-    while index < bytes.len() {
-        if bytes[index] == b'"' {
-            if bytes.get(index + 1) == Some(&b'"') {
-                index += 2;
-            } else {
-                return index + 1;
-            }
-        } else {
-            index += 1;
-        }
-    }
-    bytes.len()
 }
 
 fn mode(
@@ -2990,7 +2797,14 @@ fn mode(
     } else if formula_element(local)
         && is_namespace(
             namespace,
-            &[SML, STRICT_SML, CHART, STRICT_CHART, EXCEL_FORMULA],
+            &[
+                SML,
+                STRICT_SML,
+                CHART,
+                STRICT_CHART,
+                CHART_EX,
+                EXCEL_FORMULA,
+            ],
         )
     {
         Mode::Formula
