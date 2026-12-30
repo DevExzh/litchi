@@ -387,3 +387,27 @@ fn a_comment_alone_keeps_the_host_paragraph_end() {
     assert_eq!(host.mark.size, Some(20));
     assert_eq!(host.mark.color, red);
 }
+
+#[test]
+fn word_comment_keeps_its_minute_and_range_in_doc() {
+    let source =
+        include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.docx");
+    let bytes = convert(source, FileFormat::Doc, &Options::new())
+        .unwrap()
+        .output;
+    let doc = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+    let comments = doc.comments().unwrap();
+    assert_eq!(comments.len(), 1);
+    let c = &comments[0];
+    assert_eq!(c.author, "Ryker Zhu");
+    assert_eq!(c.initials, "RZ");
+    assert_eq!(
+        c.extended_metadata.unwrap().modified_at,
+        litchi_doc::DateTime::from_minute(2026, 10, 15, 13, 22)
+    );
+    assert_eq!(c.range_end, Some(c.reference_position));
+    assert_eq!(
+        c.reference_position - c.range_start.unwrap(),
+        "Paragraph alpha: left aligned.".len() as u32
+    );
+}

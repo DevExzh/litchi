@@ -16,7 +16,7 @@
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Xlsb::from_source_package` |
 //! | [`SourceMode::Eager`], and paths elsewhere | eager `OpcPackage` | `Xlsb::from_opc_package` |
 //!
-//! An unlocked encrypted workbook retains its encryption profile in the eager package.
+//! An unlocked workbook retains its encryption profile across edits.
 //!
 //! # Sheet names
 //!
@@ -59,6 +59,7 @@ mod dump;
 mod feature_write;
 pub(crate) use feature_write::grid::Insertions;
 pub(crate) use feature_write::table::is_range;
+mod extract;
 mod features;
 mod header;
 mod merge_write;
@@ -112,10 +113,10 @@ use source::{SourceWorkbook, SourceWorksheets};
 /// # }
 /// ```
 #[derive(Clone)]
-pub struct Xlsb(Arc<Opened<XlsbState>>);
+pub struct Xlsb(pub(super) Arc<Opened<XlsbState>>);
 
 /// Shared state behind an [`Xlsb`] handle.
-struct XlsbState {
+pub(super) struct XlsbState {
     links: super::workbook::links::Links,
     owner: XlsbOwner,
     /// Semantic catalog and Unicode name index; contains no worksheet payload.

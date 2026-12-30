@@ -177,7 +177,7 @@ pub(super) fn form_value(form: &LegacyFormField, index: usize) -> Option<Value<'
     }
 }
 
-pub(super) fn date(time: DateTime) -> String {
+pub(crate) fn date(time: DateTime) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:00",
         time.year, time.month, time.day, time.hour, time.minute
@@ -258,4 +258,19 @@ pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
         return Ok(data);
     }
     crate::format::picture_bytes(src, maximum, bound)
+}
+
+impl Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        use crate::extract::damaged;
+        let Item::Picture(pic) = &self.item else {
+            return Ok(None);
+        };
+        let file = self.doc.reader()?.image_data(&pic.image).map_err(damaged)?;
+        Ok(Some(crate::extract::Content::legacy_picture(
+            file.file_data().map_err(damaged)?.into_owned(),
+            file.name(),
+            file.extension(),
+        )?))
+    }
 }

@@ -92,6 +92,29 @@ three: the `File` holds its single-file form, and `save()` writes it back as
 a directory. The family classes below read iWork inputs through the same
 `File`.
 
+## Saving pictures and embedded files
+
+`File.extract(target, output, overwrite=False, max_bytes=None)` accepts a
+node path for one file or a selector for a directory. The result is a dict.
+Each saved node has a string path. Skips and a stopping error identify
+the node and give a code and reason. A selector with no matches raises
+an exception. Only raise the 512 MiB total limit for trusted files.
+
+```python
+import litchi_py
+
+with litchi_py.open("document.docx") as doc:
+    report = doc.extract("picture", "images")
+    for saved in report["saved"]:
+        print(saved["node"], saved["path"])
+    for skipped in report["skipped"]:
+        print(skipped["node"], skipped["reason"])
+    if report["stopped"]:
+        print(report["stopped"]["reason"])
+```
+
+See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
+
 ## Editing
 
 A `File` never changes: every write verb returns a new `File`, and the old one
@@ -153,8 +176,23 @@ work on .docx, .xlsx, .pptx, .xlsb and .rtf, and on the subsets of .doc, .xls
 and .ppt that `capabilities()` lists; a verb or element a format does not
 support raises `UnsupportedError` with the code the report gives. A signed
 file refuses edits (`ProtectedError`) until `unsign()` returns a `File` whose
-first write drops the signature; an encrypted file opens locked and refuses
-every read and write.
+first write drops the signature. An encrypted file opens locked.
+Call `file.unlock(password)` to get a readable snapshot. The original
+handle stays locked.
+
+For DOCX, XLSX, XLSB and PPTX, edits, `save()`, `save_as()` and `to_bytes()`
+keep the original password and encryption settings. Pass `new_password=`
+or `remove_password=True` to either save method to change or remove the
+password on that output. Dumps contain readable content and omit the password.
+
+```python
+import os
+import litchi_py as L
+
+book = L.open("budget.xlsx").unlock(os.environ["INPUT_KEY"])
+edited = book.set("/Sheet1/A1", {"value": "Updated"})
+edited.save_as("revised.xlsx", new_password=os.environ["OUTPUT_KEY"])
+```
 
 An unedited, source-backed `File` can raise `IoError` with code `io_error` if
 it detects a change to its input. Edited DOCX, PPTX and XLSX files can
@@ -413,7 +451,12 @@ with open("presentation.pptx", "rb") as f:
 - **`schema(format)`**: The property registry of a `FileFormat`, as a typed dict
 - **`File.replace(target, find, replacement, *, match_case=True, whole_word=False)`**
   returns a new file with literal matches replaced in the target.
-- **`File.set(target, props)`**: Set properties; returns the new `File`
+- **`File.set(target, props)`** returns the new `File`. For DOCX,
+  `doc.set("/revision", {"action": "accept"})` and the corresponding
+  `"reject"` call require the main story to succeed. Each header, footer,
+  notes or comments part is reviewed in full or left unchanged. Use
+  `doc.query("revision")` on the returned file to list pending main-story
+  changes. Use `File.apply` or `File.batch` for warnings about all stories.
 - **`File.add(parent, type, props=None, index=, after=, before=)`**: Add an element of an `ElementKind`; returns `(File, Path)`
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`

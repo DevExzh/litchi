@@ -212,3 +212,140 @@ fn a_batch_names_the_first_chart_that_fails() {
     assert_eq!(error.item(), Some(0), "{error}");
     assert!(reason(&error).contains("signature"), "{error}");
 }
+
+#[test]
+fn calc_chart_ranges_follow_the_sheet_including_the_cache() {
+    let file = super::chart_book();
+    let original = file.to_bytes().must();
+    let commit = file
+        .edit(|tx| tx.set("/Sheet1", props! {Key::wire("NaMe")=>"O'Brien & Co"}))
+        .must();
+    let after = commit.file();
+    for path in ["content.xml", "Sales/content.xml"] {
+        let expected = part(&file, path)
+            .replace("Sheet1.", "&apos;O&apos;&apos;Brien &amp; Co&apos;.")
+            .replace(
+                r#"table:name="Sheet1""#,
+                r#"table:name="O&apos;Brien &amp; Co""#,
+            );
+        assert_eq!(part(after, path), expected);
+    }
+    for path in ["Sales/styles.xml", "Sales/meta.xml"] {
+        assert_eq!(part(after, path), part(&file, path));
+    }
+    assert_eq!(after.query("chart").must().count(), 1);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(after)
+            .must()
+            .to_bytes()
+            .must(),
+        original
+    );
+}
+
+#[test]
+fn charts_on_other_sheets_keep_their_data_source() {
+    let file = packaged()
+        .add("/Three", over("Two!A1:C4"))
+        .must()
+        .file
+        .add("/One", literal("Two.A1"))
+        .must()
+        .file;
+    let set = |name: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/sheet[2]".into());
+        item.props = Some(Props::from_wire([("name", name)]));
+        item
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let after = file
+            .batch([set("New"), set("Current")], mode)
+            .must()
+            .into_file();
+        for path in ["content.xml", "Object 1/content.xml"] {
+            assert_eq!(
+                part(&after, path),
+                part(&file, path)
+                    .replace("Two.", "Current.")
+                    .replace(r#"table:name="Two""#, r#"table:name="Current""#)
+            );
+        }
+        assert_eq!(
+            part(&after, "Object 2/content.xml"),
+            part(&file, "Object 2/content.xml")
+        );
+        let moved = after
+            .move_to("/Current", litchi_ops::Placement::Start)
+            .must();
+        assert_eq!(
+            part(&moved, "Object 1/content.xml"),
+            part(&after, "Object 1/content.xml")
+        );
+        assert_eq!(
+            prop(&moved, "/sheet[1]", "name").as_deref(),
+            Some("Current")
+        );
+        let back = file
+            .batch([set("New"), set("Two")], mode)
+            .must()
+            .into_file();
+        assert_eq!(
+            part(&back, "Object 1/content.xml"),
+            part(&file, "Object 1/content.xml")
+        );
+        let dump = after.dump().must();
+        let replay = litchi_ops::create(FileFormat::Ods)
+            .must()
+            .batch(dump.items(), mode)
+            .must()
+            .into_file();
+        assert_eq!(replay.text().must(), after.text().must());
+    }
+}
+
+#[test]
+fn a_chart_table_can_have_the_same_name_as_a_sheet() {
+    let path = "Sales/content.xml";
+    let linked = part(&super::chart_book(), path).replace("local-table", "Sheet1");
+    let local = linked
+        .replace(r#" xlink:href="..""#, "")
+        .replace(r#" table:cell-range-address="Sheet1.A1:Sheet1.C4""#, "");
+    let rename = |xml: &str| {
+        with_member(path, xml, false).set("/Sheet1", props! {Key::wire("name")=>"West"})
+    };
+    assert_eq!(part(&rename(&local).must(), path), local);
+    let error = rename(&linked).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(reason(&error).contains(path));
+}
+
+#[test]
+fn unreadable_chart_address_only_blocks_the_rename() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let path = "Sales/content.xml";
+    let xml = part(&super::chart_book(), path).replace("Sheet1.B2", "Sheet1.???");
+    let file = with_member(path, &xml, false);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for props in [
+        [("NaMe", "West"), ("tabColor", "#11AA44")],
+        [("tabColor", "#11AA44"), ("NaMe", "West")],
+    ] {
+        let mut set = BatchItem::new("set");
+        set.path = Some("/Sheet1".into());
+        set.props = Some(Props::from_wire(props));
+        let single = file.apply_with(&set, &warn).must();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("NaMe"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let after = file.batch_with([&set], &warn.mode(mode)).must().into_file();
+            assert_eq!(
+                prop(&after, "/Sheet1", "tabColor").as_deref(),
+                Some("#11AA44")
+            );
+            assert_eq!(part(&after, path), xml);
+        }
+    }
+}

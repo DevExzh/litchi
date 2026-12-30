@@ -366,7 +366,23 @@ to binary DOC, settle its deletions. That conversion can expose deleted
 text as ordinary text.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
-to review one DOCX change, or on `/revision` to review the main story atomically.
+to review one DOCX change. The unfiltered `/revision` command also reviews
+headers, footers, footnotes, endnotes and comments. A header or footer
+shared by several sections is reviewed once. Indexed and filtered paths
+still address the main story.
+
+If a change cannot be reviewed safely, a bulk command leaves it in place
+and reports its original position and the reason in a warning. The same
+warnings appear in both batch modes. Use `File::apply` to inspect them in
+Rust.
+
+Direct `File::set` and `Edit::set` calls require the main story to succeed.
+They review each related header, footer, notes or comments part as a unit.
+If any change in that part is unsafe, the entire part stays unchanged.
+Run `query revision` again for the remaining main-story changes and their
+current positions. For pending changes in other parts, use the warnings
+from `File::apply` or a batch, or inspect the document in Word.
+
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
 works with `get` and as a review target in single commands, batches and
 transactions. Keep the XML names and their casing exactly
@@ -383,7 +399,8 @@ joined paragraph takes the style, numbering and other formatting of the
 following paragraph, even if either paragraph is empty. For consecutive
 marks, the last paragraph supplies the formatting. A section break on a
 removed mark disappears. Immediately before a table, the text joins the
-first paragraph of the first cell. Bookmarks and other range boundaries
+first paragraph of the first cell. A bookmark at the start of the cell
+still covers just the original text. Bookmarks and other range boundaries
 between the paragraphs stay between their runs. A single-paragraph content
 control can become an inline control around its own runs.
 
@@ -392,8 +409,8 @@ mark keeps the paragraph in place. Rejecting an inserted final paragraph
 in a cell leaves an empty paragraph. Accepting its full deletion removes
 it if the cell still has a preceding paragraph. A fully removed paragraph
 before a table of contents leaves the contents unchanged. If joining text
-would discard a custom XML block or split a control, review fails without
-changing the document.
+would discard a custom XML block or split a control, the mark stays
+open for review in Word.
 
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
@@ -401,8 +418,8 @@ complete named inline move or a whole-paragraph move reviews both sides,
 including the moved paragraph marks. Text before the move range stays
 at its original location and joins the following paragraph when the mark
 goes. If text inside the outgoing range would spill into another paragraph,
-review names the affected move and leaves the document unchanged. An ambiguous historical list definition also returns
-`unsupported_capability` and preserves the document. Review works while
+review names the affected move. An ambiguous historical list definition
+also needs manual review. Review works while
 Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to
 review.
@@ -433,7 +450,7 @@ change inside it.
 In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
 text keeps tracked deletions. You can remove the entire header, footer or
 note with its tracked changes. Removing just a paragraph containing a tracked
-deletion is refused. Ordinary text edits in comments and text boxes are read-only.
+deletion is refused. Text boxes and individual runs inside comments are read-only.
 
 A note whose reference is marked for deletion keeps its original
 `/footnote[N]` or `/endnote[N]` path and shows `referenceDeleted=true`.
@@ -451,6 +468,29 @@ preceding body paragraph, including a paragraph in a table cell. DOC-to-DOCX
 conversion writes a repaired reference at the end of that paragraph and
 reports an approximated comment attachment. A range that crosses out of the
 main story becomes a point comment.
+
+To add a DOC comment, use `comment` under a body paragraph or a direct run.
+Supply `author` and optionally `text`, `initials` and `date`. Use line feeds
+between paragraphs of the comment. DOC stores up to 55 UTF-16 units for the
+author and nine for the initials. Dates such as `2025-02-28T14:07:00` have
+minute precision and require the Word 2002 or later date table.
+
+By default the comment covers the paragraph or run. Use `range=false` for
+a point at its end. On a paragraph, `runStart` and `runEnd` count runs
+before each boundary. Alternatively `start` and `end` count UTF-16 units
+from the beginning of their respective paragraphs, including stored reference
+marks. The end is exclusive. For example, on `/body/p[1]`, `start=6`,
+`endParagraph=2` and `end=5` select from the seventh unit of the first
+paragraph through the first five units of the second.
+
+Set the four comment fields at `/comments/comment[N]`. Comments are numbered
+in reference order, so adding one earlier can change later paths. Remove
+that path for one comment or `/comments` for all of them. DOC dumps restore
+plain comments and their ranges in body paragraphs. A comment can be
+skipped if either boundary or its reference lies in a paragraph containing
+a hyperlink or another field, even when the selected text follows the field.
+Warnings give the number skipped and up to three original comment paths.
+A separate warning identifies replies restored as independent comments.
 
 The DOC comment count includes every stored reference. A comment whose
 annotation marker or final paragraph mark fails validation has no readable
@@ -950,10 +990,28 @@ the heading, and to `null` to remove it.
 
 Add an `ole` to a paragraph, or to `/body` for a paragraph of its own. `src`
 is the path of a file or a base64 `data:` URI. The program that opens it
-follows from the file, or from `progId`. Word, Excel and
-PowerPoint files open in Office. Any other file becomes a package, which
-Windows opens with the program for that type of file. An Office file that is
-damaged at its start or end is refused.
+normally follows from the file. Word keeps DOC, XLS and PPT files as
+native objects. A compound file with an Office Open XML name, media type
+or `progId` uses a Windows `Package` so Word keeps it on save. This includes
+password-protected files, rights-managed files and an XLS renamed to XLSX.
+Leave `progId` unset to use the automatic choice. A wrapped file keeps
+the `Package` ProgID even if you specify another program. To repair an
+older object, set `src` to the original file again before saving in Word.
+
+When adding or replacing an Office Open XML archive, Litchi uses the
+type declared by its main part, even if `contentType` or `embedExt`
+specifies a different type. For example, a workbook named
+`figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
+the original file name, use `oleKind=object` on insertion. This also lets
+you attach an incomplete ZIP as a file. Selecting a legacy program such
+as `Excel.Sheet.8` for an XLSX workbook also packages the workbook.
+
+As with PDFs, text files and other attachments, the package stores the
+file name and the original bytes. Ordinary ZIP archives and OpenDocument
+files are packaged this way too. To store a ZIP directly, specify
+`oleKind=package` when adding the object. For a Windows `Package`, `get`
+reports the stored part’s size and content type. The original file name
+and bytes are inside its `Ole10Native` stream.
 
 ```rust
 use litchi::{props, ElementKind, Key};
@@ -1415,6 +1473,13 @@ fn main() -> litchi::Result<()> {
 Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
 formatting can override these values. Reading `/` returns the explicit defaults,
 including false flags.
+
+Read or set `locale` on `/` to use the default Latin-script language
+in `docDefaults`, for example `fr-CA`. East Asian and complex-script
+languages and explicit run languages keep their own values. Use `null`
+to clear the default. On a run that begins a field, `dirty` reports
+the stored request to update that field. Each `/numbering/num[N]` reports
+its own `abstractNumId`.
 
 Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
 Asian and complex-script text. Reading it returns the ASCII name. To override

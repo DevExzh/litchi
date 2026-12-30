@@ -661,6 +661,9 @@ fn cell_target(file: &File, path: &crate::path::PathArg<'_>) -> Result<(usize, u
 }
 
 fn not_a_workbook(file: &File) -> crate::Error {
+    if let File::Locked(locked) = file {
+        return locked.read_error();
+    }
     let error = crate::Error::new(
         Code::UnsupportedCapability,
         "formula evaluation reads worksheets of XLSX, XLSB and XLS workbooks",
