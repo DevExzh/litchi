@@ -1,6 +1,9 @@
 //! Unified eager PPTX slide deletion delegates graph ownership to the native owner.
 #![cfg(feature = "pptx")]
 
+#[path = "pptx_slide_remove/references.rs"]
+mod references;
+
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path as SelectorPath, Query, Scope};
 use litchi_ops::transaction::SemanticLimits;
