@@ -130,14 +130,7 @@ pub(super) fn endpoints(
     first: usize,
     last: usize,
 ) -> (usize, usize) {
-    let (a, b) = (inverse[first], inverse[last]);
-    if a <= b {
-        (a, b)
-    } else if moved == Some(first) {
-        (inverse[first + 1], b)
-    } else if moved == Some(last) {
-        (a, inverse[last - 1])
-    } else {
-        (b, a)
-    }
+    let (left, right) =
+        litchi_ooxml_common::xml::sheet_name::ordered_endpoints(inverse, moved, first, last);
+    (inverse[left], inverse[right])
 }

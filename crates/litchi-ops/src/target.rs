@@ -107,7 +107,19 @@ impl<'p> TargetArg<'p> {
                 return if has_mixed_absolute_union(text) {
                     Err(mixed_union_scope())
                 } else {
-                    QueryArg::parse(text).and_then(Self::from_query_arg)
+                    match QueryArg::parse(text) {
+                        Ok(query) => Self::from_query_arg(query),
+                        // A root title can contain punctuation that the
+                        // selector grammar rejects, e.g. /Sales 2023 (2).
+                        Err(error)
+                            if spaced_root_name(text) && error.code() == Code::InvalidSelector =>
+                        {
+                            PathArg::parse(text)
+                                .and_then(Self::from_path_arg)
+                                .map_err(|_| error)
+                        },
+                        Err(error) => Err(error),
+                    }
                 };
             }
             return match PathArg::parse(text) {
@@ -221,6 +233,12 @@ fn validate_query(query: &Query<'_>) -> Result<()> {
     } else {
         Err(unscoped_query())
     }
+}
+
+pub(crate) fn spaced_root_name(text: &str) -> bool {
+    text.strip_prefix('/').is_some_and(|name| {
+        name.contains(' ') && !name.contains(['/', '[', ']', ',', '>', '*', ':'])
+    })
 }
 
 pub(crate) fn is_named_style(text: &str) -> bool {
