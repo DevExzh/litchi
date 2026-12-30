@@ -747,6 +747,20 @@ or a fixed length such as `14pt`.
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation.
 
+## ODT and FODT table rows
+
+Add a `row` to `/body/tbl[1]` or remove a row such as
+`/body/tbl[1]/tr[2]`. A vertical merge grows when you insert a row
+inside it and shrinks when you remove one of its rows. If you remove
+its first row, the merged cell keeps its contents in the first surviving
+row. Unmerge the cells first if a covered cell has its own content
+or formatting that this would replace.
+
+A row path refers to one stored row. Removing a repeated row removes
+all its copies. Rows with horizontal merges can move within their table.
+Unmerge vertical cells before moving a row through them. Dump replays the table as a rectangular grid and warns
+when it omits merges.
+
 ## ODT list definitions
 
 Numbering paths list common and imported body styles first, then header and footer styles, then generated body styles in creation order, while paragraph `numId` values count only body styles from zero.
