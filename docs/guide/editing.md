@@ -593,20 +593,40 @@ A batch is a list of OfficeCLI batch items, for example decoded from JSON.
 `BatchMode::BestEffort` keeps the items that succeed and reports each failure
 in input order.
 
+Each `get`, `query`, `view`, `raw`, `validate` or `dump` sees the preceding
+successful writes. The `ItemResult::Read` at that position holds the
+[standalone JSON value](../cli.md#output). Read errors follow the same
+rollback rules as writes. Protection, I/O, cancellation, internal errors
+and resource limits abort either mode. The snapshot limit separately
+bounds the total bytes retained for read results. A batch requires an
+editable file even when all items are reads. Use standalone reads on signed
+files and read-only formats. In PPTX files without application properties,
+`get /` omits the `extended.*` values that saving the file will generate.
+
+Reading between writes can require a native commit to make the changes
+visible. When a new full snapshot replaces an intermediate one, the batch
+can reuse its history budget. Each edit still has to fit alongside the
+retained undo data. If that limit is reached, group more writes between
+reads or split the work into separate batches. Each batch has its own undo
+patch.
+
 ```rust
-use litchi::{BatchMode, FileFormat, batch};
+use litchi::{BatchMode, FileFormat, ItemResult, batch};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?;
     let items = batch::from_bytes(
         br#"[
           {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Hello"}},
+          {"command":"get","path":"/body/p[1]","depth":0},
           {"command":"set","path":"/body/p[1]/r[1]","props":{"bold":true}}
         ]"#,
         &batch::SourceLimits::default(),
     )?;
     let commit = file.batch(items, BatchMode::Atomic)?;
-    assert_eq!(commit.value().len(), 2);
+    let ItemResult::Read(read) = &commit.value()[1] else { unreachable!() };
+    assert!(read.json().contains("Hello"));
+    assert_eq!(commit.diagnostics().operations(), 2);
     Ok(())
 }
 ```
