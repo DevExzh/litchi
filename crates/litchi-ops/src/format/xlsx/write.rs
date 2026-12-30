@@ -2798,13 +2798,19 @@ fn fill_change_for_target(
 
     let mut change = xlsx::style::FillChange::new();
     if let Some(foreground) = operation.fill {
-        if foreground.is_some() && !non_solid {
-            change = change.pattern(Some(xlsx::style::FillPattern::Solid));
-        } else if foreground.is_some() && non_solid {
-            // Keep the current non-solid pattern and its background.
-            change = change.pattern(current);
+        if foreground.is_some() {
+            let pattern = if non_solid {
+                current
+            } else {
+                Some(xlsx::style::FillPattern::Solid)
+            };
+            change = change.pattern(pattern).foreground(foreground);
+        } else if current == Some(xlsx::style::FillPattern::Solid) {
+            // Excel paints a solid pattern with no foreground in automatic black.
+            change = change.pattern(None).foreground(None).background(None);
+        } else if !non_solid {
+            change = change.foreground(None);
         }
-        change = change.foreground(foreground);
     }
     if let Some(background) = operation.fill_bg {
         if background.is_some() {

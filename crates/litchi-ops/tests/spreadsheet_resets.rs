@@ -1,0 +1,236 @@
+//! Verify the fill a cell actually uses, including explicit colourless patterns.
+#![cfg(all(feature = "xlsx", feature = "xlsb"))]
+
+use litchi_core::FileFormat;
+use litchi_opc::{OpcPackage, PackURI, SourceLimits};
+use litchi_ops::{BatchMode, File, Key, OpenOptions, PropValue, Props, SourceMode};
+use litchi_xlsb::raw::{Limits, Records, kind};
+use quick_xml::{Reader, events::Event};
+
+fn package(file: &File) -> OpcPackage {
+    OpcPackage::from_vec(file.to_bytes().unwrap(), SourceLimits::default()).unwrap()
+}
+
+fn part<'a>(book: &'a OpcPackage, path: &str) -> &'a [u8] {
+    book.get_part(&PackURI::new(path).unwrap()).unwrap().blob()
+}
+
+// The stylesheet can still hold the old fill for other cells. Follow the
+// cell's XF instead of searching for a colour in the entire part.
+fn element<'a>(xml: &'a [u8], tag: &[u8], mut index: usize) -> &'a [u8] {
+    let mut reader = Reader::from_reader(xml);
+    loop {
+        let start = reader.buffer_position() as usize;
+        let event = reader.read_event().unwrap();
+        match &event {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == tag => {
+                if index == 0 {
+                    if matches!(event, Event::Start(_)) {
+                        reader.read_to_end(e.name()).unwrap();
+                    }
+                    return &xml[start..reader.buffer_position() as usize];
+                }
+                index -= 1;
+            },
+            Event::Eof => panic!("missing element {tag:?}"),
+            _ => {},
+        }
+    }
+}
+
+fn index(xml: &[u8], name: &[u8]) -> usize {
+    let mut reader = Reader::from_reader(xml);
+    match reader.read_event().unwrap() {
+        Event::Start(e) | Event::Empty(e) => e.try_get_attribute(name).unwrap().map_or(0, |a| {
+            std::str::from_utf8(&a.value).unwrap().parse().unwrap()
+        }),
+        _ => panic!("expected a cell or XF"),
+    }
+}
+
+fn resource<'a>(book: &'a OpcPackage, cell: usize, id: &[u8], table: &[u8], tag: &[u8]) -> &'a str {
+    let worksheet = part(book, "/xl/worksheets/sheet1.xml");
+    let styles = part(book, "/xl/styles.xml");
+    let xf = index(element(worksheet, b"c", cell), b"s");
+    let record = element(element(styles, b"cellXfs", 0), b"xf", xf);
+    std::str::from_utf8(element(element(styles, table, 0), tag, index(record, id))).unwrap()
+}
+
+fn fill_record(book: &OpcPackage, cell: usize) -> &[u8] {
+    let mut cells = Records::new(part(book, "/xl/worksheets/sheet1.bin"), Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| matches!(r.kind(), kind::CELL_RK | kind::CELL_REAL));
+    let record = cells.nth(cell).unwrap();
+    let data = record.payload();
+    let xf = u32::from_le_bytes([data[4], data[5], data[6], 0]) as usize;
+    let records =
+        || Records::new(part(book, "/xl/styles.bin"), Limits::DEFAULT).map(Result::unwrap);
+    let record = records()
+        .skip_while(|r| r.kind() != kind::BEGIN_CELL_XFS)
+        .filter(|r| r.kind() == kind::XF)
+        .nth(xf)
+        .unwrap();
+    let id = u16::from_le_bytes(record.payload()[6..8].try_into().unwrap());
+    records()
+        .filter(|r| r.kind() == kind::FILL)
+        .nth(id as usize)
+        .unwrap()
+        .payload()
+}
+
+fn assert_unfilled(book: &OpcPackage, fmt: FileFormat, cell: usize) {
+    if fmt == FileFormat::Xlsx {
+        let fill = resource(book, cell, b"fillId", b"fills", b"fill");
+        assert!(
+            fill.contains("patternFill")
+                && !fill.contains("solid")
+                && !fill.contains("Color")
+                && !fill.contains("gradientFill"),
+            "{fill}"
+        );
+    } else {
+        let fill = fill_record(book, cell);
+        assert_eq!(&fill[..4], &[0; 4]);
+    }
+}
+
+#[test]
+fn solid_fill_resets_to_no_pattern_in_stored_cells_and_ranges() {
+    for fmt in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let original = litchi_ops::create(fmt)
+            .unwrap()
+            .set(
+                "/Sheet1/B1:C2",
+                Props::new()
+                    .with(Key::wire("value"), 42)
+                    .with(Key::wire("fill"), "FF0000"),
+            )
+            .unwrap();
+        let bytes = original.to_bytes().unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            for (range, indices) in [
+                ("B1", &[0][..]),
+                ("B1:C1", &[0, 1]),
+                ("B1:B2", &[0, 2]),
+                ("B1:C2", &[0, 1, 2, 3]),
+            ] {
+                let cmd = format!(
+                    r#"[{{"command":"set","path":"/Sheet1/{range}","props":{{"fill":null}}}}]"#
+                );
+                let items =
+                    litchi_ops::batch::from_bytes(cmd.as_bytes(), &Default::default()).unwrap();
+                for batch in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let edit = file.batch(&items, batch).unwrap();
+                    let saved = package(edit.file());
+                    for &i in indices {
+                        assert_unfilled(&saved, fmt, i);
+                    }
+                    let again = edit.file().batch(&items, batch).unwrap();
+                    assert!(again.patch().is_noop());
+                    assert_eq!(
+                        edit.patch()
+                            .inverse()
+                            .apply(edit.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        bytes
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_fill_reset_preserves_the_pattern_and_its_two_colours() {
+    for fmt in [FileFormat::Xlsb, FileFormat::Xlsx] {
+        let file = litchi_ops::create(fmt)
+            .unwrap()
+            .set(
+                "/Sheet1/A1:B1",
+                Props::new()
+                    .with(Key::wire("value"), 42)
+                    .with(Key::wire("fill"), "FF0000"),
+            )
+            .unwrap()
+            .set(
+                "/Sheet1/B1",
+                Props::from_wire([
+                    ("fillPattern", "darkGray"),
+                    ("fill", "AA0022"),
+                    ("fillBg", "00AAFF"),
+                ]),
+            )
+            .unwrap();
+        let before = package(&file);
+        let clear = Props::new().with(Key::wire("fill"), PropValue::Null);
+        assert_eq!(
+            file.set("/Sheet1/B1", &clear).unwrap().to_bytes().unwrap(),
+            file.to_bytes().unwrap(),
+            "{fmt:?}"
+        );
+        let changed = file.set("/Sheet1/A1:B1", clear).unwrap();
+        let after = package(&changed);
+        assert_unfilled(&after, fmt, 0);
+        if fmt == FileFormat::Xlsx {
+            let fill = resource(&before, 1, b"fillId", b"fills", b"fill");
+            assert!(
+                fill.contains("darkGray") && fill.contains("AA0022") && fill.contains("00AAFF")
+            );
+            assert_eq!(resource(&after, 1, b"fillId", b"fills", b"fill"), fill);
+        } else {
+            assert_eq!(fill_record(&after, 1), fill_record(&before, 1));
+        }
+    }
+}
+
+#[test]
+fn fill_resets_clear_the_solid_background_and_leave_explicit_patterns_alone() {
+    let sample = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    for fill in ["accent2+tint40", "FF0000-00FF00-45"] {
+        let painted = sample
+            .set("/Sheet1/A1", Props::from_wire([("fill", fill)]))
+            .unwrap();
+        let reset = painted
+            .set("/Sheet1/A1", Props::from_wire([("bg", PropValue::Null)]))
+            .unwrap();
+        assert_unfilled(&package(&reset), FileFormat::Xlsx, 0);
+    }
+    let painted = sample
+        .set(
+            "/Sheet1/A1",
+            Props::from_wire([
+                ("fill", "AA0022"),
+                ("fillPattern", "solid"),
+                ("fillBg", "DD0000"),
+            ]),
+        )
+        .unwrap();
+    let clear = Props::from_wire([("fill", PropValue::Null)]);
+    assert_unfilled(
+        &package(&painted.set("/Sheet1/A1", clear).unwrap()),
+        FileFormat::Xlsx,
+        0,
+    );
+    for reversed in [false, true] {
+        let mut values = [
+            ("fill", PropValue::Null),
+            ("fillPattern", "darkGray".into()),
+            ("fillBg", "00AAFF".into()),
+        ];
+        if reversed {
+            values.reverse();
+        }
+        let updated = painted.set("/Sheet1/A1", Props::from_wire(values)).unwrap();
+        let book = package(&updated);
+        let fill = resource(&book, 0, b"fillId", b"fills", b"fill");
+        assert!(
+            fill.contains("darkGray") && fill.contains("00AAFF") && !fill.contains("AA0022"),
+            "{fill}"
+        );
+    }
+}

@@ -350,6 +350,9 @@ top border. Reversing the order clears all the borders. On PPTX tables
 and cells, a named side such as `border.left` takes precedence over
 `border.all` in either order, including when you clear that side.
 
+On XLSX and XLSB cells and ranges, `--clear fill` removes a solid fill
+and leaves a non-solid pattern and both its colors intact.
+
 ```sh
 litchi set report.docx '/body/p[1]/r[1]' --clear bold --prop italic=true
 litchi batch report.docx --commands '[{"command":"set","path":"/body/tbl[1]/tr[1]","props":{"height":null,"header":null}}]'

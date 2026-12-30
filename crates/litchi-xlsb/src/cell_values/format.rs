@@ -79,8 +79,8 @@ pub struct Format {
     /// Whether sheet protection locks the cell.
     pub locked: Option<bool>,
     /// Foreground color. A color alone creates a solid fill unless a pattern exists.
-    /// On a patterned cell, `Some(None)` resets the foreground to automatic
-    /// and preserves the pattern and background.
+    /// A reset alone leaves a non-solid pattern and both its colors intact.
+    /// Repeat the pattern with `Some(None)` to reset its foreground to automatic.
     pub fill: Option<Option<u32>>,
     /// BIFF12 pattern (0–18), or `Some(None)` to remove the pattern.
     /// Repeating the current pattern preserves unspecified colors.
@@ -614,7 +614,9 @@ fn patch_fill(fill: &mut Vec<u8>, format: &Format) -> Result<()> {
         if format.fill_pattern == Some(None) {
             fill[..4].fill(0);
         }
-        if let Some(fg) = format.fill {
+        if let Some(fg) = format.fill
+            && (fg.is_some() || !patterned || format.fill_pattern.is_some())
+        {
             patch_color(field(fill, 4..12, "BrtFill")?, fg);
         }
         if let Some(bg) = format.fill_bg {
