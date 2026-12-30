@@ -8,7 +8,7 @@
 //!   `underline`, `size`, `color`, `font`) over the whole paragraph;
 //! - `set` on `/body/p[N]/r[M]`: text, character style and run formatting;
 //! - `add` and `remove` of ordinary body paragraphs and their runs,
-//!   `move_to` and `swap` of paragraphs.
+//!   `move_to` and `swap` of paragraphs, tables and rows.
 //!
 //! A formatting key whose value every selected run already reads as is not
 //! staged, so an assignment that changes nothing publishes the source handle
@@ -1664,7 +1664,7 @@ impl Doc {
         result
     }
 
-    /// Move one ordinary paragraph or section break.
+    /// Move a body paragraph, section break, table or row.
     pub(crate) fn move_to_with_limits<'p, 'q>(
         &self,
         path: PathArg<'p>,
@@ -1678,6 +1678,12 @@ impl Doc {
             if node.element_kind() == super::spec::Kind::Section {
                 return super::marks_write::section::move_break(&node, &nav, &placement, limits);
             }
+            if node.element_kind() == super::spec::Kind::Row {
+                return super::marks_write::table::moves::move_row(&node, &placement, limits);
+            }
+            if node.element_kind() == super::spec::Kind::Table {
+                return super::marks_write::table::moves::move_table(&node, &placement, limits);
+            }
             let from = paragraph_position(&node)?;
             let count = self.body_paragraph_count()?;
             let to = move_destination(self, from, count, &placement)?;
@@ -1690,8 +1696,7 @@ impl Doc {
         result
     }
 
-    /// Exchange two ordinary paragraphs, each keeping its runs and paragraph
-    /// formatting.
+    /// Exchange two paragraphs, tables or rows with their formatting.
     pub(crate) fn swap_with_limits<'p, 'q>(
         &self,
         left: PathArg<'p>,
@@ -1701,8 +1706,16 @@ impl Doc {
         self.check_source()?;
         let result = (|| {
             let nav = Nav::new(self);
-            let left = paragraph_position(&crate::path::resolve::get(&nav, &left)?)?;
-            let right = paragraph_position(&crate::path::resolve::get(&nav, &right)?)?;
+            let left = crate::path::resolve::get(&nav, &left)?;
+            let right = crate::path::resolve::get(&nav, &right)?;
+            if [left.element_kind(), right.element_kind()]
+                .into_iter()
+                .any(|kind| matches!(kind, super::spec::Kind::Row | super::spec::Kind::Table))
+            {
+                return super::marks_write::table::moves::swap(&left, &right, limits);
+            }
+            let left = paragraph_position(&left)?;
+            let right = paragraph_position(&right)?;
             limit(LimitKind::Operations, 2, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
             edit.swap_paragraphs(
