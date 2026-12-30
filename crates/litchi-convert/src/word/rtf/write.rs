@@ -928,6 +928,14 @@ impl Writer<'_, '_, '_> {
                 }
                 return self.loss(Category::Bookmarks);
             },
+            // A DOC reference can precede the end of its own range.
+            // RTF consumes the range when it reads the annotation. The first
+            // of the two markers clears the flag, the second writes the comment.
+            Inline::CommentReference { index, .. }
+                if self.res.ranged.contains(index) && self.res.referenced.remove(index) =>
+            {
+                return Ok(());
+            },
             Inline::CommentStart { index } => {
                 if self.res.ranged.contains(index) {
                     put!(self, "{{\\*\\atrfstart {index}}}");
@@ -937,6 +945,12 @@ impl Writer<'_, '_, '_> {
             Inline::CommentEnd { index } => {
                 if self.res.ranged.contains(index) {
                     put!(self, "{{\\*\\atrfend {index}}}");
+                    if !self.res.referenced.remove(index) {
+                        return self.inline(&Inline::CommentReference {
+                            index: *index,
+                            props: RunProps::default(),
+                        });
+                    }
                 }
                 return Ok(());
             },

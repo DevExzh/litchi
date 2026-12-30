@@ -581,3 +581,40 @@ fn rtf_cell_changes_stay_in_their_cell_on_rejection() {
     assert!(cell.contains("<w:delText>OLD</w:delText>"), "{cell}");
     assert!(cell.contains("<w:ins ") && cell.contains(">NEW<"), "{cell}");
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn two_comments_in_one_paragraph_reach_rtf_through_doc() {
+    let mut zip = litchi_opc::OpcPackage::from_bytes(REVIEW, Default::default()).unwrap();
+    let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>
+        <w:commentRangeStart w:id="0"/><w:r><w:t>One</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
+        <w:commentRangeStart w:id="1"/><w:r><w:t>Two</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>
+        </w:p></w:body></w:document>"#;
+    let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:comment w:id="0" w:author="Ada"><w:p><w:r><w:t>A</w:t></w:r></w:p></w:comment>
+        <w:comment w:id="1" w:author="Cy"><w:p><w:r><w:t>B</w:t></w:r></w:p></w:comment>
+        </w:comments>"#;
+    zip.replace_part_payloads(vec![
+        (
+            litchi_opc::PackURI::new("/word/document.xml").unwrap(),
+            document.into(),
+        ),
+        (
+            litchi_opc::PackURI::new("/word/comments.xml").unwrap(),
+            comments.into(),
+        ),
+    ])
+    .unwrap();
+    let mut bytes = Vec::new();
+    zip.write_to(&mut bytes).unwrap();
+    let binary = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    let output = convert(&binary.output, FileFormat::Rtf, &Options::new()).unwrap();
+    let file = litchi_rtf::Package::from_bytes(&output.output).unwrap();
+    let mut anchors: Vec<_> = file
+        .annotations()
+        .iter()
+        .map(|a| (a.position, a.range_end, a.text.as_ref()))
+        .collect();
+    anchors.sort_unstable();
+    assert_eq!(anchors, [(0, 3, "A"), (3, 6, "B")]);
+}
