@@ -15,7 +15,21 @@ fn label(xml: &str, docx: bool, nested: bool) -> (String, String) {
     let tree = Document::parse(xml).unwrap();
     let mut all = String::new();
     let mut visible = String::new();
-    for text in tree.descendants().filter(Node::is_text) {
+    // DOCX uses field delimiters for links containing tracked result runs.
+    let mut hyperlink = false;
+    let mut in_result = false;
+    for text in tree.descendants() {
+        if docx && text.has_tag_name("instrText") {
+            hyperlink = text
+                .text()
+                .is_some_and(|s| s.trim_start().starts_with("HYPERLINK"));
+        }
+        if docx && text.has_tag_name("fldChar") {
+            in_result = hyperlink && attr(text, "fldCharType") == Some("separate");
+        }
+        if !text.is_text() {
+            continue;
+        }
         let Some(parent) = text.parent_element() else {
             continue;
         };
@@ -23,7 +37,7 @@ fn label(xml: &str, docx: bool, nested: bool) -> (String, String) {
             continue;
         }
         let link = if docx { "hyperlink" } else { "a" };
-        if !(text.ancestors().any(|n| n.has_tag_name(link)) || nested && docx) {
+        if !(in_result || text.ancestors().any(|n| n.has_tag_name(link)) || nested && docx) {
             continue;
         }
         let hidden = if docx {
@@ -92,6 +106,9 @@ fn check(story: &str, outer: &str, result: &str, full: &str, shown: &str) {
                 .unwrap()
         };
         let xml = std::str::from_utf8(&xml).unwrap();
+        if target == FileFormat::Docx && result.contains(r"\deleted") {
+            assert!(xml.contains("<w:delText>Old</w:delText>"), "{xml}");
+        }
         let (all, visible) = label(xml, target == FileFormat::Docx, nested);
         assert_eq!(
             (all.as_str(), visible.as_str()),
@@ -119,12 +136,7 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "AC",
     ),
     ("", r"A{\object{\result {\v B}}}C", "ABC", "AC"),
-    (
-        "",
-        r"{\v A}{\deleted Old}{\revised New}",
-        "AOldNew",
-        "OldNew",
-    ),
+    ("", r"{\v A}{\deleted Old}{\revised New}", "ANew", "New"),
     ("", r"A{\cs2 B}C", "ABC", "AC"),
     ("", r"A{\cs3 B}C", "ABC", "AC"),
     (r"\cs2 ", r"S{\v0 A}T", "SAT", "A"),
