@@ -15279,7 +15279,7 @@
       "context": "add-from-related-content",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges."
+      "reason": "Copy blocks to the body, runs to paragraphs and rows within their table. Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges."
     },
     {
       "subject": "view",
