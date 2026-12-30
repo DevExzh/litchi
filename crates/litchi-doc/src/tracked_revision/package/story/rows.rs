@@ -16,6 +16,25 @@ impl StoryText {
 }
 
 impl RevisionEditor {
+    /// Update only the final row mark of a captured span. External property
+    /// lists belong to this candidate and are published with the splice.
+    pub(crate) fn install_row_layout(
+        &mut self,
+        text: &mut StoryText,
+        layout: Vec<u8>,
+        appended: &[u8],
+    ) -> Result<()> {
+        let (_, mark) = text
+            .paragraphs
+            .last_mut()
+            .ok_or_else(|| super::corrupted("missing row mark"))?;
+        *mark = layout;
+        if !appended.is_empty() {
+            self.data_mut().extend_from_slice(appended);
+        }
+        Ok(())
+    }
+
     /// Resolve the depth of a boundary in the staged pieces. A nested row can
     /// end in a CR or a bell, and its depth may be stored in the Data stream.
     pub(crate) fn table_depth_at_mark(&self, cp: u32) -> Result<u32> {

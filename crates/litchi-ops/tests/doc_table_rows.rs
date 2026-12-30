@@ -693,3 +693,141 @@ fn swapping_a_paragraph_and_table_has_one_diagnostic() {
         assert_eq!(forward.message(), reverse.message());
     }
 }
+
+#[test]
+fn transferred_word_rows_use_the_target_table_position() {
+    let bytes = include_bytes!("../../../test-data/word/tables/position-and-width.doc");
+    let doc = open_bytes(bytes.to_vec()).unwrap();
+    for (from, to, floating) in [(FIRST, OTHER, false), (DRINK, TABLE, true)] {
+        let moved = doc.move_to(from, Placement::inside(to).unwrap()).unwrap();
+        let saved = litchi_doc::Package::from_bytes(&moved.to_bytes().unwrap()).unwrap();
+        let tables = saved.document().tables().unwrap();
+        let target = &tables[0];
+        assert_eq!(target.iter_rows().len(), 2);
+        for row in target.iter_rows() {
+            assert_eq!(row.properties().unwrap().positioning.is_some(), floating);
+        }
+    }
+}
+
+fn placed_tables() -> File {
+    use litchi_doc::parts::tap::{
+        TableHorizontalAnchor, TableHorizontalPosition, TablePositioning, TableVerticalAnchor,
+        TableVerticalPosition,
+    };
+    use litchi_doc::writer::tap::{TableCell, TableRow};
+    let mut builder = litchi_doc::Builder::new();
+    for i in 0..5 {
+        let table = builder.add_table_in_flow(3, 1).unwrap();
+        for row in 0..3 {
+            let mut fmt = TableRow {
+                cells: vec![TableCell {
+                    width: 1400,
+                    ..Default::default()
+                }],
+                right_to_left: i == 1 || i == 4,
+                ..Default::default()
+            };
+            if i >= 2 {
+                fmt.positioning = Some(TablePositioning {
+                    vertical_anchor: TableVerticalAnchor::Paragraph,
+                    horizontal_anchor: TableHorizontalAnchor::Page,
+                });
+                fmt.horizontal_position = TableHorizontalPosition::Offset(i * 100);
+                fmt.vertical_position = TableVerticalPosition::Offset(i * 200);
+                fmt.distance_from_text_left = i as u16 * 10;
+                fmt.allow_overlap = i == 2;
+            }
+            builder.set_table_row_formatting(table, row, fmt).unwrap();
+            builder
+                .set_table_cell_text(table, row, 0, &format!("{i}/{row}"))
+                .unwrap();
+        }
+        builder.add_paragraph("gap").unwrap();
+    }
+    open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap()
+}
+
+fn check_placement(file: &File) {
+    let package = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let tables = package.document().tables().unwrap();
+    assert_eq!(tables.len(), 5);
+    for (i, t) in tables.iter().enumerate() {
+        for r in t.iter_rows() {
+            let p = r.properties().unwrap();
+            assert_eq!(p.right_to_left, i == 1 || i == 4, "table {i}");
+            assert_eq!(p.positioning.is_some(), i >= 2, "table {i}");
+            if i >= 2 {
+                assert_eq!(
+                    p.horizontal_position,
+                    litchi_doc::parts::tap::TableHorizontalPosition::Offset(i as i16 * 100)
+                );
+                assert_eq!(
+                    p.vertical_position,
+                    litchi_doc::parts::tap::TableVerticalPosition::Offset(i as i16 * 200)
+                );
+                assert_eq!(p.distance_from_text_left, i as u16 * 10);
+                assert_eq!(p.allow_overlap, i == 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn moved_and_swapped_rows_follow_destination_position_and_direction() {
+    let doc = placed_tables();
+    check_placement(&doc);
+    for i in 1..=5 {
+        let src = format!("/body/tbl[{i}]/tr[2]");
+        for j in (1..=5).filter(|j| *j != i) {
+            let dst = format!("/body/tbl[{j}]");
+            for (at, slot) in [(0, 1), (1, 2), (3, 3)] {
+                let place = Placement::inside_at(&dst, litchi_core::Position::new(at)).unwrap();
+                let moved = doc.move_to(&src, place).unwrap();
+                check_placement(&moved);
+                let swapped = doc.swap(&src, &format!("{dst}/tr[{slot}]")).unwrap();
+                check_placement(&swapped);
+            }
+        }
+    }
+}
+
+#[test]
+fn rows_take_the_destination_word_table_style() {
+    let mut doc = open_bytes(WORD.to_vec()).unwrap();
+    for style in ["TableGrid", "GridTable2Accent1"] {
+        let added = doc
+            .add(
+                "/body",
+                NewNode::wire("table")
+                    .with_props(Props::from_wire([("data", "One,Two;Three,Four")]))
+                    .unwrap(),
+            )
+            .unwrap();
+        doc = added
+            .file
+            .set(
+                added.path.to_string().as_str(),
+                Props::from_wire([("style", style)]),
+            )
+            .unwrap();
+    }
+    let styles = |doc: &File| {
+        let file = litchi_doc::Package::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+        file.document()
+            .tables()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|t| {
+                t.iter_rows()
+                    .map(|r| r.properties().unwrap().table_style_index.unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let old = styles(&doc);
+    assert_ne!(old[0][0], old[1][0]);
+    let swapped = doc.swap(DRINK, "/body/tbl[3]/tr[2]").unwrap();
+    assert_eq!(styles(&swapped), old);
+}

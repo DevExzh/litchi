@@ -1,10 +1,16 @@
 //! Relocate whole row marks with their text, formatting and field characters.
 
-use super::{COMPLEX, Edit, Error, Refusal, Result, rows};
+use super::{COMPLEX, Edit, Error, Refusal, Result, external, rows};
 use crate::body_text::stories;
 use crate::tracked_revision::{Splices, StorySlot, StoryText};
 use crate::{CpRange, Row, StoryBlock, StoryBlockKind, Table};
 use litchi_core::Position;
+
+enum Transfer {
+    MoveRow(u32),
+    SwapRows,
+    Tables { separator: Option<u32> },
+}
 
 impl Edit {
     pub(crate) fn move_table_row(&mut self, row: &Row, table: &Table, gap: Position) -> Result<()> {
@@ -18,12 +24,17 @@ impl Edit {
         {
             return Ok(());
         }
-        let (_, at) = self.row_insertion(table, gap)?;
+        let (template, at) = self.row_insertion(table, gap)?;
         if at == source.end {
             return Ok(());
         }
         rows::check_merge(row)?;
-        self.exchange_rows(source, CpRange { start: at, end: at }, None)
+        let mark = template.cp_range().ok_or(COMPLEX)?.end - 1;
+        self.exchange_rows(
+            source,
+            CpRange { start: at, end: at },
+            Transfer::MoveRow(mark),
+        )
     }
 
     pub(crate) fn swap_table_rows(&mut self, a: &Row, b: &Row) -> Result<()> {
@@ -32,7 +43,7 @@ impl Edit {
             rows::check_merge(a)?;
             rows::check_merge(b)?;
         }
-        self.exchange_rows(left, right, None)
+        self.exchange_rows(left, right, Transfer::SwapRows)
     }
 
     fn table_range(&self, table: &Table) -> Result<CpRange> {
@@ -47,7 +58,11 @@ impl Edit {
     }
 
     pub(crate) fn swap_tables(&mut self, a: &Table, b: &Table) -> Result<()> {
-        self.exchange_rows(self.table_range(a)?, self.table_range(b)?, None)
+        self.exchange_rows(
+            self.table_range(a)?,
+            self.table_range(b)?,
+            Transfer::Tables { separator: None },
+        )
     }
 
     pub(crate) fn move_table(&mut self, table: &Table, before: Option<&StoryBlock>) -> Result<()> {
@@ -72,12 +87,20 @@ impl Edit {
         } else {
             None
         };
-        self.exchange_rows(source, CpRange { start: at, end: at }, separator)
+        self.exchange_rows(
+            source,
+            CpRange { start: at, end: at },
+            Transfer::Tables { separator },
+        )
     }
 
     // An empty range denotes an insertion. Capture both sides in the
     // original coordinates, then splice from right to left in one editor.
-    fn exchange_rows(&mut self, a: CpRange, b: CpRange, separator: Option<u32>) -> Result<()> {
+    fn exchange_rows(&mut self, a: CpRange, b: CpRange, transfer: Transfer) -> Result<()> {
+        let separator = match transfer {
+            Transfer::Tables { separator } => separator,
+            _ => None,
+        };
         if a == b {
             return Ok(());
         }
@@ -103,7 +126,7 @@ impl Edit {
         let added = left.len() as usize + right.len() as usize + usize::from(separator.is_some());
         self.ensure_replacement_capacity(added)?;
         let mut editor = self.editor.table_candidate().map_err(Error::Invalid)?;
-        let capture = |range: CpRange| {
+        let mut capture = |range: CpRange, other: CpRange| -> Result<StoryText> {
             self.check_row_content(range)?;
             if range.is_empty() {
                 Ok(StoryText::default())
@@ -116,11 +139,18 @@ impl Edit {
                         end: range.start,
                     })?;
                 }
-                editor.capture_row(range).map_err(stories::anchored)
+                let mut text = editor.capture_row(range).map_err(stories::anchored)?;
+                let target = match transfer {
+                    Transfer::MoveRow(mark) => mark,
+                    Transfer::SwapRows => other.end - 1,
+                    Transfer::Tables { .. } => return Ok(text),
+                };
+                external::place_row(&mut editor, &mut text, range.end - 1, target)?;
+                Ok(text)
             }
         };
-        let first = capture(left)?;
-        let last = capture(right)?;
+        let first = capture(left, right)?;
+        let last = capture(right, left)?;
         let effects = editor.pending_effects.detach(left);
         let other = editor.pending_effects.detach(right);
         let mut work = Splices::default();

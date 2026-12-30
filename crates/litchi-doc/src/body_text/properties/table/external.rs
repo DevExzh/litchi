@@ -5,6 +5,7 @@ use super::{
     format_copy, op, overlaps, papx_body_without, put, records_of,
 };
 use crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY;
+use crate::tracked_revision::{RevisionEditor, StoryText};
 
 pub(super) const EXTERNAL: Error = Error::Refused(Refusal::ExternalTableProperties);
 const PRC_SIZE: std::ops::RangeInclusive<usize> = 10..=crate::writer::fkp::MAX_PRC_DATA_GRPPRL;
@@ -25,10 +26,7 @@ impl Storage {
     }
 }
 
-pub(super) fn row_mark(
-    editor: &crate::tracked_revision::RevisionEditor,
-    mark: u32,
-) -> Result<&[u8]> {
+pub(super) fn row_mark(editor: &RevisionEditor, mark: u32) -> Result<&[u8]> {
     if let Some(body) = editor.row_mark_properties(mark).map_err(Error::Invalid)? {
         return Ok(body);
     }
@@ -100,6 +98,99 @@ pub(super) struct RowProperties {
     // Original list and position of the sprmPTableProps operand.
     compatibility: Option<(Vec<u8>, usize)>,
     huge: bool,
+}
+
+// Word starts a new table when adjacent rows disagree on positioning,
+// direction or style. Preserve the grid, direct formatting and unknown
+// records of the incoming row. The style must precede direct overrides.
+fn table_setting(code: u16) -> bool {
+    use op::*;
+    matches!(
+        code,
+        SPRM_T_ISTD
+            | SPRM_T_TLP
+            | SPRM_T_F_BI_DI
+            | SPRM_T_F_BI_DI90
+            | SPRM_T_PC
+            | SPRM_T_DXA_ABS
+            | SPRM_T_DYA_ABS
+            | SPRM_T_DXA_FROM_TEXT
+            | SPRM_T_DYA_FROM_TEXT
+            | SPRM_T_DXA_FROM_TEXT_RIGHT
+            | SPRM_T_DYA_FROM_TEXT_BOTTOM
+            | SPRM_T_F_NO_ALLOW_OVERLAP
+            | SPRM_T_F_CANT_OVERLAP
+    )
+}
+
+fn settings(body: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for r in records_of(body)?.iter().filter(|r| table_setting(r.opcode)) {
+        out.extend_from_slice(&body[r.offset..r.offset + r.size]);
+    }
+    Ok(out)
+}
+
+fn inherit(body: &mut Vec<u8>, template: &[u8]) -> Result<bool> {
+    let target = settings(template)?;
+    if settings(body)? == target {
+        return Ok(false);
+    }
+    let mut out = Vec::with_capacity(body.len() + target.len());
+    let mut first = true;
+    for r in records_of(body)?.iter() {
+        if first && (r.opcode >> 10) & 7 == 5 {
+            out.extend_from_slice(&target);
+            first = false;
+        }
+        if !table_setting(r.opcode) {
+            out.extend_from_slice(&body[r.offset..r.offset + r.size]);
+        }
+    }
+    if first {
+        return Err(EXTERNAL);
+    }
+    *body = out;
+    Ok(true)
+}
+
+pub(super) fn place_row(
+    editor: &mut RevisionEditor,
+    text: &mut StoryText,
+    source: u32,
+    target: u32,
+) -> Result<()> {
+    let before = row_mark(editor, source)?;
+    let mut data = Data {
+        source: editor.data(),
+        appended: Vec::new(),
+    };
+    let mut row = RowProperties::read(before, data.source)?;
+    let dest = RowProperties::read(row_mark(editor, target)?, data.source)?;
+    let mut changed = inherit(&mut row.primary, &dest.primary)?;
+    if let Some((inline, at)) = &mut row.compatibility {
+        let old = dest
+            .compatibility
+            .as_ref()
+            .map_or(&dest.primary, |(list, _)| list);
+        if changed {
+            inline[*at..*at + 4].copy_from_slice(&data.append(&row.primary)?);
+        }
+        changed |= inherit(inline, old)?;
+    }
+    if !changed {
+        return Ok(());
+    }
+    let list = row.compatibility.map_or(row.primary, |(list, _)| list);
+    let mut layout = before[..2].to_vec();
+    let overflow = layout == [0, 0] && list.len() + 2 > super::super::MAX_PAPX_BYTES;
+    layout.extend(RowProperties::store(row.huge || overflow, &mut data, list)?);
+    if layout.len() > super::super::MAX_PAPX_BYTES {
+        return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+    }
+    editor
+        .install_row_layout(text, layout, &data.appended)
+        .map_err(Error::Invalid)
 }
 
 fn check_mark(prefix: &[u8], body: &[u8]) -> Result<()> {
