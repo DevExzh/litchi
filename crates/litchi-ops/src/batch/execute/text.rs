@@ -18,6 +18,7 @@ pub(super) fn add_text_props<'a>(
     ) {
         use crate::format::odt::{Kind, write};
         match write::add_kind(kind) {
+            Some(Kind::Heading) => return Ok(inline_text_props(props)),
             Some(Kind::Comment) => {
                 if let Some(edit) = _edit
                     && edit.legacy_odt_marks()?
