@@ -443,8 +443,10 @@ With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
 Removing a body paragraph, run, table or row also removes pictures,
-charts, embedded files and notes that lose their last reference. Setting
-`text` can keep these objects in their runs. To delete a picture while
+charts and embedded files that lose their last reference. Content that
+holds a footnote or endnote reference cannot be removed this way. Remove
+the note first, or track the deletion and accept it. Setting `text` can
+keep these objects in their runs. To delete a picture while
 keeping its paragraph, remove the picture directly, for example with
 `litchi remove draft.docx '/body/p[3]/picture[1]'`.
 
