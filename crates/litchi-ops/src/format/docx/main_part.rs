@@ -118,6 +118,7 @@ impl Docx {
             operations,
             review || !stories.is_empty(),
             stories,
+            budget,
         )
     }
 
@@ -129,6 +130,47 @@ impl Docx {
         )
     }
 
+    /// Native main-story edits usually publish their own result directly.
+    /// Reconcile only edits that can discard an anchor. A native graph
+    /// operation already maintains its own relationships and resources.
+    pub(super) fn release_removed_content(
+        &self,
+        patch: &litchi_docx::document::Patch,
+        operations: usize,
+        budget: Option<usize>,
+    ) -> Result<Option<Commit>> {
+        use litchi_docx::document::Operation;
+        let mut check = false;
+        for op in patch.operations() {
+            match op {
+                Operation::ChangeGraph { .. }
+                | Operation::InsertTransferredParagraph { .. }
+                | Operation::RemoveTransferredParagraph { .. } => return Ok(None),
+                Operation::RemoveParagraphFragment { xml, .. }
+                | Operation::RemoveElement { xml, .. }
+                | Operation::RemoveRun { xml, .. } => check |= released(xml, &[]),
+                Operation::ReplaceElement { before, after, .. } => check |= released(before, after),
+                // Direct text-slot edits retain non-text run children.
+                Operation::ReplaceCellText { .. } | Operation::ReplaceCellParagraphText { .. } => {
+                    check = true
+                },
+                _ => {},
+            }
+        }
+        if !check || !released(patch.source().xml_bytes(), patch.target().xml_bytes()) {
+            return Ok(None);
+        }
+        self.publish_parts(
+            patch.source().shared_xml()?,
+            patch.target().shared_xml()?,
+            operations,
+            false,
+            Vec::new(),
+            budget.unwrap_or(usize::MAX),
+        )
+        .map(Some)
+    }
+
     // Keep the OPC graph publication shared across the different edit closures.
     fn publish_parts(
         &self,
@@ -137,10 +179,22 @@ impl Docx {
         operations: usize,
         review: bool,
         stories: Vec<StoryEdit>,
+        budget: usize,
     ) -> Result<Commit> {
+        // Pending deletions still own their content. Promote a source
+        // only when an edit actually discards an object or note reference.
+        let released_stories: Vec<_> = stories
+            .iter()
+            .filter(|part| released(&part.before, &part.after))
+            .map(|part| &part.name)
+            .collect();
+        let release = released(&before, &after) || !released_stories.is_empty();
+        let mut cleanup = None;
         let next = match self.owner() {
             DocxOwner::Source(package)
-                if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
+                if !release
+                    && self.signature()
+                        != crate::format::signature::Signature::RemovalAuthorized =>
             {
                 if !review {
                     package.check_document_edit_policy()?;
@@ -162,12 +216,11 @@ impl Docx {
                 let package =
                     if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
                         self.unsigned_package()?
-                    } else if let DocxOwner::Eager(package) = owner {
-                        package.clone()
                     } else {
-                        return Err(super::element::refusal(
-                            "the main-document editor requires its own package",
-                        ));
+                        match owner {
+                            DocxOwner::Eager(package) => package.clone(),
+                            DocxOwner::Source(source) => self.promoted(source)?,
+                        }
                     };
                 if !review {
                     package.check_document_edit_policy()?;
@@ -184,9 +237,52 @@ impl Docx {
                         .get_part_mut(&part.name)?
                         .set_blob_shared(part.after.clone());
                 }
-                self.adopt_eager_package(edit.commit()?.into_package())
+                if release {
+                    let options =
+                        litchi_docx::document::EditOptions::default().max_snapshot_bytes(budget);
+                    let commit = edit.commit_review(&released_stories, options)?;
+                    let diagnostics = commit.diagnostics();
+                    let (package, patch) = commit.into_parts();
+                    let file = self.adopt_eager_package(package);
+                    cleanup = Some(Commit::from_parts(file.clone(), patch, diagnostics));
+                    file
+                } else {
+                    self.adopt_eager_package(edit.commit()?.into_package())
+                }
             },
         };
-        Ok(Commit::from_main(next, before, after, operations).with_stories(stories))
+        let commit = Commit::from_main(next, before, after, operations).with_stories(stories);
+        Ok(match cleanup {
+            Some(parts) => commit.with_parts(parts),
+            None => commit,
+        })
     }
+}
+
+fn released(before: &[u8], after: &[u8]) -> bool {
+    fn count(xml: &[u8], tag: &[u8]) -> usize {
+        memchr::memmem::find_iter(xml, tag)
+            .filter(|&at| {
+                at > 0
+                    && matches!(xml[at - 1], b':' | b'<')
+                    && xml
+                        .get(at + tag.len())
+                        .is_some_and(|c| c.is_ascii_whitespace() || matches!(c, b'/' | b'>'))
+            })
+            .count()
+    }
+    [
+        b"drawing".as_slice(),
+        b"imagedata",
+        b"object",
+        b"headerReference",
+        b"footerReference",
+        b"footnoteReference",
+        b"endnoteReference",
+    ]
+    .iter()
+    .any(|tag| {
+        let existing = count(before, tag);
+        existing > 0 && existing > count(after, tag)
+    })
 }
