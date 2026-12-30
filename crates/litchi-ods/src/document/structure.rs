@@ -47,7 +47,15 @@ impl Edit {
 
     pub(super) fn sheet_results(&self, bytes: Vec<u8>) -> litchi_core::Result<Vec<u8>> {
         let xml = self.package.content_xml();
-        if !xml.contains(":formula") || bytes == *self.candidate {
+        if !xml.contains(":formula")
+            || bytes == *self.candidate
+            || self.steps.is_empty()
+                && self
+                    .before
+                    .workbook
+                    .get()
+                    .is_some_and(shift::results::stable_tabs)
+        {
             return Ok(bytes);
         }
         let after =

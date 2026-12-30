@@ -1,7 +1,7 @@
 //! Invalidate results against the final grid, after repeated cells have split
 //! and after sheet names and positions have been published.
 
-use super::{Area, Change, Grid, Result, Results, TABLE, pieces, sf};
+use super::{Area, Change, Grid, Result, Results, Scan, TABLE, pieces, sf};
 use crate::advanced::{OFFICE, children, one};
 use crate::worksheet::Sheet;
 
@@ -38,7 +38,6 @@ impl Input {
 
 // The worksheet pass already decoded the formulas and their name catalogs.
 pub(crate) fn independent(book: &crate::Workbook, sheets: &[Sheet], writes: &[Input]) -> bool {
-    use crate::names::Definition;
     let Some(first) = writes.first() else {
         return true;
     };
@@ -56,6 +55,16 @@ pub(crate) fn independent(book: &crate::Workbook, sheets: &[Sheet], writes: &[In
             bounds.hi[i] = bounds.hi[i].max(w.at[i]);
         }
     }
+    check(book, sheets, Scan::Inputs(bounds))
+}
+
+/// Whether changing the sheet list cannot affect any formula in this workbook.
+pub(crate) fn stable_tabs(book: &crate::Workbook) -> bool {
+    check(book, book.sheets(), Scan::Sheets)
+}
+
+fn check(book: &crate::Workbook, sheets: &[Sheet], scan: Scan) -> bool {
+    use crate::names::Definition;
     let mut tracker = Results {
         moved: true,
         ..Results::default()
@@ -107,7 +116,7 @@ pub(crate) fn independent(book: &crate::Workbook, sheets: &[Sheet], writes: &[In
     let mut pending = Vec::new();
     let mut dynamic = Vec::new();
     tracker.scan(
-        super::Scan::Inputs(bounds),
+        scan,
         Change::Reorder,
         &mut Vec::new(),
         &mut std::collections::HashMap::new(),
@@ -371,4 +380,12 @@ fn unrelated_named_input_skips_the_splice_scan() {
         let saved = edit.commit().unwrap().package().workbook().unwrap();
         assert_eq!(saved.sheets()[0].cell(0, 3).unwrap().text, "");
     }
+}
+
+#[test]
+fn adding_an_unused_sheet_skips_the_splice_scan() {
+    let mut edit = named_book().edit().unwrap();
+    FULL_SCANS.set(0);
+    edit.append_sheet(&Sheet::new("Extra").unwrap()).unwrap();
+    assert_eq!(FULL_SCANS.get(), 0);
 }

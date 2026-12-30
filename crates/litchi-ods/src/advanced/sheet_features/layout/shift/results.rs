@@ -2,7 +2,7 @@
 //! reads the tags. A repeated run and a matrix each have a single owner.
 
 mod changes;
-pub(crate) use changes::{Input, independent, refresh};
+pub(crate) use changes::{Input, independent, refresh, stable_tabs};
 
 use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
 use crate::codec::formula::pieces::pieces;
@@ -26,6 +26,7 @@ impl Area {
 enum Scan {
     Splice,
     Inputs(Area),
+    Sheets,
 }
 
 struct Formula<'a> {
@@ -489,6 +490,14 @@ impl Results<'_> {
                     };
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
+                    if matches!(scan, Scan::Sheets)
+                        && (matches!(short_name, Some("SHEET" | "SHEETS"))
+                            || matches!(call, Cell | Indirect)
+                            || formula_text)
+                    {
+                        pending.push(index);
+                        return expressions;
+                    }
                     if change.rows().is_none() {
                         // A single literal A1 address is an ordinary input.
                         // Concatenation, a name or a mode flag can change
@@ -641,8 +650,10 @@ impl Results<'_> {
                 }
                 // During the preliminary check a single possible reader
                 // suffices. Leave the reverse index to the splice planner.
-                if let Scan::Inputs(bounds) = scan {
-                    if area.sheet != last || area.overlaps(bounds) {
+                if !matches!(scan, Scan::Splice) {
+                    if area.sheet != last
+                        || matches!(scan, Scan::Inputs(bounds) if area.overlaps(bounds))
+                    {
                         pending.push(index);
                         return expressions;
                     }
