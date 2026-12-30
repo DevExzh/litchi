@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
 - DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Removing or moving the last block out of a content control leaves a paragraph inside it. This also fixes a bug in the document body that prevented Word from opening the file. Moved tables keep their namespace bindings, and tables added or moved to the end of a cell get a trailing paragraph.
 - In DOCX files, `litchi set` can track text and formatting edits on runs and paragraphs, including changes made with find and replace.
 - `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
@@ -996,6 +997,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
 - ODS cell and sheet edits clear outdated results while preserving unrelated conditional sums, averages, matrix results and external references. Atomic cell batches report the failing command.

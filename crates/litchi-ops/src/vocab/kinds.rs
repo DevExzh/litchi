@@ -96,7 +96,7 @@ element_kinds! {
     Media => "media",
     /// The `mergeCell` element (numbers, ods, xls, xlsb, xlsx).
     MergeCell => "mergeCell",
-    /// The `metadata` element (odi, odm, odt, oth).
+    /// The `metadata` element (doc, docx, keynote, numbers, odb, odc, odf, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx).
     Metadata => "metadata",
     /// The `model3d` element (ppt, pptx).
     Model3d => "model3d",

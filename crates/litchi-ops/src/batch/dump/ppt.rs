@@ -244,6 +244,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     );
     tables.write_merged(out, &mut history, &mut losses);
     losses.warn(out);
+    super::metadata::emit(out, source, history.total());
     file.check_source()
 }
 
