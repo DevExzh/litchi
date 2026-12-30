@@ -140,17 +140,8 @@ impl Caches {
         let bytes = &source.inner.workbook_stream;
         let records = raw_records(bytes)?;
         let bounds = bound_sheets_in(bytes, &records)?;
-        let xti = extern_sheets(bytes, &records)?;
-        let mut scan = Scan {
-            results: results::Results::for_writes(&bounds, renamed),
-            band: Band {
-                area: Area::cell(0, 256),
-                vertical: true,
-                insert: true,
-            },
-            depth: 0,
-            shifts,
-        };
+        let mut scan = Scan::for_writes(&bounds, renamed);
+        scan.shifts = shifts;
         // The inverse runs in destination tab order. Keep its saved values
         // keyed by destination index even when the substreams are reordered.
         if let Some(kind) = tabs {
@@ -180,10 +171,38 @@ impl Caches {
             let tab = source.inner.sheets[sheet].workbook_index;
             scan.results.write(tab, cell, formula, presence);
         }
+        scan.collect_writes(bytes, &records)?;
+        Self::prepare(
+            source,
+            scan,
+            None,
+            edit.restore_results.as_deref(),
+            &records,
+            &bounds,
+        )
+    }
+}
+
+impl Scan {
+    fn for_writes(bounds: &[BoundSheet], renamed: Vec<usize>) -> Self {
+        Self {
+            results: results::Results::for_writes(bounds, renamed),
+            band: Band {
+                area: Area::cell(0, 256),
+                vertical: true,
+                insert: true,
+            },
+            depth: 0,
+            shifts: BTreeMap::new(),
+        }
+    }
+
+    fn collect_writes(&mut self, bytes: &[u8], records: &[RawRecord]) -> Result<()> {
+        let xti = extern_sheets(bytes, records)?;
         for (i, rec) in records.iter().enumerate() {
             let p = &bytes[rec.start + 4..rec.end];
-            scan.begin(i, rec, p, &xti)?;
-            if scan.depth != 1 {
+            self.begin(i, rec, p, &xti)?;
+            if self.depth != 1 {
                 continue;
             }
             let tokens = match rec.kind {
@@ -198,18 +217,11 @@ impl Caches {
                 _ => continue,
             };
             if let Some((row, col)) = formula_anchor(tokens) {
-                scan.anchor(row, col);
-            } else if !tokens.is_empty() && scan.results.scan(tokens, &xti, scan.band).is_none() {
-                scan.results.unknown();
+                self.anchor(row, col);
+            } else if !tokens.is_empty() && self.results.scan(tokens, &xti, self.band).is_none() {
+                self.results.unknown();
             }
         }
-        Self::prepare(
-            source,
-            scan,
-            None,
-            edit.restore_results.as_deref(),
-            &records,
-            &bounds,
-        )
+        Ok(())
     }
 }

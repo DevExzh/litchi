@@ -271,6 +271,31 @@ pub(crate) fn shift_cells(
         return Ok(());
     }
     let strings = results.invalidate(band, workbook, &records);
+    rebuild_sheets(workbook, &bounds, &strings, tab, Some(target), band)?;
+    if !band.insert
+        && let Some(sst) = records.iter().find(|r| r.kind == super::super::SST)
+    {
+        let total = raw_records(workbook)?
+            .iter()
+            .filter(|r| r.kind == LABEL_SST)
+            .count() as u32;
+        let p = workbook
+            .get_mut(sst.start + 4..sst.end)
+            .and_then(|p| p.get_mut(..4))
+            .ok_or_else(|| refused("invalid XLS shared string table"))?;
+        p.copy_from_slice(&total.to_le_bytes());
+    }
+    Ok(())
+}
+
+fn rebuild_sheets(
+    workbook: &mut Vec<u8>,
+    bounds: &[BoundSheet],
+    strings: &[usize],
+    tab: usize,
+    target: Option<std::ops::Range<usize>>,
+    band: Band,
+) -> Result<()> {
     let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
     positions.sort_unstable();
     positions.push(workbook.len());
@@ -279,7 +304,7 @@ pub(crate) fn shift_cells(
     let mut replacements = Vec::new();
     for pair in positions.windows(2).rev() {
         let range = pair[0]..pair[1];
-        let current = range == target;
+        let current = target.as_ref() == Some(&range);
         if !current
             && !strings
                 .get(strings.partition_point(|&n| n < range.start))
@@ -308,21 +333,7 @@ pub(crate) fn shift_cells(
         )?;
         replacements.push((range.start, range.end, replacement));
     }
-    replace_ranges_and_adjust_bounds(workbook, &replacements)?;
-    if !band.insert
-        && let Some(sst) = records.iter().find(|r| r.kind == super::super::SST)
-    {
-        let total = raw_records(workbook)?
-            .iter()
-            .filter(|r| r.kind == LABEL_SST)
-            .count() as u32;
-        let p = workbook
-            .get_mut(sst.start + 4..sst.end)
-            .and_then(|p| p.get_mut(..4))
-            .ok_or_else(|| refused("invalid XLS shared string table"))?;
-        p.copy_from_slice(&total.to_le_bytes());
-    }
-    Ok(())
+    replace_ranges_and_adjust_bounds(workbook, &replacements)
 }
 
 #[cfg(test)]
