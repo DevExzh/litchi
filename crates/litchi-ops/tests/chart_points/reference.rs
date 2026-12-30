@@ -183,3 +183,131 @@ fn a_warning_skips_the_alias_and_still_changes_the_title() {
         }
     }
 }
+
+fn replace_xml(file: &File, change: impl Fn(&str) -> String) -> File {
+    use std::io::Write;
+    let mut input = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut part = input.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        if name.ends_with("/charts/chart1.xml") {
+            let mut xml = String::new();
+            part.read_to_string(&mut xml).unwrap();
+            output
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            output.write_all(change(&xml).as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(part).unwrap();
+        }
+    }
+    open_bytes(output.finish().unwrap().into_inner()).unwrap()
+}
+
+fn column(format: FileFormat) -> (File, String) {
+    let mut blank = create(format).unwrap();
+    let parent = match format {
+        FileFormat::Pptx => {
+            blank = blank
+                .add(
+                    "/",
+                    NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+                )
+                .unwrap()
+                .file;
+            "/slide[1]"
+        },
+        FileFormat::Docx => {
+            blank = blank
+                .add(
+                    "/body",
+                    NewNode::wire("paragraph").prop(Key::wire("text"), "Sales"),
+                )
+                .unwrap()
+                .file;
+            "/body/p[1]"
+        },
+        _ => "/Sheet1",
+    };
+    let added = blank
+        .add(
+            parent,
+            NewNode::wire("chart")
+                .prop(Key::wire("categories"), "A,B,C")
+                .prop(Key::wire("data"), "Sales:1,4,2"),
+        )
+        .unwrap();
+    (added.file, added.path.to_string())
+}
+
+const HOSTS: [FileFormat; 4] = [
+    FileFormat::Xlsx,
+    FileFormat::Xlsb,
+    FileFormat::Docx,
+    FileFormat::Pptx,
+];
+
+#[test]
+fn target_reuses_signed_plot_axes() {
+    let signed =
+        open_bytes(include_bytes!("../../../../test-data/ooxml/pptx/line-chart.pptx").to_vec())
+            .unwrap();
+    let original = xml(&signed);
+    let ids = original
+        .split("<c:axId val=\"")
+        .skip(1)
+        .take(2)
+        .map(|s| s.split_once('"').unwrap().0)
+        .collect::<Vec<_>>();
+    assert!(ids.iter().all(|v| v.starts_with('-')));
+    let check_axes = |file: &File| {
+        let text = xml(file);
+        for id in &ids {
+            assert_eq!(
+                text.matches(&format!("<c:axId val=\"{id}\"")).count(),
+                3,
+                "{id}"
+            );
+        }
+    };
+    let target = |path: &str| set(path, &[("refline", "3")]);
+    check_axes(signed.apply(target("/slide[1]/chart[1]")).unwrap().file());
+    // Other signed-axis examples use unsupported plot families. Never
+    // create a line with dangling identifiers in these files either.
+    for bytes in [
+        include_bytes!("../../../../test-data/ooxml/pptx/radar-chart.pptx").as_slice(),
+        include_bytes!("../../../../test-data/ooxml/pptx/scatter-chart.pptx").as_slice(),
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        let err = file.apply(target("/slide[1]/chart[1]")).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("refline"))
+        );
+    }
+    for format in HOSTS {
+        let (file, path) = column(format);
+        let source = replace_xml(&file, |x| {
+            x.replace("500000001", ids[0]).replace("500000002", ids[1])
+        });
+        let added = source.apply(target(&path)).unwrap();
+        check_axes(added.file());
+        let updated = added
+            .file()
+            .apply(set(&path, &[("series1.values", "4,5,6")]))
+            .unwrap();
+        check_axes(updated.file());
+        let plain = source
+            .apply(set(&path, &[("series1.values", "4,5,6")]))
+            .unwrap();
+        assert_eq!(
+            xml(updated
+                .file()
+                .apply(set(&path, &[("refline", "none")]))
+                .unwrap()
+                .file()),
+            xml(plain.file())
+        );
+    }
+}

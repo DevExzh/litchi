@@ -26,11 +26,42 @@ fn unsupported() -> Error {
     Error::Invalid("the chart cannot hold a separate reference line on its primary axes".into())
 }
 
+fn axis_ids(xml: &[u8], doc: &Document) -> Result<[Vec<u8>; 2]> {
+    let plot = doc.plot_area()?;
+    let source = doc
+        .direct(plot)
+        .find(|&i| {
+            let n = doc.node(i);
+            n.local.ends_with(b"Chart") && doc.matches_namespace(n, C)
+        })
+        .ok_or_else(unsupported)?;
+    let axes = doc.children(source, b"axId", C);
+    let [a, b] = axes.as_slice() else {
+        return Err(unsupported());
+    };
+    let read = |&id: &usize| {
+        let raw = doc
+            .attribute_from(xml, id, b"val")?
+            .ok_or_else(unsupported)?;
+        let digits = raw.trim_ascii();
+        if !digits
+            .strip_prefix(b"-")
+            .unwrap_or(digits)
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            return Err(unsupported());
+        }
+        Ok(digits.to_vec())
+    };
+    Ok([read(a)?, read(b)?])
+}
+
 impl ReferenceLine {
     /// Series identity reserved for the auxiliary line.
     pub const ID: &'static str = "{4C495443-4849-4000-8000-5245464C494E}";
 
-    fn group(&self, chart: &Chart, doc: &Document, room: usize) -> Result<Vec<u8>> {
+    fn group(&self, xml: &[u8], chart: &Chart, doc: &Document, room: usize) -> Result<Vec<u8>> {
         validation::validate_text(&self.label, "reference label")?;
         let groups = &chart.plot_area.type_groups;
         let first = groups.first().ok_or_else(unsupported)?;
@@ -98,6 +129,29 @@ impl ReferenceLine {
         )?;
         let open = b"<c:lineChart".len();
         bytes.splice(open..open, binding.bytes());
+        // The model stores axis identifiers as u32, but Office also compares
+        // their spelling. A negative identifier must stay negative here.
+        let axis = axis_ids(xml, doc)?;
+        if axis.iter().any(|v| v.starts_with(b"-")) {
+            let mut text = String::from_utf8(bytes).map_err(|_| unsupported())?;
+            for (id, raw) in first.common().axis_ids.iter().zip(axis) {
+                let signed = std::str::from_utf8(&raw).map_err(|_| unsupported())?;
+                if signed.starts_with('-') {
+                    text = text.replace(
+                        &format!(r#"<c:axId val="{id}"/>"#),
+                        &format!(r#"<c:axId val="{signed}"/>"#),
+                    );
+                }
+            }
+            bytes = text.into_bytes();
+            if bytes.len() > room {
+                return Err(Error::limit(
+                    crate::LimitKind::OutputBytes,
+                    bytes.len(),
+                    room,
+                ));
+            }
+        }
         Ok(bytes)
     }
 
@@ -128,7 +182,7 @@ impl ReferenceLine {
         insert_at(
             xml,
             doc.node(last).end,
-            &self.group(chart, &doc, maximum.saturating_sub(xml.len()))?,
+            &self.group(xml, chart, &doc, maximum.saturating_sub(xml.len()))?,
         )
     }
 
