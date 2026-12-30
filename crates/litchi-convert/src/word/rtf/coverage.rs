@@ -389,15 +389,18 @@ impl MainStory {
         }
     }
 
-    fn body_paragraph(&mut self, deleted: bool) {
+    fn body_paragraph(&mut self, deleted: bool, hidden: bool) {
         // Definitions of a row that never started have no table.
         self.emit(|m| &mut m.table, |_| Location::Document);
         self.row_definition = false;
         if std::mem::take(&mut self.finished_rows) {
-            // This mark closes the table instead of ending a paragraph.
             self.row_cells = false;
-            self.emit(|m| &mut m.body, |_| Location::Document);
-        } else if !deleted {
+            if hidden {
+                self.emit(|m| &mut m.body, |_| Location::Document);
+                return;
+            }
+        }
+        if !deleted {
             self.locate(|m| &mut m.body, self.paragraphs);
             self.paragraphs += 1;
             self.trailing = false;
@@ -572,7 +575,8 @@ impl Tracker {
                 self.main.end_paragraph(owner, owner == Owner::Table);
                 if owner == Owner::Body {
                     if name == "par" {
-                        self.main.body_paragraph(self.state.deleted);
+                        self.main
+                            .body_paragraph(self.state.deleted, self.state.hidden);
                     } else {
                         self.main.locate(|m| &mut m.body, self.main.paragraphs);
                     }
