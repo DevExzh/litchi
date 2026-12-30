@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC paragraphs, rows and tables can be moved, copied or removed with their comments, notes, fields and pictures. Moves preserve bookmarks, and transferred rows follow the destination’s alignment and indentation.
 - Binary PPT slide copies can override the title, body and compatible layout. Slides saved by PowerPoint 2007 or later cannot be duplicated yet. Removing slides updates jumps and custom shows with warnings, and setting a background creates a missing rectangle.
 - XLS supports editing shared formulas with more than 255 cells, shifting cells through shared formulas and deleting complete array or what-if table outputs while closing the gap.
 - Removing a PPTX slide updates jumps on slides, layouts, masters and notes pages, and reports affected drawings, zooms, shows and sections. Moving or swapping slides preserves numbered ranges and presentation extensions.
