@@ -1921,7 +1921,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 21] = [
+static XLSB_WRITE_GAPS: [GapSpec; 20] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2013,16 +2013,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 21] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
         reason: "A surviving formula or link still refers to this sheet, so update the reference first.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Cell,
-            context: "formula-groups",
-        },
-        code: Code::UnsupportedType,
-        follow_up: "XLSB dependency-aware formula-group removal",
-        reason: "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel.",
     },
     GapSpec {
         subject: Subject::Operation {

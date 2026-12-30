@@ -555,12 +555,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             data.remove(tab).map(drop)
         },
-        ("remove", "cell", "formula-groups") => {
-            // The first formula is independent. The shared group starts at A2.
-            fixture("libreoffice-core/sc/qa/unit/data/xlsb/shared_formula.xlsb")
-                .remove("/sheet[1]/A2")
-                .map(drop)
-        },
         ("set", "cell", "fill-replacement-opaque-content") => {
             let data = xml(
                 &set(f, a, &["fill=FF0000"]),

@@ -6488,15 +6488,6 @@
       "subject": "operation",
       "verb": "remove",
       "element": "cell",
-      "context": "formula-groups",
-      "code": "unsupported_type",
-      "followUp": "XLSB dependency-aware formula-group removal",
-      "reason": "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "cell",
       "context": "unmodeled-cell-records",
       "code": "unsupported_capability",
       "followUp": "XLSB additional native cell-record families",
