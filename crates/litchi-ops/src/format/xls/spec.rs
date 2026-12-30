@@ -608,9 +608,9 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         Code::UnsupportedCapability,
         "remove",
         "cell",
-        "native-dependency-closure",
-        "XLS dependency-complete cell removal",
-        "A formula cell cannot be removed independently, so replace its value or edit the formula in Excel.",
+        "formula-groups",
+        "Select the entire range named in the error.",
+        "Excel requires the entire output range when removing an array or a what-if data table.",
     ),
     operation_gap(
         Code::InvalidValue,
@@ -621,12 +621,12 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "Font colors outside the workbook palette cannot be applied, so choose a palette color.",
     ),
     operation_gap(
-        Code::UnsupportedCapability,
+        Code::UnsupportedProperty,
         "set",
         "cell",
         "existing-formula-cells",
-        "XLS dependency-aware formula replacement",
-        "Shared, array and data table formulas cannot be edited one cell at a time, so change the whole group in Excel.",
+        "Select the entire range named in the error.",
+        "Excel requires the entire output range when changing an array or a what-if data table.",
     ),
     operation_gap(
         Code::UnsupportedCapability,
