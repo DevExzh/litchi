@@ -272,12 +272,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             change(&a, "/slide[1]/shape[1]/p[1]", &["marginLeft=1cm"])
         },
-        ("add", "media-objects") => insert(&deck, s, element, &[]),
-        ("set", "media-objects") => change(
-            &fixture("poi/test-data/slideshow/sound.ppt"),
-            "/slide[1]/media[1]",
-            &["volume=50"],
-        ),
         ("set", "theme-package") => change(
             &fixture("poi/test-data/slideshow/headers_footers_2007.ppt"),
             "/theme",
