@@ -403,7 +403,11 @@ fn check_style_name_encoding(
                     fallback -= 1;
                 }
                 let text = chars.as_str();
-                let (name, end) = if source.bytes()[span.clone()].starts_with(br"\'") {
+                let (name, end) = if source
+                    .bytes()
+                    .get(span.clone())
+                    .is_some_and(|b| b.starts_with(br"\'"))
+                {
                     (text, false)
                 } else {
                     text.split_once(';')
