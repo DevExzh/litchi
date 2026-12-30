@@ -742,3 +742,37 @@ fn removing_a_selected_tab_updates_the_group_count() {
 fn removing_the_active_middle_tab_selects_its_right_neighbour() {
     check_window(false, false, 1, 1);
 }
+
+#[test]
+fn removing_a_chart_keeps_the_picture_store_of_the_other_tab() {
+    let source = Snapshot::from_bytes(
+        fixture("../../microsoft-office/excel/excel-chart-families.xls"),
+        Limits::default(),
+    )
+    .unwrap();
+    let mut edit = source.edit();
+    edit.remove_sheet(0.into()).unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let store = |bytes: &[u8]| {
+        let mut data = Vec::new();
+        for r in Records::new(bytes, litchi_biff::Limits::default()).unwrap() {
+            let r = r.unwrap();
+            match r.kind().get() {
+                0xeb => data.extend_from_slice(r.payload()),
+                0x3c if !data.is_empty() => data.extend_from_slice(r.payload()),
+                _ if !data.is_empty() => break,
+                _ => {},
+            }
+        }
+        let start = data.windows(2).position(|p| p == [1, 0xf0]).unwrap();
+        data[start..].to_vec()
+    };
+    assert_eq!(
+        store(after.workbook_stream()),
+        store(source.workbook_stream())
+    );
+    assert_eq!(
+        patch.inverse().apply(&after).unwrap().bytes(),
+        source.bytes()
+    );
+}

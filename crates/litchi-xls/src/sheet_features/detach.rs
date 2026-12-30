@@ -17,10 +17,17 @@ fn unsupported() -> Error {
 }
 
 pub(crate) fn detach_drawings(output: &mut Vec<u8>, removed: &[u8]) -> Result<()> {
+    let globals = Globals::parse(output)?;
+    let mut group = Group::parse(output, &globals)?.ok_or_else(unsupported)?;
+    group.check()?;
+    let info = group.fdgg()?;
+    let mut references = group
+        .store()?
+        .map(|(_, entries)| vec![0; entries.len() + 1]);
     let mut drawings = BTreeSet::new();
     let mut shapes = 0_u32;
     // An embedded chart can start its own drawing between two shapes.
-    let mut stack = Vec::new();
+    let mut stack: Vec<(usize, Vec<u8>)> = Vec::new();
     let mut continuation = false;
     for item in litchi_biff::Records::new(removed, litchi_biff::Limits::default())? {
         let record = item?;
@@ -28,11 +35,19 @@ pub(crate) fn detach_drawings(output: &mut Vec<u8>, removed: &[u8]) -> Result<()
         let kind = record.kind().get();
         let fragment = kind == MSO_DRAWING || (kind == CONTINUE && continuation);
         continuation = fragment;
+        if references.is_some() && fragment {
+            let (_, bytes) = stack.last_mut().ok_or_else(unsupported)?;
+            bytes.extend_from_slice(p);
+        }
         match kind {
-            BOF => stack.push(0),
+            BOF => stack.push((0, Vec::new())),
             EOF => {
-                if stack.pop() != Some(0) {
+                let Some((0, bytes)) = stack.pop() else {
                     return Err(unsupported());
+                };
+                if let Some(refs) = &mut references {
+                    litchi_odraw::image::count_references(&bytes, refs)
+                        .map_err(|_| unsupported())?;
                 }
                 if stack.is_empty() {
                     break;
@@ -52,7 +67,7 @@ pub(crate) fn detach_drawings(output: &mut Vec<u8>, removed: &[u8]) -> Result<()
                     return Err(unsupported());
                 }
             },
-            MSO_DRAWING if stack.last() == Some(&0) => {
+            MSO_DRAWING if matches!(stack.last(), Some((0, _))) => {
                 let container = header(p, 0)?;
                 let dg = header(p, 8)?;
                 if container.kind != DG_CONTAINER
@@ -64,12 +79,12 @@ pub(crate) fn detach_drawings(output: &mut Vec<u8>, removed: &[u8]) -> Result<()
                     return Err(unsupported());
                 }
                 shapes = shapes.checked_add(u32_at(p, 16)).ok_or_else(unsupported)?;
-                *stack.last_mut().ok_or_else(unsupported)? = (8 + container.length)
+                stack.last_mut().ok_or_else(unsupported)?.0 = (8 + container.length)
                     .checked_sub(p.len())
                     .ok_or_else(unsupported)?;
             },
             _ if fragment => {
-                let remaining = stack.last_mut().ok_or_else(unsupported)?;
+                let (remaining, _) = stack.last_mut().ok_or_else(unsupported)?;
                 *remaining = remaining.checked_sub(p.len()).ok_or_else(unsupported)?;
             },
             _ => {},
@@ -78,10 +93,6 @@ pub(crate) fn detach_drawings(output: &mut Vec<u8>, removed: &[u8]) -> Result<()
     if !stack.is_empty() || drawings.is_empty() {
         return Err(unsupported());
     }
-    let globals = Globals::parse(output)?;
-    let mut group = Group::parse(output, &globals)?.ok_or_else(unsupported)?;
-    group.check()?;
-    let info = group.fdgg()?;
     let count = info
         .drawings_saved
         .checked_sub(drawings.len() as u32)
@@ -98,10 +109,7 @@ pub(crate) fn detach_drawings(output: &mut Vec<u8>, removed: &[u8]) -> Result<()
     if count == 0 {
         return splice(output, start, end, &[]);
     }
-    if group
-        .store()?
-        .is_some_and(|(_, entries)| !entries.is_empty())
-    {
+    if references.is_some_and(|counts| counts.into_iter().any(|count| count != 0)) {
         return Err(unsupported());
     }
     group.bytes[24..28].copy_from_slice(&shapes.to_le_bytes());
