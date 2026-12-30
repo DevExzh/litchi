@@ -241,6 +241,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         complete && tables_complete,
     );
     losses.warn(out);
+    super::metadata::emit(out, source, history.total());
     file.check_source()
 }
 

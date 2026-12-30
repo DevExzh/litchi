@@ -406,16 +406,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "get",
-            element: "metadata",
-            context: "path-read",
-        },
-        code: Code::InvalidPath,
-        follow_up: "File::metadata()",
-        reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "remove",
             element: "slide",
             context: "native-slide-dependencies",

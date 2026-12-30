@@ -355,3 +355,37 @@ mod body;
 
 #[path = "docx_story_dumps/frames.rs"]
 mod frames;
+
+#[test]
+fn a_control_emptied_in_a_header_footer_or_note_replays_with_its_paragraph() {
+    use litchi_ops::{Key, NewNode};
+    let base = blank()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Anchor"),
+        )
+        .unwrap()
+        .file;
+    for (kind, parent, part) in [
+        ("header", "/", "word/header1.xml"),
+        ("footer", "/", "word/footer1.xml"),
+        ("footnote", "/body/p[1]", "word/footnotes.xml"),
+        ("endnote", "/body/p[1]", "word/endnotes.xml"),
+    ] {
+        let added = base
+            .add(parent, NewNode::wire(kind).prop(Key::wire("text"), "Keep"))
+            .unwrap();
+        let file = modify(&added.file, part, |xml| {
+            let mut out = xml.to_owned();
+            let at = xml.rfind("</w:p>").unwrap() + "</w:p>".len();
+            out.insert_str(at, "<w:sdt><w:sdtContent><w:p><w:r><w:t>Drop</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p/>");
+            out
+        });
+        let removed = file
+            .remove(format!("{}/sdt[1]/p[1]", added.path).as_str())
+            .unwrap();
+        let xml = String::from_utf8(parts(&removed, part).pop().unwrap()).unwrap();
+        assert!(xml.contains("<w:sdtContent><w:p/></w:sdtContent>"), "{xml}");
+        assert_eq!(parts(&replay(&removed), part), parts(&removed, part));
+    }
+}

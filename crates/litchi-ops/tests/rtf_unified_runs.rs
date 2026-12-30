@@ -185,6 +185,7 @@ fn run_capabilities_admit_edits_and_ordering_within_the_paragraph() {
         "caps",
         "smallcaps",
         "outline",
+        "rStyle",
         "superscript",
         "subscript",
         "vertAlign",
