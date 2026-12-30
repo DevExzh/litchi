@@ -377,6 +377,7 @@ fn replay_keeps_picture_orientation_and_tone() {
             ("brightness", "-25"),
             ("shadow", "#123456-0-45-4-50"),
         ],
+        &[("hidden", "true")],
     ] {
         let mut props = Props::from_wire([
             ("src", src),
@@ -392,6 +393,10 @@ fn replay_keeps_picture_orientation_and_tone() {
             .unwrap()
             .file;
     }
+    assert_eq!(
+        property(&file, &format!("{SLIDE}/picture[4]"), "hidden"),
+        "true"
+    );
     let dump = file.dump().unwrap();
     batch(
         &litchi_ops::create(FileFormat::Ppt).unwrap(),
@@ -400,7 +405,8 @@ fn replay_keeps_picture_orientation_and_tone() {
             for (n, keys) in [
                 (1, &["rotation", "flipH", "width", "height", "x"][..]),
                 (2, &["flipV", "rotation"]),
-                (3, &["brightness", "contrast", "shadow"]),
+                (3, &["brightness", "contrast", "shadow", "hidden"]),
+                (4, &["hidden"]),
             ] {
                 let path = format!("{SLIDE}/picture[{n}]");
                 for key in keys {

@@ -155,6 +155,13 @@ pub(crate) fn appearance(
             props.push(Key::wire(key), value.to_string());
         }
     }
+    // The leaf reader does not report the visibility of a frame.
+    if values
+        .iter()
+        .any(|(k, v)| *k == "hidden" && matches!(v, Value::Bool(true)))
+    {
+        props.push(Key::wire("hidden"), "true");
+    }
     for (key, bit) in [("flipH", Flags::FLIP_H), ("flipV", Flags::FLIP_V)] {
         if native.flags().contains(bit) {
             props.push(Key::wire(key), "true");

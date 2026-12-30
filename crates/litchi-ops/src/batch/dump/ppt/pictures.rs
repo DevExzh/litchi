@@ -230,9 +230,6 @@ fn frame(
             push(&mut props, key, s.to_owned().into());
         }
     }
-    if p.hidden {
-        push(&mut props, "hidden", "true".into());
-    }
     crate::format::ppt::write::picture::appearance(&mut props, native, defaults, anchor)?;
     Some((picture.blip_id()?, props))
 }
