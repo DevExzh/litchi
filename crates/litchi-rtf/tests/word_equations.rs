@@ -219,3 +219,20 @@ fn word_comments_can_contain_or_span_math() {
         );
     }
 }
+
+#[test]
+fn math_uses_the_selected_font_character_set() {
+    let file = word("cyrillic.rtf");
+    let xml = file.equation_omml(0, 4096).unwrap();
+    assert!(xml.contains("скорость+") && xml.contains("Ωψ"), "{xml}");
+    let file = Package::parse(concat!(
+        r"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset204 Arial;}{\f2\fcharset162 Arial;}}",
+        r"{\mmath{\f1{\mr \'f1\f2\'fd}{\mr \'f1}}{\mr \'f1}}\'f1}",
+    )).unwrap();
+    let xml = file.equation_omml(0, 4096).unwrap();
+    assert!(
+        xml.contains(">сı<") && xml.contains(">с<") && xml.contains(">ñ<"),
+        "{xml}"
+    );
+    assert_eq!(file.text(), "ñ");
+}

@@ -65,6 +65,7 @@ impl Parser<'_> {
             }
             self.pos = start;
         }
+        let font = self.current_state()?.formatting.font_ref;
         let depth = self.states.len();
         let equations = &mut self.text_provenance.equations;
         ceiling::MATH_ZONE_COUNT
@@ -82,6 +83,7 @@ impl Parser<'_> {
                 // can have changed. Discard both, keeping the whole group
                 // inert, including its picture, at the original anchor.
                 self.states.truncate(depth);
+                self.current_state_mut()?.formatting.font_ref = font;
                 self.pos = start;
                 let offset = self.token_offset(start.saturating_sub(1));
                 self.tolerance.record(

@@ -299,6 +299,7 @@ impl<'a> Parser<'a> {
         depth: usize,
     ) -> crate::Result<()> {
         ceiling::MATH_NESTING_DEPTH.check(depth)?;
+        let inherited_font = self.current_state()?.formatting.font_ref;
         let mut saw_container = false;
         let paragraph_container = matches!(
             self.tokens.get(self.pos.saturating_sub(1)),
@@ -307,6 +308,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
+                    self.current_state_mut()?.formatting.font_ref = inherited_font;
                     self.pos += 1;
                     return Ok(());
                 },
@@ -375,10 +377,12 @@ impl<'a> Parser<'a> {
                     }
                 },
                 Some(Token::Text(text)) if text.trim().is_empty() => self.pos += 1,
-                Some(Token::Control(ControlWord::FontNumber(_)))
+                Some(Token::Control(ControlWord::FontNumber(font)))
                     if !saw_container && content.is_empty() =>
                 {
-                    // The oMath grammar allows a leading math-font selector.
+                    self.current_state_mut()?.formatting.font_ref = (*font)
+                        .try_into()
+                        .map_err(|_| crate::Error::UnsupportedContent("invalid math font"))?;
                     self.pos += 1;
                 },
                 None => return Err(crate::Error::UnexpectedEof),

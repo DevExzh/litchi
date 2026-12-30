@@ -48,6 +48,11 @@ impl<'a> Parser<'a> {
                         ControlWord::Deleted(on) => {
                             state.revision_type = on.then_some(crate::RevisionType::Deletion);
                         },
+                        ControlWord::FontNumber(font) => {
+                            state.formatting.font_ref = font.try_into().map_err(|_| {
+                                crate::Error::UnsupportedContent("invalid math font")
+                            })?
+                        },
                         ControlWord::UnicodeSkip(skip) => state.unicode_skip = skip,
                         ControlWord::ColorForeground(color) => {
                             if let Ok(index) = u16::try_from(color) {
@@ -177,6 +182,7 @@ impl<'a> Parser<'a> {
         let mut deleted =
             self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
         let mut text = String::new();
+        let mut font = self.current_state()?.formatting.font_ref;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
         let mut fallback_skip = 0usize;
         loop {
@@ -201,6 +207,12 @@ impl<'a> Parser<'a> {
                         self.parse_math_properties_group(crate::MathPropertiesKind::Run, depth)?,
                     );
                 },
+                Some(Token::Control(ControlWord::FontNumber(index))) => {
+                    font = (*index)
+                        .try_into()
+                        .map_err(|_| crate::Error::UnsupportedContent("invalid math font"))?;
+                    self.pos += 1;
+                },
                 Some(Token::Control(ControlWord::Deleted(on))) => {
                     if !text.is_empty() {
                         return Err(crate::Error::UnsupportedContent(
@@ -221,11 +233,13 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
                 _ => {
-                    if !self.consume_destination_text_token(
+                    if !self.consume_destination_text_token_bounded(
                         &mut text,
                         &mut unicode_skip,
                         &mut fallback_skip,
-                        "run",
+                        crate::math::MAX_MATH_RUN_TEXT_BYTES,
+                        "RTF math run text",
+                        Some(font),
                     )? {
                         // Passive character formatting is not retained.
                         self.pos += 1;
