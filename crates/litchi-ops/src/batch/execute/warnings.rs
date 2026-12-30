@@ -293,6 +293,13 @@ fn step_warning(edit: &Edit) -> Option<Error> {
         );
     }
     #[cfg(feature = "ppt")]
+    if let Some(message) = edit.attachment_notice() {
+        return Some(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Ppt),
+        );
+    }
+    #[cfg(feature = "ppt")]
     if let Some(message) = edit.preview_warning() {
         return Some(
             Error::new(Code::StalePreview, message).with_format(litchi_core::FileFormat::Ppt),

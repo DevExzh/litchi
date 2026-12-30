@@ -1294,6 +1294,7 @@ impl Snapshot {
             dual_text_only,
             edit_report: Default::default(),
             animation_warnings: Vec::new(),
+            attachment_notice: None,
             source: self.clone(),
             allocation_base: self.clone(),
             working: self.clone(),
@@ -2048,6 +2049,7 @@ pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
     pub(crate) animation_warnings: Vec<String>,
+    pub(crate) attachment_notice: Option<&'static str>,
     source: Snapshot,
     /// New persist identifiers follow those of this presentation, also after
     /// the edit released records. A stored patch replays in several
