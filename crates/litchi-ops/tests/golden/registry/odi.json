@@ -212,12 +212,14 @@
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true

@@ -3727,42 +3727,49 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true

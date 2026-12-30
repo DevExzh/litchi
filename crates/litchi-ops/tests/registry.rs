@@ -281,9 +281,16 @@ fn metadata_reset_flags_match_the_writers() {
                 "metadata" => "/metadata",
                 _ => continue,
             };
-            let fields = element.properties().filter(|p| p.set());
             let mut file = None;
-            for property in fields {
+            for property in element.properties() {
+                if !property.set() {
+                    assert!(
+                        !property.clearable(),
+                        "{format:?} {path} {}",
+                        property.name()
+                    );
+                    continue;
+                }
                 let source = file.get_or_insert_with(|| litchi_ops::create(format).unwrap());
                 let props =
                     litchi_ops::Props::from_wire([(property.name(), litchi_ops::PropValue::Null)]);
