@@ -33,6 +33,7 @@ mod ppt;
 mod pptx;
 mod refresh;
 mod steps;
+pub(crate) use steps::ReadHistory;
 #[cfg(feature = "xls")]
 mod xls;
 #[cfg(feature = "xlsb")]
@@ -80,8 +81,9 @@ impl Diagnostics {
     pub const fn leaf_operations(self) -> usize {
         self.leaf_operations
     }
-    /// Cumulative native snapshot charge, including shared snapshots. A DOCX
-    /// run or paragraph added to an earlier result counts what it inserts.
+    /// Native history charge after folding superseded snapshots at batch
+    /// reads. A DOCX run or paragraph added to an earlier result counts
+    /// what it inserts.
     #[must_use]
     pub const fn snapshot_bytes(self) -> usize {
         self.snapshot_bytes
@@ -639,7 +641,7 @@ pub struct Edit {
     /// first item in the group requiring readback.
     #[cfg(feature = "docx")]
     story_first: Option<usize>,
-    #[cfg(feature = "docx")]
+    /// Command position, including reads and declarations. Closure edits count mutations.
     pub(crate) wire_item: Option<usize>,
     current: File,
     steps: Steps,
@@ -766,7 +768,6 @@ impl File {
                 ppt_removals: None,
                 #[cfg(feature = "docx")]
                 story_first: None,
-                #[cfg(feature = "docx")]
                 wire_item: None,
                 #[cfg(feature = "doc")]
                 doc_replay: false,
@@ -879,18 +880,20 @@ impl Edit {
     /// # Errors
     /// As [`File::get`], or the first previously failed mutation.
     pub fn get<'p>(&mut self, path: impl IntoPath<'p>) -> Result<crate::node::Node<'_>> {
-        self.check()?;
-        self.flush_pending()?;
-        self.current.get(path)
+        self.read_candidate()?.get(path)
     }
     /// Read an optional node from the current candidate.
     ///
     /// # Errors
     /// As [`File::find`], or the first previously failed mutation.
     pub fn find<'p>(&mut self, path: impl IntoPath<'p>) -> Result<Option<crate::node::Node<'_>>> {
+        self.read_candidate()?.find(path)
+    }
+
+    pub(crate) fn read_candidate(&mut self) -> Result<&File> {
         self.check()?;
         self.flush_pending()?;
-        self.current.find(path)
+        Ok(&self.current)
     }
     /// Set properties atomically within this transaction.
     /// Consecutive direct paragraph/run formatting sets share a native edit.
@@ -1320,7 +1323,12 @@ impl Edit {
     ) -> Result<Path<'static>> {
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
-            return self.add_docx(_parent, _node, true, self.operations);
+            return self.add_docx(
+                _parent,
+                _node,
+                true,
+                self.wire_item.unwrap_or(self.operations),
+            );
         }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
@@ -3583,7 +3591,9 @@ impl Edit {
                 }
                 Ok(())
             });
-        result.map_err(|(error, index)| self.poison(error, index.unwrap_or(self.operations)))
+        result.map_err(|(error, index)| {
+            self.poison(error, index.or(self.wire_item).unwrap_or(self.operations))
+        })
     }
 
     /// Charge and append the step of a published run.
@@ -4010,7 +4020,7 @@ impl Edit {
         node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
         self.check()?;
-        let index = self.operations;
+        let index = self.wire_item.unwrap_or(self.operations);
         let staged = (|| {
             let (parent, node) = match (parent.into_path(), node.into_node()) {
                 (Ok(parent), Ok(node)) => (parent, node),
@@ -4022,11 +4032,11 @@ impl Edit {
             let File::Keynote(handle) = self.current.clone() else {
                 return Err(pending());
             };
-            if index >= self.limits.max_operations() {
+            if self.operations >= self.limits.max_operations() {
                 self.flush_pending()?;
                 return Err(Error::Limit {
                     kind: LimitKind::Operations,
-                    observed: index.checked_add(1).unwrap_or(usize::MAX),
+                    observed: self.operations.checked_add(1).unwrap_or(usize::MAX),
                     maximum: self.limits.max_operations(),
                 }
                 .into());
@@ -4163,7 +4173,7 @@ impl Edit {
             self.operations += 1;
             Ok(value)
         })();
-        result.map_err(|error| self.poison(error, index))
+        result.map_err(|error| self.poison(error, self.wire_item.unwrap_or(index)))
     }
 }
 
@@ -4203,7 +4213,8 @@ fn docx_step(
         crate::format::docx::write::StepPatch::Main { story_bytes, .. } => *story_bytes,
         _ => 0,
     };
-    let snapshot_bytes = if inserts && new > old {
+    let delta = inserts && new > old;
+    let snapshot_bytes = if delta {
         new - old
     } else {
         old.saturating_add(new)
@@ -4211,7 +4222,10 @@ fn docx_step(
     Step {
         before: File::Docx(before.clone()),
         after: File::Docx(after),
-        leaf: Leaf::Docx(Box::new(main.into_changes())),
+        leaf: Leaf::Docx {
+            parts: Box::new(main.into_changes()),
+            main: if delta { 0 } else { snapshot_bytes },
+        },
         leaf_operations,
         snapshot_bytes: snapshot_bytes.saturating_add(stories),
     }

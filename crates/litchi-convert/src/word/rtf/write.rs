@@ -603,12 +603,17 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
 
     fn name(&mut self, s: &str) -> Result<()> {
         // Semicolon terminates an RTF table name even inside an escaped run.
-        if s.contains(';') {
+        let sanitized;
+        let name = if s.contains(';') {
             self.loss(Category::Styles)?;
-            self.text(&s.replace(';', ","))
+            sanitized = s.replace(';', ",");
+            &sanitized
         } else {
-            self.text(s)
-        }
+            s
+        };
+        litchi_rtf::write::Writer::new(&mut *self.out)
+            .write_table_name(name)
+            .map_err(io_error)
     }
 
     fn lists(&mut self) -> Result<()> {
@@ -664,7 +669,6 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                     Some(_) => self.lost.note(Category::Numbering, "list level restart"),
                 }
                 let mut number = String::new();
-                let mut offsets = Vec::new();
                 let mut len = 0usize;
                 for part in &lvl.text {
                     match part {
@@ -673,7 +677,6 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                             len += s.encode_utf16().count();
                         },
                         LevelText::Level(v) => {
-                            offsets.push(len + 1);
                             number.push(char::from(*v));
                             len += 1;
                         },
@@ -682,22 +685,10 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 if len > 255 {
                     self.loss(Category::Numbering)?;
                     number = "%".into();
-                    len = 1;
-                    offsets.clear();
                 }
-                put!(self, "{{\\leveltext\\'{len:02x}");
-                for c in number.chars() {
-                    if (c as u32) < 9 {
-                        put!(self, "\\'{:02x}", c as u32);
-                    } else {
-                        self.text(c.encode_utf8(&mut [0; 4]))?;
-                    }
-                }
-                self.raw(";}{\\levelnumbers")?;
-                for off in offsets {
-                    put!(self, "\\'{off:02x}");
-                }
-                self.raw(";}")?;
+                litchi_rtf::write::Writer::new(&mut *self.out)
+                    .write_list_level_text(&number, "")
+                    .map_err(io_error)?;
                 self.para_props(&lvl.paragraph)?;
                 self.run_props(&lvl.run)?;
                 self.raw("}")?;

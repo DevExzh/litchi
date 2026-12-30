@@ -128,15 +128,16 @@ pub(super) fn readable(p: ParagraphFormat<'_>) -> &'static [crate::node::spec::P
 }
 
 impl node::Node<'_> {
-    pub(crate) fn dump_loses_paragraph_properties(&self) -> bool {
+    pub(crate) fn dump_loses_paragraph_properties(&self, names: &[String]) -> bool {
         let Some(para) = self.body_paragraph() else {
             return false;
         };
         let p = para.format();
         let shade = p.shading();
         let spacing = p.spacing();
-        if p.style().is_some()
-            || shade.pattern.is_some()
+        if p.style().is_some_and(|id| {
+            style(self.file(), id).is_none_or(|name| !names.iter().any(|n| n == &name))
+        }) || shade.pattern.is_some()
             || shade
                 .amount
                 .is_some_and(|n| !PATTERNS.iter().any(|&(_, v)| v == n))

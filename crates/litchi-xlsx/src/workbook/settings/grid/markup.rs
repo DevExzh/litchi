@@ -49,6 +49,7 @@ pub(super) fn check_parts(
     sheet: usize,
     shift: Shift<'_>,
     local: &std::collections::HashMap<String, bool>,
+    object_drawing: Option<&litchi_opc::PackURI>,
 ) -> crate::Result<()> {
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
     let moves = |area| shift.moves(area);
@@ -110,16 +111,21 @@ pub(super) fn check_parts(
             {
                 let owner = (!ty.contains("chart"))
                     .then(|| local.contains_key(&part.partname().as_str().to_ascii_lowercase()));
-                shift.links(bytes, name, owner).map_err(|_| {
-                    shift.dependency(
-                        part.partname(),
-                        unsupported(if ty.contains("chart") {
-                            "chart reference"
-                        } else {
-                            "drawing or control formula"
-                        }),
-                    )
-                })?;
+                let stationary = owner == Some(true)
+                    && object_drawing != Some(part.partname())
+                    && super::links::alternate(bytes);
+                shift
+                    .check_links(bytes, name, owner, stationary)
+                    .map_err(|_| {
+                        shift.dependency(
+                            part.partname(),
+                            unsupported(if ty.contains("chart") {
+                                "chart reference"
+                            } else {
+                                "drawing or control formula"
+                            }),
+                        )
+                    })?;
             }
         }
         static BLOCKED: [(&str, &str); 6] = [
