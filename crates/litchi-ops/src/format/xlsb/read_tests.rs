@@ -640,3 +640,42 @@ fn pivot_cache_without_a_worksheet_pivot_has_no_pivot_node() {
         assert_code(&error, Code::PathNotFound);
     }
 }
+
+#[test]
+fn dump_identifies_the_sheet_with_out_of_order_merged_cells() {
+    use litchi_xlsb::merged_cells::MergedCell;
+    let mut book = Builder::new();
+    book.add_worksheet(builder::Worksheet::new("First"));
+    let mut sheet = builder::Worksheet::new("Second");
+    sheet.add_merged_cell(MergedCell::new(0, 0, 0, 1));
+    sheet.add_merged_cell(MergedCell::new(2, 2, 0, 1));
+    book.add_worksheet(sheet);
+    let mut package = book.build().unwrap().into_opc();
+    let uri = PackURI::new("/xl/worksheets/sheet2.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut bytes = part.blob().to_vec();
+    let mut records =
+        litchi_xlsb::raw::Records::new(part.blob(), litchi_xlsb::raw::Limits::DEFAULT);
+    let mut row = |number: u32| {
+        let record = records
+            .find(|r| r.as_ref().unwrap().kind() == litchi_xlsb::raw::kind::MERGE_CELL)
+            .unwrap()
+            .unwrap();
+        let start = records.offset() - record.payload().len();
+        bytes[start..start + 4].copy_from_slice(&number.to_le_bytes());
+        bytes[start + 4..start + 8].copy_from_slice(&number.to_le_bytes());
+    };
+    row(2);
+    row(0);
+    part.set_blob(bytes);
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    for file in both(&input) {
+        let err = file.dump().err().unwrap();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(
+            err.message().contains("/sheet[2]") && err.message().contains("merged cells"),
+            "{err}"
+        );
+    }
+}
