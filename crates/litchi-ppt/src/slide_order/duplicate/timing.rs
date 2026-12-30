@@ -20,7 +20,10 @@ fn timing() -> Error {
 }
 
 pub(super) fn check(page: &[u8]) -> Result<bool> {
-    let Some(tags) = blank::find_nested(page, &PATH[..1])? else {
+    let Some(tags) = blank::find_nested(page, &PATH[..1]).map_err(|_| {
+        problem("the slide has ambiguous program tags. Repair the slide in PowerPoint")
+    })?
+    else {
         return Ok(false);
     };
     let unknown =
@@ -75,6 +78,14 @@ fn targets(bytes: &mut [u8], ids: &BTreeMap<u32, u32>, depth: usize) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn competing_program_tags_do_not_hide_unmapped_targets() {
+        let tag = wire::container(T::ProgTags as u16, 0, &[]).unwrap();
+        let slide = wire::container(T::Slide as u16, 0, &[tag.clone(), tag]).unwrap();
+        let error = check(&slide).unwrap_err();
+        assert!(error.to_string().contains("program tags"), "{error}");
+    }
 
     #[test]
     fn nested_build_targets_move_but_sound_numbers_do_not() {

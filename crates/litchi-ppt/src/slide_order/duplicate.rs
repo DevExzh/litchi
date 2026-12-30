@@ -197,7 +197,9 @@ impl Transaction {
                 RecordType::CString if record.instance == 3 && record.version == 0 => {},
                 RecordType::RoundTripContentMasterId12Atom if record.data.len() == 8 => {},
                 RecordType::RoundTripCompositeMasterId12Atom if record.data.len() == 4 => {},
-                RecordType::RoundTripShapeCheckSumForCustomLayouts12Atom
+                RecordType::RoundTripTheme12Atom
+                | RecordType::RoundTripColorMapping12Atom
+                | RecordType::RoundTripShapeCheckSumForCustomLayouts12Atom
                 | RecordType::RoundTripAnimation12Atom
                 | RecordType::RoundTripAnimationHash12Atom => {},
                 RecordType::ProgTags => {},
@@ -221,13 +223,16 @@ impl Transaction {
             for link in links.hyperlinks {
                 refs.hyperlink_ids.remove(&link.id);
             }
+            if !refs.hyperlink_ids.is_empty() {
+                return Err(problem(
+                    "the slide references a missing hyperlink. Repair the link in PowerPoint",
+                ));
+            }
         }
-        let count = super::read_payload_u32(fdg, 8)? as usize;
-        // Some producers exclude the separate background shape from csp.
-        // Count the actual FSPs and reject duplicate physical identities.
-
-        let has_background = blank::find_nested(drawing, &[0xf002, 0xf004, 0xf00a])?
-            .is_some_and(|shape| shape.len() == 16 && shape[13] & 4 != 0);
+        // Some producers omit group members or the background from csp.
+        // Count the physical FSPs and write that count on the new drawing.
+        // Unattached connector ends use zero, which is not a shape ID.
+        let detached = refs.connector_shape_ids.remove(&0);
         // Legacy AnimationInfo belongs to its shape and has no separate
         // shape ID. The build and timing targets live in the PPT10 tag.
         if refs.active_action && refs.external_object_ids.is_empty() {
@@ -239,10 +244,8 @@ impl Transaction {
             || refs.shape_ids.len() >= 1024
             || fdg.len() != 16
             || actual != refs.shape_ids.len()
-            || !(count == actual || (has_background && count + 1 == actual))
             || !refs.connector_shape_ids.is_subset(&refs.shape_ids)
             || !refs.other_shape_reference_ids.is_subset(&refs.shape_ids)
-            || !refs.hyperlink_ids.is_empty()
         {
             return Err(unsupported());
         }
@@ -265,7 +268,7 @@ impl Transaction {
                 "the animation spans multiple drawing clusters. Duplicate the slide in PowerPoint",
             ));
         }
-        let ids = refs
+        let mut ids = refs
             .shape_ids
             .into_iter()
             .enumerate()
@@ -276,6 +279,9 @@ impl Transaction {
                 )
             })
             .collect::<BTreeMap<_, _>>();
+        if detached {
+            ids.insert(0, 0);
+        }
         let fields = [actual as u32, 0].map(u32::to_le_bytes).concat();
         let normalized = blank::replace_nested(drawing, &[0xf002, 0xf008], &fields)?;
         let mut bytes = wire::payload(&normalized)?.to_vec();
