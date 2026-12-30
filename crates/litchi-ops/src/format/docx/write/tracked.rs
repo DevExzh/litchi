@@ -128,7 +128,11 @@ impl Docx {
                     // editor deliberately refuses to flatten that boundary.
                     if matches!(assignments, [a] if a.setter().is_text())
                         && let Some(paragraph) = source.paragraph(*p)
-                        && memchr::memmem::find(&source.xml_bytes()[source.element_range(&path)?], b"ins").is_some()
+                        && memchr::memmem::find(
+                            &source.xml_bytes()[source.element_range(&path)?],
+                            b"ins",
+                        )
+                        .is_some()
                     {
                         let runs = paragraph.addressable_runs()?;
                         let mut visible = runs.iter().enumerate().filter(|(_, r)| !r.is_removed());

@@ -65,7 +65,7 @@ fn set_text_replaces_only_the_selected_run_or_paragraph() {
         assert!(f.get("/revision[@id=75]").is_ok());
         assert!(xml(&f).contains("2026-05-25T10:20:00Z"));
         assert!(xml(&f).contains("<w:delText>one</w:delText>"));
-        assert!(!xml(&reject(&f, "/revision")).contains("<w:b>"));
+        assert!(!xml(&reject(&f, "/revision")).contains("<w:b "));
         assert!(xml(&accept(&f)).contains("<w:b"));
         let g = check(
             &file,
@@ -135,10 +135,16 @@ fn property_histories_preserve_the_old_values_and_the_paragraph_mark() {
 
 #[test]
 fn same_value_and_repeated_sets_use_the_staged_state() {
-    let file = open(r#"<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>one</w:t></w:r></w:p>"#);
-    for (key, current, other) in [("italic", "true", "false"), ("text", "one", "two")] {
+    let file = open(
+        r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:i/></w:rPr><w:t>one</w:t></w:r></w:p>"#,
+    );
+    for (path, key, current, other) in [
+        ("/body/p[1]/r[1]", "italic", "true", "false"),
+        ("/body/p[1]/r[1]", "text", "one", "two"),
+        ("/body/p[1]", "text", "one", "two"),
+        ("/body/p[1]", "align", "right", "center"),
+    ] {
         let props = Props::from_wire([("revision.author", "Ada"), (key, current)]);
-        let path = "/body/p[1]/r[1]";
         assert_eq!(
             file.to_bytes().unwrap(),
             file.set(path, props).unwrap().to_bytes().unwrap()
@@ -166,6 +172,9 @@ fn same_value_and_repeated_sets_use_the_staged_state() {
             let edit = file.batch([&item, &reset], mode).unwrap();
             applied(&edit.value()[1]);
             assert_eq!(edit.file().text().unwrap().trim(), "one");
+            let accepted = xml(&accept(edit.file()));
+            assert!(accepted.contains("right") && !accepted.contains("center"));
+            assert!(!accepted.contains(r#"<w:i w:val="0""#));
             assert_eq!(
                 reject(edit.file(), "/revision").text().unwrap().trim(),
                 "one"
@@ -205,5 +214,25 @@ fn warning_retries_keep_the_other_key_and_bad_metadata_is_atomic() {
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
+    }
+}
+
+#[test]
+fn text_added_to_an_empty_paragraph_keeps_the_mark_and_bookmarks() {
+    for body in [
+        "<w:p/>",
+        r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:bookmarkStart w:id="3" w:name="title"/><w:bookmarkEnd w:id="3"/></w:p>"#,
+    ] {
+        let file = open(body);
+        let saved = check(
+            &file,
+            r#"[{"command":"set","path":"/body/p[1]","props":{"revision.author":"Ada","text":"Added"}}]"#,
+            "Added",
+        );
+        assert_eq!(saved.query("revision").unwrap().count(), 1);
+        assert_eq!(saved.query("revision[@type=ins]").unwrap().count(), 1);
+        if body.contains("bookmark") {
+            assert!(xml(&reject(&saved, "/revision")).contains("title"));
+        }
     }
 }

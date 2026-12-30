@@ -7,7 +7,8 @@ use super::{
 };
 use litchi_core::xml::ReaderOrigin;
 use litchi_docx::revision::RevisionType;
-use quick_xml::{Reader as XmlReader, events::Event};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::{Reader as XmlReader, events::Event, name::ResolveResult, reader::NsReader};
 use std::ops::Range;
 
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
@@ -84,25 +85,54 @@ impl Metadata {
 
 // Direct children only. Keep all bytes outside the selected elements,
 // including whitespace, namespace declarations and unmodelled attributes.
-fn children(xml: &[u8], visit: &mut dyn FnMut(&[u8], Range<usize>) -> Result<()>) -> Result<()> {
-    let mut reader = XmlReader::from_reader(xml);
-    if !matches!(reader.read_event().map_err(bad_xml)?, Event::Start(_)) {
+fn children(
+    namespace: &str,
+    xml: &[u8],
+    visit: &mut dyn FnMut(&[u8], Range<usize>) -> Result<()>,
+) -> Result<()> {
+    let mut reader = NsReader::from_reader(xml);
+    let Event::Start(owner) = reader.read_event().map_err(bad_xml)? else {
         return Ok(());
-    }
+    };
+    // The physical owner is a Word element. Its inherited prefix may
+    // be declared outside this fragment. A local declaration wins.
+    let inherited = owner.name().prefix().map(|p| p.into_inner());
     loop {
         let start = reader.buffer_position() as usize;
         let event = reader.read_event().map_err(bad_xml)?;
+        let paired = matches!(event, Event::Start(_));
         let tag = match event {
-            Event::Start(e) => {
-                reader.read_to_end(e.name()).map_err(bad_xml)?;
-                e
-            },
-            Event::Empty(e) => e,
+            Event::Start(e) | Event::Empty(e) => e,
             Event::End(_) | Event::Eof => return Ok(()),
             _ => continue,
         };
+        let (ns, name) = reader.resolver().resolve_element(tag.name());
+        let word = match ns {
+            ResolveResult::Bound(uri) => uri.as_ref() == namespace.as_bytes(),
+            ResolveResult::Unbound => {
+                inherited.is_none()
+                    && !tag
+                        .checked_attributes()
+                        .any(|a| a.is_ok_and(|a| a.key.as_ref() == b"xmlns"))
+            },
+            ResolveResult::Unknown(prefix) if Some(prefix.as_slice()) == inherited => true,
+            ResolveResult::Unknown(_)
+                if matches!(
+                    name.as_ref(),
+                    b"pPr" | b"rPr" | b"pPrChange" | b"rPrChange" | b"sectPr"
+                ) =>
+            {
+                return Err(refusal(
+                    "the property prefix differs from its owner's. Declare its namespace locally before tracking this edit",
+                ));
+            },
+            ResolveResult::Unknown(_) => false,
+        };
+        if paired {
+            reader.read_to_end(tag.name()).map_err(bad_xml)?;
+        }
         visit(
-            tag.local_name().as_ref(),
+            if word { name.as_ref() } else { b"" },
             start..reader.buffer_position() as usize,
         )?;
     }
@@ -114,9 +144,9 @@ fn head(xml: &[u8]) -> Result<usize> {
     Ok(reader.buffer_position() as usize)
 }
 
-fn property(xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
+fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
     let mut range = 0..0;
-    children(xml, &mut |name, r| {
+    children(namespace, xml, &mut |name, r| {
         if name == key {
             if !range.is_empty() {
                 return Err(refusal(
@@ -161,14 +191,14 @@ impl Writer<'_> {
             out.extend_from_slice(new);
             return Ok(());
         }
-        let before = property(old, b"rPr")?;
-        let after = property(new, b"rPr")?;
+        let before = property(self.namespace, old, b"rPr")?;
+        let after = property(self.namespace, new, b"rPr")?;
         let p = before.end.max(head(old)?);
         let q = after.end.max(head(new)?);
         if old[p..] == new[q..] {
             return self.format(at, old, new, (before, after), "rPr", out);
         }
-        if !property(&old[before], b"rPrChange")?.is_empty() {
+        if !property(self.namespace, &old[before], b"rPrChange")?.is_empty() {
             return Err(refusal(
                 "review the existing formatting revision before replacing this run",
             ));
@@ -176,7 +206,7 @@ impl Writer<'_> {
         // Keep the new run at the original address for subsequent sets.
         let mut deleted = Vec::new();
         let mut cursor = 0;
-        children(old, &mut |name, r| {
+        children(self.namespace, old, &mut |name, r| {
             match name {
                 b"t" => {
                     let mut reader = XmlReader::from_reader(&old[r.clone()]);
@@ -270,8 +300,8 @@ impl Writer<'_> {
         let mut props = current.to_vec();
         if kind == "pPr" {
             // The mark is a separate owner. Keep its history out of pPrChange.
-            let mark = property(previous, b"rPr")?;
-            let new_mark = property(current, b"rPr")?;
+            let mark = property(self.namespace, previous, b"rPr")?;
+            let new_mark = property(self.namespace, current, b"rPr")?;
             if previous[mark.clone()] != current[new_mark.clone()] {
                 props.clear();
                 self.format(
@@ -283,11 +313,11 @@ impl Writer<'_> {
                     &mut props,
                 )?;
                 let mut other = false;
-                children(previous, &mut |n, _| {
+                children(self.namespace, previous, &mut |n, _| {
                     other |= n != b"rPr";
                     Ok(())
                 })?;
-                children(current, &mut |n, _| {
+                children(self.namespace, current, &mut |n, _| {
                     other |= n != b"rPr";
                     Ok(())
                 })?;
@@ -299,7 +329,7 @@ impl Writer<'_> {
                 }
             }
             for name in [b"sectPr".as_slice(), b"rPr"] {
-                let r = property(previous, name)?;
+                let r = property(self.namespace, previous, name)?;
                 if r.end > prior.len() {
                     return Err(refusal("the paragraph properties are out of order"));
                 }
@@ -307,10 +337,11 @@ impl Writer<'_> {
             }
         }
         let change = format!("{kind}Change");
-        let history = property(previous, change.as_bytes())?;
+        let history = property(self.namespace, previous, change.as_bytes())?;
         if !history.is_empty() {
             if !self.own.contains(&(at + before.start + history.start))
-                || previous[history] != current[property(current, change.as_bytes())?]
+                || previous[history]
+                    != current[property(self.namespace, current, change.as_bytes())?]
             {
                 return Err(refusal(
                     "review the existing formatting revision before changing these properties",
@@ -347,8 +378,8 @@ impl Writer<'_> {
         old: &[u8],
         new: &[u8],
     ) -> Result<Vec<u8>> {
-        let before = property(old, b"pPr")?;
-        let after = property(new, b"pPr")?;
+        let before = property(self.namespace, old, b"pPr")?;
+        let after = property(self.namespace, new, b"pPr")?;
         let mut formatted = Vec::new();
         self.format(
             at,
@@ -365,7 +396,7 @@ impl Writer<'_> {
         // Check each boundary, including every non-run sibling, before
         // preserving a run as a deletion at that slot.
         let mut runs = Vec::new();
-        children(old, &mut |name, r| {
+        children(self.namespace, old, &mut |name, r| {
             if name != b"pPr" {
                 runs.push((name == b"r", r));
             }
@@ -379,11 +410,21 @@ impl Writer<'_> {
                 "the paragraph contains changed inline markup. Track its text with find or select an individual run",
             )
         };
-        children(&formatted, &mut |name, r| {
+        children(self.namespace, &formatted, &mut |name, r| {
             if name == b"pPr" {
                 return Ok(());
             }
-            let (run, previous) = runs.next().ok_or_else(blocked)?;
+            let Some((run, previous)) = runs.next() else {
+                // With no editable text slot the native setter appends a
+                // fresh run after the existing objects and range markers.
+                if name != b"r" {
+                    return Err(blocked());
+                }
+                out.extend_from_slice(&formatted[cursor..r.start]);
+                self.wrapper("ins", &formatted[r.clone()], &mut out)?;
+                cursor = r.end;
+                return Ok(());
+            };
             if old[previous.clone()] != formatted[r.clone()] {
                 if !run || name != b"r" {
                     return Err(blocked());
@@ -404,5 +445,26 @@ impl Writer<'_> {
         }
         out.extend_from_slice(&formatted[cursor..]);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{children, property};
+
+    #[test]
+    fn foreign_text_and_properties_never_acquire_word_ownership() {
+        let xml = br#"<w:r xmlns:x="urn:foreign"><x:rPr/><w:rPr/><x:t>private</x:t><w:t>ok</w:t><w:t xmlns:w="urn:foreign">private</w:t></w:r>"#;
+        let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        assert_eq!(&xml[property(ns, xml, b"rPr").unwrap()], b"<w:rPr/>");
+        let mut texts = Vec::new();
+        children(ns, xml, &mut |name, span| {
+            if name == b"t" {
+                texts.push(&xml[span]);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(texts, [b"<w:t>ok</w:t>"]);
     }
 }
