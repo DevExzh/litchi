@@ -315,3 +315,20 @@ fn draco_without_a_fallback_names_the_compression() {
     assert_eq!(error.code(), Code::InvalidValue);
     assert!(error.message().contains("Draco"), "{error}");
 }
+
+#[test]
+fn the_front_of_a_distant_mesh_must_clear_the_camera() {
+    let (mut j, b) = triangle();
+    for distance in [55_000., 100_000., 200_000.] {
+        j["nodes"][0]["translation"] = json!([1.6 * distance, 0, 0]);
+        let data = source(&serde_json::to_vec(&j).unwrap(), &b);
+        let result = add_glb(&new(), &data);
+        if distance == 55_000. {
+            result.unwrap();
+        } else {
+            let e = result.expect_err("near clipping plane");
+            assert_eq!(e.code(), Code::InvalidValue);
+            assert!(e.message().contains("too far"), "{e}");
+        }
+    }
+}

@@ -234,12 +234,13 @@ impl Fit {
         }
         // Fit the bounding sphere to the camera's 45 degree field of view.
         let radius = size.iter().map(|v| v * v).sum::<f64>().sqrt() * unit / 2.;
-        if radius < 1. {
+        let distance = (radius / std::f64::consts::FRAC_PI_8.sin()).ceil() as i64;
+        // PowerPoint clips geometry within about one millimetre of the camera.
+        if distance as f64 - radius < EMU_PER_METRE / 1000. {
             return Err(invalid(
-                "GLB centre is too far from its mesh to fit the camera",
+                "GLB origin is too far from its mesh to fit the camera. Recenter the model before exporting.",
             ));
         }
-        let distance = (radius / std::f64::consts::FRAC_PI_8.sin()).ceil() as i64;
         Ok(Self {
             numerator: n as i64,
             denominator: d as i64,
