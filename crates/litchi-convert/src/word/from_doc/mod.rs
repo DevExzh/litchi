@@ -4,6 +4,7 @@ mod props;
 mod stories;
 #[cfg(test)]
 pub(crate) use stories::BLIP_DECODES;
+pub(super) use stories::merge_text;
 mod styles;
 mod tables;
 

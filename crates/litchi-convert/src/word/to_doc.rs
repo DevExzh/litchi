@@ -8,6 +8,7 @@
 mod formatting;
 mod lists;
 mod notes;
+pub(super) mod revisions;
 
 /// A symbol run stores this placeholder in the main text. Its font and
 /// character come from the run properties.
@@ -671,14 +672,6 @@ impl Writer<'_, '_, '_> {
         main: bool,
     ) -> Result<(Vec<ParagraphItem>, ParagraphFormatting)> {
         let location = Location::Paragraph { story, index };
-        if paragraph
-            .revision_ranges()
-            .any(|range| range.owner.is_some())
-        {
-            // Binary publication cannot retain the review transaction, even
-            // for marks or embedded items that bypass character formatting.
-            self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
-        }
         let mut props = self.cascade.paragraph(&paragraph.props);
         if [
             props.indent_first_line_chars,
@@ -1028,6 +1021,9 @@ impl Writer<'_, '_, '_> {
         if main {
             self.cp += 1;
             items.extend(displaced_comments);
+        }
+        if story == Story::Main {
+            self.finish_mark(paragraph, &mut items, location)?;
         }
         Ok((items, formatting))
     }

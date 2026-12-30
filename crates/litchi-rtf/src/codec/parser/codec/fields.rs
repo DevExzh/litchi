@@ -454,6 +454,11 @@ impl Parser<'_> {
                                         })?;
                                     self.pos += 1;
                                 },
+                                Token::Control(ControlWord::Deleted(true)) if in_result => {
+                                    self.text_provenance.deleted_result = true;
+                                    self.text_provenance.discarded_field_result_controls = true;
+                                    self.pos += 1;
+                                },
                                 Token::Control(_) | Token::Binary(_) => {
                                     self.text_provenance.discarded_field_result_controls |=
                                         in_result;
