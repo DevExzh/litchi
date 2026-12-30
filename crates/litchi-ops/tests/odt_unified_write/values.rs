@@ -594,3 +594,36 @@ fn writer_preserves_the_only_styled_run_of_an_edited_value() {
     assert!(flat_xml(&file).contains(r#"<text:span text:style-name="T">25.5</text:span>"#));
     check(&file, CELL, &[("bold", "true"), ("value", "25.5")]);
 }
+
+#[test]
+fn writer_refuses_indirect_cycles_and_invalid_unary_operators() {
+    let file = open("corpus/writer-table.odt");
+    let file = file
+        .set(SECOND, cli([("value", "2"), ("formula", "<A1>+1")]))
+        .unwrap();
+    for expr in ["=B1+1", "++A2", "=+B2", "SUM <B1:B2>"] {
+        let err = file
+            .set(CELL, cli([("FoRmUlA", expr), ("value", "3")]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("FoRmUlA"));
+    }
+    for mode in MODES {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let batch = open("corpus/writer-table.odt")
+            .batch_with(
+                [
+                    set(SECOND, &[("value", "2"), ("formula", "<A1>+1")]),
+                    set(CELL, &[("FoRmUlA", "=B1+1"), ("value", "3")]),
+                ],
+                &opts,
+            )
+            .unwrap();
+        let ItemResult::Applied(item) = &batch.value()[1] else {
+            panic!()
+        };
+        assert_eq!(item.warnings[0].property_wire(), Some("FoRmUlA"));
+        assert!(prop(batch.file(), CELL, "formula").is_none());
+        check(batch.file(), CELL, &[("value", "3")]);
+    }
+}

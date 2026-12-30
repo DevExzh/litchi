@@ -2,6 +2,11 @@
 use super::{Code, LeafNode, Props, Result, Staged, ValueType, coerce_text, refusal};
 use litchi_odt::body::CellValue;
 
+pub(super) struct Assignment {
+    pub(super) result: CellValue,
+    pub(super) formula: Option<Box<str>>,
+}
+
 pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged) -> Result<()> {
     let mut kind = None;
     for (k, v) in props.iter().filter(|(k, _)| k.eq_ignore_ascii_case("type")) {
@@ -174,6 +179,7 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
         )
         .with_property_wire(wire));
     };
+    let spelling = formula.as_ref().map(|(k, _)| Box::<str>::from(*k));
     if let Some((name, expression)) = formula {
         value = value.with_formula(&expression).ok_or_else(|| {
             refusal(
@@ -187,6 +193,9 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
         return Ok(());
     }
     staged.wire_name = Some(wire.into());
-    staged.value = Some(Box::new(value));
+    staged.value = Some(Box::new(Assignment {
+        result: value,
+        formula: spelling,
+    }));
     Ok(())
 }

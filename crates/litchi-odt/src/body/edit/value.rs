@@ -402,6 +402,9 @@ impl BodyEdits {
                 "use Writer formula syntax and references to existing cells with the Writer namespace",
             ));
         }
+        if let Some(expr) = &value.formula {
+            self.check_precedents(target, expr)?;
+        }
         let mut value = value.clone();
         value.retain_style(target)?;
         if self

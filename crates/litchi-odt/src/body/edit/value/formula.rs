@@ -144,7 +144,10 @@ impl Node<'_> {
                 rest = &rest[1..];
                 continue;
             }
-            if c == b'(' || c == b'-' || c == b'+' {
+            if c == b'(' || c == b'-' {
+                if c == b'-' && out.ends_with('-') {
+                    return None;
+                }
                 if c == b'(' {
                     depth += 1;
                     if depth > 64 {
@@ -298,5 +301,76 @@ impl Node<'_> {
             .get_or_init(|| grid.levels(self.body()))
             .get(&self.id())
             .copied()
+    }
+}
+
+impl super::BodyEdits {
+    // Follow the staged expressions as well as the source. Reject a cycle
+    // before changing the target so warning mode can still write its value.
+    pub(super) fn check_precedents(&self, cell: Node<'_>, expression: &str) -> super::Result<()> {
+        if !expression.contains('<') {
+            return Ok(());
+        }
+        let body = cell.body();
+        let grid = Grid::of(body);
+        let Some(target) = grid.address(cell.id()) else {
+            return Err(super::unsupported("missing Writer cell address"));
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![(target.table, std::borrow::Cow::Borrowed(expression))];
+        let refused = |reason| {
+            litchi_core::Error::Refused(litchi_core::edit::Refusal::new(
+                litchi_core::edit::RefusalKind::UnsupportedOperation,
+                "odt.cell.formula",
+                reason,
+            ))
+        };
+        let mut left = 1_000_000;
+        while let Some((table, expr)) = stack.pop() {
+            for (token, _) in expr.split('<').skip(1).filter_map(|s| s.split_once('>')) {
+                let Some(area) = grid.area(table, token) else {
+                    continue;
+                };
+                if area.contains(target) {
+                    return Err(refused("a Writer formula cannot depend on its own cell"));
+                }
+                if grid.cell(area.first).is_none() || grid.cell(area.last).is_none() {
+                    continue;
+                }
+                for row in area.first.row..=area.last.row {
+                    for col in area.first.col..=area.last.col {
+                        if left == 0 {
+                            return Err(refused(
+                                "simplify the reference chain to check the Writer formula",
+                            ));
+                        }
+                        left -= 1;
+                        let Some(id) = grid.cell(Address {
+                            table: area.first.table,
+                            row,
+                            col,
+                        }) else {
+                            continue;
+                        };
+                        if !seen.insert(id) {
+                            continue;
+                        }
+                        let input = if self.inputs.contains_key(&id) {
+                            self.nodes
+                                .get(&id.0)
+                                .and_then(|e| e.cell_value.as_ref())
+                                .and_then(|v| v.formula.as_deref())
+                                .map(std::borrow::Cow::Borrowed)
+                        } else {
+                            body.node(id).and_then(Node::cell_formula)
+                        };
+                        if let Some(input) = input {
+                            stack.push((area.first.table, input));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

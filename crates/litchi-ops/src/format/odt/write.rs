@@ -198,7 +198,7 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 pub(crate) struct Staged {
     comment: Option<Box<litchi_odt::body::CommentUpdate>>,
     table: Option<Box<table::Update>>,
-    value: Option<Box<litchi_odt::body::CellValue>>,
+    value: Option<Box<values::Assignment>>,
     frame: Option<Box<litchi_odt::body::FrameUpdate>>,
     cell_text: bool,
     comment_text: bool,
@@ -241,7 +241,9 @@ impl Staged {
             + self.frame.as_deref().map_or(0, drawing::bytes)
             + self.comment.as_deref().map_or(0, comment::bytes)
             + self.table.as_ref().map_or(0, |t| t.bytes())
-            + self.value.as_ref().map_or(0, |v| v.staged_bytes())
+            + self.value.as_ref().map_or(0, |v| {
+                v.result.staged_bytes() + v.formula.as_deref().map_or(0, str::len)
+            })
             + self
                 .paragraph_properties
                 .tab_stops
@@ -573,12 +575,19 @@ fn translate(
 /// Stage `staged` on node `id`.
 fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     if let Some(value) = &staged.value {
-        edit.set_cell_value(id, value).map_err(|err| {
+        edit.set_cell_value(id, &value.result).map_err(|err| {
+            let formula = err
+                .refusal()
+                .is_some_and(|r| r.operation() == "odt.cell.formula");
             let error = text_error(err);
             if error.code() == Code::UnsupportedCapability {
                 return error
                     .caused_by_argument(Code::UnsupportedProperty)
-                    .with_property_wire(staged.wire_name.as_deref().unwrap_or("value"));
+                    .with_property_wire(if formula {
+                        value.formula.as_deref().unwrap_or("formula")
+                    } else {
+                        staged.wire_name.as_deref().unwrap_or("value")
+                    });
             }
             error
         })?;
