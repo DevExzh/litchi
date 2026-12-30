@@ -30,7 +30,10 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
         File::Odt(_) => {
             Verb::of(item) == Verb::Set
                 && item.path.as_deref().is_some_and(|p| {
-                    p.starts_with("/body/tbl[") && p.contains("/tc[") && p.ends_with(']')
+                    p.starts_with("/body/")
+                        && p.contains("/tbl[")
+                        && p.contains("/tc[")
+                        && p.ends_with(']')
                 })
                 && item
                     .props

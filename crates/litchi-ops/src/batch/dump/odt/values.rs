@@ -78,7 +78,23 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
             Some("value"),
         );
     }
-    let sets = std::mem::take(&mut out.values.sets);
+    let mut sets = std::mem::take(&mut out.values.sets);
+    if !sets.is_empty() {
+        // A section may have fallen back to plain text. Only keep values
+        // for cell paragraphs still present in the published commands.
+        let mut live = out
+            .items
+            .iter()
+            .filter_map(|item| {
+                let path = item.parent.as_deref().or(item.path.as_deref())?;
+                let (cell, _) = path.rsplit_once("/p[")?;
+                cell.contains("/tc[").then_some(cell)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        sets.reverse();
+        sets.retain(|(path, _)| live.remove(path.as_str()));
+        sets.reverse();
+    }
     if sets.is_empty() && out.values.direct == 0 {
         return;
     }

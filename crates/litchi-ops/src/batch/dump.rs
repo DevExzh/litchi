@@ -296,6 +296,11 @@ impl File {
                     docx::prepare(&mut out, docx, doc_sections)?;
                 }
                 document(&mut out, &root, format)?;
+                // Nested table paths are final only after all body blocks.
+                #[cfg(feature = "odt")]
+                if format == FileFormat::Odt {
+                    odt::values::finish(&mut out);
+                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
@@ -1308,7 +1313,6 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
         odt::marks::finish(out);
-        odt::values::finish(out);
     }
     Ok(())
 }
@@ -1573,6 +1577,14 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             // Avoid loading the section inventory or adding a replay
             // operation when the template already supplies this layout.
             ElementKind::Section => {
+                #[cfg(feature = "odt")]
+                if child
+                    .as_odt()
+                    .and_then(|n| n.leaf())
+                    .is_some_and(|n| n.xml().contains(":table-cell"))
+                {
+                    out.skip(&child);
+                }
                 #[cfg(feature = "docx")]
                 if !warned_layout
                     && let Some(node) = child.as_docx()

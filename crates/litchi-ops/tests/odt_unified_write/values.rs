@@ -627,3 +627,38 @@ fn writer_refuses_indirect_cycles_and_invalid_unary_operators() {
         check(batch.file(), CELL, &[("value", "3")]);
     }
 }
+
+#[test]
+fn a_writer_table_inside_a_section_cannot_lose_its_values_silently() {
+    let xml = flat_xml(&super::flat_table(
+        "",
+        "<table:table-column/>",
+        r#"<table:table-row><table:table-cell office:value-type="float" office:value="23"><text:p>23</text:p></table:table-cell></table:table-row>"#,
+    ));
+    let xml = xml
+        .replace(
+            "<table:table table:name=",
+            r#"<text:section text:name="S"><table:table table:name="#,
+        )
+        .replace("</table:table>", "</table:table></text:section>");
+    let file = super::open_bytes(xml.into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    let section = dump
+        .items()
+        .iter()
+        .any(|i| i.kind.as_deref() == Some("section"));
+    if !section {
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("section"))
+        );
+        return;
+    }
+    let path = "/body/section[1]/tbl[1]/tr[1]/tc[1]";
+    for mode in MODES {
+        let blank = create(FileFormat::Odt).unwrap();
+        let result = blank.batch(dump.items(), mode).unwrap();
+        check(result.file(), path, &[("text", "23"), ("value", "23")]);
+    }
+}
