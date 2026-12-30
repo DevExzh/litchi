@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLS sheet edits update 3-D ranges and preserve older saved reorders. Removing a sheet clears its cached chart data, keeps hyperlinks and marks deleted references with `#REF!`. If Excel is tracking changes, stop sharing the workbook before removing sheets.
+- XLS sheet edits update 3-D ranges and preserve saved reorders. Removing a sheet clears its cached chart data, keeps links and visible tabs, and marks deleted references with `#REF!`. Stop sharing in Excel first if change tracking is on.
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
