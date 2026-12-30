@@ -41,6 +41,36 @@ impl Edit {
             .map(|_| ())
     }
 
+    pub(crate) fn reset_row_height(&mut self, selector: Selector<'_>, row: u16) -> Result<bool> {
+        let sheet = self.require_layout_sheet(selector, "row layout")?;
+        let mut height = layout::FALLBACK_ROW_HEIGHT;
+        for record in
+            litchi_biff::Records::new(self.sheet_stream(sheet)?, litchi_biff::Limits::default())?
+        {
+            let record = record?;
+            match record.kind().get() {
+                layout::DEFAULT_ROW_HEIGHT => {
+                    let value = litchi_core::binary::read_u16_le_at(record.payload(), 2)?;
+                    if value >= layout::MIN_VISIBLE_ROW_TWIPS {
+                        height = value;
+                    }
+                    break;
+                },
+                layout::ROW | layout::EOF => break,
+                _ => {},
+            }
+        }
+        let mut changed = false;
+        self.stage_row_layout(selector, row, |state| {
+            if state.present && state.custom {
+                state.height = height;
+                state.custom = false;
+                changed = true;
+            }
+        })?;
+        Ok(changed)
+    }
+
     /// Hides or shows one row, keeping its height.
     ///
     /// # Errors
