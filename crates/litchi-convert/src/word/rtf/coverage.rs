@@ -923,8 +923,8 @@ impl Tracker {
                 f.hidden = arg != Some("0");
                 !f.cell && f.story != Story::Comment
             },
-            D::Text if matches!(name, "deleted" | "revised") && f.story == Story::Body => {
-                f.deleted = name == "deleted" && arg != Some("0");
+            D::Text if matches!(name, "deleted" | "mvf" | "revised") && f.story == Story::Body => {
+                f.deleted = matches!(name, "deleted" | "mvf");
                 f.inserted = name == "revised" && arg != Some("0");
                 f.changed_text = false;
                 true

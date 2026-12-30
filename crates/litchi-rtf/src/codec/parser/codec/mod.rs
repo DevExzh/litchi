@@ -3114,14 +3114,14 @@ mod tests {
     fn deletion_heavy_body_keeps_lazy_block_growth() {
         const DELETED_RUNS: usize = 256;
         let filler = "x".repeat(256);
-        let mut source = String::from("{\\rtf1{\\*\\revtbl Unknown;}\\deleted\\revauthdel0 ");
+        let mut source = String::from("{\\rtf1{\\*\\revtbl Unknown;}{\\deleted\\revauthdel0 ");
         for run in 0..DELETED_RUNS {
             source.push_str("hidden-");
             source.push_str(&run.to_string());
             source.push_str(&filler);
             source.push_str(if run % 2 == 0 { "\\b " } else { "\\b0 " });
         }
-        source.push_str("\\deleted0 body}");
+        source.push_str("}body}");
 
         let arena = Bump::new();
         let limits = SourceLimits::default();

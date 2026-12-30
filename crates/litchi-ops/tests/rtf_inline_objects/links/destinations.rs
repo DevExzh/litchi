@@ -382,9 +382,9 @@ fn reads_and_replay_both_exclude_deleted_link_text() {
         (r"La{\deleted\revauth1 Old}{\revised\revauth1 New}", "LaNew"),
         (
             r"{\deleted {\b \u945 ?}{\plain x}\deleted0 L}{\revised ab}el",
-            "Label",
+            "abel",
         ),
-        (r"A{\deleted x{\deleted0 y}z}\revised B", "AyB"),
+        (r"A{\deleted x{\deleted0 y}z}\revised B", "AB"),
         (r"{\b\deleted Gone}\revised", ""),
     ] {
         let raw = source(result).replace(" tail\\par}", "\\par}");

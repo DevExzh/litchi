@@ -314,3 +314,14 @@ fn removing_a_field_or_note_reference_leaves_no_live_object() {
     assert_eq!(file.revisions()[0].content, "Gone");
     assert_eq!(file.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn word_deletion_markers_end_at_the_group_boundary() {
+    let story = r"A{\deleted0 one}B{\deleted two\deleted0 three}C{\deleted four{\deleted0 five}six}D{\mvf seven\mvf0 eight}E{\deldttm12 nine}F";
+    let input = format!(r"{{\rtf1\ansi{{\header {story}}}{story}{{\footnote {story}}}}}");
+    let p = litchi_rtf::Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(p.text(), "ABCDEnineF");
+    assert_eq!(p.sections()[0].headers_footers[0].text(), p.text());
+    assert_eq!(p.notes()[0].content, p.text());
+    assert_eq!(p.to_bytes().unwrap(), input.as_bytes());
+}
