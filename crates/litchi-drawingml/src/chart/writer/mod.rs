@@ -14,5 +14,6 @@ mod xml;
 mod tests;
 
 pub use codec::{write, write_with_rels};
+pub(super) use semantic::write_line_chart;
 
 pub use xml::escaped_text;

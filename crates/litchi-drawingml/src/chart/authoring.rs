@@ -516,6 +516,7 @@ pub struct Spec {
     pub(super) extended: Option<Box<super::chartex::Settings>>,
     formats: Vec<crate::chart::edit::SeriesFormat>,
     point_fills: Option<Box<crate::chart::edit::formatting::Formatting>>,
+    reference: Option<Box<crate::chart::edit::ReferenceLine>>,
     secondary: Vec<usize>,
     sizes: Vec<(usize, Vec<f64>, Option<String>)>,
     labels: Vec<(usize, Vec<String>, Option<String>)>,
@@ -586,6 +587,7 @@ impl Spec {
             extended: None,
             formats: Vec::new(),
             point_fills: None,
+            reference: None,
             secondary: Vec::new(),
             sizes: Vec::new(),
             labels: Vec::new(),
@@ -1779,7 +1781,9 @@ impl Spec {
     ///
     /// Returns the errors of [`Self::validate`].
     pub fn to_chart(&self) -> Result<Chart> {
-        if !self.formats.is_empty() && !self.variant.kind.is_extended() {
+        if (!self.formats.is_empty() || self.reference.is_some())
+            && !self.variant.kind.is_extended()
+        {
             return crate::chart::reader::read(
                 self.to_xml(None)?.as_slice(),
                 &crate::chart::Limits::DEFAULT,
@@ -1903,6 +1907,11 @@ impl Spec {
     ) -> Result<Vec<u8>> {
         let limits = limits.validate()?;
         limits.validate_spec_for_chart(self)?;
+        if self.variant.kind.is_extended() && self.reference.is_some() {
+            return Err(Error::Invalid(
+                "an extended chart has no reference line".into(),
+            ));
+        }
         if self.variant.kind.is_extended() {
             return crate::chart::chartex::write_with_limits(self, external_data, &limits);
         }
@@ -1932,6 +1941,10 @@ impl Spec {
                     ));
                 }
             }
+        }
+        if let Some(line) = &self.reference {
+            xml = line.attach(&xml, &chart)?;
+            crate::chart::reader::read(xml.as_slice(), &limits)?;
         }
         Ok(xml)
     }

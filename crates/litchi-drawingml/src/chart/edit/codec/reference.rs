@@ -1,0 +1,137 @@
+//! A constant series sharing the primary category and value axes.
+//! An Office series identifier distinguishes it from a user's constant data.
+use super::{Document, NamespaceKind::Chart as C, insert_at, remove_node, validation};
+use crate::chart::data::{NumericData, TitleText};
+use crate::chart::plot_area::{LineTypeGroup, TypeGroup};
+use crate::chart::types::{BarDirection, BarGrouping, MarkerStyle};
+use crate::chart::{Chart, ExtensionList, Limits, Series, ShapeProperties};
+use crate::color::Argb;
+use crate::line::PresetDash;
+use crate::{Error, Result};
+
+/// An independent, constant line across a category chart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReferenceLine {
+    /// The ordinate in the units of the first value axis.
+    pub value: f64,
+    /// Literal legend entry.
+    pub label: String,
+    /// Stroke color, including optional opacity.
+    pub color: Argb,
+    /// Stroke pattern.
+    pub dash: PresetDash,
+}
+
+fn unsupported() -> Error {
+    Error::Invalid("the chart cannot hold a separate reference line on its primary axes".into())
+}
+
+impl ReferenceLine {
+    /// Series identity reserved for the auxiliary line.
+    pub const ID: &'static str = "{4C495443-4849-4000-8000-5245464C494E}";
+
+    fn group(&self, chart: &Chart, doc: &Document) -> Result<Vec<u8>> {
+        validation::validate_text(&self.label, "reference label")?;
+        let groups = &chart.plot_area.type_groups;
+        let first = groups.first().ok_or_else(unsupported)?;
+        if !self.value.is_finite()
+            || !groups.iter().all(|g| match g {
+                TypeGroup::Area(_) | TypeGroup::Line(_) => true,
+                TypeGroup::Bar(b) => b.direction == BarDirection::Column,
+                _ => false,
+            })
+        {
+            return Err(unsupported());
+        }
+        let mut next = 0;
+        let mut count = 0;
+        let mut size = 0;
+        for s in groups.iter().flat_map(|g| &g.common().series) {
+            next = next.max(s.index).max(s.order);
+            size = size
+                .max(s.categories.as_ref().map_or(0, |c| c.values.len()))
+                .max(s.values.as_ref().map_or(0, |v| v.values.len()));
+            count += 1;
+        }
+        if !(2..=Limits::DEFAULT.max_points).contains(&size)
+            || count >= Limits::DEFAULT.max_series
+            || first.common().axis_ids.len() != 2
+        {
+            return Err(unsupported());
+        }
+        let mut target = Series::new(next.checked_add(1).ok_or_else(unsupported)?);
+        target.title = Some(TitleText::from_string(self.label.clone()));
+        target.marker_symbol = Some(MarkerStyle::None);
+        target.values = Some(NumericData::from_values(vec![self.value; size]));
+        // Each inserted fragment binds its own prefixes, including on charts
+        // whose root uses a default namespace or a different prefix.
+        let strict = doc.namespace_uri(&doc.node(doc.root).qname) == Some(super::CHART_STRICT);
+        let uri = |s| std::str::from_utf8(s).map_err(|_| unsupported());
+        let chart_ns = uri(if strict {
+            super::CHART_STRICT
+        } else {
+            super::CHART_TRANSITIONAL
+        })?;
+        let drawing_ns = uri(if strict {
+            super::DRAWING_STRICT
+        } else {
+            super::DRAWING_TRANSITIONAL
+        })?;
+        let rgb = crate::chart::authoring::srgb(&self.color);
+        let dash = self.dash.as_str();
+        target.shape_properties = Some(ShapeProperties::from_xml(format!(
+            r#"<c:spPr xmlns:c="{chart_ns}" xmlns:a="{drawing_ns}"><a:ln w="19050"><a:solidFill>{rgb}</a:solidFill><a:prstDash val="{dash}"/></a:ln></c:spPr>"#
+        ).into_bytes())?);
+        target.extension_list = Some(ExtensionList::from_xml(format!(
+            r#"<c:extLst xmlns:c="{chart_ns}"><c:ext uri="{{C3380CC4-5D6E-409C-BE32-E72D297353CC}}"><c16:uniqueId xmlns:c16="http://schemas.microsoft.com/office/drawing/2014/chart" val="{}"/></c:ext></c:extLst>"#, Self::ID
+        ).into_bytes())?);
+        let mut line = LineTypeGroup::new(BarGrouping::Standard);
+        line.marker = false;
+        line.common.axis_ids.clone_from(&first.common().axis_ids);
+        line.common.add_series(target);
+        let mut bytes = Vec::new();
+        crate::chart::writer::write_line_chart(&mut bytes, &line)?;
+        let open = b"<c:lineChart".len();
+        bytes.splice(open..open, format!(r#" xmlns:c="{chart_ns}""#).bytes());
+        Ok(bytes)
+    }
+
+    /// Insert the auxiliary group immediately after the data plots.
+    ///
+    /// # Errors
+    /// Returns an error for an incompatible chart, missing axes or malformed part.
+    pub fn attach(&self, xml: &[u8], chart: &Chart) -> Result<Vec<u8>> {
+        let doc = Document::parse(xml)?;
+        let plot = doc.plot_area()?;
+        let last = doc
+            .direct(plot)
+            .filter(|&i| {
+                let n = doc.node(i);
+                n.local.ends_with(b"Chart") && doc.matches_namespace(n, C)
+            })
+            .last()
+            .ok_or_else(unsupported)?;
+        insert_at(xml, doc.node(last).end, &self.group(chart, &doc)?)
+    }
+
+    /// Remove a previously identified line. If Office merged it into a
+    /// data plot, keep that plot and its other series.
+    ///
+    /// # Errors
+    /// Returns an error when the series identity or parent is ambiguous.
+    pub fn detach(xml: &[u8], index: u32) -> Result<Vec<u8>> {
+        let doc = Document::parse(xml)?;
+        let series = doc.series(xml, index)?;
+        let group = doc.node(series).parent.ok_or_else(unsupported)?;
+        if doc.node(group).local != b"lineChart" || doc.node(group).parent != Some(doc.plot_area()?)
+        {
+            return Err(unsupported());
+        }
+        let remove = if doc.children(group, b"ser", C).len() == 1 {
+            group
+        } else {
+            series
+        };
+        remove_node(xml, &doc, remove)
+    }
+}
