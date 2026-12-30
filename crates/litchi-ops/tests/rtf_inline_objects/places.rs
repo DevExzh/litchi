@@ -5,8 +5,8 @@ use litchi_core::FileFormat;
 
 use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, open_bytes};
 
-/// Two fields in cells, a cell of two paragraphs and the mark that closes
-/// the table, none of which is a paragraph of the body.
+/// Two fields in cells and a cell of two paragraphs. The empty paragraph
+/// following the table is the second body paragraph.
 const TABLE: &[u8] = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard One\par
 \trowd\cellx3000\cellx6000\pard\intbl {\field{\*\fldinst PAGE}{\fldrslt 1}}A\par B\cell {\field{\*\fldinst DATE}{\fldrslt d}}\cell\row
 \pard\par\pard Two{\field{\*\fldinst TIME}{\fldrslt t}}\par Three\par}";
@@ -31,8 +31,10 @@ fn paths_count_fields_in_cells_and_paragraphs_skip_the_table() {
     for (p, start, field, order) in [
         (1, false, "/field[1]", "XPAGE,DATE,TIME"),
         (2, true, "/field[3]", "PAGE,DATE,XTIME"),
-        (2, false, "/field[4]", "PAGE,DATE,TIME,X"),
-        (3, true, "/field[4]", "PAGE,DATE,TIME,X"),
+        (2, false, "/field[3]", "PAGE,DATE,XTIME"),
+        (3, true, "/field[3]", "PAGE,DATE,XTIME"),
+        (3, false, "/field[4]", "PAGE,DATE,TIME,X"),
+        (4, true, "/field[4]", "PAGE,DATE,TIME,X"),
     ] {
         let path = format!("/body/p[{p}]");
         let props = [("instruction", "X"), ("text", "new")];
