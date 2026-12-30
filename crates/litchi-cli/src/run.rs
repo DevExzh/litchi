@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use litchi_ops::batch::{BatchItem, ItemResult, Options, SourceLimits, Unsupported};
 use litchi_ops::capabilities::Capabilities;
-use litchi_ops::conversion::{Category, Finding};
+use litchi_ops::conversion::{Category, Finding, Location, Reason};
 use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveTo};
@@ -74,16 +74,9 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
         Command::Capabilities(args) => capabilities(&args, json, out),
         Command::Schema(args) => schema(&args, json, out),
         Command::Set(args) => {
-            // OfficeCLI's `--find T` and `--replace T` are `--prop find=T`
-            // and `--prop replace=T`; they lead the assignments.
-            let assignments: Vec<String> = [("find", &args.find), ("replace", &args.replace)]
-                .into_iter()
-                .filter_map(|(key, value)| value.as_ref().map(|value| format!("{key}={value}")))
-                .chain(args.props.iter().cloned())
-                .collect();
             let mut item = BatchItem::new("set");
             item.path = Some(args.path.as_str().into());
-            item.props = Some(props(&assignments)?);
+            item.props = Some(set_props(&args)?);
             write(
                 &args.file,
                 item,
@@ -138,11 +131,14 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             let mut item = BatchItem::new("move");
             item.path = Some(args.path.as_str().into());
             item.to = args.to.as_deref().map(Into::into);
+            if !args.props.is_empty() {
+                item.props = Some(props(&args.props)?);
+            }
             position(&mut item, &args.position);
             write(
                 &args.file,
                 item,
-                cli::UnsupportedArg::Refuse,
+                args.policy.unsupported,
                 &args.output,
                 "move",
                 json,
@@ -199,6 +195,31 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
     let show_pivots = file.format() == Some(litchi_core::FileFormat::Xls)
         && exported.target != litchi_core::FileFormat::Xlsb
         && !args.upgrade_biff8;
+    // A structural deletion and a change in a flattened story can be
+    // settled at different stages of the same conversion.
+    let accepted = exported
+        .report
+        .findings_in(Category::TrackedChanges)
+        .filter_map(|f| {
+            if let Reason::FormattingProperty { name, count } = f.reason {
+                Some((name, count))
+            } else {
+                None
+            }
+        })
+        .reduce(|(name, total), (next, count)| {
+            let summary = if name == next { name } else {
+                "some tracked changes could not be preserved. Review the content, formatting and paragraph breaks"
+            };
+            (summary, total.saturating_add(count))
+        })
+        .map(|(name, count)| {
+            Finding::degraded(
+                Category::TrackedChanges,
+                Location::Document,
+                Reason::FormattingProperty { name, count },
+            )
+        });
     let warnings = exported.report.xlsb_warnings().chain(
         exported
             .report
@@ -208,10 +229,8 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 ((exported.target == litchi_core::FileFormat::Ppt
                     || (exported.target == litchi_core::FileFormat::Pptx
                         && f.category == Category::Hyperlinks))
-                    && matches!(
-                        f.reason,
-                        litchi_ops::conversion::Reason::UnmappedSourceItem { .. }
-                    ))
+                    && matches!(f.reason, Reason::UnmappedSourceItem { .. }))
+                    || matches!(f.reason, Reason::UnresolvedDeletion { .. })
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
@@ -219,10 +238,11 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                     ) && matches!(
                         f.category,
                         Category::DataValidation | Category::ConditionalFormatting
-                    ) && f.reason == litchi_ops::conversion::Reason::FormulaNotTranslatable)
+                    ) && f.reason == Reason::FormulaNotTranslatable)
             })
             .map(|finding| (finding, 1)),
     );
+    let warnings = warnings.chain(accepted.iter().map(|f| (f, 1)));
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
     if json {
@@ -282,6 +302,27 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.
 fn props(assignments: &[String]) -> Result<Props<'_>> {
     Props::from_cli(assignments)
+}
+
+fn set_props(args: &cli::Set) -> Result<Props<'_>> {
+    let assigned = props(&args.props)?;
+    if args.clear.is_empty() && args.find.is_none() && args.replace.is_none() {
+        return Ok(assigned);
+    }
+    let mut values = Props::with_capacity(assigned.len() + args.clear.len());
+    // OfficeCLI's find and replace shortcuts lead the assignments.
+    for (key, value) in [("find", &args.find), ("replace", &args.replace)] {
+        if let Some(value) = value {
+            values.push(litchi_ops::Key::new(key), value.as_str());
+        }
+    }
+    let mut assigned = assigned.into_iter();
+    for (name, &count) in args.clear.iter().zip(&args.before_clear) {
+        values.extend(assigned.by_ref().take(count));
+        values.push(litchi_ops::Key::new(name), litchi_ops::PropValue::Null);
+    }
+    values.extend(assigned);
+    Ok(values)
 }
 
 /// The command-channel options a `--unsupported` policy selects.
@@ -712,6 +753,9 @@ fn schema(args: &cli::Schema, json: bool, out: &mut impl Write) -> Result<u8> {
                 property.name(),
                 property.value_type().schema_type()
             ));
+            if property.clearable() {
+                text.push_str(" clearable");
+            }
             let aliases: Vec<_> = property.aliases().collect();
             if !aliases.is_empty() {
                 text.push_str(&format!(" aliases={}", aliases.join(",")));

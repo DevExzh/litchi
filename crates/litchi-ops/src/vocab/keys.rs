@@ -483,7 +483,7 @@ pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
 /// `contrast` (int | number): picture in ods, ppt, pptx.
 pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
-/// `count` (int, read only): endnotes, footnotes, styles in doc, docx, pages.
+/// `count` (int): endnotes, footnotes, styles, toc in doc, docx, odm, odt, oth, pages.
 pub const COUNT: PropKey<i64> = PropKey::new("count");
 
 /// `covered` (bool, read only): cell in odm, odt, oth.
@@ -1584,7 +1584,7 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `preview` (string): ole in docx, pptx, xlsx.
+/// `preview` (string): ole in docx, ppt, pptx, xlsx.
 pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
 /// `previewPart` (string, read only): ole in xlsx.
@@ -5047,6 +5047,14 @@ pub mod document {
     /// Declared by doc, docx.
     pub const TYPE: PropKey<tokens::document::GridType> = PropKey::new("docGrid.type");
 
+    /// `endnotePr.numFmt` (enum), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const ENDNOTE_PR_NUM_FMT: PropKey<tokens::document::NoteNumFmt> = PropKey::new("endnotePr.numFmt");
+
+    /// `endnotePr.numStart` (int), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const ENDNOTE_PR_NUM_START: PropKey<i64> = PropKey::new("endnotePr.numStart");
+
     /// `extended.application` (string), scoped to the `document` element.
     /// Declared by doc, docx.
     pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
@@ -5090,6 +5098,14 @@ pub mod document {
     /// `extended.words` (int, read only), scoped to the `document` element.
     /// Declared by doc, docx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `footnotePr.numFmt` (enum), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const FOOTNOTE_PR_NUM_FMT: PropKey<tokens::document::NoteNumFmt> = PropKey::new("footnotePr.numFmt");
+
+    /// `footnotePr.numStart` (int), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const FOOTNOTE_PR_NUM_START: PropKey<i64> = PropKey::new("footnotePr.numStart");
 
     /// `theme.color.accent1` (color), scoped to the `document` element.
     /// Declared by docx.
@@ -5563,7 +5579,7 @@ pub mod endnote {
 pub mod endnote_pr {
     use super::*;
 
-    /// `endnotePr.numStart` (int): section in doc, docx.
+    /// `endnotePr.numStart` (int): document, section in doc, docx, odm, odt, oth.
     pub const NUM_START: PropKey<i64> = PropKey::new("endnotePr.numStart");
 }
 
@@ -6043,7 +6059,7 @@ pub mod footnote {
 pub mod footnote_pr {
     use super::*;
 
-    /// `footnotePr.numStart` (int): section in doc, docx.
+    /// `footnotePr.numStart` (int): document, section in doc, docx, odm, odt, oth.
     pub const NUM_START: PropKey<i64> = PropKey::new("footnotePr.numStart");
 }
 
@@ -7881,7 +7897,7 @@ pub mod ole {
     pub const PART_NAME: PropKey<Text> = PropKey::new("partName");
 
     /// `preview` (string), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
     /// `previewPart` (string, read only), scoped to the `ole` element.
@@ -7909,7 +7925,7 @@ pub mod ole {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `ole` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `width` (int | length), scoped to the `ole` element.
@@ -14525,6 +14541,10 @@ pub mod title {
 pub mod toc {
     use super::*;
 
+    /// `count` (int), scoped to the `toc` element.
+    /// Declared by odm, odt, oth.
+    pub const COUNT: PropKey<i64> = PropKey::new("count");
+
     /// `hyperlinks` (bool), scoped to the `toc` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
@@ -14532,6 +14552,10 @@ pub mod toc {
     /// `instruction` (string), scoped to the `toc` element.
     /// Declared by rtf.
     pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
+
+    /// `leader` (enum), scoped to the `toc` element.
+    /// Declared by odm, odt, oth.
+    pub const LEADER: PropKey<tokens::toc::Leader> = PropKey::new("leader");
 
     /// `levels` (string), scoped to the `toc` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.

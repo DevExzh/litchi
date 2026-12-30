@@ -1,5 +1,5 @@
 //! Stream commands through format-specific grouping and shared admission.
-#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(feature = "odt", feature = "doc", feature = "pptx", feature = "rtf"))]
 use super::best_effort;
 #[cfg(any(feature = "pptx", feature = "rtf"))]
 use super::buffer;
@@ -54,6 +54,8 @@ impl File {
             let mut groups = xlsb::Groups::default();
             #[cfg(feature = "doc")]
             let mut compact_doc = false;
+            #[cfg(feature = "odt")]
+            let mut odt_outline = false;
             #[cfg(feature = "pptx")]
             let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
@@ -299,9 +301,15 @@ impl File {
                     group.apply(edit, options, index, results)?;
                     continue;
                 }
-                #[cfg(any(feature = "doc", feature = "pptx"))]
+                #[cfg(any(feature = "odt", feature = "doc", feature = "pptx"))]
                 if mode == BatchMode::BestEffort
-                    && best_effort::starts(self, edit, &item)
+                    && best_effort::starts(
+                        self,
+                        edit,
+                        &item,
+                        #[cfg(feature = "odt")]
+                        &mut odt_outline,
+                    )
                     && {
                         #[cfg(feature = "pptx")]
                         {
@@ -395,7 +403,11 @@ impl File {
                         )
                     },
                     #[cfg(feature = "docx")]
-                    Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
+                    Verb::Move
+                        if coalesce
+                            && matches!(self, File::Docx(_))
+                            && !docx::extended_move(&item) =>
+                    {
                         let command = match admit(verb, &item, self.format()) {
                             Ok(command) => command,
                             Err(error) => {

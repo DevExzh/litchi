@@ -68,6 +68,15 @@ macro. Typed keys such as `litchi::keys::TEXT` and
 OfficeCLI or other wire name uses `Key::wire`, `NewNode::wire` and
 `Props::from_wire` explicitly at that boundary.
 
+For a property whose `clearable()` flag is true, pass
+`props! { litchi::Key::wire("bold") => litchi::PropValue::Null }` to
+`set` to remove the direct value. For example, clearing bold on a DOCX
+run lets its style determine the weight. The same rule applies to a
+table's style, look and direction, a row's height and header flag, and
+a cell's preferred width. Required properties need a replacement value.
+The [CLI and batch forms](../cli.md#resetting-properties) use the same
+property declarations.
+
 For spreadsheet cells, `props! { litchi::keys::cell::VALUE => 3 }` writes
 a number and `props! { litchi::keys::cell::VALUE => "3" }` writes text.
 Only [command-line cell values](../cli.md#spreadsheet-cell-values) infer
