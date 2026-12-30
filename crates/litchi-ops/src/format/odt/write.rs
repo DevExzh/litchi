@@ -281,7 +281,7 @@ fn coerce_text(value: &PropValue<'_>, key: &'static str) -> Result<Option<String
 fn required<T>(value: Option<T>, key: &'static str) -> Result<T> {
     value.ok_or_else(|| {
         refusal(
-            Code::InvalidValue,
+            Code::UnsupportedProperty,
             "clearing this ODT property is not supported",
         )
         .with_property_wire(key)
