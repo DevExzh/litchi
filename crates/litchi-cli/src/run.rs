@@ -414,6 +414,59 @@ fn view_warning(file: &File) {
 
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
+    if let Some(path) = &args.save {
+        if path == Path::new("-") {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "--save requires a filename or directory. Use ./- to name a file literally -",
+            ));
+        }
+        let mode = if args.force {
+            Overwrite::Replace
+        } else {
+            Overwrite::Refuse
+        };
+        let report = file.extract_with_limit(
+            &args.path,
+            path,
+            mode,
+            args.max_extract_bytes
+                .unwrap_or(litchi_ops::extraction::DEFAULT_MAX_BYTES),
+        )?;
+        if json {
+            render::json(out, &report)?;
+        } else {
+            for file in &report.saved {
+                writeln!(out, "saved {} to {}", file.node, file.path.display())
+                    .map_err(|e| render::io(&e))?;
+            }
+            for issue in &report.skipped {
+                writeln!(
+                    out,
+                    "skipped {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+            if let Some(issue) = &report.stopped {
+                writeln!(
+                    out,
+                    "stopped at {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+        }
+        return Ok(match report.stopped {
+            Some(issue) => exit::of(issue.code),
+            None if !report.skipped.is_empty() => exit::PARTIAL,
+            None => exit::OK,
+        });
+    }
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));

@@ -11,20 +11,28 @@ use litchi_ppt::shapes::shape_enum::TableShape;
 pub(super) struct Tables(Vec<(usize, Props<'static>, usize)>);
 
 impl Tables {
-    pub(super) fn collect(&mut self, slide: usize, table: &TableShape, losses: &mut Losses) {
+    pub(super) fn collect(
+        &mut self,
+        slide: usize,
+        table: &TableShape,
+        losses: &mut Losses,
+    ) -> bool {
         if let Some((props, extra)) = grid(table) {
             self.0.push((slide, props, extra));
             losses.add(Loss::Tables);
+            true
         } else {
             losses.add(Loss::Shapes);
+            false
         }
     }
 
-    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) {
+    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) -> bool {
         if self.0.is_empty() {
-            return;
+            return true;
         }
         let required = out.items.len();
+        let planned = self.0.len();
         let mut weights = vec![history.retained()];
         for (slide, props, extra) in self.0 {
             if !history.revision(&[slide], extra, Some(64 + extra / 1024)) {
@@ -45,6 +53,7 @@ impl Tables {
             &|items, _| weights[items.count().saturating_sub(required)],
             &mut |_, _, _| losses.add(Loss::Shapes),
         );
+        out.items.len() - required == planned
     }
 }
 

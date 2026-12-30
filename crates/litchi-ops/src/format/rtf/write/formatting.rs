@@ -105,9 +105,28 @@ pub(super) fn run_format_patch(
     }
     super::scripts::validate(props, current.active)?;
     let mut patch = RunFormatPatch::new();
+    let mut current = current;
+    for (key, value) in props
+        .iter()
+        .filter(|(k, _)| k.as_str().eq_ignore_ascii_case("rStyle"))
+    {
+        let name = value.as_text().ok_or_else(|| {
+            Error::new(Code::InvalidValue, "expected an RTF character style name")
+                .with_property_wire(key.as_str())
+        })?;
+        if !patch.is_empty() {
+            return Err(super::appearance::unsupported(
+                key.as_str(),
+                "supply rStyle only once",
+            ));
+        }
+        patch = RunFormatPatch::character_style(file.package(), name)
+            .map_err(|e| super::scripts::named_refusal(Some(key.as_str()), Error::from(e)))?;
+        current = Resources::default();
+    }
     for (key, value) in assignments(props) {
         let name = key.as_str();
-        if name.eq_ignore_ascii_case("text") {
+        if name.eq_ignore_ascii_case("text") || name.eq_ignore_ascii_case("rStyle") {
             continue;
         }
         patch = run_property(file, patch, current, name, value, tables)?;
