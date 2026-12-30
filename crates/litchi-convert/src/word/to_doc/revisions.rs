@@ -56,9 +56,8 @@ struct Changes {
 
 impl Changes {
     fn blocks(&mut self, blocks: &mut Vec<Block>, story: Story) {
-        if story != Story::Body {
-            // A cell terminator cannot be redlined like a paragraph break.
-            // Join only adjacent paragraphs in this cell or substory.
+        if story == Story::Other {
+            // Join adjacent paragraphs in stories without native text revisions.
             blocks.dedup_by(|next, previous| {
                 let (Block::Paragraph(next), Block::Paragraph(previous)) = (next, previous) else {
                     return false;
@@ -77,7 +76,8 @@ impl Changes {
                 true
             });
         }
-        for block in blocks {
+        let mut blocks = blocks.iter_mut().peekable();
+        while let Some(block) = blocks.next() {
             match block {
                 Block::Table(table) => {
                     for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
@@ -90,6 +90,14 @@ impl Changes {
                             },
                         );
                     }
+                },
+                // Only a break between paragraphs is an ordinary paragraph mark.
+                // The final mark in a cell is its structural terminator.
+                Block::Paragraph(p)
+                    if story == Story::Cell
+                        && matches!(blocks.peek(), Some(Block::Paragraph(_))) =>
+                {
+                    self.paragraph(p, Story::Body)
                 },
                 Block::Paragraph(p) => self.paragraph(p, story),
             }

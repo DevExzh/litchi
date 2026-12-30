@@ -529,3 +529,17 @@ fn fragmented_deletion_is_not_cut_off_at_a_run_boundary() {
     assert_eq!(revisions[0].end_cp as usize, count);
     assert_eq!(package.document().text().unwrap().trim(), "Keep");
 }
+
+#[test]
+fn deleted_cell_paragraph_keeps_its_break_but_not_the_cell_terminator() {
+    let input = with_body_xml(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body><w:tbl><w:tr><w:tc><w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr>
+        <w:del w:id="2" w:author="Ada"><w:r><w:delText>Old</w:delText></w:r></w:del></w:p>
+        <w:p><w:r><w:t>Next</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:body></w:document>"#.into());
+    let package = doc(&input);
+    let marks = package.tracked_revisions().unwrap();
+    assert_eq!(marks.len(), 1);
+    let change = &marks[0];
+    let range = litchi_doc::CpRange::new(change.start_cp, change.end_cp).unwrap();
+    assert_eq!(package.document().text_in_range(range), "Old\r");
+}
