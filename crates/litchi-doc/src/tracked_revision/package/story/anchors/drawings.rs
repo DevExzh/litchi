@@ -11,16 +11,10 @@ fn invalid() -> crate::package::Error {
 }
 
 fn child<'a>(rec: &Record<'a>, kind: K) -> Result<Record<'a>> {
-    for r in Container::try_new(rec.clone())
+    Container::try_new(rec.clone())
+        .and_then(|c| c.find(kind))
         .map_err(|_| invalid())?
-        .children()
-    {
-        let r = r.map_err(|_| invalid())?;
-        if r.kind() == kind {
-            return Ok(r);
-        }
-    }
-    Err(invalid())
+        .ok_or_else(invalid)
 }
 
 fn adjust(data: &mut [u8], offset: usize, change: i32) -> Result<()> {
@@ -90,6 +84,8 @@ impl RevisionEditor {
             }
         }
         let mut changes = Vec::new();
+        let mut entries = Vec::new();
+        let mut store_end = 0;
         for (index, copy) in edits {
             let shape = shapes
                 .get(&u32_at(&old.records, index * 26)?)
@@ -109,6 +105,7 @@ impl RevisionEditor {
             if start < offset(&root)? || end > offset(&root)? + root.len() as usize {
                 return Err(invalid());
             }
+            let mut copied_pib = None;
             let delta = if copy.is_some() { 1 } else { -1 };
             if shape
                 .props()
@@ -122,7 +119,36 @@ impl RevisionEditor {
                 let Some(image::Block::Entry(entry)) = store.get(id).map_err(|_| invalid())? else {
                     return Err(invalid());
                 };
-                adjust(&mut bytes, offset(entry.record())? + 24, delta)?;
+                let data = offset(entry.record())?;
+                if copy.is_some() {
+                    // Clone the FBSE, including its delay offset. Replacing
+                    // either image appends a BLIP and redirects only its FBSE.
+                    let store_at = offset(store.record())?;
+                    let count = super::super::super::u16_at(&bytes, store_at - 8)? >> 4;
+                    if count >= 0xfff {
+                        return Err(invalid());
+                    }
+                    let from = entries.len();
+                    entries
+                        .extend_from_slice(&wire[data - 8..data + entry.record().len() as usize]);
+                    put_u32(&mut entries, from + 8 + 24, 1)?;
+                    store_end = store_at + store.record().len() as usize;
+                    let added = i32::try_from(entries.len() - from).map_err(|_| invalid())?;
+                    adjust(&mut bytes, 4, added)?;
+                    adjust(&mut bytes, store_at - 4, added)?;
+                    // The store's recInstance holds the count above recVer.
+                    adjust(&mut bytes, store_at - 8, 16)?;
+                    let opt = child(rec, K::Opt)?;
+                    let slot = opt
+                        .data()
+                        .chunks_exact(6)
+                        .take(usize::from(opt.instance()))
+                        .position(|p| p[..2] == [4, 0x41])
+                        .ok_or_else(invalid)?;
+                    copied_pib = Some((offset(&opt)? - start + slot * 6 + 2, u32::from(count) + 1));
+                } else {
+                    adjust(&mut bytes, data + 24, -1)?;
+                }
             }
             adjust(&mut bytes, meta + 8, delta)?;
             adjust(&mut bytes, info, delta)?;
@@ -131,6 +157,9 @@ impl RevisionEditor {
             }
             if let Some(i) = copy {
                 let mut block = wire[start..end].to_vec();
+                if let Some((at, pib)) = copied_pib {
+                    put_u32(&mut block, at, pib)?;
+                }
                 let fsp = child(rec, K::Sp)?;
                 if fsp.len() != 8 {
                     return Err(invalid());
@@ -169,6 +198,9 @@ impl RevisionEditor {
         changes.sort_unstable_by_key(|e| e.0);
         for (a, b, replacement) in changes.into_iter().rev() {
             bytes.splice(a..b, replacement);
+        }
+        if !entries.is_empty() {
+            bytes.splice(store_end..store_end, entries);
         }
         work.blocks.push((FIB_INDEX_DGG_INFO, bytes));
         Ok(())
