@@ -903,3 +903,34 @@ fn transferred_cell_paragraphs_match_word_table_frames() {
         }
     }
 }
+
+#[test]
+fn equal_row_marks_do_not_hide_different_cell_frames() {
+    let mut bytes =
+        include_bytes!("../../../test-data/word/tables/position-and-width.doc").to_vec();
+    // Leave the frame only on the cell paragraphs. Replace the Pc and
+    // offsets in both row layouts with neutral header, height and gap values.
+    let position = [0x0d, 0x36, 0x90, 0x0e, 0x94, 0xd1, 7, 0x0f, 0x94, 0xa1, 15];
+    for _ in 0..2 {
+        let i = bytes
+            .windows(position.len())
+            .position(|s| s == position)
+            .unwrap();
+        bytes[i..i + position.len()].copy_from_slice(&[4, 0x34, 0, 7, 0x94, 0, 0, 2, 0x96, 0, 0]);
+    }
+    let doc = open_bytes(bytes).unwrap();
+    let moved = doc
+        .move_to(FIRST, Placement::inside(OTHER).unwrap())
+        .unwrap();
+    let package = litchi_doc::Package::from_bytes(&moved.to_bytes().unwrap()).unwrap();
+    for row in package.document().tables().unwrap()[0].iter_rows() {
+        for cell in row.cells().unwrap() {
+            assert!(
+                cell.paragraphs().unwrap()[0]
+                    .properties()
+                    .frame_anchor
+                    .is_none()
+            );
+        }
+    }
+}

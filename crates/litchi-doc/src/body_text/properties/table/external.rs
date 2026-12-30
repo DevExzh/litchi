@@ -210,10 +210,6 @@ pub(super) fn place_row(
         }
         changed |= inherit(inline, &settings(old)?)?;
     }
-    if !changed {
-        return Ok(());
-    }
-    let list = row.compatibility.map_or(row.primary, |(list, _)| list);
     // Word repeats the floating frame on every direct cell paragraph.
     // A stale frame alone splits off the incoming row even when both
     // copies of its table properties now agree with the destination.
@@ -232,7 +228,15 @@ pub(super) fn place_row(
             *paragraph = layout(&paragraph[..2], body, huge, &mut data)?;
         }
     }
-    let layout = layout(&before[..2], list, row.huge, &mut data)?;
+    if !changed && data.appended.is_empty() {
+        return Ok(());
+    }
+    let layout = if changed {
+        let list = row.compatibility.map_or(row.primary, |(list, _)| list);
+        layout(&before[..2], list, row.huge, &mut data)?
+    } else {
+        before.to_vec()
+    };
     editor
         .install_row_layout(text, layout, &data.appended)
         .map_err(Error::Invalid)
