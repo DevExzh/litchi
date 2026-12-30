@@ -272,8 +272,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
             );
             change(&a, "/slide[1]/shape[1]/p[1]", &["marginLeft=1cm"])
         },
-        ("add", "object-storage" | "media-objects") => insert(&deck, s, element, &[]),
-        ("set", "object-storage") => change(&shapes(), "/slide[1]/ole[1]", &["src=object.bin"]),
+        ("add", "media-objects") => insert(&deck, s, element, &[]),
         ("set", "media-objects") => change(
             &fixture("poi/test-data/slideshow/sound.ppt"),
             "/slide[1]/media[1]",

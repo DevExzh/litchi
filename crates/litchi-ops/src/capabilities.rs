@@ -4255,6 +4255,9 @@ impl Serialize for PropertyJson {
         if let ValueType::Token(tokens) = ty {
             map.serialize_entry("values", tokens.values())?;
         }
+        if property.clearable() {
+            map.serialize_entry("clearable", &true)?;
+        }
         map.serialize_entry("add", &property.add())?;
         map.serialize_entry("set", &property.set())?;
         map.serialize_entry("get", &property.get())?;

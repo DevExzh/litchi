@@ -38,7 +38,7 @@ mod chart_attr;
 pub mod doc;
 #[cfg(feature = "docx")]
 pub mod docx;
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "docx", feature = "ppt", feature = "pptx", feature = "xlsx"))]
 pub(crate) mod embedded;
 #[cfg(encrypted_ooxml)]
 pub(crate) mod encrypted;
@@ -95,6 +95,7 @@ pub(crate) mod ole_metadata;
     feature = "ods",
     feature = "odp",
     feature = "docx",
+    feature = "ppt",
     feature = "pptx",
     feature = "xlsx"
 ))]
