@@ -46,18 +46,12 @@ fn a_later_property_never_reaches_the_preceding_mark() {
                 .unwrap()
                 .into_file();
             assert_eq!(source.text().unwrap(), rebuilt.text().unwrap());
-            if key == "style" {
-                assert_eq!(dump.warnings().len(), 1);
-                assert_eq!(get(&rebuilt, P, key), None);
-                assert_eq!(get(&rebuilt, second, key), None);
-            } else {
-                for path in [P, second] {
-                    assert_eq!(
-                        get(&rebuilt, path, key),
-                        get(source, path, key),
-                        "{word} {path}"
-                    );
-                }
+            for path in [P, second] {
+                assert_eq!(
+                    get(&rebuilt, path, key),
+                    get(source, path, key),
+                    "{word} {path}"
+                );
             }
         }
     }

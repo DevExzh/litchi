@@ -180,8 +180,7 @@ pub(crate) struct BlockEntry {
     length: u32,
     /// Position among the container's children of the same kind.
     ordinal: u32,
-    /// Position among the container's direct children of the same element,
-    /// or [`scan::NO_DIRECT_POSITION`].
+    /// Direct ordinal, a link into `wrapped_steps` for wrapped blocks, or no position.
     direct: u32,
     kind: BlockKind,
     element: Element,
@@ -199,6 +198,7 @@ pub(crate) struct BlockIndex {
     /// total.
     kind_starts: [u32; BlockKind::COUNT + 1],
     positions: RawPositions,
+    wrapped_steps: Box<[(u32, u32)]>,
     /// `w14:paraId` → entry position, sorted by identifier then position,
     /// built on the first identity lookup.
     para_ids: OnceLock<Box<[(u32, u32)]>>,
@@ -240,6 +240,7 @@ impl BlockIndex {
             by_kind: by_kind.into_boxed_slice(),
             kind_starts,
             positions,
+            wrapped_steps: Box::default(),
             para_ids: OnceLock::new(),
         })
     }
@@ -256,6 +257,7 @@ impl BlockIndex {
     #[cfg(debug_assertions)]
     pub(crate) fn same_blocks(&self, other: &Self) -> bool {
         self.positions == other.positions
+            && self.wrapped_steps == other.wrapped_steps
             && self.entries.len() == other.entries.len()
             && self.entries.iter().zip(other.entries.iter()).all(|(a, b)| {
                 a.start == b.start
@@ -277,6 +279,7 @@ impl MemoValue for BlockIndex {
         self.entries
             .len()
             .saturating_mul(size_of::<BlockEntry>().saturating_add(size_of::<(u32, u32)>()))
+            .saturating_add(size_of_val(&*self.wrapped_steps))
             .saturating_add(self.by_kind.len().saturating_mul(size_of::<u32>()))
             .saturating_add(self.entries.iter().fold(0usize, |total, entry| {
                 entry.namespaces.iter().fold(

@@ -866,6 +866,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "ppt",
+        element: "picture",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
         element: "connector",
         fixture: "ole/ppt/text_shapes.ppt",
         parent: "/slide[1]",
