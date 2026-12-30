@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - ODS row and column edits use blank space at the grid edge, move note captions, resize merged ranges, keep formulas with `#REF!` for deleted inputs and warn when an anchored picture is removed.
+- XLS supports editing shared formulas with more than 255 cells, shifting cells through shared formulas and deleting complete array or what-if table outputs while closing the gap.
 - Removing a PPTX slide updates jumps on slides, layouts, masters and notes pages, and reports affected drawings, zooms, shows and sections. Moving or swapping slides preserves numbered ranges and presentation extensions.
 - ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
 - DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
