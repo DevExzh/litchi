@@ -114,3 +114,41 @@ fn an_opaque_formula_with_a_text_result_reports_the_lost_formula() {
                     })
     );
 }
+
+#[test]
+fn deleted_sheet_names_keep_their_reference_error_in_spreadsheetml() {
+    use litchi_xlsb::named_ranges::{Definition, area3d_formula};
+    let mut builder = Builder::new();
+    builder.add_worksheet(Worksheet::new("Keys"));
+    // The builder reserves external sheet index one for deleted sheets.
+    let mut area = area3d_formula(0, 0, 3, 0, 2).unwrap();
+    area[1..3].copy_from_slice(&1u16.to_le_bytes());
+    let cell = vec![0x3a, 1, 0, 54, 0, 0, 0, 4, 0];
+    for (name, tokens) in [("FormerArea", area), ("FormerCell", cell)] {
+        builder.add_named_range(Definition::new(name.to_owned(), None).with_formula(tokens));
+    }
+    let book = builder.build().unwrap();
+    let source = book.workbook().unwrap();
+    let names = source.defined_name_entries().unwrap();
+    assert_eq!(names[0].formula.as_deref(), Some("#REF!$A$1:$C$4"));
+    assert_eq!(names[1].formula.as_deref(), Some("#REF!$E$55"));
+    let result = convert(&book.to_bytes().unwrap(), FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings_in(Category::DefinedNames)
+            .next()
+            .is_none()
+    );
+    let opc = OpcPackage::from_bytes(&result.output, Default::default()).unwrap();
+    let part = opc
+        .get_part(&PackURI::new("/xl/workbook.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    for name in ["FormerArea", "FormerCell"] {
+        assert!(
+            xml.contains(&format!(r#"name="{name}">#REF!</definedName>"#)),
+            "{xml}"
+        );
+    }
+}
