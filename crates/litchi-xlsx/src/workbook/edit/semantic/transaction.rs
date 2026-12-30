@@ -1,5 +1,6 @@
 //! Public semantic transaction and worksheet-editing facade.
 
+mod column_format;
 mod conflicts;
 mod guard;
 mod order;
@@ -4094,9 +4095,13 @@ impl Edit {
     /// An edit that staged nothing returns its source snapshot, a signed one
     /// included; a changed edit of a signed workbook is refused
     /// with [`Error::Signed`].
-    pub fn commit(mut self) -> Result<Commit> {
+    pub fn commit(self) -> Result<Commit> {
+        self.finish(None)
+    }
+
+    fn finish(mut self, columns: Option<column_format::Formats<'_>>) -> Result<Commit> {
         self.normalize_effects()?;
-        if self.is_empty() {
+        if columns.is_none() && self.is_empty() {
             let budget = self.capture_budget.clone();
             let source = self.base.clone();
             let commit = Commit {
@@ -4167,7 +4172,7 @@ impl Edit {
             requested_defined_names.is_some(),
         )?;
         let (styles_part_changed, projected_style_count) =
-            lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
+            lower_style_requests(&base, &mut sheets, &mut added, &mut parts, columns)?;
 
         // Commit reads only the ledger's maximum from here on (`check_patch`
         // measures the published patch), so the style lowering above needs no
@@ -7048,6 +7053,7 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Encryption(_) | Error::EncryptionPolicy { .. } => JoinNormalization::Other,
         Error::TableFormulaReference(_)
         | Error::InternalLink { .. }
+        | Error::TableTotalOccupied { .. }
         | Error::GridDependency { .. }
         | Error::UnreadableFormulas { .. } => JoinNormalization::Other,
     }
@@ -7759,6 +7765,7 @@ fn lower_style_requests(
     sheets: &mut BTreeMap<usize, SheetActions>,
     added: &mut [Added],
     parts: &mut Vec<PartChange>,
+    columns: Option<column_format::Formats<'_>>,
 ) -> Result<(bool, Option<u32>)> {
     for added in added.iter_mut() {
         normalize_added_style_requests(base, &mut added.actions)?;
@@ -7788,7 +7795,8 @@ fn lower_style_requests(
         "worksheet style staged bytes",
     )?;
     let mut plan = StyleRequestPlan::default();
-    for (position, actions) in sheets.iter() {
+    for (position, actions) in sheets.iter_mut() {
+        column_format::inherit(base, *position, actions)?;
         if !has_typed_style_requests(actions) {
             continue;
         }
@@ -7814,6 +7822,7 @@ fn lower_style_requests(
             plan.add_sheet(StyleTarget::Added(index), &added.actions, None)?;
         }
     }
+    let defaults = column_format::queue(columns, base, sheets, &mut plan)?;
     let StyleRequestPlan {
         requests, pending, ..
     } = plan;
@@ -7850,6 +7859,18 @@ fn lower_style_requests(
         ));
     }
     let projected_style_count = raw::styles::parse(&rewritten.bytes)?.len();
+    for (sheet, column, request) in defaults {
+        let style = rewritten.styles[request];
+        if style != requests[request].style {
+            sheets
+                .entry(sheet)
+                .or_default()
+                .columns
+                .entry(column)
+                .or_default()
+                .style = Some(StyleEffect::Set(style));
+        }
+    }
     for pending in pending {
         let style = *rewritten
             .styles

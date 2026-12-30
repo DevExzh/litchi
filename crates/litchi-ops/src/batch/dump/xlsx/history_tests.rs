@@ -498,3 +498,23 @@ fn attachment_cannot_displace_large_import_formats() {
                 .any(|w| w.message().contains("embedded objects"))
     );
 }
+
+#[test]
+fn a_column_number_format_beside_formatted_cells_needs_no_trial() {
+    let file = workbook(1600, 8, |_, _| true, 0)
+        .set(
+            "/Sheet1/B:D",
+            crate::props! { Key::wire("width") => 15, Key::wire("numberformat") => "0.00%" },
+        )
+        .unwrap();
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(dump.items().iter().any(|i| {
+        i.path.as_deref() == Some("/sheet[1]/B:D")
+            && i.props
+                .as_ref()
+                .and_then(|p| p.get(Key::wire("numberformat")))
+                .is_some()
+    }));
+}

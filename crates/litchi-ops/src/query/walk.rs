@@ -1336,6 +1336,9 @@ where
                 return Ok(false);
             }
         }
+        if let Some(header) = compound.header {
+            nav.matched_header(candidate.node, &self.state.bindings[header as usize]);
+        }
         Ok(true)
     }
 
