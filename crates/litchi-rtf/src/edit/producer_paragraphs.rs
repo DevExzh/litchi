@@ -1360,7 +1360,11 @@ pub(super) fn commit_properties(
             }
         })
         .collect();
-    verify_with_copies(&source, &snapshot, &order, None, copied_unknown, false)?;
+    if let Err(error) = verify_with_copies(&source, &snapshot, &order, None, copied_unknown, false)
+    {
+        return appearance::list_indent_override(&source, position, &expected, changes)
+            .ok_or(error);
+    }
     Ok(snapshot)
 }
 

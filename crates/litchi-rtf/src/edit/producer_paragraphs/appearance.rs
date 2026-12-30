@@ -27,7 +27,7 @@ pub struct ParagraphAppearance {
     pub style: Option<Option<u16>>,
     /// List override and level, or an explicit request to detach the list.
     pub numbering: Option<Option<(i32, u8)>>,
-    /// Use the selected list level's left indent on a new binding.
+    /// Use the selected list level's left and first-line indents on a new binding.
     pub use_level_indent: bool,
     /// Explicit alignment override.
     pub alignment: Option<crate::Alignment>,
@@ -134,53 +134,64 @@ impl ParagraphAppearance {
             }
             p.paragraph_style = style;
         }
-        let mut list_indent = None;
-        if let Some(binding) = self.numbering {
-            if let Some((id, level)) = binding {
-                let doc = source.model();
-                let at = |id, level| {
-                    doc.list_override_table()
-                        .get(id)
-                        .and_then(|entry| doc.list_table().get(entry.list_id))
-                        .and_then(|list| list.get_level(level))
-                };
-                let Some(selected) = at(id, level).filter(|_| level <= 8) else {
-                    return Err(Error::unsupported_source(
-                        "the list does not define that RTF level",
-                    ));
-                };
-                if p.list_override != Some(id) || p.list_level.unwrap_or(0) != level {
-                    // Word needs the indent on the paragraph as well as the
-                    // level. Preserve an independent paragraph override.
-                    if self.use_level_indent
-                        && p.logical_indentation
-                            .start
-                            .is_none_or(|start| start == p.indentation.left)
-                        && (p.indentation.left == 0
-                            || p.list_override
-                                .and_then(|old| at(old, p.list_level.unwrap_or(0)))
-                                .and_then(|old| old.left_indent)
-                                == Some(p.indentation.left))
-                    {
-                        list_indent = selected.left_indent;
-                    }
-                    p.list_override = Some(id);
-                    p.list_level = Some(level);
-                }
-            } else if p.list_override.is_some_and(|n| n > 0) {
-                p.list_override = None;
-                p.list_level = None;
-            }
-        }
         let before = ParagraphLayout::from_raw(&p);
         let mut after = before;
-        if let Some(left) = list_indent.filter(|n| (-31680..=31680).contains(n)) {
-            ParagraphLayoutPatch::new()
-                .with_left_indent(left)
-                .apply(&mut after);
-            if super::check_layout_change(&p, before, after).is_err() {
-                // Keep mirrored and character-unit indents intact.
-                after = before;
+        if let Some(binding) = self.numbering {
+            let doc = source.model();
+            let at = |(id, level)| {
+                doc.list_override_table()
+                    .get(id)
+                    .and_then(|entry| doc.list_table().get(entry.list_id))
+                    .and_then(|list| list.get_level(level))
+            };
+            let current = p
+                .list_override
+                .filter(|n| *n > 0)
+                .map(|id| (id, p.list_level.unwrap_or(0)));
+            let selected = binding
+                .map(|key| {
+                    at(key).filter(|_| key.1 <= 8).ok_or_else(|| {
+                        Error::unsupported_source("the list does not define that RTF level")
+                    })
+                })
+                .transpose()?;
+            if current != binding {
+                if self.use_level_indent || binding.is_none() {
+                    // Word repeats both level indents on the paragraph. Only
+                    // replace values that still match the previous level.
+                    let old = current.and_then(at);
+                    let inherit = |value, previous: Option<i32>, next: Option<i32>| {
+                        (value == 0 || previous == Some(value))
+                            .then_some(next.unwrap_or(0))
+                            .filter(|n| (-31680..=31680).contains(n))
+                    };
+                    let mut patch = ParagraphLayoutPatch::new();
+                    if p.logical_indentation
+                        .start
+                        .is_none_or(|start| start == before.left_indent())
+                        && let Some(left) = inherit(
+                            before.left_indent(),
+                            old.and_then(|l| l.left_indent),
+                            selected.and_then(|l| l.left_indent),
+                        )
+                    {
+                        patch = patch.with_left_indent(left);
+                    }
+                    if let Some(first) = inherit(
+                        before.first_line_indent(),
+                        old.and_then(|l| l.first_line_indent),
+                        selected.and_then(|l| l.first_line_indent),
+                    ) {
+                        patch = patch.with_first_line_indent(first);
+                    }
+                    patch.apply(&mut after);
+                    if super::check_layout_change(&p, before, after).is_err() {
+                        // Keep mirrored and character-unit indents intact.
+                        after = before;
+                    }
+                }
+                p.list_override = binding.map(|(id, _)| id);
+                p.list_level = binding.map(|(_, level)| level);
             }
         }
         self.layout.apply(&mut after);
@@ -516,4 +527,35 @@ impl Edit {
         verify(&source, &snapshot, &order, None)?;
         Ok(Commit::new(source, snapshot, positions.len(), Vec::new()))
     }
+}
+
+// A list binding can put \li and \fi inside a group that overrides the
+// outer paragraph controls. Reuse the list writer to reach that scope.
+pub(super) fn list_indent_override(
+    source: &Package,
+    position: usize,
+    expected: &Paragraph,
+    changes: &[super::PropertyChange],
+) -> Option<Package> {
+    use super::Property;
+    expected.list_override?;
+    let mut layout = ParagraphLayoutPatch::new();
+    for change in changes {
+        layout = match change.property {
+            Property::LeftIndent => layout.with_left_indent(expected.indentation.left),
+            Property::FirstLineIndent => {
+                layout.with_first_line_indent(expected.indentation.first_line)
+            },
+            _ => return None,
+        };
+    }
+    let patch = ParagraphAppearance {
+        layout,
+        ..Default::default()
+    };
+    source
+        .edit()
+        .commit_paragraph_appearance(&[Position::new(position)], &patch)
+        .ok()
+        .map(Commit::into_package)
 }

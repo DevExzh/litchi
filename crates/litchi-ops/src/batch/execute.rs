@@ -643,6 +643,11 @@ fn dispatch(
         edit.remove_docx(TargetArg::parse(path)?, props)?;
         return Ok(None);
     }
+    #[cfg(feature = "docx")]
+    if format == Some(FileFormat::Docx) && verb == Verb::Move && docx::extended_move(item) {
+        docx::move_item(edit, item)?;
+        return Ok(None);
+    }
     let op = admit_on(verb, item, format, Some(edit))?;
     edit.apply_reporting(op, Some(warnings))
 }
@@ -701,6 +706,7 @@ fn admit_on<'a>(
             if item.from.is_some()
                 && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)
                     || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx)
+                    || cfg!(feature = "docx") && format == Some(FileFormat::Docx)
                     || cfg!(feature = "doc") && format == Some(FileFormat::Doc)
                     || cfg!(feature = "rtf") && format == Some(FileFormat::Rtf))
             {
@@ -718,16 +724,20 @@ fn admit_on<'a>(
                 required(item.kind.as_deref(), "add requires type")?
             };
             let props = match item.props.as_ref() {
+                Some(props) if item.from.is_some() && format == Some(FileFormat::Docx) => {
+                    Some(std::borrow::Cow::Borrowed(props))
+                },
                 Some(props) => Some(text::add_text_props(format, kind, props, edit)?),
                 None => None,
             };
             let at = placement(item, false)?;
             let node = NewNode::wire(kind);
-            #[cfg(any(feature = "pptx", feature = "doc", feature = "rtf"))]
+            #[cfg(any(feature = "pptx", feature = "doc", feature = "docx", feature = "rtf"))]
             let node = match (format, item.from.as_deref()) {
-                (Some(FileFormat::Pptx | FileFormat::Doc | FileFormat::Rtf), Some(path)) => {
-                    NewNode::copy_from(path)
-                },
+                (
+                    Some(FileFormat::Pptx | FileFormat::Doc | FileFormat::Docx | FileFormat::Rtf),
+                    Some(path),
+                ) => NewNode::copy_from(path),
                 _ => node,
             };
             let node = match &props {
