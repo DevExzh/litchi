@@ -219,3 +219,15 @@ fn unknown_view_extension_stays_when_reordering() {
         assert_eq!(package(&result).get_part(&path).unwrap().blob(), xml);
     }
 }
+
+#[test]
+fn shared_jump_warns_once_per_named_drawing() {
+    let file = linked()
+        .set("/slide[1]/shape[1]", props! {Key::wire("name")=>"Arrow"})
+        .unwrap();
+    let result = file.apply(&batch_remove("/slide[2]")).unwrap();
+    let warnings = &result.value().warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message().contains("Arrow"));
+    assert!(warnings[0].message().contains("slide 1"));
+}

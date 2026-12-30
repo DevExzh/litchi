@@ -274,14 +274,50 @@ fn change_jumps(
             "another feature shares a slide jump. Remove that reference in PowerPoint first",
         )
     };
+    // The nonvisual name precedes both the click on the drawing and
+    // actions in its text runs. Restore the parent when leaving a group.
+    let mut depth = 0usize;
+    let mut drawings = Vec::new();
+
     loop {
         let start = xml::position(&reader, origin)?;
-        let e = match crate::namespace::reader::identity_event(&mut reader)? {
+        let event = crate::namespace::reader::identity_event(&mut reader)?;
+        let opens = matches!(event, Event::Start(_));
+        let e = match event {
             Event::Start(e) | Event::Empty(e) => e,
+            Event::End(_) => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| invalid("unbalanced slide drawing"))?;
+                if drawings.last().is_some_and(|(at, _, _)| *at == depth) {
+                    drawings.pop();
+                }
+                continue;
+            },
             Event::Eof => break,
             _ => continue,
         };
         xml::bump(&mut nodes)?;
+        let (ns, local) = reader.resolver().resolve_element(e.name());
+        if xml::is_presentation_namespace(&ns) {
+            match local.as_ref() {
+                b"sp" | b"pic" | b"grpSp" | b"cxnSp" | b"graphicFrame" if opens => {
+                    drawings.push((depth, false, None));
+                },
+                b"cNvPr" if !drawings.is_empty() => {
+                    if let Some((_, _, name)) = drawings.last_mut() {
+                        *name =
+                            link::attribute(&reader, &e, b"name", false)?.filter(|s| !s.is_empty());
+                        if name.is_none() {
+                            *name = link::attribute(&reader, &e, b"id", false)?
+                                .map(|id| format!("shape {id}"));
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        depth += usize::from(opens);
         for attr in e.checked_attributes() {
             let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
             let (space, key) = reader.resolver().resolve_attribute(attr.key);
@@ -330,10 +366,18 @@ fn change_jumps(
             } else {
                 "Disabled"
             };
-            warnings.push(format!(
-                "{action} {kind} {id} on {place} targeting slide {}.",
-                index + 1
-            ));
+            let (reported, name) = drawings
+                .last_mut()
+                .map_or((false, None), |(_, reported, name)| {
+                    (std::mem::replace(reported, true), name.as_deref())
+                });
+            if !reported {
+                let name = name.unwrap_or("unnamed drawing");
+                warnings.push(format!(
+                    "{action} {kind} from {name:?} on {place} after removing slide {}.",
+                    index + 1
+                ));
+            }
             if let Some(target) = destination {
                 // One relationship can serve both a section preview and a
                 // regular jump. Split it only if their destinations diverge.
