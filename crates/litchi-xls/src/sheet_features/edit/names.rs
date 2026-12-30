@@ -222,7 +222,7 @@ fn compile_in(
     Ok(encoded.rgce)
 }
 
-pub(super) fn companion(kind: u16) -> bool {
+pub(crate) fn companion(kind: u16) -> bool {
     matches!(
         kind,
         stream::CONTINUE
