@@ -73,7 +73,9 @@ impl Results {
         let r = table.range().first_row();
         let c = u16::from(table.range().first_col());
         let group = Source::Group(self.sheet, r, c);
-        self.cells.push((index, Source::Table(self.sheet, r, c)));
+        if !self.written.contains(&Source::Cell(self.sheet, r, c).key()) {
+            self.cells.push((index, Source::Table(self.sheet, r, c)));
+        }
         let full = Area::new(
             r - 1,
             c - 1,
