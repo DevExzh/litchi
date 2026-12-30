@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Removing a PPTX slide updates jumps, zooms, custom shows and sections with warnings. Moving or swapping slides preserves numbered ranges and presentation extensions.
+- ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
 - DOC supports moving and swapping tables and rows. Moving, swapping or copying rows between tables preserves the destination’s position, direction and style. Column edits preserve shading in wide tables.
 - `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.

@@ -47,6 +47,8 @@ mod replay;
 mod run;
 #[path = "odt_unified_write/styles.rs"]
 mod styles;
+#[path = "odt_unified_write/toc.rs"]
+mod toc;
 
 use litchi_core::FileFormat;
 use litchi_ops::{Code, File, NewNode, Placement, open_bytes, props};
