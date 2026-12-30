@@ -322,3 +322,33 @@ fn word_cells_keep_their_character_state_after_paragraph_changes() {
     assert_eq!(prop(&added.file, &r, "size"), "9pt");
     assert_eq!(prop(&added.file, &r, "color"), prop(&f, &r, "color"));
 }
+
+#[test]
+fn empty_cell_text_is_delimited_after_table_controls() {
+    for src in [
+        br"{\rtf1\trowd\cellx1000\cellx2000\pard\intbl\cell\cell\row}".as_slice(),
+        br"{\rtf1\trowd\cellx1000\cellx2000\pard\plain\intbl {A}{\fs20 \cell \cell }\row}",
+        br"{\rtf1\trowd\cellx1000\cellx2000\pard\plain\intbl {A}{\b B}{\b\cell C\cell }\row}",
+    ] {
+        let f = open_bytes(src).unwrap();
+        for path in [NEXT, P] {
+            let changed = f.set(path, Props::from_wire([("text", "NEW")])).unwrap();
+            assert_eq!(text(&changed, path), "NEW");
+        }
+    }
+}
+
+#[test]
+fn removing_a_paragraph_preserves_the_preceding_cell_word() {
+    let f = open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/btlr-cell.rtf"
+        )
+        .as_slice(),
+    )
+    .unwrap();
+    let edited = f.remove(NEXT).unwrap();
+    assert_eq!(text(&edited, NEXT), "BBB2.");
+    assert_eq!(text(&edited, CELL), "AAA1.\nAAA2.");
+    assert_eq!(text(&edited, "/body/tbl[1]/tr[1]/tc[3]"), "CCC1.\nCCC2.");
+}

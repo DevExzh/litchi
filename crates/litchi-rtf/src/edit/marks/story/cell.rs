@@ -255,6 +255,17 @@ impl Edit {
             bytes.get(p.mark.clone()).ok_or_else(boundary)?,
             terminated,
         )?;
+        // An empty cell can start immediately after an undelimited
+        // control, including the preceding cell's mark.
+        if p.range
+            .start
+            .checked_sub(1)
+            .and_then(|i| bytes.get(i))
+            .is_some_and(u8::is_ascii_alphanumeric)
+            && needs_space(new.first())
+        {
+            new.insert(0, b' ');
+        }
         for _ in 0..p.edges.open {
             if new.pop() != Some(b'}') {
                 return Err(boundary());
@@ -310,6 +321,10 @@ impl Edit {
     }
 }
 
+fn needs_space(first: Option<&u8>) -> bool {
+    first.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'-'))
+}
+
 fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     let mut scanner = Scanner { bytes, pos: 0 };
@@ -331,6 +346,13 @@ fn restore(bytes: &[u8], mark: &[u8], terminated: bool) -> Result<Vec<u8>, Error
                     reset = None;
                     out.pop();
                     scanner.pos += 1;
+                    if raw.last().is_some_and(u8::is_ascii_alphanumeric)
+                        && needs_space(bytes.get(scanner.pos))
+                    {
+                        out.extend_from_slice(raw);
+                        out.push(b' ');
+                        continue;
+                    }
                 },
                 b"pard" => reset = Some(out.len() + br"\pard".len()),
                 _ => {},
