@@ -97,7 +97,9 @@ pub(crate) enum Command {
     Move(Move),
     /// Swap two nodes.
     Swap(Swap),
-    /// Run a JSON array of OfficeCLI batch items.
+    /// Run a JSON array of OfficeCLI batch items. Interleave writes with
+    /// get, query, view, raw, validate or dump. Each read sees earlier edits
+    /// and returns its standalone JSON in the indexed item's output field.
     Batch(Batch),
     /// Print what a file or a format supports.
     Capabilities(Capabilities),

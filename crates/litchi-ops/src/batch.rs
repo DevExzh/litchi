@@ -21,7 +21,7 @@ pub use dump::Dump;
 #[cfg(feature = "odt")]
 pub(crate) use dump::break_lines;
 pub(crate) use dump::support as dump_support;
-pub use execute::{Applied, BatchCommit, BatchOp, ItemResult};
+pub use execute::{Applied, BatchCommit, BatchOp, ItemResult, ReadOutput};
 #[cfg(feature = "doc")]
 pub(crate) use execute::{DocListChange, DocSkip, DocStyleChange};
 
@@ -176,6 +176,8 @@ pub enum Command {
     AddPart,
     /// `validate`
     Validate,
+    /// `dump`
+    Dump,
     /// `import`
     Import,
 }
@@ -196,8 +198,18 @@ impl Command {
         Self::RawSet,
         Self::AddPart,
         Self::Validate,
+        Self::Dump,
         Self::Import,
     ];
+
+    /// Whether a batch returns a read result for this command.
+    #[must_use]
+    pub const fn is_read(self) -> bool {
+        matches!(
+            self,
+            Self::Get | Self::Query | Self::View | Self::Raw | Self::Validate | Self::Dump
+        )
+    }
 
     /// The wire spelling.
     #[must_use]
@@ -216,6 +228,7 @@ impl Command {
             Self::RawSet => "raw-set",
             Self::AddPart => "add-part",
             Self::Validate => "validate",
+            Self::Dump => "dump",
             Self::Import => "import",
         }
     }
