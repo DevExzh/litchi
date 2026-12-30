@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODT tables keep merged cells intact when rows are added or removed. Rows with horizontal merges can move within their table.
 - ODS sheet renames and moves keep chart series linked to their source cells, including when the chart is on another sheet.
 - DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
+- In ordinary XLSX, XLSB, DOCX and PPTX charts, you can format the first six points of the first series without losing their other styling and choose marker symbols for the first three series.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
@@ -28,6 +30,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Batches can run `get`, `query`, `view`, `raw`, `validate` and `dump` between edits. Each read sees earlier edits and returns the standalone JSON value in the indexed item’s `output` field.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
+- XLSX embedded files follow their Excel placement settings when rows, columns or cells shift, even when a corner lands in a smaller or hidden cell. Edits that would erase an attachment stop and identify it.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
 - XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX converts physical widths using the Normal style’s font and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.

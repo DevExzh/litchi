@@ -72,6 +72,7 @@ pub struct InlineImage {
     crop: Option<[i32; 4]>,
     /// Relationship ID referencing the image part (e.g., "rId5")
     r_embed: String,
+    svg: Option<Box<str>>,
     drawing_id: Option<u32>,
 
     /// Image description/alt text
@@ -118,6 +119,7 @@ impl InlineImage {
             floating: None,
             crop: None,
             r_embed,
+            svg: None,
             drawing_id: None,
             description,
             name,
@@ -165,6 +167,12 @@ impl InlineImage {
     #[must_use]
     pub fn r_embed(&self) -> &str {
         &self.r_embed
+    }
+
+    /// The original image relationship, preferring an embedded SVG over its raster preview.
+    #[must_use]
+    pub fn original_embed(&self) -> &str {
+        self.svg.as_deref().unwrap_or(&self.r_embed)
     }
 
     /// Get the width in EMUs (English Metric Units).
@@ -341,6 +349,9 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
     let mut description = String::new();
     let mut name = String::new();
     let mut r_embed = String::new();
+    let mut svg = None;
+    let mut blip_depth = None;
+    let mut svg_extension = false;
     let mut drawing_id = None;
 
     loop {
@@ -371,6 +382,7 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         description.clear();
                         name.clear();
                         r_embed.clear();
+                        svg = None;
                         drawing_id = None;
                         link = None;
                         decorative = false;
@@ -471,7 +483,28 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         }
                         crop = valid.then_some(sides);
                     },
+                    b"ext"
+                        if blip_depth == element_depth.checked_sub(2) && blip_depth.is_some() =>
+                    {
+                        svg_extension = first_wins(&e).flatten().any(|a| {
+                            a.key.as_ref() == b"uri"
+                                && a.value
+                                    .eq_ignore_ascii_case(b"{96DAC541-7B7A-43D3-8B79-37D633B846F1}")
+                        });
+                    },
+                    b"svgBlip" if svg_extension && blip_depth == element_depth.checked_sub(3) => {
+                        svg = first_wins(&e)
+                            .flatten()
+                            .find(|a| a.key.as_ref().ends_with(b":embed"))
+                            .and_then(|a| {
+                                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .ok()
+                                    .map(|s| s.into_owned().into_boxed_str())
+                            });
+                    },
                     b"blip" if in_blip_fill => {
+                        blip_depth = (!empty).then_some(element_depth);
+                        svg_extension = false;
                         // Parse r:embed attribute from blip element
                         // <a:blip r:embed="rId5"/>
                         for attr in first_wins(&e).flatten() {
@@ -501,7 +534,12 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         // Finished parsing an inline or floating image
                         in_image = false;
 
-                        // Only add if we found a valid r:embed
+                        // A vector-only picture still has an embedded image.
+                        if r_embed.is_empty()
+                            && let Some(id) = svg.take()
+                        {
+                            r_embed = id.into_string();
+                        }
                         let floating = position.take();
                         if !r_embed.is_empty() {
                             let mut image = InlineImage::new(
@@ -511,6 +549,7 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                                 description.clone(),
                                 name.clone(),
                             );
+                            image.svg = svg.take();
                             image.drawing_id = drawing_id;
                             image.floating = floating;
                             image.crop = crop;
@@ -519,6 +558,8 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                             images.push(image);
                         }
                     },
+                    b"ext" => svg_extension = false,
+                    b"blip" => blip_depth = None,
                     b"blipFill" => {
                         in_blip_fill = false;
                     },

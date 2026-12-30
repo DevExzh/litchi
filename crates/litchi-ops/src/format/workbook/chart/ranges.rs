@@ -318,6 +318,9 @@ pub(super) fn read_range(
         let cache = column_cache(column, "dataRange", staged)?;
         let index = column - first_column - 1;
         staged.add(cache.points.len() * size_of::<f64>(), "dataRange")?;
+        if index == 0 {
+            props.check_points(&cache.points)?;
+        }
         series.push(Series::new(name, cache.numbers("dataRange")?));
         if classic {
             if cache.points.iter().any(String::is_empty)
