@@ -374,6 +374,8 @@ pub(super) fn restore_title(
     layout: super::SlideLayout,
     inline: Option<&str>,
 ) -> Result<()> {
+    // This slide already has a master. Selecting its paired title master
+    // here would also change the inheritance of every existing shape.
     let id = layout.master_id;
     let (master, context) =
         master_record(&edit.working, id, layout.geometry == Geometry::TitleSlide)?;
@@ -391,7 +393,7 @@ pub(super) fn restore_title(
         unused: [0; 2],
     };
     let bounds = placement::place(&template.slots, layout.geometry, &mut ph, template.centered)?;
-    edit.append_drawing(position, 1, &|next| {
+    edit.append_to_drawing(position, 1, inline.is_some(), &|next| {
         let mut ph = ph;
         let textbox = if let Some(value) = inline {
             ph.position = -1;

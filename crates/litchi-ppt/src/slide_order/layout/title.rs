@@ -399,8 +399,16 @@ impl Transaction {
             }
             let layout = slide.layout().ok_or_else(ambiguous)?;
             let inline = match slide.outline_text_bodies().first() {
-                Some(body) if vacant(body)? => None,
-                Some(_) => return Err(ambiguous()),
+                Some(body) => {
+                    let kind = P::try_from(layout.placeholders[0]).map_err(|_| ambiguous())?;
+                    if !matches!(kind, P::Title | P::CenterTitle | P::VerticalTitle)
+                        || body.text_type() != super::outline::title_role(kind)
+                        || !vacant(body)?
+                    {
+                        return Err(ambiguous());
+                    }
+                    None
+                },
                 None => Some(title.as_ref()),
             };
             super::outline::restore_title(self, position, layout, inline)?;

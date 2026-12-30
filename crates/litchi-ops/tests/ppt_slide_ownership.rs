@@ -931,3 +931,33 @@ fn a_missing_master_title_keeps_its_empty_header_before_an_editable_body() {
         }
     }
 }
+
+#[test]
+fn restoring_the_outline_title_preserves_the_slide_flags_and_subtitle() {
+    use litchi_ppt::RecordType;
+    let png = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
+    // The live slide list has two vacant text headers with their styles.
+    // A body in the title's place must never be overwritten.
+    rejected(patched(png, &[(8462, 6, 1)]));
+    let before = patched(png, &[(8438, 4, 0)]);
+    let file = litchi_ops::open_bytes(before.clone()).unwrap();
+    let edited = file.set(PATH, wire_entries(&["title=New"][..])).unwrap();
+    let owners = |bytes: &[u8]| {
+        let package = Package::from_bytes(bytes).unwrap();
+        let reader = package.presentation().unwrap();
+        let list = reader
+            .live_document_ref()
+            .unwrap()
+            .children
+            .iter()
+            .find(|r| r.record_type == RecordType::SlideListWithText && r.instance == 0)
+            .unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        (
+            list.children[0].clone(),
+            slide.outline_text_bodies()[1].records().to_vec(),
+            slide.shapes().unwrap()[0].id(),
+        )
+    };
+    assert_eq!(owners(&before), owners(&edited.to_bytes().unwrap()));
+}
