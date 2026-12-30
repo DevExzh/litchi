@@ -379,6 +379,8 @@ To add a new drawing directly to a group, use the group as the parent.
 Supply coordinates in the group's child coordinate system. The group and
 its ancestors resize around the children while the other members keep
 their positions. A new connector can attach to siblings in the same group.
+PowerPoint draws a table inside a scaled group at the table's own width
+and height, so set those dimensions to the size you want on the slide.
 
 ```sh
 litchi add deck.pptx '/slide[1]/group[1]' --type shape --prop x=1cm --prop y=1cm --prop width=3cm --prop height=2cm --index 0
