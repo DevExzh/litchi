@@ -181,15 +181,26 @@ fn edits_keep_merged_cells_and_dividers_at_grid_edges() {
     let p = Position::new;
     let target = Target::new(p(0), p(0));
     let mut edit = source.edit().unwrap();
-    for change in [InsertRow(p(1)), InsertColumn(p(2))] {
-        assert!(matches!(
-            edit.change_table(target, change),
-            Err(litchi_ppt::package::edit::Error::Native(
-                litchi_ppt::slide_order::Error::Refused(_)
-            ))
-        ));
-        assert_eq!(edit.operation_count(), 0);
-    }
+    assert!(
+        edit.insert_table_row(target, p(1), None, &["hidden"])
+            .is_err()
+    );
+    assert!(
+        edit.insert_table_column(target, p(2), None, "hidden")
+            .is_err()
+    );
+    assert_eq!(edit.operation_count(), 0);
+    let mut across = source.edit().unwrap();
+    across.change_table(target, InsertRow(p(1))).unwrap();
+    across.change_table(target, InsertColumn(p(2))).unwrap();
+    let larger = across.commit().unwrap().into_package();
+    let view = larger.presentation().unwrap();
+    let page = view.slide_at(0).unwrap().unwrap();
+    let expanded = page.shapes().unwrap()[0].as_table().unwrap();
+    assert_eq!(expanded.cell_span(0, 0), Some((1, 3)));
+    assert_eq!(expanded.cell_span(3, 1), Some((3, 1)));
+    assert_eq!(expanded.column_widths(), [600; 4]);
+    assert_eq!(expanded.cell(3, 1), Some("Wide"));
     edit.insert_table_row(target, p(0), Some(200), &["Top"])
         .unwrap();
     edit.insert_table_column(target, p(1), Some(400), "New")
@@ -218,7 +229,7 @@ fn edits_keep_merged_cells_and_dividers_at_grid_edges() {
     assert_eq!((grid.width(), grid.height()), (2000, 840));
     assert_eq!(grid.cell_shape_id(1, 0), id);
     assert_eq!(grid.cell_span(1, 0), Some((1, 1)));
-    assert_eq!(grid.cell(1, 0), Some("Tall"));
+    assert_eq!(grid.cell(1, 0), Some(""));
     assert_eq!(grid.cell(2, 2), Some("Wide"));
 }
 

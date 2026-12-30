@@ -105,8 +105,24 @@ a name, type or binary layout number. For example, `Title Slide`,
 on its own to change an existing slide's title. Litchi restores a missing
 title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
-manual line break (a vertical tab). PPT dumps
-restore the slide size, slide names, layouts and backgrounds, and the first
+manual line break (a vertical tab).
+
+Use `duplicateFrom=1` to copy the first slide. You can also supply a
+compatible `layout`, `title` and `text` to change the copy’s layout, title
+and first body or subtitle. On a Blank or Title Only copy without a body
+slot, `text` adds a separate placeholder below existing text when space
+allows. Set the name, timing, visibility or background separately on the copy.
+
+Litchi cannot yet duplicate PPT slides saved by PowerPoint 2007 or later,
+or slides with notes, pictures or embedded objects. Duplicate those slides
+in PowerPoint. If a copy fails, `--unsupported warn` adds no slide.
+
+Removing a slide also removes its entries from custom shows. A jump to a
+deleted slide goes to the next surviving slide. If there is no next slide,
+the jump becomes inactive. Warnings identify the show or hyperlink and
+the affected slides.
+
+PPT dumps restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
 directly on a slide keep their place in the stacking order, and connectors
@@ -180,9 +196,30 @@ In PPT, `border.*` can restyle existing divider lines only.
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
 equal rows. An overall `width` or `height` divides that dimension evenly.
-Choose one sizing method per axis. PPT dumps restore plain table grids
-and text after the other drawings. Merged tables and tables with literal
-commas or semicolons in their cells are skipped with a warning.
+Choose one sizing method per axis. PPT dumps restore plain tables before
+pictures and merged tables afterward. This can change the order of
+overlapping tables. A warning identifies omissions, including tables
+with literal commas or semicolons in their cells. A connector attached
+to a drawing prevents merge replay on that slide. A free connector
+leaves merges intact.
+
+On a top-level native PPT table, inserting a row or column inside a
+merged cell extends it. A new row takes the following row’s height and
+a new column shares the existing table width unless you give a size.
+A new row copies horizontal merges from the following row, or the last
+row when appending. A new column copies vertical merges in the same
+way. New cells inherit the formatting of the neighboring cell’s final
+paragraph mark. Only visible cells can take seed text. With `--unsupported warn`, a
+covered `c2` leaves the other seeds intact. If any cell in a new column
+is covered, the whole `text` assignment is skipped.
+
+Removing a row or column shortens a merge. Deleting the row or column
+that holds its first cell clears its text and resets the exposed cell’s
+formatting. Each remaining row and column must still have a cell starting
+there. PowerPoint opens a rotated binary table as a
+group of shapes. Remove rotations and flips and ungroup the table
+before editing its grid. If PowerPoint stored a second copy of the grid
+inside the table, edit that table in PowerPoint.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
@@ -295,6 +332,18 @@ drawings beside them.
 Query `zoom` to list frames. The read-only `type` identifies `slide`,
 `section` and `summary` zooms. Only slide zooms can be edited, removed
 or recreated by a dump. A replay creates a new preview.
+
+Moving or swapping slides keeps numbered show and print ranges at the
+same positions. Custom shows keep their slide identities and order.
+Moving a slide across sections updates its membership.
+
+Slide removal resolves both absolute and relative package paths.
+When you remove a slide, jumps to it on other slides, layouts, masters
+and notes pages follow the slide that takes its place. If you remove the last slide, those jumps become inactive. A slide
+zoom targeting the deleted slide leaves with its fallback picture.
+Section and summary zooms keep their section, and their fallback links
+follow its new first slide. Empty sections and custom shows keep their
+names. The command reports affected links, zooms, sections and shows.
 
 ## Equations in PPTX
 
@@ -441,6 +490,8 @@ To add a new drawing directly to a group, use the group as the parent.
 Supply coordinates in the group's child coordinate system. The group and
 its ancestors resize around the children while the other members keep
 their positions. A new connector can attach to siblings in the same group.
+PowerPoint draws a table inside a scaled group at the table's own width
+and height, so set those dimensions to the size you want on the slide.
 
 ```sh
 litchi add deck.pptx '/slide[1]/group[1]' --type shape --prop x=1cm --prop y=1cm --prop width=3cm --prop height=2cm --index 0
@@ -841,7 +892,8 @@ color or `none`, when present. Picture placement and opacity edits use
 the visible fill. New tiles use a top-left origin, and changing only the
 opacity keeps the origin of the current tiles. LibreOffice may
 center tiles when opening a PPT file. Use `none` to follow the master
-again on a slide or disable the fill on a master. The page needs a
+again on a slide or disable the fill on a master. Setting a local fill
+creates a missing slide background rectangle. A master needs an existing
 background rectangle.
 Earlier content remains recoverable in the incremental save.
 

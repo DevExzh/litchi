@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 pub(in crate::cell_values) struct Scoped {
     dependencies: Vec<Vec<usize>>,
     deleted: Vec<bool>,
+    redirects: Vec<(usize, usize)>,
     titles: HashMap<String, bool>,
     owned: Vec<bool>,
     live: Vec<bool>,
@@ -47,8 +48,9 @@ impl Scoped {
         kind: crate::raw::Kind,
         payload: &[u8],
         limits: crate::raw::Limits,
+        dropped_tables: &HashSet<u32>,
     ) -> Result<()> {
-        if self.live.is_empty() {
+        if self.live.is_empty() && dropped_tables.is_empty() {
             return Ok(());
         }
         for [body, extra] in crate::sheet::settings::formulas(kind, payload, limits)? {
@@ -60,6 +62,19 @@ impl Scoped {
                 limits,
             )
             .parse()?;
+            if !dropped_tables.is_empty()
+                && tokens.iter().any(|token| {
+                    matches!(token, Token::Unknown(_))
+                        || matches!(token, Token::TableReference(r)
+                            if r.list_index.is_some_and(|id| dropped_tables.contains(&id)))
+                })
+            {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "remove_sheet",
+                    "a worksheet rule may refer to the table. Change the rule in Excel before deleting the sheet",
+                ));
+            }
             self.retain_references(&tokens);
         }
         Ok(())
@@ -82,6 +97,20 @@ impl Scoped {
         // Visit each declaration at most once, even in a cycle.
         let mut pending: Vec<_> = (0..self.live.len()).filter(|&i| self.live[i]).collect();
         while let Some(i) = pending.pop() {
+            // Excel rebinds a surviving operand to an existing workbook
+            // name. The discarded definition cannot keep other locals alive.
+            let entry = &entries[i];
+            if self.owned[i]
+                && entry.builtin.is_none()
+                && !entry.kind.is_procedure()
+                && let Some(global) = book
+                    .formula_context
+                    .name_bindings
+                    .equivalent(entry, NameScope::Workbook)
+            {
+                self.redirects.push((i, global.ordinal));
+                continue;
+            }
             for &index in &self.dependencies[i] {
                 if let Some(live) = self.live.get_mut(index)
                     && !*live
@@ -90,6 +119,9 @@ impl Scoped {
                     pending.push(index);
                 }
             }
+        }
+        for &(local, _) in &self.redirects {
+            self.live[local] = false;
         }
         for (i, entry) in entries.iter().enumerate() {
             if self.deleted[i] || self.owned.get(i) == Some(&true) {
@@ -133,13 +165,14 @@ impl Scoped {
             .map_or(Some(text), |&keep| keep.then_some(bare))
     }
 
+    /// Return whether a formula now reads a different definition.
     pub(in crate::cell_values) fn prune(
         self,
         book: &Workbook,
         package: &mut OpcPackage,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if self.live.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let entries = book.formula_context.name_bindings.entries();
         let part = package.main_document_part()?;
@@ -203,6 +236,11 @@ impl Scoped {
                 i += 1;
                 map[i - 1] != 0
             });
+            // The workbook declaration may follow the local one. Use its
+            // final one-based index only after filtering the old records.
+            for &(local, global) in &self.redirects {
+                map[local] = map[global];
+            }
             let count = u32::try_from(map.len())
                 .map_err(|_error| Error::InvalidFormat("defined-name index exceeds u32"))?;
             let mut removal = index::Removal::new(
@@ -217,6 +255,6 @@ impl Scoped {
         }
         changes.push((part.partname().clone(), apply_splices(stream, edits)?));
         package.replace_part_payloads(changes)?;
-        Ok(())
+        Ok(!self.redirects.is_empty())
     }
 }

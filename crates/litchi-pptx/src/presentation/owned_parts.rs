@@ -339,10 +339,7 @@ impl Graph {
                     );
                 }
                 if !edge.canonical {
-                    return refusal(
-                        "primary durable removal requires canonical owner-relative \
-                         relationship targets",
-                    );
+                    return Err(Error::noncanonical_slide_edge());
                 }
             }
         }

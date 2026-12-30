@@ -73,6 +73,7 @@ pub(super) struct Results {
     pub(super) track_text: bool,
     pub(super) renamed: Vec<usize>,
     pub(super) tab_order: Vec<usize>,
+    pub(super) changed_spans: Vec<bool>,
     pub(super) count_changed: bool,
     sheet: usize,
     whole_lines: bool,
@@ -93,6 +94,7 @@ pub(super) struct Results {
     ranges: Vec<(usize, Area, Source)>,
     templates: HashMap<Source, Vec<([u16; 4], Usage)>>,
     participants: Vec<(Source, Source)>,
+    positional_groups: HashSet<Source>,
 }
 
 impl Results {
@@ -172,6 +174,13 @@ impl Results {
             LBL => {
                 self.name += 1;
                 self.owner = Some(Source::Name(self.name));
+                if !self.tab_order.is_empty()
+                    && let Some(tab) = binary::read_u16_le_at(p, 8)?.checked_sub(1)
+                    && self.tab_order.get(usize::from(tab)) == Some(&usize::MAX)
+                {
+                    self.pending.push(Source::Name(self.name));
+                    self.name_changed = true;
+                }
                 if (!self.tab_order.is_empty() || !self.renamed.is_empty())
                     && let Some(name) = crate::sheet_features::edit::defined_name(p)
                     && (name.eq_ignore_ascii_case("_xlfn.SHEET")
@@ -290,6 +299,10 @@ impl Results {
                 self.pending.push(Source::Caller(n, true));
             } else if moved {
                 self.pending.push(owner);
+            } else if self.whole_lines && !self.array && matches!(owner, Source::Group(..)) {
+                // A line inserted inside a shared group can move only a
+                // suffix of the cells evaluating ROW() or COLUMN().
+                self.positional_groups.insert(owner);
             }
         }
         // A name can pass on a range without using its shape, or read the
@@ -393,6 +406,18 @@ impl Results {
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
                 let how = usage(span, 3);
+                if let Some(&changed) = self.changed_spans.get(usize::from(i)) {
+                    let order =
+                        &self.tab_order[first.min(last) as usize..=first.max(last) as usize];
+                    // A reversal preserves a direct aggregate's inputs, but
+                    // other consumers can observe their order.
+                    if changed || (!matches!(how, Usage::Aggregate) && !order.is_sorted()) {
+                        self.pending.push(owner);
+                    }
+                    if changed || order.first() > order.last() {
+                        self.changed_text(owner);
+                    }
+                }
                 if self.renamed.contains(&(first as usize))
                     || self.renamed.contains(&(last as usize))
                 {
@@ -513,6 +538,9 @@ impl Results {
         let templates = std::mem::take(&mut self.templates);
         for (anchor, member) in std::mem::take(&mut self.participants) {
             self.links.push((anchor, member));
+            if self.positional_groups.contains(&anchor) && self.moved(member, band) {
+                self.pending.push(member);
+            }
             self.substitutions.member(anchor, member);
             if self.track_text
                 && let (Source::Group(s, r, c), Source::Cell(_, row, col)) = (anchor, member)
@@ -548,12 +576,14 @@ impl Results {
         }
         // A name may have no readers of the affected kind. Avoid
         // indexing the whole workbook when there is no such reader.
-        if self.pending.iter().all(|key| {
-            matches!(
-                key,
-                Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
-            )
-        }) {
+        if self.positional_groups.is_empty()
+            && self.pending.iter().all(|key| {
+                matches!(
+                    key,
+                    Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
+                )
+            })
+        {
             let seeds: HashSet<_> = self.pending.iter().map(|s| s.key()).collect();
             if !self
                 .templates

@@ -111,6 +111,9 @@ pub(crate) fn write_columns(
 type Actions = Peekable<btree_map::IntoIter<Column, ColumnAction>>;
 
 fn run_end(actions: &mut Actions, mut end: Column, action: ColumnAction, limit: u32) -> Column {
+    if action.separate {
+        return end;
+    }
     while let Some((next, _)) =
         actions.next_if(|&(c, a)| c.get() < limit && end.next() == Some(c) && a == action)
     {
