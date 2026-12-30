@@ -1,8 +1,8 @@
 //! Rewrite the cell and divider shapes and publish the updated drawing counts.
 use super::{
     DG, DRAWING, FDG, FSP, GROUP, Grid, MAX_SLOTS, Part, Position, SHAPE, TEXT, TableChange,
-    TableShape, blank, edges, finish_group, invalid, options, selected_table, split_merge, unique,
-    unsupported, wire, word,
+    TableShape, blank, edges, finish_group, invalid, options, selected_table, unique, unsupported,
+    wire, word,
 };
 use crate::{
     RecordType,
@@ -113,6 +113,7 @@ pub(super) fn removable(cell: &[u8], merge: bool) -> Result<()> {
             RecordType::TextHeaderAtom
             | RecordType::TextBytesAtom
             | RecordType::TextCharsAtom
+            | RecordType::TextSpecInfoAtom
             | RecordType::TextRulerAtom
             | RecordType::StyleTextPropAtom => {},
             _ => return Err(unsupported()),
@@ -178,7 +179,7 @@ pub(super) fn rewrite(
             };
 
             let at = pos.get();
-            let mut crossing = false;
+            let mut crossing = grid.mirror;
             if insert {
                 inserted = Some((row, at));
                 templates.resize(
@@ -235,6 +236,7 @@ pub(super) fn rewrite(
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
     let start = offset(original);
     let end = start + original.len();
+    let mut merges = Vec::new();
     let header = grid.header(xs[cols], ys[rows])?;
     // Room for the slide plus a typical new cell container per added cell.
     let mut payload = Vec::with_capacity(slide.len() + added * 160);
@@ -247,6 +249,9 @@ pub(super) fn rewrite(
     let mut line_ids = Vec::new();
     let mut emit = |part: Part<'_>, duplicate: bool| {
         if !part.line() {
+            if part.rect[2] > part.rect[0] + 1 || part.rect[3] > part.rect[1] + 1 {
+                merges.push(part.rect);
+            }
             columns_seen[part.rect[0]] = true;
             rows_seen[part.rect[1]] = true;
         }
@@ -269,7 +274,7 @@ pub(super) fn rewrite(
     let reset = super::reset::Edges::plan(table, change);
     let mut borders = BTreeSet::new();
     for child in wire::children(original)?.skip(1) {
-        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, false)?;
+        let mut part = Grid::part(grid.xs, grid.ys, child?, table, &mut occupied, grid.mirror)?;
         match change {
             Merge {
                 row,
@@ -437,6 +442,14 @@ pub(super) fn rewrite(
                 &style,
             )
             .map_err(|_| unsupported())?;
+            if span > 1 {
+                merges.push([
+                    c,
+                    r,
+                    c + if row { span } else { 1 },
+                    r + if row { 1 } else { span },
+                ]);
+            }
             columns_seen[c] = true;
             rows_seen[r] = true;
         }
@@ -451,8 +464,19 @@ pub(super) fn rewrite(
         payload[children_start..].rotate_left(new_cells - children_start);
     }
     // Readers recover the logical grid from the distinct cell origins.
-    if starts[..cols + rows].contains(&false) {
-        return Err(split_merge());
+    if grid.mirror || starts[..cols + rows].contains(&false) {
+        let header = super::metro::update(
+            &payload[start + wire::HEADER_LEN..children_start],
+            table,
+            super::metro::Layout {
+                widths: &grid.widths,
+                heights: &grid.heights,
+                merges: &merges,
+                change: Some(change),
+                texts: texts.unwrap_or_default(),
+            },
+        )?;
+        payload.splice(start + wire::HEADER_LEN..children_start, header);
     }
     let new_end = finish_group(&mut payload, [slide, drawing, dg, group, original])?;
     let at = offset(fdg) + wire::HEADER_LEN;

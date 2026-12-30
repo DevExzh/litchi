@@ -531,6 +531,18 @@ impl Slide<'_> {
                 let mut column_positions: Vec<_> = columns.into_iter().collect();
                 let mut row_positions: Vec<_> = rows.into_iter().collect();
 
+                let right = cells.iter().map(|(_, anchor)| anchor.right()).max();
+                let bottom = cells.iter().map(|(_, anchor)| anchor.bottom()).max();
+                if let (Some(right), Some(bottom)) = (right, bottom) {
+                    crate::slide_order::table::metro::recover(
+                        escher_shape,
+                        &mut column_positions,
+                        &mut row_positions,
+                        right,
+                        bottom,
+                    );
+                }
+
                 let mut table = shape_enum::TableShape::new(
                     shape_id,
                     row_positions.len(),
@@ -541,8 +553,6 @@ impl Slide<'_> {
                 }
                 table.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
-                let right = cells.iter().map(|(_, anchor)| anchor.right()).max();
-                let bottom = cells.iter().map(|(_, anchor)| anchor.bottom()).max();
                 let grid_end = |positions: &[i32], last, edge| {
                     if Some(edge) == last {
                         Some(positions.len())

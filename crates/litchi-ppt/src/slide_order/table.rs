@@ -8,6 +8,7 @@ use super::{
 use crate::{RecordType, record_wire as wire, shapes::shape_enum::TableShape, text_edit::Target};
 use std::collections::BTreeSet;
 
+pub(crate) mod metro;
 mod reset;
 mod rewrite;
 use rewrite::rewrite;
@@ -173,6 +174,7 @@ impl Part<'_> {
 
 struct Grid<'a> {
     header: &'a [u8],
+    mirror: bool,
     xs: &'a [i32],
     ys: &'a [i32],
     widths: Vec<i32>,
@@ -191,7 +193,18 @@ impl<'a> Grid<'a> {
         let mut children = wire::children(group)?;
         let header = children.next().transpose()?.ok_or_else(unsupported)?;
         let fields = wire::child_list(header)?;
-        let (bounds, shape, properties, anchor) = match fields.as_slice() {
+        let fields = match fields.as_slice() {
+            [fields @ .., client] if wire::record_type(client)? == 0xf011 => {
+                for child in wire::children(client)? {
+                    if !matches!(wire::record_type(child?)?, 0xbc3 | 0x41f) {
+                        return Err(unsupported());
+                    }
+                }
+                fields
+            },
+            fields => fields,
+        };
+        let (bounds, shape, properties, anchor) = match fields {
             [b, s, p, a] => (b, s, p, a),
             [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => {
                 if rotated(opt)? {
@@ -208,7 +221,7 @@ impl<'a> Grid<'a> {
             // Group and anchor only. In particular, neither flip flag may be set.
             || word(shape, 12)? != 0x201
             || wire::record_type(properties)? != 0xf122
-            || wire::record_instance(properties)? != 2
+            || !matches!(wire::record_instance(properties)?,2|3)
             || wire::record_type(anchor)? != 0xf010
             || anchor.len() != 16
         {
@@ -224,13 +237,21 @@ impl<'a> Grid<'a> {
         }
         let data = wire::payload(properties)?;
         let rows = table.rows();
-        if data.len() != 18 + 4 * rows
+        let mirror = wire::record_instance(properties)? == 3;
+        let offset = if mirror { 18 } else { 12 };
+        if mirror {
+            metro::validate(data)?
+        }
+        let array = data
+            .get(offset..offset + 6 + 4 * rows)
+            .ok_or_else(unsupported)?;
+        if (!mirror && data.len() != 18 + 4 * rows)
             || data[..7] != [0x9f, 3, 1, 0, 0, 0, 0xa0]
             || !matches!(data[7], 0x83 | 0xc3)
-            || word(data, 8)? as usize != data.len() - 12
-            || data[12..14] != (rows as u16).to_le_bytes()
-            || u16::from_le_bytes([data[14], data[15]]) < rows as u16
-            || data[16..18] != [4, 0]
+            || word(data, 8)? as usize != array.len()
+            || array[..2] != (rows as u16).to_le_bytes()
+            || u16::from_le_bytes([array[2], array[3]]) < rows as u16
+            || array[4..6] != [4, 0]
         {
             return Err(unsupported());
         }
@@ -244,6 +265,7 @@ impl<'a> Grid<'a> {
         }
         Ok(Self {
             header,
+            mirror,
             xs,
             ys,
             widths: table.column_widths(),
@@ -294,14 +316,20 @@ impl<'a> Grid<'a> {
         let extra = formatting && blank::find_nested(child, &[0xf122])?.is_some();
         if extra {
             let fields = wire::child_list(child)?;
-            if fields.len() != 4 + usize::from(!part.line())
+            let client =
+                !part.line() && fields.len() == 6 && wire::record_type(fields[4])? == 0xf011;
+            if fields.len() != 4 + usize::from(!part.line()) + usize::from(client)
                 || wire::record_type(fields[1])? != 0xf00b
                 || wire::record_type(fields[2])? != 0xf122
                 || wire::record_type(fields[3])? != ANCHOR
-                || (!part.line() && wire::record_type(fields[4])? != TEXT)
-                || options(fields[2])?
-                    .iter()
-                    .any(|p| !matches!(u16::from_le_bytes([p[0], p[1]]), 0x1bf | 0x3bf))
+                || (!part.line() && wire::record_type(fields[4 + usize::from(client)])? != TEXT)
+                || (client && !metro::cell_metadata(fields[4])?)
+                || options(fields[2])?.iter().any(|p| {
+                    !matches!(
+                        u16::from_le_bytes([p[0], p[1]]),
+                        0x1bf | 0x3bf | 0x1ff | 0xc3a9
+                    )
+                })
             {
                 return Err(unsupported());
             }
@@ -349,14 +377,17 @@ impl<'a> Grid<'a> {
         let anchor = [self.top, self.left, right, bottom]
             .map(i16::to_le_bytes)
             .concat();
-        let mut data = wire::payload(unique(self.header, &[0xf122])?)?[..18].to_vec();
+        let original = wire::payload(unique(self.header, &[0xf122])?)?;
+        let offset = if self.mirror { 18 } else { 12 };
+        let mut data = original[..offset + 6].to_vec();
         let n = self.heights.len() as u16;
         data[8..12].copy_from_slice(&(6 + 4 * u32::from(n)).to_le_bytes());
-        data[12..14].copy_from_slice(&n.to_le_bytes());
-        data[14..16].copy_from_slice(&n.to_le_bytes());
+        data[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
+        data[offset + 2..offset + 4].copy_from_slice(&n.to_le_bytes());
         for v in &self.heights {
             data.extend(v.to_le_bytes());
         }
+        data.extend_from_slice(&original[offset + 6 + 4 * (self.ys.len() - 1)..]);
         let h = blank::replace_nested(self.header, &[0xf009], &bounds)?;
         let h = blank::replace_nested(&h, &[0xf010], &anchor)?;
         blank::replace_nested(&h, &[0xf122], &data)
@@ -517,7 +548,12 @@ fn resize_axis(header: &mut [u8], axis: usize, sizes: &[i32]) -> Result<Vec<i32>
     let bounds = offset(0xf009)? + 8 + axis * 4;
     let anchor = offset(0xf010)? + (1 - axis) * 2;
     let end = offset(0xf010)? + 4 + axis * 2;
-    let row_array = offset(0xf122)? + 18;
+    let row_array = offset(0xf122)?
+        + if wire::record_instance(unique(header, &[0xf122])?)? == 3 {
+            24
+        } else {
+            18
+        };
     let start = i16::from_le_bytes([header[anchor], header[anchor + 1]]);
     let positions = edges(i32::from(start), sizes)?;
     let last = *positions.last().ok_or_else(invalid)?;
@@ -567,7 +603,7 @@ pub(super) fn format_grid(
     let dg = unique(drawing, &[DG])?;
     let group = unique(dg, &[GROUP])?;
     let original = selected_table(group, table)?;
-    let grid = Grid::read(original, table)?;
+    let mut grid = Grid::read(original, table)?;
     let (cols, rows) = (table.columns(), table.rows());
     let (left, top, right, bottom) = match cell {
         Some((r, c)) => {
@@ -593,12 +629,14 @@ pub(super) fn format_grid(
                 }
                 if widths != &grid.widths {
                     resized[0] = Some(resize_axis(&mut header, 0, widths)?);
+                    grid.widths.copy_from_slice(widths);
                 }
                 continue;
             },
             DrawingChange::RowHeight(height) => {
                 if grid.heights.iter().any(|n| n != height) {
-                    resized[1] = Some(resize_axis(&mut header, 1, &vec![*height; rows])?);
+                    grid.heights.fill(*height);
+                    resized[1] = Some(resize_axis(&mut header, 1, &grid.heights)?);
                 }
                 continue;
             },
@@ -628,6 +666,23 @@ pub(super) fn format_grid(
     }
     let start = original.as_ptr() as usize - slide.as_ptr() as usize;
     let mut out = slide[..start + wire::HEADER_LEN].to_vec();
+    if grid.mirror && resized.iter().any(Option::is_some) {
+        let merges = table
+            .merged_cells()
+            .map(|(r, c, w, h)| [c, r, c + w, r + h])
+            .collect::<Vec<_>>();
+        header = metro::update(
+            &header,
+            table,
+            metro::Layout {
+                widths: &grid.widths,
+                heights: &grid.heights,
+                merges: &merges,
+                change: None,
+                texts: &[],
+            },
+        )?;
+    }
     if cell.is_none() && !direct.is_empty() {
         out.extend(apply(&header, &direct)?);
     } else {

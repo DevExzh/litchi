@@ -1,0 +1,341 @@
+//! PowerPoint's OfficeArt metroBlob contains a second, editable table.
+//! Keep the package members and the original XML for surviving cells.
+use super::{
+    Error, MAX_SLOTS, Refusal, Result, TableChange, TableShape, blank, edges, unique, wire,
+};
+use litchi_opc::{
+    PackURI, SourceLimits,
+    phys_pkg::{PhysPkgReader, PhysPkgWriter},
+};
+use quick_xml::{Reader, events::Event};
+use std::fmt::Write as _;
+
+mod hidden;
+const FRAME: &str = "drs/e2oDoc.xml";
+
+fn invalid() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "table",
+        reason: "PowerPoint's second table grid cannot be synchronized. Save a fresh copy in PowerPoint",
+    })
+}
+
+fn archive(blob: &[u8]) -> Option<PhysPkgReader<'_>> {
+    let limits = SourceLimits::builder()
+        .max_entry_bytes(16 << 20)
+        .ok()?
+        .max_aggregate_bytes(32 << 20)
+        .ok()?
+        .build()
+        .ok()?;
+    PhysPkgReader::new(blob, limits).ok()
+}
+
+fn payload(props: &[u8]) -> Option<&[u8]> {
+    // Table flags, tableRowProperties and metroBlob, in property ID order.
+    if props.get(12..14)? != [0xa9, 0xc3] {
+        return None;
+    }
+    let word = |i| u32::from_le_bytes(props[i..i + 4].try_into().unwrap_or_default()) as usize;
+    let tail = props.get(18..)?.get(word(8)..)?;
+    (tail.len() == word(14)).then_some(tail)
+}
+
+// Office writes the grid using DrawingML's a: prefix. Read sizes only;
+// no text or formatting needs to be materialized to find hidden edges.
+pub(crate) fn recover(
+    shape: &crate::odraw::Shape<'_>,
+    cols: &mut Vec<i32>,
+    rows: &mut Vec<i32>,
+    right: i32,
+    bottom: i32,
+) -> Option<()> {
+    let props = shape
+        .meta()
+        .children()
+        .flatten()
+        .find(|p| p.raw_kind() == 0xf122 && p.instance() == 3)?;
+    let xml = archive(payload(props.data())?)?.read_member(FRAME).ok()?;
+    let mut reader = Reader::from_reader(xml.as_slice());
+    let (mut xs, mut ys) = (vec![0i32], vec![0i32]);
+    loop {
+        let tag = match reader.read_event().ok()? {
+            Event::Start(tag) | Event::Empty(tag) => tag,
+            Event::Eof => break,
+            _ => continue,
+        };
+        let (axis, attr) = match tag.name().as_ref() {
+            b"a:gridCol" => (&mut xs, "w"),
+            b"a:tr" => (&mut ys, "h"),
+            _ => continue,
+        };
+        let value = tag.try_get_attribute(attr).ok()??;
+        let n = std::str::from_utf8(&value.value)
+            .ok()?
+            .parse::<i32>()
+            .ok()?;
+        if n <= 0 || axis.len() > MAX_SLOTS {
+            return None;
+        }
+        axis.push(axis.last()?.checked_add(n)?);
+    }
+    if (xs.len() - 1) * (ys.len() - 1) > MAX_SLOTS {
+        return None;
+    }
+    for (axis, positions, end) in [(&xs, cols, right), (&ys, rows, bottom)] {
+        if axis.len() <= positions.len() + 1 {
+            continue;
+        }
+        let first = *positions.first()?;
+        let sizes = crate::shapes::shape_enum::extents(axis, end.checked_sub(first)?);
+        let mut all = edges(first, &sizes).ok()?;
+        all.pop();
+        if positions.iter().all(|v| all.binary_search(v).is_ok()) {
+            *positions = all
+        }
+    }
+    Some(())
+}
+
+// Ranges of complete elements, including extension lists and any attributes
+// PowerPoint added. The reader checks matching end tags and quoted values.
+fn parts<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
+    let mut result = Vec::new();
+    let mut reader = Reader::from_str(xml);
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader.read_event().ok()? {
+            Event::Start(e) if e.name().as_ref() == name.as_bytes() => {
+                reader.read_to_end(e.name()).ok()?;
+            },
+            Event::Empty(e) if e.name().as_ref() == name.as_bytes() => {},
+            Event::Eof => return Some(result),
+            _ => continue,
+        }
+        if result.len() == MAX_SLOTS {
+            return None;
+        }
+        result.push(&xml[start..reader.buffer_position() as usize]);
+    }
+}
+
+fn change_attr(out: &mut String, xml: &str, name: &str, value: i32) -> Option<()> {
+    let mut reader = Reader::from_str(xml);
+    let tag = match reader.read_event().ok()? {
+        Event::Start(e) | Event::Empty(e) => e,
+        _ => return None,
+    };
+    let attr = tag.try_get_attribute(name).ok()??;
+    let at = attr.value.as_ptr() as usize - xml.as_ptr() as usize;
+    out.push_str(&xml[..at]);
+    write!(out, "{}", emu(value)).ok()?;
+    out.push_str(&xml[at + attr.value.len()..]);
+    Some(())
+}
+
+fn emu(n: i32) -> i64 {
+    (i64::from(n) * 3175 + 1) / 2
+}
+
+pub(super) struct Layout<'a> {
+    pub widths: &'a [i32],
+    pub heights: &'a [i32],
+    pub merges: &'a [[usize; 4]],
+    pub change: Option<TableChange>,
+    pub texts: &'a [&'a str],
+}
+
+impl Layout<'_> {
+    // Map surviving bands back to their original XML. An inserted band
+    // borrows the next band's cell formatting, or the last on append.
+    fn source(&self, row: bool, i: usize, count: usize) -> (usize, bool) {
+        use TableChange::*;
+        match (row, self.change) {
+            (true, Some(InsertRow(p))) | (false, Some(InsertColumn(p))) => {
+                ((i - usize::from(i > p.get())).min(count - 1), i == p.get())
+            },
+            (true, Some(RemoveRow(p))) | (false, Some(RemoveColumn(p))) => {
+                (i + usize::from(i >= p.get()), false)
+            },
+            _ => (i, false),
+        }
+    }
+
+    fn edit(&self, xml: &str, table: &TableShape) -> Option<String> {
+        let cols = parts(xml, "a:gridCol")?;
+        let rows = parts(xml, "a:tr")?;
+        if cols.len() != table.columns() || rows.len() != table.rows() {
+            return None;
+        }
+        let mut out = String::with_capacity(xml.len());
+        let offset = |part: &str| part.as_ptr() as usize - xml.as_ptr() as usize;
+        let mut start = 0;
+        let first = offset(cols.first()?);
+        for ext in parts(&xml[..first], "a:ext")? {
+            if !ext.contains(" cx=") {
+                continue;
+            }
+            out.push_str(&xml[start..offset(ext)]);
+            let mut sized = String::new();
+            change_attr(&mut sized, ext, "cx", self.widths.iter().sum())?;
+            change_attr(&mut out, &sized, "cy", self.heights.iter().sum())?;
+            start = offset(ext) + ext.len();
+        }
+        out.push_str(&xml[start..first]);
+        for (i, &width) in self.widths.iter().enumerate() {
+            let (c, new) = self.source(false, i, cols.len());
+            if new {
+                write!(out, "<a:gridCol w=\"{}\"/>", emu(width)).ok()?
+            } else {
+                change_attr(&mut out, cols[c], "w", width)?
+            }
+        }
+        let last = *cols.last()?;
+        out.push_str(&xml[offset(last) + last.len()..offset(rows.first()?)]);
+        let mut spans = vec![[0; 4]; self.widths.len() * self.heights.len()];
+        for &[x, y, right, bottom] in self.merges {
+            for r in y..bottom {
+                for c in x..right {
+                    spans[r * self.widths.len() + c] = [x, y, right, bottom]
+                }
+            }
+        }
+        for (r, &height) in self.heights.iter().enumerate() {
+            let (source_row, new_row) = self.source(true, r, rows.len());
+            let row = rows[source_row];
+            let cells = parts(row, "a:tc")?;
+            if cells.len() != cols.len() {
+                return None;
+            }
+            let first = offset(cells.first()?);
+            if new_row {
+                write!(out, "<a:tr h=\"{}\">", emu(height)).ok()?
+            } else {
+                change_attr(&mut out, &xml[offset(row)..first], "h", height)?
+            }
+            for c in 0..self.widths.len() {
+                let (source_col, new_col) = self.source(false, c, cols.len());
+                let cell = cells[source_col];
+                let [x, y, right, bottom] = spans[r * self.widths.len() + c];
+                let span = right > 0;
+                let old = table.cell_span(source_row, source_col);
+                let seed = if new_row {
+                    Some(self.texts.get(c))
+                } else if new_col {
+                    Some(self.texts.first())
+                } else {
+                    None
+                };
+                let mut body = cell.split_once('>')?.1;
+                out.push_str("<a:tc");
+                if span {
+                    if c > x {
+                        out.push_str(" hMerge=\"1\"")
+                    } else if right > x + 1 {
+                        write!(out, " gridSpan=\"{}\"", right - x).ok()?
+                    }
+                    if r > y {
+                        out.push_str(" vMerge=\"1\"")
+                    } else if bottom > y + 1 {
+                        write!(out, " rowSpan=\"{}\"", bottom - y).ok()?
+                    }
+                }
+                out.push('>');
+                if let Some(text) = seed {
+                    if let Some(tx) = parts(cell, "a:txBody")?.first() {
+                        body = &xml[offset(tx) + tx.len()..offset(cell) + cell.len()];
+                    }
+                    text_body(&mut out, text.copied().unwrap_or_default());
+                } else if old.is_none() && (!span || (x, y) == (c, r)) {
+                    // A deletion exposed a continuation. It has no text.
+                    body = "</a:tc>";
+                    out.push_str("<a:tcPr><a:noFill/></a:tcPr>");
+                }
+                out.push_str(body);
+            }
+            let last = *cells.last()?;
+            if new_row {
+                out.push_str("</a:tr>")
+            } else {
+                out.push_str(&xml[offset(last) + last.len()..offset(row) + row.len()])
+            }
+        }
+        let last = *rows.last()?;
+        out.push_str(&xml[offset(last) + last.len()..]);
+        Some(out)
+    }
+}
+
+fn text_body(out: &mut String, text: &str) {
+    out.push_str("<a:txBody><a:bodyPr/><a:lstStyle/>");
+    for p in text.split('\r') {
+        out.push_str("<a:p><a:r><a:t>");
+        out.push_str(&litchi_core::xml::escape_xml(p));
+        out.push_str("</a:t></a:r></a:p>");
+    }
+    out.push_str("</a:txBody>");
+}
+
+pub(super) fn update(header: &[u8], table: &TableShape, layout: Layout<'_>) -> Result<Vec<u8>> {
+    let opt = unique(header, &[0xf122])?;
+    let props = wire::payload(opt)?;
+    let create = wire::record_instance(opt)? == 2;
+    let old = if create {
+        &[][..]
+    } else {
+        payload(props).ok_or_else(invalid)?
+    };
+    let edit = || -> Option<Vec<u8>> {
+        let mut zip = PhysPkgWriter::new();
+        let mut put = |name: &str, data: &[u8]| {
+            zip.write(&PackURI::new(format!("/{name}")).ok()?, data)
+                .ok()
+        };
+        let xml = if create {
+            for &(name, data) in hidden::MEMBERS {
+                put(name, data)?;
+            }
+            hidden::frame(table)?
+        } else {
+            let source = archive(old)?;
+            for name in source.member_names().ok()? {
+                if name != FRAME {
+                    put(&name, &source.read_member(&name).ok()?)?;
+                }
+            }
+            String::from_utf8(source.read_member(FRAME).ok()?).ok()?
+        };
+        let result = layout.edit(&xml, table)?;
+        put(FRAME, result.as_bytes())?;
+        zip.finish().ok()
+    };
+    let bytes = edit().ok_or_else(invalid)?;
+    let mut new = props[..props.len() - old.len()].to_vec();
+    if create {
+        new.splice(12..12, [0xa9, 0xc3, 0, 0, 0, 0]);
+    }
+    new[14..18].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+    new.extend(bytes);
+    let at = opt.as_ptr() as usize - header.as_ptr() as usize;
+    let mut result = blank::replace_nested(header, &[0xf122], &new)?;
+    result[at..at + 2].copy_from_slice(&0x33u16.to_le_bytes());
+    Ok(result)
+}
+
+pub(super) fn validate(data: &[u8]) -> Result<()> {
+    payload(data).ok_or_else(invalid).map(drop)
+}
+
+pub(super) fn cell_metadata(data: &[u8]) -> Result<bool> {
+    // The PowerPoint 2000 paragraph extension has no external targets.
+    let Some(tag) = blank::find_nested(data, &[0x1388, 0x138a])? else {
+        return Ok(false);
+    };
+    let [name, body] = wire::child_list(tag)?[..] else {
+        return Ok(false);
+    };
+    Ok(wire::record_type(name)? == 0xfba
+        && wire::payload(name)? == wire::utf16("___PPT9")
+        && wire::record_type(body)? == 0x138b
+        && wire::children(body)?.all(|r| r.is_ok_and(|v| wire::record_type(v).ok() == Some(0xfac))))
+}
