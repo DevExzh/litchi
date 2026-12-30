@@ -447,7 +447,18 @@ impl<'a> Changes<'a> {
                             && !matches!(local, b"del" | b"smartTagPr" | b"customXmlPr")
                             && !litchi_docx::revision::authoring::is_paragraph_anchor(local)
                         {
-                            return Err(unsupported_target());
+                            return Err(match name.as_ref() {
+                                b"oMath" | b"oMathPara" => refusal(
+                                    "the paragraph contains an equation. Select text runs outside the equation",
+                                ),
+                                b"sdt" => refusal(
+                                    "the paragraph contains a content control. Select text runs outside the control",
+                                ),
+                                b"commentRangeStart" | b"commentRangeEnd" => refusal(
+                                    "the paragraph contains a comment range. Remove the comment first",
+                                ),
+                                _ => unsupported_target(),
+                            });
                         }
                     }
                     if !empty {
@@ -478,7 +489,13 @@ impl<'a> Changes<'a> {
                     b"commentReference" | b"txbxContent" | b"ruby"
                 )
             {
-                return Err(unsupported_target());
+                return Err(match name.as_ref() {
+                    b"commentReference" => {
+                        refusal("the run contains a comment reference. Remove the comment first")
+                    },
+                    b"ruby" => refusal("the run contains a phonetic guide. Select a different run"),
+                    _ => refusal("the run contains a text box. Select a different run"),
+                });
             }
             let replacement = match name.as_ref() {
                 b"t" => Some(b"delText".as_slice()),

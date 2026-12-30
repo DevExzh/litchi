@@ -372,6 +372,11 @@ removal is `del`. A lone empty author requests an untracked removal.
 An explicit ID goes to the first deletion. A paragraph
 can have separate revisions for its runs and its break. At the end of the
 document the preceding break is deleted and the final mark stays in place.
+If you remove the only paragraph, Word keeps the final mark and its
+formatting. Litchi marks only the text for deletion in that case, and
+when a table or a range boundary such as a bookmark separates the final
+paragraph from its predecessor. A break inserted by another author also
+stays in place when you mark a single paragraph for deletion.
 If the last two paragraphs have different formatting, Word 2024 can leave
 a formatting change pending after Accept All. Check the revisions again.
 A deletion inside your own pending insertion cancels the inserted text.
