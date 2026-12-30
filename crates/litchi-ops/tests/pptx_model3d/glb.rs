@@ -217,7 +217,7 @@ fn changing_a_frame_keeps_native_scene_settings_and_dump_names_loss() {
     assert!(!warning(&added));
     for (token, replacement) in [
         ("fov=\"2700000\"", "fov=\"3000000\""),
-        ("illuminance n=\"1\"", "illuminance n=\"2\""),
+        ("illuminance n=\"500000\"", "illuminance n=\"2\""),
         ("sx n=\"1\"", "sx n=\"2\""),
         ("preTrans dx=\"0\"", "preTrans dx=\"1\""),
     ] {
@@ -347,4 +347,20 @@ fn reject_scenes_whose_only_mesh_has_no_faces() {
         assert_eq!(e.code(), Code::InvalidValue);
         assert!(e.message().contains("triangles"), "{e}");
     }
+}
+
+#[test]
+fn new_models_use_the_native_light_rig() {
+    let scene = xml(&add_glb(&new(), GLB).unwrap(), 1);
+    let native = xml(&litchi_ops::open(REAL).unwrap(), 6).replace("am3d:", "m:");
+    let lights = |s: &str| {
+        s.split_once("<m:ambientLight>")
+            .unwrap()
+            .1
+            .split_once("</m:model3d>")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    assert_eq!(lights(&scene), lights(&native));
 }

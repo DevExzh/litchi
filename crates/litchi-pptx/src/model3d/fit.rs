@@ -280,7 +280,7 @@ impl Fit {
                 r#"<m:camera><m:pos x="0" y="0" z="{distance}"/><m:up dx="0" dy="36000000" dz="0"/><m:lookAt x="0" y="0" z="0"/><m:perspective fov="2700000"/></m:camera><m:trans><m:meterPerModelUnit n="{numerator}" d="{denominator}"/><m:preTrans dx="{dx}" dy="{dy}" dz="{dz}"/><m:scale><m:sx n="1" d="1"/><m:sy n="1" d="1"/><m:sz n="1" d="1"/></m:scale><m:rot ax="{ax}" ay="{ay}" az="{az}"/><m:postTrans dx="0" dy="0" dz="0"/></m:trans>"#
             ),
             format!(
-                r#"<m:objViewport viewportSz="{viewport}"/><m:ambientLight><m:clr><a:scrgbClr r="100000" g="100000" b="100000"/></m:clr><m:illuminance n="1" d="1"/></m:ambientLight>"#
+                r#"<m:objViewport viewportSz="{viewport}"/><m:ambientLight><m:clr><a:scrgbClr r="50000" g="50000" b="50000"/></m:clr><m:illuminance n="500000" d="1000000"/></m:ambientLight><m:ptLight rad="0"><m:clr><a:scrgbClr r="100000" g="75000" b="50000"/></m:clr><m:intensity n="9765625" d="1000000"/><m:pos x="21959998" y="70920001" z="16344003"/></m:ptLight><m:ptLight rad="0"><m:clr><a:scrgbClr r="40000" g="60000" b="95000"/></m:clr><m:intensity n="12250000" d="1000000"/><m:pos x="-37964106" y="51130435" z="57631972"/></m:ptLight><m:ptLight rad="0"><m:clr><a:scrgbClr r="86837" g="72700" b="100000"/></m:clr><m:intensity n="3125000" d="1000000"/><m:pos x="-37739122" y="58056624" z="-34769649"/></m:ptLight>"#
             ),
         )
     }
