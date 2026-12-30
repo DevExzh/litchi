@@ -30,6 +30,8 @@ mod ppt_chart;
 mod ppt_navigation;
 #[path = "cli/ppt_titles.rs"]
 mod ppt_titles;
+#[path = "cli/property_reset.rs"]
+mod property_reset;
 #[path = "cli/templates.rs"]
 mod templates;
 #[path = "cli/xls_cell_runs.rs"]
@@ -1058,7 +1060,7 @@ fn schema_json_is_the_registry_export() {
     let xlsx = expect(0, ["schema", "xlsx"]);
     assert!(
         xlsx.stdout
-            .contains("  outline int -s- aliases=group,outlinelevel\n"),
+            .contains("  outline int -s- clearable aliases=group,outlinelevel\n"),
         "{}",
         xlsx.stdout
     );
