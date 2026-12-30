@@ -43,7 +43,10 @@ impl Segments {
     }
 
     pub(super) fn before_table(&self, source: &Package, table: usize) -> Result<usize, Error> {
-        Ok(self.blocks[self.row(source, table, 0)?].range.start)
+        self.blocks
+            .get(self.row(source, table, 0)?)
+            .map(|b| b.range.start)
+            .ok_or_else(boundary)
     }
 }
 
@@ -79,7 +82,7 @@ fn pieces(source: &Package, cut: &Segments) -> Result<Vec<Piece>, Error> {
             paragraph += 1;
             Kind::Paragraph(paragraph - 1)
         } else if next == Some(index) {
-            let grid = &source.tables()[table];
+            let grid = source.tables().get(table).ok_or_else(boundary)?;
             if source.table_replay_position(table).map(|p| p.0) != Some(paragraph) {
                 return Err(boundary());
             }
@@ -90,7 +93,12 @@ fn pieces(source: &Package, cut: &Segments) -> Result<Vec<Piece>, Error> {
             index += last;
             // A hidden separator is consumed only after a table. Keep it
             // with its own grid when the next block changes.
-            separated = source.model().text_provenance().table_starts[table]
+            separated = source
+                .model()
+                .text_provenance()
+                .table_starts
+                .get(table)
+                .ok_or_else(boundary)?
                 .separator
                 .is_some();
             index += usize::from(separated);
@@ -179,7 +187,7 @@ impl Edit {
                 let i = slot(&items, *from).ok_or_else(boundary)?;
                 match change {
                     BodyChange::Copy(_) => {
-                        let item = items[i].clone();
+                        let item = items.get(i).ok_or_else(boundary)?.clone();
                         self.admit_replacement(item.range.len())?;
                         copied = cut
                             .unknown
@@ -254,7 +262,10 @@ impl Edit {
             }
             for (i, (&(kind, p), table)) in tables.iter().zip(next.tables()).enumerate() {
                 let same = match kind {
-                    Kind::Table(t) => super::same_table(&source.tables()[t], table),
+                    Kind::Table(t) => source
+                        .tables()
+                        .get(t)
+                        .is_some_and(|old| super::same_table(old, table)),
                     Kind::Insert => {
                         matches!(change, BodyChange::Table(seed, pos) if seed.matches_inserted(table, pos))
                     },
