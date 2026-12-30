@@ -28,17 +28,26 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
         #[cfg(feature = "odt")]
         File::Odt(_) => {
-            Verb::of(item) == Verb::Set
-                && item.path.as_deref().is_some_and(|p| {
-                    p.starts_with("/body/")
-                        && p.contains("/tbl[")
-                        && p.contains("/tc[")
-                        && p.ends_with(']')
-                })
-                && item
-                    .props
-                    .as_ref()
-                    .is_some_and(|p| p.get(crate::Key::wire("value")).is_some())
+            let inside =
+                |p: &str| p.starts_with("/body/") && p.contains("/tbl[") && p.contains("/tc[");
+            match Verb::of(item) {
+                Verb::Set => item.path.as_deref().is_some_and(|p| {
+                    inside(p)
+                        && (p.ends_with("/p[1]")
+                            || item
+                                .props
+                                .as_ref()
+                                .is_some_and(|v| v.get(crate::Key::wire("value")).is_some()))
+                }),
+                Verb::Add => {
+                    item.kind.as_deref() == Some("run")
+                        && item
+                            .parent
+                            .as_deref()
+                            .is_some_and(|p| inside(p) && p.ends_with("/p[1]"))
+                },
+                _ => false,
+            }
         },
         #[cfg(feature = "pptx")]
         File::Pptx(_) => {
@@ -249,9 +258,11 @@ fn stage(
             edit.coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
                 .map(|changed| (changed, None))
         },
-        #[cfg(feature = "doc")]
+        #[cfg(any(feature = "doc", feature = "odt"))]
         Ok(BatchOp::Add { parent, node }) => {
-            if let Err(error) = node.check_doc_append()
+            #[cfg(feature = "doc")]
+            if format == FileFormat::Doc
+                && let Err(error) = node.check_doc_append()
                 && !fatal(&error)
                 && (unsupported == Unsupported::Refuse || error.code() != Code::UnsupportedProperty)
             {

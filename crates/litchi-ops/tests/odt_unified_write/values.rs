@@ -662,3 +662,31 @@ fn a_writer_table_inside_a_section_cannot_lose_its_values_silently() {
         check(result.file(), path, &[("text", "23"), ("value", "23")]);
     }
 }
+
+#[test]
+fn formatted_numbers_replay_in_groups_in_best_effort_too() {
+    let row = r#"<table:table-row><table:table-cell office:value-type="float" office:value="23"><text:p text:style-name="P">23</text:p></table:table-cell></table:table-row>"#;
+    let src = super::flat_table(
+        r#"<style:style style:family="paragraph" style:name="P"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        "<table:table-column/>",
+        &row.repeat(50),
+    );
+    let dump = src.dump().unwrap();
+    for mode in MODES {
+        let copy = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(
+            copy.diagnostics().commits() < 12,
+            "{}",
+            copy.diagnostics().commits()
+        );
+        check(copy.file(), CELL, &[("value", "23"), ("bold", "true")]);
+        check(
+            copy.file(),
+            "/body/tbl[1]/tr[50]/tc[1]",
+            &[("value", "23"), ("bold", "true")],
+        );
+    }
+}
