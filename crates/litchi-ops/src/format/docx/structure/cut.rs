@@ -97,11 +97,13 @@ fn cut(
         spans.push(source.element_range(second)?);
     }
     let mut moves = Vec::new();
+    let mut following = [None; 2];
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let word = source.word_namespace().as_bytes();
     let mut marks = HashMap::<(&str, String), Marks>::new();
     let mut boxes = 0;
+    let mut previous_tag_end = None;
     loop {
         let offset = |n| {
             origin
@@ -110,6 +112,10 @@ fn cut(
         };
         let at = offset(reader.buffer_position())?;
         let event = reader.read_event().map_err(litchi_docx::Error::from)?;
+        let previous = previous_tag_end;
+        if matches!(event, Event::Start(_) | Event::Empty(_) | Event::End(_)) {
+            previous_tag_end = Some(offset(reader.buffer_position())?);
+        }
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
             Event::Start(tag) | Event::Empty(tag) => tag,
@@ -125,6 +131,27 @@ fn cut(
             boxes += 1;
         }
         if boxes != 0 || !matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == word) {
+            continue;
+        }
+        // Word anchors a cut boundary at the first surviving character.
+        // Keep it inside the next paragraph when there is one, so that
+        // subsequent body indices still address the same blocks.
+        let adjacent = |end| Some(end) == previous;
+        if name.as_ref() == b"p" && !empty && !spans.iter().any(|s| s.contains(&at)) {
+            if let Some(i) = spans.iter().position(|s| adjacent(s.end)) {
+                following[i] = Some(offset(reader.buffer_position())?);
+            }
+            continue;
+        }
+        if name.as_ref() == b"pPr"
+            && let Some(slot) = following.iter_mut().find(|s| s.is_some_and(adjacent))
+        {
+            if !empty {
+                reader
+                    .read_to_end(tag.name())
+                    .map_err(litchi_docx::Error::from)?;
+            }
+            *slot = Some(offset(reader.buffer_position())?);
             continue;
         }
         let (family, index) = match name.as_ref() {
@@ -217,11 +244,11 @@ fn cut(
                 }
                 end.start
             } else if let Some(n) = side {
-                if marker == start {
+                following[n].unwrap_or(if marker == start {
                     spans[n].end
                 } else {
                     spans[n].start
-                }
+                })
             } else {
                 continue;
             };

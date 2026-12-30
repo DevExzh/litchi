@@ -32,6 +32,17 @@ fn split_bookmarks_and_permissions_stay_at_the_cut() {
             assert!(!edit.value().changed);
             assert_eq!(source.to_bytes().unwrap(), edit.file().to_bytes().unwrap());
         }
+        let chain = items(
+            r#"[
+             {"command":"move","path":"/body/p[1]","index":2},
+             {"command":"move","path":"/body/p[2]","index":1}
+        ]"#,
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch(&chain, mode).unwrap();
+            assert!(super::applied(&commit.value()[0]).changed);
+            assert!(!super::applied(&commit.value()[1]).changed);
+        }
         for command in [
             r#"[{"command":"move","path":"/body/p[1]","after":"/body/p[3]"}]"#,
             r#"[{"command":"swap","path":"/body/p[1]","path2":"/body/p[3]"}]"#,
