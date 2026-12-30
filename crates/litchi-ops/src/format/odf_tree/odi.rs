@@ -53,6 +53,8 @@ pub(crate) const METADATA_PROPS: &[PropSpec] = &[
     writable("subject", ValueType::Text),
     writable("description", ValueType::Text),
     writable("keywords", ValueType::List),
+    writable("lastModifiedBy", ValueType::Text),
+    writable("language", ValueType::Text),
 ];
 
 static OPERATION_GAPS: [GapSpec; 4] = [
@@ -202,6 +204,11 @@ pub(crate) fn build(package: &litchi_odi::Package) -> Result<super::Tree> {
             "keywords",
             metadata.and_then(|metadata| crate::node::Value::owned_list(&metadata.keywords)),
         )
+        .prop(
+            "lastModifiedBy",
+            field(|metadata| metadata.last_modified_by.as_ref()),
+        )
+        .prop("language", field(|metadata| metadata.language.as_ref()))
         .done();
     Ok(tree.build())
 }
