@@ -348,6 +348,14 @@ fn verify_formats(out: &Out, bound: history::Bound) -> bool {
 }
 
 impl Band {
+    pub(super) fn has_format(&self) -> bool {
+        self.format.is_some()
+    }
+
+    pub(super) fn use_stored_width(&mut self, column: litchi_xlsx::Column<'_>) {
+        self.width = column.width();
+    }
+
     pub(super) fn new(
         sheet: usize,
         col: litchi_xlsx::Column<'_>,
@@ -381,7 +389,9 @@ pub(super) fn push(
         last.last = end;
         return;
     }
-    groups.push(Band::new(sheet, column, end, code));
+    let mut group = Band::new(sheet, column, end, code);
+    group.use_stored_width(column);
+    groups.push(group);
 }
 
 /// A missing numberformat on a stored cell denotes General. Replaying
