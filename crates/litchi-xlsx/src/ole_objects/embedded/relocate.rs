@@ -285,13 +285,14 @@ pub(crate) fn relocate(
 }
 
 impl Grid {
-    // Excel retains offsets in a hidden cell but ignores them for layout.
+    // Excel keeps the stored offsets but measures each corner only as far
+    // as the current cell edge, including when the cell is hidden.
     fn displayed(&self, mut marker: OleObjectMarker) -> OleObjectMarker {
-        if marker.row_offset != 0 && self.row_emu(marker.row) == 0 {
-            marker.row_offset = 0;
+        if marker.row_offset != 0 {
+            marker.row_offset = marker.row_offset.min(self.row_emu(marker.row));
         }
-        if marker.column_offset != 0 && self.column_emu(marker.column) == 0 {
-            marker.column_offset = 0;
+        if marker.column_offset != 0 {
+            marker.column_offset = marker.column_offset.min(self.column_emu(marker.column));
         }
         marker
     }

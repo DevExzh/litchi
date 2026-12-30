@@ -467,3 +467,6 @@ fn zero_base_column_width_uses_the_same_default_for_anchors_and_insertions() {
     );
     assert_eq!(prop(&fixed, PATH, "anchor"), "B2:F7");
 }
+
+#[path = "grid/offsets.rs"]
+mod offsets;
