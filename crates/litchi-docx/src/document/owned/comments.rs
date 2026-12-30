@@ -378,7 +378,7 @@ impl Edit<Package> {
         let paragraph_ids = attribute_values(&xml[start..end], b"p", b"paraId")?;
         let mut updated = xml[..start].to_vec();
         updated.extend_from_slice(&xml[end..]);
-        self.replace_part(&name, updated)?;
+        self.replace_after_removal(&name, updated)?;
         self.inner_mut()?.strip_comment_markers(id)?;
         if !paragraph_ids.is_empty() {
             self.strip_modern_entries(&paragraph_ids)?;

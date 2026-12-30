@@ -31,6 +31,7 @@ mod inbound;
 pub use inbound::{BrokenTarget, Exclude, Inbound, InboundIndex};
 mod metadata_fragments;
 mod preservation;
+mod reachability;
 mod relationships;
 pub use content_types::{
     ContentTypeEdit, ContentTypeFragment, ContentTypeFragmentEdit, ContentTypeFragmentKey,
