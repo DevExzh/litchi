@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
+- In DOCX files, `litchi remove` can mark a body paragraph or run for deletion with an author, date and revision ID.
 - PPTX drawings can be added inside groups and added or removed on slide masters and layouts. Removing a shape detaches its connector ends and removes its click triggers with a warning.
 - XLSX worksheets can be added with a tab position, visibility, view, print and protection settings. Use `ifExists=skip` to leave a matching sheet unchanged.
 - XLS worksheets support default row heights and column widths, restoring automatic row height, and editing and querying header and footer sections on ordinary, first and even pages.
