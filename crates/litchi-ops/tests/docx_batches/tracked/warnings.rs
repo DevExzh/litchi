@@ -137,3 +137,22 @@ fn a_text_box_run_addition_reports_the_tracking_request_before_staging() {
         &["revision.author"],
     );
 }
+
+#[test]
+fn read_only_revision_metadata_does_not_block_an_independent_review_action() {
+    let file =
+        open(r#"<w:p><w:ins w:id="2" w:author="Mira"><w:r><w:t>Ok</w:t></w:r></w:ins></w:p>"#);
+    let request = items(
+        r#"[{"command":"set","path":"/revision","props":{"revision.beforeLost":false,"revision.action":"accept"}}]"#,
+    );
+    let result = file
+        .apply_with(&request[0], &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert!(result.value().changed);
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(
+        result.value().warnings[0].property_wire(),
+        Some("revision.beforeLost")
+    );
+    assert_eq!(result.file().query("revision").unwrap().count(), 0);
+}

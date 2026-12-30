@@ -408,8 +408,12 @@ fn apply_skipping(
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
             && matches!(verb, Verb::Add | Verb::Set | Verb::Remove | Verb::Move)
-            && let Some(props) = props
-            && crate::format::docx::warnings::blocked_tracking(props, &error, index, &mut warnings)
+            && crate::format::docx::warnings::blocked_tracking(
+                attempt,
+                &error,
+                index,
+                &mut warnings,
+            )
         {
             return Ok(Applied {
                 path: None,

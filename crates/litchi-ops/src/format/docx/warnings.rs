@@ -65,7 +65,7 @@ pub(crate) fn retry<'a>(
 /// A retry with different metadata could take ownership of an insertion
 /// or silently turn a tracked command into an ordinary one.
 pub(crate) fn blocked_tracking(
-    props: &Props<'_>,
+    item: &BatchItem<'_>,
     error: &Error,
     index: usize,
     warnings: &mut Vec<Error>,
@@ -74,6 +74,19 @@ pub(crate) fn blocked_tracking(
     if error.code() != Code::UnsupportedProperty || !error.property_wire().is_some_and(revision) {
         return false;
     }
+    // A review action on an existing marker is independent of any
+    // read-only metadata the caller also supplied.
+    if item
+        .path
+        .as_deref()
+        .and_then(|p| crate::PathArg::parse(p).ok())
+        .is_some_and(|p| super::review::selection::is_review(&p))
+    {
+        return false;
+    }
+    let Some(props) = &item.props else {
+        return false;
+    };
     let before = warnings.len();
     for (key, _) in props.iter().filter(|(k, _)| revision(k.as_str())) {
         warnings.push(
