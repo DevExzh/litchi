@@ -7,7 +7,7 @@
 
 mod defaults;
 mod groups;
-pub(crate) use groups::Assignment;
+pub(crate) use groups::{Assignment, partial_result_group};
 
 use crate::formula::Range;
 use crate::leniency::{

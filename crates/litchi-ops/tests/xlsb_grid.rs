@@ -793,3 +793,61 @@ fn pivot_tables_block_grid_edits_on_every_sheet() {
         }
     }
 }
+
+#[test]
+fn deleting_lines_respects_whole_array_and_what_if_ranges() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut data = Worksheet::new("Data");
+    data.set_array_formula(0, 9, 4, 10, "A1:A5*2").unwrap();
+    data.set_cell(5, 11, 77.);
+    let mut book = Builder::new();
+    book.add_worksheet(data);
+    let file = litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap();
+    for path in ["/Data/row[2]", "/Data/col[J]", "/Data/2:5", "/Data/K:L"] {
+        let error = file.remove(path).unwrap_err();
+        assert!(
+            error.message().contains("edit the entire array J1:K5"),
+            "{error}"
+        );
+    }
+    for (path, moved) in [("/Data/1:5", "/Data/L1"), ("/Data/J:K", "/Data/J6")] {
+        let edited = file.remove(path).unwrap();
+        assert_eq!(text(&edited, moved).as_deref(), Some("77"));
+    }
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let err = file.remove("/sheet[1]/col[N]").unwrap_err();
+    assert!(
+        err.message()
+            .contains("edit the entire what-if table M4:P7"),
+        "{err}"
+    );
+    let changed = file.remove("/sheet[1]/M:P").unwrap();
+    assert_eq!(text(&changed, "/sheet[1]/M4").as_deref(), Some("(empty)"));
+    assert_eq!(text(&changed, "/sheet[1]/J5").as_deref(), Some("9"));
+}
+
+#[test]
+fn a_deleted_band_can_cut_a_shared_group_larger_than_a_byte_count() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_shared_formula(0, 1, 300, 1, "A1+1").unwrap();
+    sheet.set_array_formula(0, 3, 300, 3, "A1:A301*2").unwrap();
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let file = litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap();
+    let first = file.remove("/Data/B1").unwrap();
+    assert_eq!(
+        read(&first, "/Data/B301", "formula").as_deref(),
+        Some("(A301+1)")
+    );
+    let error = file.remove("/Data/D1:D256").unwrap_err();
+    assert!(error.message().contains("D1:D301"));
+    let without = file.remove("/Data/D1:D301").unwrap();
+    let shifted = without.remove("/Data/1:2").unwrap();
+    assert_eq!(
+        read(&shifted, "/Data/B299", "formula").as_deref(),
+        Some("(A299+1)")
+    );
+}

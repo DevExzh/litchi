@@ -204,6 +204,27 @@ impl Shift<'_> {
         Ok(())
     }
 
+    // BrtTable precedes its stored results. The bordering row and column
+    // hold the input values and formulas, outside the result rectangle.
+    fn move_table(&self, data: &mut [u8]) -> Result<()> {
+        let axis = if self.rows { 0 } else { 4 };
+        let flags = *data.get(32).ok_or_else(outside)?;
+        let header = get(data, 2 * axis)?.checked_sub(1).ok_or_else(outside)?;
+        if self.removed(header) {
+            return Err(refused(
+                "cannot remove the headings of a surviving what-if table",
+            ));
+        }
+        self.range(data, 2 * axis, true)?;
+        if flags & 4 == 0 {
+            self.address(data, 16 + axis)?;
+        }
+        if flags & 10 == 2 {
+            self.address(data, 24 + axis)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn rewrite(
         &self,
         data: &[u8],
@@ -240,6 +261,34 @@ impl Shift<'_> {
             let p = r.payload();
             let end = records.offset();
             let context = if in_data { Stream::Data } else { stream };
+            if in_data && self.action == Action::Delete && matches!(k, kind::TABLE | kind::ARR_FMLA)
+            {
+                let axis = if self.rows { 0 } else { 8 };
+                if local && self.removed(get(p, axis)?) && self.removed(get(p, axis + 4)?) {
+                    content_changed = true;
+                    continue;
+                }
+                if k == kind::TABLE {
+                    out.extend_from_slice(&data[r.offset()..end]);
+                    if local {
+                        let start = out.len() - p.len();
+                        self.move_table(&mut out[start..])?;
+                        content_changed |= &out[start..] != p;
+                    }
+                    continue;
+                }
+            }
+            // The scenario inputs of an Excel what-if table can precede
+            // all of its result columns. Keep them only if none moves.
+            if context == Stream::Sheet
+                && self.action == Action::Delete
+                && ((k == kind::BEGIN_SCEN_MAN && p.len() == 8 && get(p, 4)? == u32::MAX)
+                    || (k.get() == 504
+                        && (!local || get(p, if self.rows { 0 } else { 4 })? < self.at)))
+            {
+                out.extend_from_slice(&data[r.offset()..end]);
+                continue;
+            }
             match role(context, k) {
                 Role::Unknown | Role::Unsupported => return Err(unhandled(part, k)),
                 Role::Metadata if k.get() == 3072 && (!alternate || p.len() != 16) => {

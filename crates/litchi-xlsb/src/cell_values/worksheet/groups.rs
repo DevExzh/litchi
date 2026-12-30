@@ -218,6 +218,20 @@ impl Draft {
         Ok(group.range)
     }
 
+    /// Give the grid shifter ordinary references for the surviving members
+    /// when a line deletion cuts a shared range or removes its anchor.
+    pub(crate) fn expand_shared(mut self) -> Result<Vec<u8>> {
+        for i in 0..self.source_metadata()?.formula_groups.len() {
+            let group = self.source_metadata()?.formula_groups[i];
+            if group.kind == Kind::Shared {
+                let payload = group.payload(&self.source, self.limits.raw)?;
+                let definition = Group::parse_shared(payload, self.limits.raw)?.formula;
+                self.unshare(group, &definition)?;
+            }
+        }
+        super::rebuild_stream(&self)
+    }
+
     fn unshare(&mut self, group: FormulaGroupRange, definition: &ParsedFormula) -> Result<()> {
         let members = self.members(group)?;
         // Bound the expansion before making any copies. Keep the cached
