@@ -107,8 +107,15 @@ impl Projection<'_> {
                 MathObject::Run(run) => {
                     let &(color, size) = self.runs.next()?;
                     self.xml.push_str("<m:r>");
-                    if run.normal_text {
-                        self.xml.push_str("<m:rPr><m:nor/></m:rPr>");
+                    if run.normal_text || run.properties.is_some() {
+                        self.xml.push_str("<m:rPr>");
+                        if run.normal_text {
+                            self.xml.push_str("<m:nor/>");
+                        }
+                        if let Some(props) = &run.properties {
+                            self.values(props)?;
+                        }
+                        self.xml.push_str("</m:rPr>");
                     }
                     self.xml.push_str("<w:rPr>");
                     if let Some(rgb) = self
@@ -119,9 +126,12 @@ impl Projection<'_> {
                         let [r, g, b] = rgb.rgb();
                         write!(self.xml, r#"<w:color w:val="{r:02X}{g:02X}{b:02X}"/>"#).ok()?;
                     }
+                    if size != 0 {
+                        write!(self.xml, r#"<w:sz w:val="{size}"/>"#).ok()?;
+                    }
                     write!(
                         self.xml,
-                        r#"<w:sz w:val="{size}"/></w:rPr><m:t>{}</m:t></m:r>"#,
+                        "</w:rPr><m:t>{}</m:t></m:r>",
                         escape_xml(&run.text)
                     )
                     .ok()?;

@@ -86,7 +86,7 @@ fn math_xml_escapes_text_and_scopes_word_run_properties() {
     assert!(xml.contains("x&lt;y&amp;z"));
     assert_eq!(xml.matches("235ABD").count(), 1);
     assert!(xml.contains(r#"<w:sz w:val="30"/>"#));
-    assert!(xml.contains(r#"<w:sz w:val="24"/>"#));
+    assert_eq!(xml.matches("<w:sz ").count(), 1);
     assert!(doc.equation_omml(0, xml.len() - 1).is_none());
 }
 
@@ -235,4 +235,23 @@ fn math_uses_the_selected_font_character_set() {
         "{xml}"
     );
     assert_eq!(file.text(), "ñ");
+}
+
+#[test]
+fn word_math_preserves_alphabets_and_relative_size() {
+    let file = word("letters.rtf");
+    for (index, property) in [
+        (0, r#"<m:sty m:val="b"/>"#),
+        (1, r#"<m:scr m:val="double-struck"/>"#),
+        (2, r#"<m:scr m:val="fraktur"/>"#),
+        (6, r#"<m:scr m:val="script"/>"#),
+        (7, r#"<m:scr m:val="sans-serif"/>"#),
+        (8, r#"<m:scr m:val="monospace"/>"#),
+        (9, r#"<m:sty m:val="bi"/>"#),
+    ] {
+        let xml = file.equation_omml(index, 4096).unwrap();
+        assert!(xml.contains(property), "{xml}");
+    }
+    let xml = file.equation_omml(4, 4096).unwrap();
+    assert_eq!(xml.matches("<w:sz ").count(), 2);
 }

@@ -66,11 +66,15 @@ impl Parser<'_> {
             self.pos = start;
         }
         let font = self.current_state()?.formatting.font_ref;
+        let base_size = self.current_state()?.formatting.font_size.get();
         let depth = self.states.len();
         let equations = &mut self.text_provenance.equations;
         ceiling::MATH_ZONE_COUNT
             .check(equations.len() + self.text_provenance.deleted_equations + 1)?;
-        equations.push(Equation::default());
+        equations.push(Equation {
+            base_size,
+            ..Equation::default()
+        });
         let zone = match self.decode_zone(display, story.unwrap_or(self.body_text_len)) {
             Ok(zone) => zone,
             Err(

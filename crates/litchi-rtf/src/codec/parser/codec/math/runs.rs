@@ -179,6 +179,7 @@ impl<'a> Parser<'a> {
         self.pos += 2; // opening brace and run control
         let mut properties = None;
         let mut normal_text = false;
+        let mut letters = Vec::new();
         let mut deleted =
             self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
         let mut text = String::new();
@@ -222,6 +223,41 @@ impl<'a> Parser<'a> {
                     deleted = *on;
                     self.pos += 1;
                 },
+                Some(Token::Control(
+                    control @ (ControlWord::MathPropertyScript(_)
+                    | ControlWord::MathPropertyStyle(_)),
+                )) => {
+                    use crate::MathPropertyName::{Script, Style};
+                    // Word writes numeric selectors directly in mr. Omit
+                    // the ordinary defaults exactly as in its DOCX runs.
+                    let pair = match control {
+                        ControlWord::MathPropertyScript(Some(0))
+                        | ControlWord::MathPropertyStyle(Some(2)) => None,
+                        ControlWord::MathPropertyScript(Some(n @ 1..=5)) => {
+                            static SCRIPT: [&str; 5] = [
+                                "script",
+                                "fraktur",
+                                "double-struck",
+                                "sans-serif",
+                                "monospace",
+                            ];
+                            SCRIPT.get((*n - 1) as usize).map(|value| (Script, *value))
+                        },
+                        ControlWord::MathPropertyStyle(Some(0)) => Some((Style, "p")),
+                        ControlWord::MathPropertyStyle(Some(1)) => Some((Style, "b")),
+                        ControlWord::MathPropertyStyle(Some(3)) => Some((Style, "bi")),
+                        _ => {
+                            return Err(crate::Error::UnsupportedContent(
+                                "unknown math letter style",
+                            ));
+                        },
+                    };
+                    if let Some((name, value)) = pair {
+                        ceiling::MATH_PROPERTY_COUNT.check(letters.len() + 1)?;
+                        letters.push(crate::MathProperty::new(name, Cow::Borrowed(value))?);
+                    }
+                    self.pos += 1;
+                },
                 Some(Token::Control(ControlWord::MathPropertyNormalText(_))) => {
                     normal_text = true;
                     self.pos += 1;
@@ -248,6 +284,16 @@ impl<'a> Parser<'a> {
                 },
             }
         }
+        if !letters.is_empty() {
+            if let Some(props) = &mut properties {
+                props.properties.extend(letters);
+            } else {
+                properties = Some(crate::MathProperties::new(
+                    crate::MathPropertiesKind::Run,
+                    letters,
+                )?);
+            }
+        }
         self.finish_math_run(text, properties, normal_text, deleted)
     }
 
@@ -266,9 +312,13 @@ impl<'a> Parser<'a> {
                 equation.has_deletion = true;
                 return Ok(None);
             } else {
-                equation
-                    .runs
-                    .push((format.color_ref, format.font_size.get()));
+                let size = format.font_size.get();
+                // An explicit size on every run makes the converter treat
+                // the first size as the equation's base.
+                equation.runs.push((
+                    format.color_ref,
+                    if size == equation.base_size { 0 } else { size },
+                ));
             }
         }
         Ok(Some(crate::MathObject::Run(crate::MathRun {

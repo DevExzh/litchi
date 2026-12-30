@@ -467,7 +467,8 @@ pub struct MathStructure<'a> {
 pub(crate) struct Equation {
     pub(crate) source: ZoneSource,
     pub(crate) has_deletion: bool,
-    /// Foreground palette index and half-point size at each math run.
+    pub(crate) base_size: u16,
+    /// Foreground palette index and half-point size (zero inherits the base).
     pub(crate) runs: Vec<(u16, u16)>,
 }
 
