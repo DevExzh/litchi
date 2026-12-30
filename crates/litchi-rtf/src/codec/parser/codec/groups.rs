@@ -301,6 +301,12 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Word may put a root table inside the Unicode arm of a single \upr.
+    /// The two alternatives share one parser state.
+    pub(super) fn in_root_table(&self) -> bool {
+        self.in_root_child_group() || (self.unicode_alternate_depth == 1 && self.states.len() == 4)
+    }
+
     pub(super) fn parse_unicode_alternate_group(&mut self) -> crate::Result<()> {
         self.pos += 1; // upr
         if !matches!(self.tokens.get(self.pos), Some(Token::OpenBrace)) {
@@ -314,6 +320,10 @@ impl<'a> Parser<'a> {
         // proven absent without replaying that branch.
         self.mark_unknown_syntax()?;
         self.skip_group()?;
+        // Word can wrap the line between the two representations.
+        while matches!(self.tokens.get(self.pos), Some(Token::Text(s)) if s.trim().is_empty()) {
+            self.pos += 1;
+        }
         if !matches!(
             self.tokens.get(self.pos..self.pos + 3),
             Some([

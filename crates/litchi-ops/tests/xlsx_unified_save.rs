@@ -837,3 +837,6 @@ mod width;
 
 #[path = "xlsx_unified_save/add_sheet.rs"]
 mod add_sheet;
+
+#[path = "xlsx_unified_save/styles.rs"]
+mod styles;

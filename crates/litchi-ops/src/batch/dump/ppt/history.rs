@@ -98,6 +98,32 @@ impl History {
         self.rewrite(&slides, text)
     }
 
+    /// The object definition and storage, picture store and slide flags can
+    /// write the document three times. Labels can rewrite the frame once.
+    pub(super) fn object(
+        &mut self,
+        slide: usize,
+        bytes: usize,
+        text: usize,
+        metadata: bool,
+    ) -> bool {
+        if self.slides > 0 {
+            self.close();
+        }
+        self.sizes[slide - 1] += 512 + 2 * text;
+        self.list += 512;
+        self.file += bytes + bytes.div_ceil(64) + 8192 + 2 * self.sizes[slide - 1] + 4 * self.list;
+        self.past = self.past.saturating_add(2 * self.file);
+        // A final property edit needs both endpoints plus the metadata
+        // writer's maximum reserve for one MiB of properties.
+        let retained = if metadata {
+            self.total().saturating_add(33 * 1024 * 1024)
+        } else {
+            self.retained()
+        };
+        retained <= SemanticLimits::default().max_snapshot_bytes()
+    }
+
     /// A new picture extends the delayed stream once. Its frame, optional
     /// drawing properties and slide-list flags can each add a revision.
     pub(super) fn picture(

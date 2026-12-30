@@ -131,6 +131,13 @@ mod rtf {
     }
 
     #[test]
+    fn word_quote_fields_show_only_the_cached_result() {
+        let source = r#"{\rtf1\ansi{\upr{\stylesheet{\s0 ?;}}{\*\ud\uc0{\stylesheet{\s0 {\uc1\u31456 ?};}}}}Before{\field\fldlock{\*\fldinst QUOTE "instruction"}{\fldrslt Value}}After\par}"#;
+        assert_eq!(markdown(source).unwrap(), "BeforeValueAfter\n\n");
+        assert!(markdown(&source.replace(r"{\fldrslt Value}", "")).is_err());
+    }
+
+    #[test]
     fn hyperlinks_become_markdown_links_where_their_fields_stand() {
         let markdown = open(fixture("rtf/hyperlink.rtf"))
             .unwrap()
@@ -235,5 +242,36 @@ mod rtf {
         let error = markdown(note).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
         assert!(error.message().contains("table cell"), "{error:?}");
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn markdown_warns_once_for_unresolved_rtf_deletions() {
+    use litchi_ops::markdown::{MarkdownExport, MarkdownOptions};
+    for (fragment, count) in [
+        (
+            r"{\footnote A{\deleted old}B}{\footnote\ftnalt {\deleted old}C}",
+            1,
+        ),
+        (r"{\field{\*\fldinst PAGE}{\fldrslt {\deleted old}A}}", 1),
+        (
+            r#"{\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt A{\deleted old}B}}"#,
+            1,
+        ),
+        (r"{\deleted old}", 0),
+    ] {
+        let input = format!(r"{{\rtf1\ansi Body{fragment}}}");
+        let file = litchi_ops::open_bytes(input.into_bytes()).unwrap();
+        let (_, warnings) = file
+            .export_markdown_with_warnings(&MarkdownOptions::new(), &MarkdownExport::new())
+            .unwrap();
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| w.to_string().contains("deleted text"))
+                .count(),
+            count
+        );
     }
 }

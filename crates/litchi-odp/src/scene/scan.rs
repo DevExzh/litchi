@@ -143,6 +143,7 @@ struct PageBuilder {
     layout: Option<String>,
     objects: Vec<Object>,
     notes: Option<NotesBuilder>,
+    link: Option<(usize, usize)>,
     insertion: usize,
 }
 
@@ -625,6 +626,11 @@ impl Scanner<'_> {
         }
         if let Some(owner) = self.object_owner() {
             if ns == Some(DRAW_NS) && local == b"a" {
+                if parent == Some(Frame::Page)
+                    && let Some(page) = &mut self.page
+                {
+                    page.link = Some((start, page.objects.len()));
+                }
                 return Ok(Frame::Link);
             }
             if let Some(kind) = object_kind(ns, local) {
@@ -726,6 +732,7 @@ impl Scanner<'_> {
             layout: self.attribute(element, PRESENTATION_NS, b"presentation-page-layout-name")?,
             objects: Vec::new(),
             notes: None,
+            link: None,
             insertion: if empty { usize::MAX } else { end },
         });
         Ok(())
@@ -1213,6 +1220,7 @@ impl Scanner<'_> {
                     child.end = Some(end);
                 }
             },
+            Frame::Link if self.parent() == Some(Frame::Page) => self.close_page_link(end),
             Frame::Link | Frame::RowGroup => {},
         }
         Ok(())
