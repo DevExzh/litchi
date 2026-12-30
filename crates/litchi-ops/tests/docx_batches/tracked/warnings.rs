@@ -108,3 +108,22 @@ fn an_independent_warning_keeps_the_requested_change_tracked() {
     assert!(xml(updated.file()).contains(r#"w:author="Ada""#));
     assert_eq!(updated.file().text().unwrap().trim(), "changed");
 }
+
+#[test]
+fn revision_properties_never_fall_back_to_an_ordinary_move() {
+    let file =
+        open("<w:p><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p>");
+    for props in [
+        r#""ReVision.Author":"Ada""#,
+        r#""ReVision.Author":"Ada","bold":true"#,
+        r#""text":"edit","ReVision.Author":"Ada""#,
+    ] {
+        unchanged(
+            &file,
+            &format!(
+                r#"[{{"command":"move","path":"/body/p[1]","after":"/body/p[2]","props":{{{props}}}}}]"#
+            ),
+            &["ReVision.Author"],
+        );
+    }
+}
