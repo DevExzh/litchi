@@ -18,8 +18,28 @@ fn check_merge(row: &Row) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn check_template(source: &Row) -> Result<()> {
+    if source.cells_slice().iter().any(|c| {
+        c.properties()
+            .is_some_and(|p| p.merge_status != CellMergeStatus::None)
+    }) {
+        return Err(Error::Refused(Refusal::TransferDependency {
+            dependency: "horizontal merge",
+        }));
+    }
+    check_merge(source)?;
+    if source
+        .cells_slice()
+        .iter()
+        .any(|c| c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len())
+    {
+        return Err(Error::Refused(Refusal::NestedTable));
+    }
+    Ok(())
+}
+
 impl Edit {
-    fn row_range(&self, row: &Row) -> Result<CpRange> {
+    pub(super) fn row_range(&self, row: &Row) -> Result<CpRange> {
         let r = row
             .cp_range()
             .filter(|r| !r.is_empty() && r.end < self.editor.main_story_cp_len())
@@ -57,6 +77,11 @@ impl Edit {
     }
 
     fn check_row_content(&self, range: CpRange) -> Result<()> {
+        self.check_row_boundaries(range)?;
+        self.refuse_tracked(range.start, range.end)
+    }
+
+    pub(super) fn check_row_boundaries(&self, range: CpRange) -> Result<()> {
         if let Some(dependency) = self.editor.row_dependency(range) {
             return Err(Error::Refused(Refusal::TransferDependency { dependency }));
         }
@@ -69,7 +94,7 @@ impl Edit {
                 return Err(Error::Refused(Refusal::ComplexField));
             }
         }
-        self.refuse_tracked(range.start, range.end)
+        Ok(())
     }
 
     fn splice_rows(
@@ -144,23 +169,8 @@ impl Edit {
         let insertion = CpRange { start: at, end: at };
         self.check_row_content(insertion)?;
         let source = copy.unwrap_or(template);
-        if source.cells_slice().iter().any(|c| {
-            c.properties()
-                .is_some_and(|p| p.merge_status != CellMergeStatus::None)
-        }) {
-            return Err(Error::Refused(Refusal::TransferDependency {
-                dependency: "horizontal merge",
-            }));
-        }
-        check_merge(source)?;
+        check_template(source)?;
         let r = self.row_range(source)?;
-        if source
-            .cells_slice()
-            .iter()
-            .any(|c| c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len())
-        {
-            return Err(Error::Refused(Refusal::NestedTable));
-        }
         let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         let text = if copy.is_some() {
             if !cells.is_empty() {

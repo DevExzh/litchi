@@ -221,9 +221,13 @@ fn column_effect_attributes(
     }
     if let Some(width) = action.width {
         removed.extend(["width", "customWidth"]);
-        if let WidthEffect::Set(width) = width {
-            appended.push(("width", width.get().to_string()));
-            appended.push(("customWidth", "1".to_owned()));
+        match width {
+            WidthEffect::Set(width) => {
+                appended.push(("width", width.get().to_string()));
+                appended.push(("customWidth", "1".to_owned()));
+            },
+            WidthEffect::Default(width) => appended.push(("width", width.get().to_string())),
+            WidthEffect::Reset => {},
         }
     }
     if let Some(style) = action.style {
