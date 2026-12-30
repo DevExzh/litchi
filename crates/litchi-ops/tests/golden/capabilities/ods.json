@@ -3793,7 +3793,7 @@
       "context": "logical-row-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Row shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift."
+      "reason": "Row shifts update cell formulas, merges, drawing anchors and cell notes. Edits that split a merge or affect positioned notes, unsupported objects or ranges can be refused."
     },
     {
       "subject": "operation",
@@ -3802,7 +3802,7 @@
       "context": "logical-column-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Column shifts update supported formulas and drawing anchors. Merges, annotations, deleted references and unsupported ranges or objects can prevent a shift."
+      "reason": "Column shifts update cell formulas, merges, drawing anchors and cell notes. Edits that split a merge or affect positioned notes, unsupported objects or ranges can be refused."
     },
     {
       "subject": "operation",

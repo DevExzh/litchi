@@ -678,13 +678,8 @@ struct SourceRowLexical {
     declared_prefixes: std::collections::BTreeSet<String>,
 }
 
-/// Apply one bounded atomic batch of logical row edits to an ordinary,
-/// dependency-free worksheet.
-///
-/// This deliberately narrow closure refuses any coordinate-bearing or opaque
-/// spreadsheet owner rather than leaving formulas, ranges, merges, annotations,
-/// drawings, validation bindings, or tracked changes stale. Repeated row runs
-/// are split and compacted without expanding them into logical-row objects.
+/// Route logical row edits with dependencies through the reference planner.
+/// Both paths split repeated runs without expanding every logical row.
 pub(crate) fn edit_logical_rows(
     source: &[u8],
     sheet: &str,

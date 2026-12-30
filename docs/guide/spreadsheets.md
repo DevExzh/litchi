@@ -148,6 +148,16 @@ a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
+Inserting a blank row or column inside a merged range extends the merge.
+Removing a covered line shortens it. Unmerge the cells first if the edit
+would separate the top-left cell from the rest of the merge. Cell notes
+move with their cells unless the note has a fixed position.
+
+When a row or column removal deletes the entire input of a cell formula,
+litchi replaces that reference with `#REF!`. For example, deleting row 2
+changes `IFERROR([.B2];0)` to `IFERROR([.#REF!];0)`. A range with surviving
+cells shrinks to cover those cells.
+
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
