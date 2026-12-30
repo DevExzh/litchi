@@ -328,7 +328,7 @@ pub(in crate::batch::dump) fn compact(
                 .and_then(|v| v.parse::<i64>().ok())
                 .filter(|v| (1..=10).contains(v))
         {
-            flush(out, &mut text, "/body");
+            flush(out, &mut text);
             out.add(
                 "/body",
                 K::Heading,
@@ -339,7 +339,7 @@ pub(in crate::batch::dump) fn compact(
         } else {
             // Start a new batch paragraph at a source paragraph boundary.
             if text.len() + content.len() >= CHUNK {
-                flush(out, &mut text, "/body");
+                flush(out, &mut text);
             }
             if !text.is_empty() {
                 text.push('\n');
@@ -347,13 +347,13 @@ pub(in crate::batch::dump) fn compact(
             text.push_str(&content);
         }
     }
-    flush(out, &mut text, "/body");
+    flush(out, &mut text);
     Ok(())
 }
 
 pub(super) const CHUNK: usize = 64 * 1024;
 
-fn flush(out: &mut Out, text: &mut String, path: &str) {
+fn flush(out: &mut Out, text: &mut String) {
     let mut rest = text.as_str();
     while !rest.is_empty() {
         let mut end = rest.floor_char_boundary(CHUNK);
@@ -365,7 +365,7 @@ fn flush(out: &mut Out, text: &mut String, path: &str) {
         }
         let (chunk, tail) = rest.split_at(end);
         out.add(
-            path,
+            "/body",
             K::Paragraph,
             Props::new().with(Key::wire("text"), chunk.replace('\u{b}', "\n")),
         );

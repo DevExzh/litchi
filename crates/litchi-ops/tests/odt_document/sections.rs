@@ -345,7 +345,13 @@ fn section_words_cannot_overflow_best_effort_history() {
             .any(|w| w.to_string().contains("limit"))
     );
     check(&file, |copy| {
-        assert!(copy.text().unwrap().starts_with("Keep"))
+        let text = copy.text().unwrap();
+        assert!(text.starts_with("Keep"));
+        assert!(
+            text.split_whitespace()
+                .filter(|word| word.len() > 5)
+                .all(|word| word.len() == 100_000)
+        );
     });
 }
 

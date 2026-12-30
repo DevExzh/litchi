@@ -83,7 +83,6 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     // Each cell is visited once. Its deferred children remain adjacent.
     let mut previous = String::new();
     let mut at = Blocks::default();
-    let mut compact = false;
     // Complete required paragraphs before adding new siblings that could
     // shift them. A table promoted from a section can also shift a cell's
     // path, so finish the cells before inserting blocks in the body.
@@ -184,7 +183,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         if safe
             && out.items.len() <= limit
             && next.take(&out.items[start..])
-            && (section.is_none() || !compact && next.reserves(count - index - 1))
+            && (section.is_none()
+                || out.items.len() - start <= 3
+                || next.reserves(count - index - 1))
         {
             if let Extra::Field(path, _) = &extra {
                 super::field_warning(out, path);
@@ -200,7 +201,6 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             && out.items.len() <= limit
             && budget.take(&out.items[start..])
         {
-            compact = true;
             continue;
         }
         out.items.truncate(start);
@@ -271,26 +271,40 @@ fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
     } else {
         None
     };
-    let blank = format!("{path}/p[1]");
-    out.remove(&blank);
+    // The section comes with an empty paragraph. Reuse it unless the
+    // outline begins with a heading. Split large text into runs so a
+    // chunk boundary can never introduce whitespace inside a word.
+    let mut blank = true;
+    let mut paragraphs = 0;
     let mut heading = None;
     let mut words = String::new();
-    let flush = |out: &mut Out, words: &mut String, heading: &mut Option<BatchItem<'static>>| {
-        if let Some(mut item) = heading.take() {
-            if !words.is_empty() {
-                if words.len() > super::CHUNK || words.contains(['\n', '\u{b}']) {
-                    return false;
+    let mut flush =
+        |out: &mut Out, words: &mut String, heading: &mut Option<BatchItem<'static>>| {
+            if let Some(mut item) = heading.take() {
+                if !words.is_empty() {
+                    if words.len() > super::CHUNK || words.contains(['\n', '\u{b}']) {
+                        return false;
+                    }
+                    item.props
+                        .get_or_insert_default()
+                        .push(Key::wire("text"), std::mem::take(words));
                 }
-                item.props
-                    .get_or_insert_default()
-                    .push(Key::wire("text"), std::mem::take(words));
+                if blank {
+                    out.remove(&format!("{path}/p[1]"));
+                    blank = false;
+                }
+                out.items.push(item);
+            } else if !words.is_empty() {
+                if !blank {
+                    out.add(path, K::Paragraph, Props::new());
+                }
+                blank = false;
+                paragraphs += 1;
+                super::super::run_chunks(out, &format!("{path}/p[{paragraphs}]"), words);
+                words.clear();
             }
-            out.items.push(item);
-        } else {
-            super::flush(out, words, path);
-        }
-        true
-    };
+            true
+        };
     let mut last = None;
     for item in original {
         let parent = item
@@ -334,16 +348,6 @@ fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
     }
     if !flush(out, &mut words, &mut heading) {
         return false;
-    }
-    // A single paragraph can use the section's initial empty paragraph.
-    if let [remove, add] = &mut out.items[start + 1..]
-        && add.kind.as_deref() == Some("paragraph")
-    {
-        *remove = BatchItem::new("add");
-        remove.parent = Some(blank.into());
-        remove.kind = Some("run".into());
-        remove.props = add.props.take();
-        out.items.pop();
     }
     out.items.extend(flags);
     true

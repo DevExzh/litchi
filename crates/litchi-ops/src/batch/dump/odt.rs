@@ -293,16 +293,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     let raw = child.xml();
     if raw.len() >= blocks::CHUNK && out.marks.blocks.writing {
         let text = super::text(paragraph)?;
-        let mut rest = text.as_str();
-        while !rest.is_empty() {
-            let (part, tail) = rest.split_at(rest.floor_char_boundary(blocks::CHUNK));
-            out.add(
-                path,
-                ElementKind::Run,
-                Props::new().with(crate::Key::wire("text"), super::break_lines(part)),
-            );
-            rest = tail;
-        }
+        run_chunks(out, path, &text);
         return Ok(true);
     }
     if literal(raw) {
@@ -315,6 +306,19 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     }
     out.add(path, ElementKind::Run, props);
     Ok(true)
+}
+
+fn run_chunks(out: &mut Out, path: &str, text: &str) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (part, tail) = rest.split_at(rest.floor_char_boundary(blocks::CHUNK));
+        out.add(
+            path,
+            ElementKind::Run,
+            Props::new().with(crate::Key::wire("text"), super::break_lines(part)),
+        );
+        rest = tail;
+    }
 }
 
 /// A missing or unrepresentable target cannot be replayed as an ODT
