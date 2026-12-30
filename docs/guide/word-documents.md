@@ -959,7 +959,8 @@ the `Package` ProgID even if you specify another program. To repair an
 older object, set `src` to the original file again before saving in Word.
 
 When adding or replacing an Office Open XML archive, Litchi uses the
-type declared by its main part. For example, a workbook named
+type declared by its main part, even if `contentType` or `embedExt`
+specifies a different type. For example, a workbook named
 `figures.zip` or `figures.xls` is embedded as an XLSX workbook. To keep
 the original file name, use `oleKind=object` on insertion. This also lets
 you attach an incomplete ZIP as a file. Selecting a legacy program such

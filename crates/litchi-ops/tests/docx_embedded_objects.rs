@@ -909,6 +909,44 @@ fn renamed_office_archives_keep_their_native_program_and_bytes() {
 }
 
 #[test]
+fn detected_archive_type_overrides_conflicting_word_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = workbook();
+    let wrong = litchi_opc::constants::content_type::WML_DOCUMENT;
+    for name in ["book.zip", "book.xlsx"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        let src = ("src", path.to_str().unwrap());
+        let mime = ("contentType", wrong);
+        let ext = ("embedExt", "docx");
+        for pairs in [
+            &[src, mime][..],
+            &[src, ext],
+            &[src, mime, ext],
+            &[ext, mime, src],
+        ] {
+            let mut file = blank();
+            let target = file.add("/body", object(pairs)).unwrap();
+            let file = file.reopen();
+            assert_eq!(
+                property(&file, &target, "contentType").as_deref(),
+                Some(SHEET)
+            );
+            assert_eq!(
+                property(&file, &target, "progId").as_deref(),
+                Some("Excel.Sheet.12")
+            );
+            let (part, payload) = parts(&file)
+                .into_iter()
+                .find(|(n, _)| n.starts_with("word/embeddings/"))
+                .unwrap();
+            assert!(part.ends_with(".xlsx"), "{part}");
+            assert!(payload == bytes);
+        }
+    }
+}
+
+#[test]
 fn forced_objects_keep_the_archive_in_a_named_package() {
     let dir = tempfile::tempdir().unwrap();
     let archive = workbook();

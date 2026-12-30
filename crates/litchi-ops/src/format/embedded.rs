@@ -34,8 +34,8 @@ pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
         && readable(bytes, compound)
 }
 
-/// What the caller says about the file; each is taken before what the file
-/// or its name says.
+/// File properties supplied by the caller. Word uses a recognized Office
+/// archive's main part to determine its media type and extension.
 #[derive(Default)]
 pub(super) struct Hints {
     pub(super) source: Option<String>,
@@ -151,6 +151,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     });
     let compound = bytes.starts_with(OLE2_SIGNATURE);
     let zip = bytes.starts_with(ZIP_SIGNATURE);
+    let mut part_hints = Some(hints);
     // A ZIP signature alone also matches OpenDocument and ordinary archives.
     // Check for an Office main part even when the file has been renamed.
     let explicit_package = format == FileFormat::Docx && hints.package == Some(true);
@@ -164,12 +165,13 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         {
             office = detected.or(office);
         }
-        // Word needs the program, part name and type to describe the
-        // same archive, even when its file name suggests a legacy format.
+        // Word can drop the object on save if the program, extension and
+        // media type do not all describe the detected archive.
         if format == FileFormat::Docx
             && let Some(native) = detected
         {
             office = Some(native);
+            part_hints = None;
         }
         (bytes, detected.is_some() || explicit_package)
     } else {
@@ -223,18 +225,16 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
             keep_source_name: false,
         });
     }
-    let content_type = hints
-        .content_type
-        .as_deref()
+    let content_type = part_hints
+        .and_then(|h| h.content_type.as_deref())
         .or(office.map(|office| office.3))
         .unwrap_or(if package {
             "application/vnd.openxmlformats-officedocument.package"
         } else {
             OBJECT_TYPE
         });
-    let extension = hints
-        .extension
-        .as_deref()
+    let extension = part_hints
+        .and_then(|h| h.extension.as_deref())
         .or(office.map(|office| office.0))
         .unwrap_or("bin");
     let mut content = if package {
