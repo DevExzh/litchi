@@ -1692,7 +1692,7 @@ struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
     lists: numbering::Lists,
     table_bytes: usize,
-    data_names: Option<Box<HashSet<String>>>,
+    data_names: Option<Box<HashSet<usize>>>,
     shared: bool,
     definitions: Vec<String>,
     counter: usize,
@@ -2443,14 +2443,8 @@ fn node_splices(
         value.attributes(&mut changes);
     } else if kind == Kind::Cell && edit.text.is_some() {
         changes.push((Ns::Office, "value-type", Some("string".to_owned())));
-        for local in [
-            "value",
-            "date-value",
-            "time-value",
-            "boolean-value",
-            "string-value",
-            "currency",
-        ] {
+        changes.push((Ns::Office, "currency", None));
+        for &local in value::VALUE_ATTRIBUTES {
             changes.push((Ns::Office, local, None));
         }
         changes.push((Ns::Table, "formula", None));

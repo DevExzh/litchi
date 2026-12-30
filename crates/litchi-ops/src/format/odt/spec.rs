@@ -1440,7 +1440,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 8] = [
     operation_gap(
         "remove",
         "cell",

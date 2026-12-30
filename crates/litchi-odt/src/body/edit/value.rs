@@ -5,7 +5,6 @@ use super::{
     table::unsupported, xml,
 };
 use std::borrow::Cow;
-use xml_minifier::xml_attributes::BytesStartExt as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
@@ -46,6 +45,14 @@ pub struct CellValue {
     formula: Option<String>,
 }
 
+pub(super) static VALUE_ATTRIBUTES: &[&str] = &[
+    "value",
+    "date-value",
+    "time-value",
+    "boolean-value",
+    "string-value",
+];
+
 fn number(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|n| n.is_finite())
 }
@@ -80,7 +87,12 @@ impl CellValue {
             }
             let n = number(amount)?;
             currency = Some(code.to_owned());
-            (Currency, n.to_string(), format!("{code} {n:.2}"))
+            let display = if code == "USD" {
+                format!("${n:.2}")
+            } else {
+                format!("{code} {n:.2}")
+            };
+            (Currency, n.to_string(), display)
         } else if value.len() == 10 && value.as_bytes()[4] == b'-' {
             let date = litchi_core::metadata::WallTime::date(value)?;
             if date.year < 1 || date.civil().is_none() {
@@ -134,7 +146,7 @@ impl CellValue {
     /// Whether a Writer expression fits in a cell attribute.
     #[must_use]
     pub fn valid_formula(expression: &str) -> bool {
-        !expression.trim().is_empty()
+        !expression.trim().trim_start_matches('=').trim().is_empty()
             && expression.len() <= 8192
             && !expression.chars().any(char::is_control)
             && xml::check_text(expression, "formula").is_ok()
@@ -161,13 +173,7 @@ impl CellValue {
         {
             return Ok(false);
         }
-        for name in [
-            "value",
-            "date-value",
-            "time-value",
-            "boolean-value",
-            "string-value",
-        ] {
+        for &name in VALUE_ATTRIBUTES {
             if name != self.format.attribute() && attr(name).is_some() {
                 return Ok(false);
             }
@@ -182,18 +188,18 @@ impl CellValue {
             return Ok(false);
         }
         let text = cell.text()?;
-        Ok(text == self.display || (!text.is_empty() && Self::parse(&text).is_none()))
+        Ok(text == self.display
+            || !text.is_empty()
+                && Self::parse(&text).is_none_or(|visible| {
+                    visible.format == self.format
+                        && visible.raw == self.raw
+                        && visible.currency == self.currency
+                }))
     }
 
     pub(super) fn attributes(&self, changes: &mut Vec<(Ns, &'static str, Option<String>)>) {
         changes.push((Ns::Office, "value-type", Some(self.format.name().into())));
-        for key in [
-            "value",
-            "date-value",
-            "time-value",
-            "boolean-value",
-            "string-value",
-        ] {
+        for &key in VALUE_ATTRIBUTES {
             changes.push((
                 Ns::Office,
                 key,
@@ -209,6 +215,11 @@ impl<'a> Node<'a> {
     /// The cached cell value in the spelling accepted by [CellValue::parse].
     #[must_use]
     pub fn cell_value(self) -> Option<Cow<'a, str>> {
+        if !self.start_tag().contains("value")
+            || self.start_tag().contains(r#":value-type="string""#)
+        {
+            return None;
+        }
         let attr = |key| self.raw_attribute(Ns::Office, key);
         let kind = attr("value-type")?;
         match kind.as_ref() {
@@ -237,6 +248,9 @@ impl<'a> Node<'a> {
     /// The expression of a Writer table formula, without its namespace prefix.
     #[must_use]
     pub fn cell_formula(self) -> Option<Cow<'a, str>> {
+        if !self.start_tag().contains(":formula") {
+            return None;
+        }
         match self.raw_attribute(Ns::Table, "formula")? {
             Cow::Borrowed(s) => Some(s.strip_prefix("ooow:")?.into()),
             Cow::Owned(s) => Some(Cow::Owned(s.strip_prefix("ooow:")?.to_owned())),
@@ -272,8 +286,12 @@ impl BodyEdits {
         let target = node(body, id)?;
         target.check_table_target(Kind::Cell)?;
         if target
-            .raw_attribute(Ns::Table, "protected")
-            .is_some_and(|p| p != "false" && p != "0")
+            .table_base()
+            .and_then(|base| body.table_attribute(&base, "table-cell", Ns::Style, "cell-protect"))
+            .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "protected"))
+            || target
+                .raw_attribute(Ns::Table, "protected")
+                .is_some_and(|p| p != "false" && p != "0")
         {
             return Err(unsupported(
                 "unprotect the Writer cell before changing its value",
@@ -288,7 +306,12 @@ impl BodyEdits {
                 "the Writer formula prefix is already used in this cell",
             ));
         }
-        if target.text()? != value.display {
+        if self
+            .nodes
+            .get(&id.0)
+            .is_some_and(|edit| edit.text.is_some())
+            || target.text()? != value.display
+        {
             self.set_text(body, id, value.display.clone())?;
         } else {
             self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
@@ -300,30 +323,19 @@ impl BodyEdits {
 
 // The style index contains style:style elements only. Reserve data style names
 // separately and only on the first typed write, including common styles.
-fn reserved_names(body: Body<'_>) -> std::collections::HashSet<String> {
+fn reserved_names(body: Body<'_>) -> std::collections::HashSet<usize> {
     let mut names = std::collections::HashSet::new();
+    // Reserving a suffix even when it occurs outside a style name is safe.
     for part in [&body.content()[..body.root().range().start], body.styles] {
-        if !part.contains("litchi_Data") && !part.contains("&#") {
-            continue;
-        }
-        let mut reader = quick_xml::Reader::from_str(part);
-        while let Ok(event) = reader.read_event() {
-            match event {
-                quick_xml::events::Event::Start(t) | quick_xml::events::Event::Empty(t) => {
-                    for attr in t.unchecked_attributes().flatten() {
-                        if attr.key.local_name().as_ref() == b"name"
-                            && let Ok(name) = attr.decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                reader.decoder(),
-                            )
-                            && name.starts_with("litchi_Data")
-                        {
-                            names.insert(name.into_owned());
-                        }
-                    }
-                },
-                quick_xml::events::Event::Eof => break,
-                _ => {},
+        let source = if part.contains("&#") {
+            xml::unescape(part)
+        } else {
+            Cow::Borrowed(part)
+        };
+        for tail in source.split("litchi_Data").skip(1) {
+            let len = tail.bytes().take_while(u8::is_ascii_digit).count();
+            if let Ok(index) = tail[..len].parse::<usize>() {
+                names.insert(index);
             }
         }
     }
@@ -346,31 +358,34 @@ impl CellValue {
             .get_or_insert_with(|| Box::new(reserved_names(body)));
         let name = loop {
             styles.counter += 1;
-            let name = format!("litchi_Data{}", styles.counter);
-            if !reserved.contains(&name) {
-                break name;
+            if !reserved.contains(&styles.counter) {
+                break format!("litchi_Data{}", styles.counter);
             }
         };
-        let p = body.prefixes().prefix(Ns::Style);
         let tag = if self.format == Number {
             "number"
         } else {
             self.format.name()
         };
         let mut out = format!(
-            r#"<number:{tag}-style xmlns:number="{}" {p}:name="{name}" number:language="en" number:country="US">"#,
-            litchi_odf_common::namespace::NUMBERNS
+            r#"<number:{tag}-style xmlns:number="{}" xmlns:style="{}" style:name="{name}" number:language="en" number:country="US">"#,
+            litchi_odf_common::namespace::NUMBERNS,
+            litchi_odf_common::namespace::STYLENS
         );
         match self.format {
             Number => out.push_str(r#"<number:number number:min-integer-digits="1"/>"#),
             Date => out.push_str(r#"<number:year number:style="long"/><number:text>-</number:text><number:month number:style="long"/><number:text>-</number:text><number:day number:style="long"/>"#),
             Time => out.push_str(r#"<number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/>"#),
             Percentage | Currency => {
-                if let Some(code)=&self.currency {
-                    out.push_str(&format!("<number:currency-symbol>{code}</number:currency-symbol><number:text> </number:text>"));
+                match self.currency.as_deref() {
+                    Some("USD") => out.push_str(r#"<number:currency-symbol number:language="en" number:country="US">$</number:currency-symbol>"#),
+                    Some(code) => out.push_str(&format!("<number:currency-symbol>{code}</number:currency-symbol><number:text>&#32;</number:text>")),
+                    None => {},
                 }
                 out.push_str(r#"<number:number number:decimal-places="2" number:min-decimal-places="2" number:min-integer-digits="1"/>"#);
-                if self.format==Percentage {out.push_str("<number:text>%</number:text>");}
+                if self.format == Percentage {
+                    out.push_str("<number:text>%</number:text>");
+                }
             },
         }
         out.push_str(&format!("</number:{tag}-style>"));

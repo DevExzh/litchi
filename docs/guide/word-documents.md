@@ -833,6 +833,7 @@ and `text` to see the display. Use `text` alone for a label.
 | `value=09:30:00` | 09:30:00 | `time` |
 | `value=12.5%` | 12.50% | `percentage` |
 | `value=EUR 8.5` | EUR 8.50 | `currency` |
+| `value=USD 101.01` | $101.01 | `currency` |
 
 Use a three-letter uppercase currency code. To write a formula, supply
 its cached result in the same command. Litchi stores the Writer expression

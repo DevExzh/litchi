@@ -30,6 +30,13 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
             value.replace(parsed).is_some()
         } else if name.eq_ignore_ascii_case("formula") {
             let expr = coerce_text(v, "formula")?.ok_or_else(|| super::wrong("formula"))?;
+            if !CellValue::valid_formula(&expr) {
+                return Err(refusal(
+                    Code::InvalidValue,
+                    "expected a nonempty Writer expression of up to 8192 bytes",
+                )
+                .with_property_wire(name));
+            }
             formula.replace((name, expr)).is_some()
         } else if name.eq_ignore_ascii_case("text") {
             std::mem::replace(&mut text, true)
@@ -45,6 +52,7 @@ pub(super) fn collect(cell: LeafNode<'_>, props: &Props<'_>, staged: &mut Staged
         }
     }
     if value.is_none() && formula.is_none() {
+        staged.reads_paragraph = text;
         if text
             && cell.has_cell_value()
             && cell.text().map_err(super::core_error)?.as_ref()

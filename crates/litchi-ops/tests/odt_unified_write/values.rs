@@ -26,6 +26,7 @@ fn values_round_trip_in_new_and_existing_writer_tables() {
             ("09:04:20", "time", "09:04:20"),
             ("29%", "percentage", "29.00%"),
             ("EUR 5.5", "currency", "EUR 5.50"),
+            ("USD 101.01", "currency", "$101.01"),
         ] {
             let pairs = [("value", wire), ("fill", "#334455")];
             let edited = reopen(&file.set(CELL, Props::from_wire(pairs)).unwrap());
@@ -81,6 +82,10 @@ fn formula_cache_and_plain_text_do_not_leave_competing_values() {
     assert!(xml.contains(r#"office:value="3""#));
     assert!(xml.contains("style:data-style-name="));
     check(&edited, CELL, &formula);
+    for same in [("text", "3"), ("value", "3"), formula[0]] {
+        let result = edited.set(CELL, Props::from_wire([same])).unwrap();
+        assert_eq!(result.to_bytes().unwrap(), edited.to_bytes().unwrap());
+    }
     let reverse = Props::from_wire(formula.into_iter().rev());
     assert_eq!(
         edited.set(CELL, reverse).unwrap().to_bytes().unwrap(),
