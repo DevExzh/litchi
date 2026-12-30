@@ -6,6 +6,10 @@ use super::{EOF, EXTERN_SHEET, Error, Result, TabChangeKind, binary};
 use litchi_core::patch::PatchOperation;
 
 impl TabChangeKind {
+    pub(in crate::cell_values) fn legacy_reorder(&self) -> bool {
+        matches!(self, Self::Reorder { movement, .. } if movement.legacy)
+    }
+
     /// An unchanged set of tabs (including a reversal) retains its
     /// cached totals. Check the span once per XTI, before scanning cells.
     pub(in crate::cell_values) fn changes_span(&self, slot: usize, positions: &[usize]) -> bool {
@@ -27,6 +31,9 @@ impl TabChangeKind {
     /// Ordinary formulas can depend on the order or membership of a
     /// multi-sheet range even without a formula-observing function.
     pub(in crate::cell_values) fn affects_inputs(&self, stream: &[u8]) -> Result<bool> {
+        if self.legacy_reorder() {
+            return Ok(false);
+        }
         if matches!(self, Self::Remove { .. })
             || matches!(self, Self::Reorder { movement, .. } if !movement.restore.is_empty())
         {
@@ -53,6 +60,9 @@ impl TabChangeKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::cell_values) struct Movement {
     source: Option<usize>,
+    // Unmarked reorders were saved when all sheets in the span had
+    // to stay together, even when its original endpoints moved inward.
+    legacy: bool,
     restore: Vec<usize>,
     crossed: Vec<usize>,
     slot: usize,
@@ -76,8 +86,19 @@ impl Movement {
             if op.preconditions.contains_key("restore_spans") {
                 return Err(invalid());
             }
-            return Ok(Self::default());
+            let legacy = match op.preconditions.get("span_ends") {
+                None => true,
+                Some(serde_json::Value::Bool(true)) => false,
+                _ => return Err(invalid()),
+            };
+            return Ok(Self {
+                legacy,
+                ..Self::default()
+            });
         };
+        if op.preconditions.contains_key("span_ends") {
+            return Err(invalid());
+        }
         let index = |v: &serde_json::Value| {
             v.as_u64()
                 .and_then(|i| usize::try_from(i).ok())
@@ -112,6 +133,12 @@ impl Movement {
         inverse: &mut PatchOperation,
         positions: &[usize],
     ) {
+        if self.source.is_none() && !self.legacy {
+            op.preconditions.insert("span_ends".into(), true.into());
+            inverse
+                .preconditions
+                .insert("span_ends".into(), true.into());
+        }
         if let Some(source) = self.source {
             op.preconditions.insert("moved".into(), source.into());
             inverse
@@ -198,6 +225,19 @@ pub(super) fn remap_extern_sheet(
             } else {
                 (start, end)
             }
+        } else if movement.legacy {
+            let (low, high) = old_to_new[first..=last]
+                .iter()
+                .flatten()
+                .fold((start, start), |(lo, hi), &i| (lo.min(i), hi.max(i)));
+            if high - low != last - first {
+                return Err(Error::refused(
+                    super::RefusalKind::InvalidValue,
+                    "reorder sheets",
+                    "the saved order would split a 3-D range. Make a new sheet edit instead",
+                ));
+            }
+            (low, high)
         } else {
             (start.min(end), start.max(end))
         };

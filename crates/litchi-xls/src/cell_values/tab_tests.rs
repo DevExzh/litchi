@@ -614,3 +614,49 @@ fn fixture_with_chart_tab_reorders_complete_catalog() {
     expected.reverse();
     assert_eq!(names(&target), expected);
 }
+
+#[test]
+fn saved_reorder_without_a_move_keeps_all_original_tabs_in_the_span() {
+    // A saved reorder of FormulaSheetRange.xls from before moves and
+    // swaps had separate rules. The last tab moves to the front of the sum.
+    let json = br#"{"format":"litchi-xls.cell-values","forward_blobs":[],"operations":[{"forward":{"op":"sheet.reorder","preconditions":{"tab_names":["test","Sheet2","Sheet3","Sheet4","Sheet5"]},"target":"workbook/sheets","value":[0,4,1,2,3]},"inverse":{"op":"sheet.reorder","preconditions":{"tab_names":["test","Sheet5","Sheet2","Sheet3","Sheet4"]},"target":"workbook/sheets","value":[0,2,3,4,1]}}],"reverse_blobs":[],"version":1}"#;
+    let old = SemanticPatch::from_deterministic_json(json).unwrap();
+    let source = Snapshot::from_bytes(fixture("FormulaSheetRange.xls"), Limits::default()).unwrap();
+    let moved = old.apply(&source).unwrap().into_parts().0;
+    let formulas = contents(moved.bytes());
+    assert!(
+        formulas[0]
+            .1
+            .iter()
+            .any(|cell| cell.contains("'Sheet5:Sheet4'!"))
+    );
+    let restored = old.inverse().apply(&moved).unwrap().into_parts().0;
+    assert_eq!(restored.bytes(), source.bytes());
+
+    let mut edit = source.edit();
+    edit.reorder_sheets(&[0.into(), 4.into(), 1.into(), 2.into(), 3.into()])
+        .unwrap();
+    let (swapped, patch) = edit.commit().unwrap().into_parts();
+    assert!(
+        contents(swapped.bytes())[0]
+            .1
+            .iter()
+            .any(|cell| cell.contains("'Sheet5:Sheet2'!"))
+    );
+    let saved = patch.semantic().to_deterministic_json().unwrap();
+    let replay = SemanticPatch::from_deterministic_json(&saved).unwrap();
+    assert_eq!(
+        replay.apply(&source).unwrap().into_parts().0.bytes(),
+        swapped.bytes()
+    );
+    assert_eq!(
+        replay
+            .inverse()
+            .apply(&swapped)
+            .unwrap()
+            .into_parts()
+            .0
+            .bytes(),
+        source.bytes()
+    );
+}

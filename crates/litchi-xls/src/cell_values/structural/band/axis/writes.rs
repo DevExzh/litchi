@@ -185,14 +185,16 @@ impl Caches {
                     order[*position] = usize::MAX;
                 },
             }
-            for (i, &(book, first, last)) in xti.entries.iter().enumerate() {
-                let changed = Some(book) == xti.self_book
-                    && first >= 0
-                    && last >= first
-                    && order
-                        .get(first as usize..=last as usize)
-                        .is_some_and(|slots| kind.changes_span(i, slots));
-                scan.results.changed_spans.push(changed);
+            if !kind.legacy_reorder() {
+                for (i, &(book, first, last)) in xti.entries.iter().enumerate() {
+                    let changed = Some(book) == xti.self_book
+                        && first >= 0
+                        && last >= first
+                        && order
+                            .get(first as usize..=last as usize)
+                            .is_some_and(|slots| kind.changes_span(i, slots));
+                    scan.results.changed_spans.push(changed);
+                }
             }
             scan.results.tab_order = order;
             scan.results.count_changed = !matches!(kind, TabChangeKind::Reorder { .. });
