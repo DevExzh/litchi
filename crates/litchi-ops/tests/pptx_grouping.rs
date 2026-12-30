@@ -624,3 +624,72 @@ fn a_freeform_has_its_own_dump_warning() {
     assert!(geometry.next().is_some());
     assert!(geometry.next().is_none());
 }
+
+#[test]
+fn inserted_members_keep_child_coordinates_and_refit_both_groups() {
+    const GROUP: &str = "/slide[1]/group[1]/group[1]";
+    for file in owners(&deck()) {
+        let file = file
+            .add(
+                "/slide[1]",
+                node("group", &[("shapes", "1,2,3"), ("width", "8in")]),
+            )
+            .unwrap()
+            .file
+            .add("/slide[1]/group[1]", node("group", &[("shapes", "1,2")]))
+            .unwrap()
+            .file;
+        let bytes = file.to_bytes().unwrap();
+        let member = "/slide[1]/group[1]/group[1]/shape[2]";
+        let old = read(&file, member, "id x width");
+        let mut add = BatchItem::new("add");
+        add.kind = Some("textbox".into());
+        add.parent = Some(GROUP.into());
+        add.before = Some(member.into());
+        add.props = Some(props(&[
+            ("x", "6in"),
+            ("y", "1in"),
+            ("width", "1in"),
+            ("height", "1in"),
+            ("name", "New"),
+        ]));
+        let mut line = BatchItem::new("add");
+        line.kind = Some("connector".into());
+        line.parent = Some(GROUP.into());
+        line.props = Some(props(&[
+            ("from", member),
+            ("to", "/slide[1]/group[1]/group[1]/shape[3]"),
+        ]));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let added = file.batch(&[add.clone(), line.clone()], mode).unwrap();
+            let reopened = litchi_ops::open_bytes(added.file().to_bytes().unwrap()).unwrap();
+            assert_eq!(read(&reopened, member, "name zorder"), "New 2");
+            assert_eq!(
+                read(
+                    &reopened,
+                    "/slide[1]/group[1]/group[1]/shape[3]",
+                    "id x width"
+                ),
+                old
+            );
+            assert_eq!(read(&reopened, "/slide[1]/group[1]", "width"), "30.48cm");
+            let line = "/slide[1]/group[1]/group[1]/connector[1]";
+            assert_eq!(
+                read(&reopened, line, "startShape"),
+                read(&reopened, member, "id")
+            );
+            assert!(
+                added
+                    .patch()
+                    .inverse()
+                    .apply(&reopened)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+        add.before = Some("/slide[1]/shape[1]".into());
+        assert_eq!(file.apply(&add).unwrap_err().code(), Code::UnsupportedType);
+    }
+}
