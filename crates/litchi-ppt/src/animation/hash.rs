@@ -76,11 +76,31 @@ impl Hash10 {
             return Ok(());
         }
         let record = crate::animation::writer::write_animation_info_atom(&atom)?;
-        for (index, &byte) in record[HEADER_LEN..].iter().enumerate() {
+        self.include_bytes(shape_id, &record[HEADER_LEN..]);
+        Ok(())
+    }
+
+    // Office counts click-to-play media too, using a zero-filled atom
+    // when the frame has no legacy animation.
+    pub(crate) fn media(
+        id: u32,
+        atom: Option<&crate::animation::LegacyAnimationAtom>,
+    ) -> Result<u32> {
+        let mut hash = Self::default();
+        if let Some(atom) = atom {
+            let record = crate::animation::write_animation_info_atom(atom)?;
+            hash.include_bytes(id, &record[HEADER_LEN..]);
+        } else {
+            hash.include_bytes(id, &[0; PAYLOAD_LEN]);
+        }
+        Ok(hash.hash())
+    }
+
+    fn include_bytes(&mut self, shape_id: u32, payload: &[u8]) {
+        for (index, &byte) in payload.iter().enumerate() {
             let row = (shape_id as u8).wrapping_mul((index + 1) as u8);
             self.hash ^= RANDOM[usize::from(row)][usize::from(byte)];
         }
-        Ok(())
     }
 
     /// Construct an inert animation hash value.

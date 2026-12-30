@@ -155,32 +155,11 @@ impl Transaction {
             let ObjectFrame::Append(anchor) = frame else {
                 return Err(unsupported());
             };
-            if anchor.width() <= 0
-                || anchor.height() <= 0
-                || [anchor.top(), anchor.left(), anchor.right(), anchor.bottom()]
-                    .into_iter()
-                    .any(|n| i16::try_from(n).is_err())
-            {
-                return Err(super::invalid(
-                    "use a positive object size within the compact PPT anchor",
-                ));
-            }
             let host = Host::read(before, self.working.limits)?;
             blank::validate_shape(&self.working, persist, host.drawing)?;
             let next;
             (doc, next) = next_id(&doc, host.drawing)?;
-            let mut frame = ChartFrame::new(
-                emu(anchor.left().into()),
-                emu(anchor.top().into()),
-                emu(anchor.width()),
-                emu(anchor.height()),
-                object_id,
-            )
-            .map_err(|_| unsupported())?;
-            frame.ole = true;
-            frame.preview =
-                Some(PictureId::new(slot.ok_or_else(unsupported)?).map_err(|_| unsupported())?);
-            let bytes = chart::build_chart_sp_container(&frame, next).map_err(|_| unsupported())?;
+            let bytes = frame_bytes(anchor, slot, object_id, next, false)?;
             (
                 host.append(before, &bytes, 1, next)?,
                 Position::new(shapes.len()),
@@ -214,7 +193,7 @@ impl Transaction {
 }
 
 /// PowerPoint keeps the object number in both pictureId and ExObjRefAtom.
-fn rebind(shape: &[u8], old: u32, new: u32) -> Result<Vec<u8>> {
+pub(super) fn rebind(shape: &[u8], old: u32, new: u32) -> Result<Vec<u8>> {
     let mut found = false;
     let changed = filter(shape, &mut |r| match wire::record_type(r)? {
         0xf00b | 0xf121 | 0xf122 => {
@@ -244,4 +223,36 @@ fn rebind(shape: &[u8], old: u32, new: u32) -> Result<Vec<u8>> {
         _ => Ok(None),
     })?;
     changed.filter(|_| found).ok_or_else(unsupported)
+}
+
+pub(super) fn frame_bytes(
+    anchor: crate::Anchor,
+    slot: Option<u32>,
+    object_id: u32,
+    next: u32,
+    media: bool,
+) -> Result<Vec<u8>> {
+    if anchor.width() <= 0
+        || anchor.height() <= 0
+        || [anchor.top(), anchor.left(), anchor.right(), anchor.bottom()]
+            .into_iter()
+            .any(|n| i16::try_from(n).is_err())
+    {
+        return Err(super::invalid(
+            "use a positive object size within the compact PPT anchor",
+        ));
+    }
+    let mut frame = ChartFrame::new(
+        emu(anchor.left().into()),
+        emu(anchor.top().into()),
+        emu(anchor.width()),
+        emu(anchor.height()),
+        object_id,
+    )
+    .map_err(|_| unsupported())?;
+    frame.ole = !media;
+    frame.media = media;
+    frame.preview = Some(PictureId::new(slot.ok_or_else(unsupported)?).map_err(|_| unsupported())?);
+    let bytes = chart::build_chart_sp_container(&frame, next).map_err(|_| unsupported())?;
+    Ok(bytes)
 }

@@ -1,5 +1,6 @@
 //! Slide content, color schemes and master fills.
 use super::{Edit, NewSlide, Position, Result};
+use crate::external_media::{Settings, Source};
 
 /// The image of a new embedded picture frame.
 #[derive(Debug)]
@@ -420,6 +421,54 @@ impl Edit {
                 ObjectFrame::Replace(target.shape()),
                 file,
                 preview,
+            )
+            .map(drop)
+        })
+    }
+}
+
+impl Edit {
+    /// Append a linked sound, a linked movie or an embedded WAVE with a poster.
+    ///
+    /// # Errors
+    /// Refuses invalid media, posters and ambiguous drawings.
+    pub fn append_media(
+        &mut self,
+        slide: Position,
+        anchor: crate::Anchor,
+        source: &Source,
+        poster: &PictureSource,
+        settings: Settings,
+    ) -> Result<super::Target> {
+        self.stage(1, |tx| {
+            tx.write_media(
+                slide,
+                ObjectFrame::Append(anchor),
+                Some(source),
+                Some(poster),
+                settings,
+            )
+        })
+    }
+
+    /// Update a media frame without changing other uses of its source.
+    ///
+    /// # Errors
+    /// Refuses incompatible files, ambiguous frames and unsupported timing trees.
+    pub fn replace_media(
+        &mut self,
+        target: super::Target,
+        source: Option<&Source>,
+        poster: Option<&PictureSource>,
+        settings: Settings,
+    ) -> Result<()> {
+        self.stage(1, |tx| {
+            tx.write_media(
+                target.slide(),
+                ObjectFrame::Replace(target.shape()),
+                source,
+                poster,
+                settings,
             )
             .map(drop)
         })
