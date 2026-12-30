@@ -70,13 +70,17 @@ impl Pictures {
     /// every picture because they have no original position.
     pub(super) fn place(&mut self, slide: usize, front: &[Option<usize>]) {
         let mut below = front;
+        let mut later_picture = false;
         for frame in self.0.iter_mut().rev().take_while(|f| f.slide == slide) {
             while matches!(below.first(), Some(Some(at)) if *at > frame.source) {
                 below = &below[1..];
             }
-            if below.len() < front.len() {
+            if below.len() < front.len()
+                || (later_picture && matches!(frame.picture, Some(Content::Object(_))))
+            {
                 frame.below = Some(below.len());
             }
+            later_picture |= matches!(frame.picture, Some(Content::Picture(..)));
         }
     }
 
@@ -133,7 +137,10 @@ impl Pictures {
             // even though their optional commands are written after pictures.
             let (slot, mut props) = match picture {
                 Some(Content::Picture(slot, props)) => (slot, props),
-                Some(Content::Object(frame)) => {
+                Some(Content::Object(mut frame)) => {
+                    if complete_stack {
+                        frame.below = below.map(|n| n + kept);
+                    }
                     objects.collect(slide, source_slide, ordinal, frame);
                     continue;
                 },

@@ -8,7 +8,10 @@ use crate::format::ppt::{node::length, write::add_table::fits};
 use litchi_ppt::shapes::shape_enum::TableShape;
 
 #[derive(Default)]
-pub(super) struct Tables(Vec<(usize, Props<'static>, usize)>);
+pub(super) struct Tables(
+    Vec<(usize, Props<'static>, usize)>,
+    Vec<(usize, usize, usize)>,
+);
 
 impl Tables {
     pub(super) fn collect(
@@ -27,7 +30,33 @@ impl Tables {
         }
     }
 
-    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) -> bool {
+    /// The front of the replay stack holds the newly added tables.
+    /// Move them back among the collapsed groups before placing pictures.
+    pub(super) fn place(&mut self, slide: usize, front: &mut [Option<usize>], count: usize) {
+        let tables = front[..count].to_vec();
+        let mut next = count;
+        let mut dest = 0;
+        for (i, table) in tables.into_iter().enumerate() {
+            while next < front.len() && front[next] > table {
+                front[dest] = front[next];
+                dest += 1;
+                next += 1;
+            }
+            if dest != i {
+                self.1.push((slide, count - i, front.len() - dest));
+            }
+            front[dest] = table;
+            dest += 1;
+        }
+    }
+
+    pub(super) fn write(
+        self,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+        complete: bool,
+    ) -> bool {
         if self.0.is_empty() {
             return true;
         }
@@ -53,7 +82,16 @@ impl Tables {
             &|items, _| weights[items.count().saturating_sub(required)],
             &mut |_, _, _| losses.add(Loss::Shapes),
         );
-        out.items.len() - required == planned
+        if out.items.len() - required != planned {
+            return false;
+        }
+        for (slide, ordinal, z) in self.1.into_iter().rev() {
+            if !complete || !super::stack(out, history, slide, "table", ordinal, z) {
+                losses.add(Loss::Tables);
+                return false;
+            }
+        }
+        true
     }
 }
 

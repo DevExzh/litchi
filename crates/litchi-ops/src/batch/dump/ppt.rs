@@ -129,7 +129,8 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         let mut has_drawings = false;
-        let mut front = pictures.on_slide(replayed).then(Vec::new);
+        let grouped = page.shapes()?.iter().any(|s| s.as_group().is_some());
+        let mut front = (pictures.on_slide(replayed) || grouped).then(Vec::new);
         for (at, shape) in page.shapes()?.iter().enumerate() {
             if let ShapeEnum::Table(table) = shape {
                 if tables.collect(replayed, table, &mut losses)
@@ -141,6 +142,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 has_drawings |= drawings::supported(shape);
             }
         }
+        let table_count = front.as_ref().map_or(0, Vec::len);
         // Tables are added after the other drawings, in source order.
         if let Some(order) = &mut front {
             order.reverse();
@@ -165,7 +167,10 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             let placeholders = drawings::placeholders(layout, added, &bodies);
             order.extend(placeholders.iter().rev().map(|p| p.map(|p| p.source)));
         }
-        if let Some(order) = front {
+        if let Some(mut order) = front {
+            if grouped && table_count > 0 {
+                tables.place(replayed, &mut order, table_count);
+            }
             pictures.place(replayed, &order);
         }
         for (slot, body) in bodies.into_iter().enumerate() {
@@ -234,7 +239,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         keep(out, &mut history, &mut losses, command);
     }
     let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
-    let tables_complete = tables.write(out, &mut history, &mut losses);
+    let tables_complete = tables.write(out, &mut history, &mut losses, complete);
     let objects = pictures.write(
         reader,
         out,
@@ -296,6 +301,25 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         omitted.warn(out);
     }
     file.check_source()
+}
+
+fn stack(
+    out: &mut Out,
+    history: &mut History,
+    slide: usize,
+    kind: &str,
+    ordinal: usize,
+    z: usize,
+) -> bool {
+    if out.items.len() >= SemanticLimits::default().max_operations()
+        || !history.revision(&[slide], 64, None)
+    {
+        return false;
+    }
+    let mut props = Props::new();
+    push(&mut props, "zorder", z.to_string().into());
+    out.set(&format!("/slide[{slide}]/{kind}[{ordinal}]"), props);
+    true
 }
 
 /// Adds a command of one revision if a replay has room for it, or counts it

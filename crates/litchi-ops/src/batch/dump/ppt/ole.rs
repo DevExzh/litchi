@@ -11,6 +11,7 @@ use litchi_ppt::embedded::object::{ContainerKind, ExternalObject, ObjectSubtype}
 use std::collections::HashMap;
 
 pub(super) struct Frame {
+    pub(super) below: Option<usize>,
     id: u32,
     slot: Option<u32>,
     props: Props<'static>,
@@ -39,6 +40,7 @@ pub(super) fn frame(shape: &ShapeEnum<'static>, losses: &mut Losses) -> Option<F
     placeholder::label(&mut props, "name", shape.name(), losses);
     placeholder::label(&mut props, "alt", shape.description(), losses);
     Some(Frame {
+        below: None,
         id: picture.external_object_id()?,
         slot: picture.blip_id().map(u32::from),
         props,
@@ -88,6 +90,7 @@ impl Objects {
         }
         let pictures = std::cell::OnceCell::new();
         let mut previews = self.previews;
+        let mut positions = Vec::new();
         let mut stored = HashMap::<u32, (String, usize)>::new();
         let (mut current, mut ordinal) = (0, 0);
         let required = out.items.len();
@@ -98,6 +101,7 @@ impl Objects {
             source_slide,
             picture,
             Frame {
+                below,
                 id,
                 slot,
                 mut props,
@@ -175,6 +179,9 @@ impl Objects {
                 ordinal = 0;
             }
             ordinal += 1;
+            if let Some(n) = below {
+                positions.push((slide, ordinal, n + ordinal));
+            }
             let path = format!("ppt:/slide[{slide}]/ole[{ordinal}]");
             if let Some(previous) = saved {
                 *previous = Some(path.clone());
@@ -183,6 +190,18 @@ impl Objects {
             push(&mut props, "progId", name.to_owned().into());
             push(&mut props, "src", data.0.into());
             out.add(&format!("/slide[{slide}]"), ElementKind::Ole, props);
+        }
+        // Keep all preview references valid until the last add. Moving
+        // an object earlier can change the picture ordinal it references.
+        for (slide, ordinal, z) in positions {
+            if (metadata
+                && history.total().saturating_add(33 << 20)
+                    > SemanticLimits::default().max_snapshot_bytes() / 2)
+                || !super::stack(out, history, slide, "ole", ordinal, z)
+            {
+                losses.add(Loss::Objects);
+                break;
+            }
         }
         if out.items.len() > required {
             let mut ranks = vec![0; required];

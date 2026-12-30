@@ -554,3 +554,45 @@ fn repeated_group_revisions_fit_the_replay_budget() {
         120
     );
 }
+
+#[test]
+fn replay_counts_a_group_once_beside_an_object_a_picture_and_a_table() {
+    let file = blank()
+        .batch(
+            [
+                add("ole", &[("src", "data:text/plain;base64,TGl0Y2hp")]),
+                drawings()[0].clone(),
+                drawings()[1].clone(),
+                add("group", &[("shapes", "2,3")]),
+                add(
+                    "picture",
+                    &[(
+                        "src",
+                        concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/../../test-data/equations/x-squared.png"
+                        ),
+                    )],
+                ),
+                add("table", &[("rows", "2"), ("cols", "2")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Ppt)
+            .unwrap()
+            .batch(file.dump().unwrap().items(), mode)
+            .unwrap()
+            .into_file();
+        for k in ["group", "picture", "ole", "table"] {
+            let path = format!("{SLIDE}/{k}[1]");
+            assert_eq!(
+                property(&file, &path, "zorder"),
+                property(&replay, &path, "zorder"),
+                "{k}"
+            );
+        }
+    }
+}
