@@ -1,0 +1,163 @@
+//! Row and column edits through an existing rectangular merge.
+use super::{Code, File, NewNode, each_owner, fixture, prop, props, reopen, text};
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, ItemResult, Key, Props,
+    batch::{Options, Unsupported},
+};
+
+const TABLE: &str = "/slide[1]/table[1]";
+const FIRST: &str = "/slide[1]/table[1]/tr[1]/tc[1]";
+const MODES: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
+
+fn merged(file: &File) -> File {
+    let mut out = file
+        .set(FIRST, props! {Key::wire("text") => "Head"})
+        .unwrap();
+    for (r, c) in [(1, 2), (2, 1), (2, 2)] {
+        out = out
+            .set(
+                format!("{TABLE}/tr[{r}]/tc[{c}]").as_str(),
+                props! {Key::wire("text")=>""},
+            )
+            .unwrap();
+    }
+    out.set(
+        FIRST,
+        props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
+    )
+    .unwrap()
+}
+
+fn insert(kind: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some(TABLE.into());
+    item.kind = Some(kind.into());
+    item.index = Some(1);
+    item
+}
+
+#[test]
+fn crossing_a_rectangle_keeps_one_anchor_and_round_trips() {
+    let new = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "A,B,C;D,E,F;G,H,I"),
+        )
+        .unwrap()
+        .file;
+    for bytes in [
+        new.to_bytes().unwrap(),
+        fixture("ole/ppt/table-options.ppt"),
+    ] {
+        let source = merged(&super::eager(&bytes)).to_bytes().unwrap();
+        each_owner(&source, |file| {
+            let last = text(&file, "/slide[1]/table[1]/tr[3]/tc[3]");
+            for (kind, key) in [("tr", "rowspan"), ("col", "colspan")] {
+                let add = insert(kind);
+                let added = file.apply(&add).unwrap();
+                let wide = reopen(added.file());
+                assert_eq!(prop(&wide, FIRST, key).as_deref(), Some("3"));
+                assert_eq!(text(&wide, FIRST), "Head");
+                assert_eq!(
+                    added
+                        .patch()
+                        .inverse()
+                        .apply(&wide)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    source
+                );
+                for index in [1, 2] {
+                    let path = format!("{TABLE}/{kind}[{index}]");
+                    let smaller = reopen(&file.remove(path.as_str()).unwrap());
+                    assert_eq!(text(&smaller, FIRST), if index == 1 { "" } else { "Head" });
+                    assert_eq!(
+                        prop(
+                            &smaller,
+                            FIRST,
+                            if kind == "tr" { "colspan" } else { "rowspan" }
+                        )
+                        .as_deref(),
+                        Some("2")
+                    );
+                }
+            }
+            for mode in MODES {
+                let changes = [insert("tr"), insert("col")];
+                let saved = file.batch(&changes, mode).unwrap();
+                let extended = reopen(saved.file());
+                let dump = extended.dump().unwrap();
+                let replay = litchi_ops::create(FileFormat::Ppt)
+                    .unwrap()
+                    .batch(dump.items(), mode)
+                    .unwrap();
+                assert!(
+                    replay
+                        .value()
+                        .iter()
+                        .all(|r| matches!(r, ItemResult::Applied(_)))
+                );
+                for deck in [&extended, replay.file()] {
+                    assert_eq!(text(deck, FIRST), "Head");
+                    assert_eq!(text(deck, "/slide[1]/table[1]/tr[4]/tc[4]"), last);
+                    for key in ["rowspan", "colspan"] {
+                        assert_eq!(prop(deck, FIRST, key).as_deref(), Some("3"));
+                    }
+                }
+                assert_eq!(
+                    saved
+                        .patch()
+                        .inverse()
+                        .apply(&extended)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    source
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn covered_seeds_name_the_caller_and_leave_other_properties_editable() {
+    let file = merged(&super::eager(&fixture("ole/ppt/table-options.ppt")));
+    for (kind, bad, good) in [
+        ("tr", ("C2", "hidden"), ("c3", "shown")),
+        ("col", ("Text", "hidden"), ("width", "1in")),
+    ] {
+        for props in [[bad, good], [good, bad]] {
+            let mut item = insert(kind);
+            item.props = Some(Props::from_wire(props));
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(bad.0));
+            for mode in MODES {
+                let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let saved = file.batch_with([&item], &options).unwrap();
+                let [ItemResult::Applied(applied)] = saved.value() else {
+                    panic!("a visible assignment must apply")
+                };
+                assert_eq!(applied.warnings.len(), 1);
+                assert_eq!(applied.warnings[0].property_wire(), Some(bad.0));
+                let after = reopen(saved.file());
+                assert_eq!(text(&after, FIRST), "Head");
+                if kind == "tr" {
+                    assert_eq!(text(&after, "/slide[1]/table[1]/tr[2]/tc[3]"), "shown");
+                } else {
+                    assert_eq!(
+                        prop(&after, "/slide[1]/table[1]/col[2]", "width").as_deref(),
+                        Some("2.54cm")
+                    );
+                    assert_eq!(text(&after, "/slide[1]/table[1]/tr[3]/tc[2]"), "");
+                }
+            }
+        }
+    }
+}
