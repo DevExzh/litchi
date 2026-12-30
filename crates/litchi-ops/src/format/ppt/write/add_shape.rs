@@ -90,7 +90,11 @@ impl Drawing {
             values.geometry[3].get_or_insert(0);
             (values, Default::default(), None)
         } else if element == Kind::Picture {
-            let mut values = admit_shape_props(props, element, limits)?;
+            let mut values = if props.is_empty() {
+                ShapeValues::default()
+            } else {
+                admit_shape_props(props, element, limits)?
+            };
             picture = Some(
                 super::picture::source(file, values.source.as_deref(), limits)
                     .map_err(|error| super::text::authored_key(error, props))?,

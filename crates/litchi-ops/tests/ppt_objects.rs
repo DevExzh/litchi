@@ -532,3 +532,12 @@ fn removal_explains_where_to_clear_animations() {
         "{msg}"
     );
 }
+
+#[test]
+fn picture_without_a_source_names_the_missing_property() {
+    for kind in ["picture", "image", "pic", "img"] {
+        let error = blank().add(SLIDE, NewNode::wire(kind)).unwrap_err();
+        assert_eq!(error.property_wire(), Some("src"));
+        assert_eq!(error.code(), litchi_ops::Code::MissingProperty);
+    }
+}
