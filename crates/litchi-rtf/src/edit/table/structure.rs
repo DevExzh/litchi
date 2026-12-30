@@ -225,6 +225,19 @@ impl TableChange<'_> {
                 if !(remove || whole || insert || cell) {
                     continue;
                 }
+                // The splice starts at the row definition. A field before
+                // it would be left outside the table or on the new first row.
+                if r == 0
+                    && (whole || remove || matches!(self, Self::Rows(_, 0, _)))
+                    && provenance
+                        .table_starts
+                        .get(t)
+                        .is_some_and(|s| s.leading_field.is_some())
+                {
+                    return Err(Error::unsupported_source(
+                        "a field precedes the first RTF row, move it inside the cell in Word before changing that row",
+                    ));
+                }
                 if !simple(row, insert) {
                     return Err(unsafe_row());
                 }

@@ -531,6 +531,13 @@ impl Parser<'_> {
             if form_field.is_some() {
                 field_owner = crate::FieldOwner::FormField;
             }
+            let field_position =
+                if field_owner == crate::FieldOwner::Body && self.field_starts_row()? {
+                    field_owner = crate::FieldOwner::TableCell(1);
+                    0
+                } else {
+                    field_position
+                };
             field.owner = field_owner;
             field.position = field_position;
             field.range_end = field_position;

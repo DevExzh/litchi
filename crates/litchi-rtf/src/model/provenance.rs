@@ -52,6 +52,8 @@ pub(crate) struct TableSource {
     /// Text or a manual break before the row definition belongs to the first cell,
     /// but its source is disjoint from the rest of that cell's text.
     pub(crate) leading_text: Option<LeadingText>,
+    /// Cached field immediately before the first row definition.
+    pub(crate) leading_field: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -232,6 +234,7 @@ impl TextProvenance {
             body,
             separator: None,
             leading_text: None,
+            leading_field: None,
         };
         // An empty provisional table has no semantic table record. Reuse
         // its slot when the next table begins at the same index.

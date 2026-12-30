@@ -105,7 +105,7 @@ pub(crate) fn view_json(doc: &Rtf, mode: Mode) -> Result<Json> {
                 Block::Table(i, table) => TextElement {
                     path: format!("/body/tbl[{}]", i + 1),
                     kind: "table",
-                    text: TableText(table).to_string(),
+                    text: TableText(table, doc.package().leading_cell_field_text(i)).to_string(),
                 },
             }));
             for (i, _, text) in fields {
@@ -186,7 +186,12 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Resu
                         if mode == Mode::Annotated {
                             write!(out, "[/body/tbl[{}]] ", i + 1).map_err(sink)?;
                         }
-                        writeln!(out, "{}", TableText(t)).map_err(sink)?;
+                        writeln!(
+                            out,
+                            "{}",
+                            TableText(t, doc.package().leading_cell_field_text(i))
+                        )
+                        .map_err(sink)?;
                     },
                 }
             }
@@ -214,10 +219,13 @@ pub(crate) fn view_to<W: fmt::Write>(doc: &Rtf, mode: Mode, out: &mut W) -> Resu
     Ok(())
 }
 
-struct TableText<'a>(&'a litchi_rtf::Table<'a>);
+struct TableText<'a>(&'a litchi_rtf::Table<'a>, Option<std::borrow::Cow<'a, str>>);
 
 impl fmt::Display for TableText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(text) = &self.1 {
+            f.write_str(text)?;
+        }
         for (r, row) in self.0.rows().iter().enumerate() {
             if r != 0 {
                 f.write_str("\n")?;
@@ -234,7 +242,7 @@ impl fmt::Display for TableText<'_> {
                     {
                         f.write_str("\n")?;
                     }
-                    TableText(&nested.table).fmt(f)?;
+                    TableText(&nested.table, None).fmt(f)?;
                     start = nested.text_offset;
                     if start < cell.text().len() && !cell.text()[start..].starts_with('\n') {
                         f.write_str("\n")?;

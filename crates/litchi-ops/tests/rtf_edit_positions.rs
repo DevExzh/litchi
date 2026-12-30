@@ -477,3 +477,30 @@ fn first_cell_prefixes_keep_their_source_away_from_body_runs() {
         );
     }
 }
+
+#[test]
+fn a_field_immediately_before_a_row_belongs_to_the_first_cell() {
+    for instruction in [r#"QUOTE "q""#, r#"HYPERLINK "https://example.org""#] {
+        let lead = format!(r"{{\field{{\*\fldinst {instruction}}}{{\fldrslt Label}}}}");
+        let file = row_after_lead(&lead);
+        let text = "Alpha\nBeta\nLabelCell\nGamma\nDelta\n";
+        assert_eq!(file.view(Mode::Text).unwrap(), text);
+        let json = serde_json::to_value(file.view_json(Mode::Text).unwrap()).unwrap();
+        assert_eq!(json["elements"][2]["text"], "LabelCell");
+        let package = litchi_rtf::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let field = package.fields().first().unwrap();
+        assert_eq!(field.owner, litchi_rtf::FieldOwner::TableCell(1));
+        assert_eq!(field.position, 0);
+        for error in [
+            file.add("/body/tbl[1]", NewNode::wire("tr").at(Placement::Start))
+                .unwrap_err(),
+            file.remove("/body/tbl[1]").unwrap_err(),
+        ] {
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+            assert!(
+                matches!(error.leaf(), litchi_ops::error::Source::RtfEdit(e) if e.to_string().contains("field"))
+            );
+        }
+        assert!(String::from_utf8_lossy(&file.to_bytes().unwrap()).contains(&lead));
+    }
+}
