@@ -5353,8 +5353,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Insert at a grid edge outside merged cells",
-      "reason": "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5362,8 +5362,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Insert at a grid edge outside merged cells",
-      "reason": "A rotated table or an insertion across a merged cell cannot be resized safely, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To insert across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5371,8 +5371,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Select a single row or column that leaves a visible grid",
-      "reason": "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
     },
     {
       "subject": "operation",
@@ -5380,8 +5380,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Select a single row or column that leaves a visible grid",
-      "reason": "A rotated table or a row or column with ambiguous merged cells cannot be shortened, so straighten the table and unmerge the cells first."
+      "followUp": "Use a top-level table with a visible grid",
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
     },
     {
       "subject": "operation",

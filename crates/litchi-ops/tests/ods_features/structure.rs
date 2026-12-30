@@ -138,7 +138,10 @@ fn calculated_lines_include_their_formula_edits_in_the_move() {
     assert!(out.contains("of:=[.B2]+[.A2]"), "{out}");
     assert!(!xml(&f.remove("/S/row[4]").must()).contains("[.A6]"));
     assert!(!xml(&f.remove("/S/col[B]").must()).contains("table:formula"));
-    assert!(f.remove("/S/col[A]").is_err());
+    let out = xml(&f.remove("/S/col[A]").must());
+    for i in 1..=6 {
+        assert!(out.contains(&format!("of:=[.#REF!]+[.A{i}]")), "{out}");
+    }
 }
 
 #[test]
@@ -187,4 +190,137 @@ fn insert_runs_keep_paths_undo_and_error_positions() {
     let best = file.batch(items, BatchMode::BestEffort).must();
     assert!(matches!(&best.value()[2], ItemResult::Failed(_)));
     assert!(xml(best.file()).contains("S.A1:S.D9"));
+}
+
+#[test]
+fn merged_cells_follow_row_and_column_edits() {
+    use litchi_ops::{BatchItem, BatchMode};
+    for file in [super::workbook(), super::calc()] {
+        let file = file
+            .set("/sheet[1]/C5:E7", props! {Key::wire("merge")=>true})
+            .must();
+        let check = |file: &File, range: &str| {
+            let (_, last) = range.split_once(':').unwrap();
+            let addr = format!("/sheet[1]/{last}");
+            assert_eq!(super::prop(file, &addr, "merge").as_deref(), Some(range));
+        };
+        let add = |kind, at| {
+            file.add("/sheet[1]", NewNode::wire(kind).at(pos(at)))
+                .must()
+                .file
+        };
+        check(&add("row", 1), "C6:E8");
+        check(&add("col", 2), "D5:F7");
+        check(&add("row", 5), "C5:E8");
+        check(&add("col", 4), "C5:F7");
+        check(&file.remove("/sheet[1]/row[6]").must(), "C5:E6");
+        check(&file.remove("/sheet[1]/col[D]").must(), "C5:D7");
+        assert!(file.remove("/sheet[1]/row[5]").is_err());
+        assert!(file.move_to("/sheet[1]/col[C]", pos(0)).is_err());
+        let items = [5, 6, 8].map(|i| {
+            let mut item = BatchItem::new("add");
+            item.parent = Some("/sheet[1]".into());
+            item.kind = Some("row".into());
+            item.index = Some(i);
+            item
+        });
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = file.batch(items.clone(), mode).must();
+            check(edit.file(), "C5:E10");
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}
+
+#[test]
+fn disjoint_merges_keep_separate_covered_runs_in_a_batch() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let file = super::workbook()
+        .set(
+            "/Sheet1/C5",
+            props! { Key::wire("merge")=>"C5:D8,F4:H7,C10:D13" },
+        )
+        .must();
+    let items = [("row", 5), ("row", 6), ("col", 3), ("col", 7)].map(|(kind, index)| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Sheet1".into());
+        item.kind = Some(kind.into());
+        item.index = Some(index);
+        item
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(items.clone(), mode).must();
+        for (addr, merge) in [
+            ("D6", Some("C5:E10")),
+            ("E7", Some("C5:E10")),
+            ("F6", None),
+            ("H6", Some("G4:J9")),
+            ("D13", Some("C12:E15")),
+        ] {
+            assert_eq!(
+                super::prop(edit.file(), &format!("/Sheet1/{addr}"), "merge").as_deref(),
+                merge
+            );
+        }
+        assert!(xml(edit.file()).split("</table:table-row>").any(|row| {
+            row.contains(r#"table:number-rows-repeated="2""#)
+                && row.matches("<table:covered-table-cell").count() >= 4
+        }));
+    }
+}
+
+#[path = "structure/padding.rs"]
+mod padding;
+
+#[test]
+fn deleting_the_only_input_identifies_the_range_owner() {
+    let names = r#"<table:named-expressions><table:named-range table:name="Revenue" table:base-cell-address="$S.$A$1" table:cell-range-address="$S.$B$2"/></table:named-expressions>"#;
+    let validation = r#"<table:content-validations><table:content-validation table:name="Allowed" table:condition="of:cell-content()&gt;[S.$B$2]" table:base-cell-address="S.B1"/></table:content-validations>"#;
+    for (before, after, owner) in [("", names, "Revenue"), (validation, "", "Allowed")] {
+        let file = input("", before, ROWS, "", after);
+        for path in ["/S/row[2]", "/S/col[B]"] {
+            let err = file.remove(path).unwrap_err();
+            let detail = std::error::Error::source(&err).unwrap().to_string();
+            assert!(
+                detail.contains(owner) && detail.contains("$B$2"),
+                "{detail}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shift_refusals_offer_a_way_to_resolve_the_problem() {
+    let detail = |err: litchi_ops::Error| std::error::Error::source(&err).unwrap().to_string();
+    let rows = r#"<table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell><office:annotation/></table:covered-table-cell></table:table-row>"#;
+    let file = input("", "", rows, "", "");
+    let err = file
+        .add("/S", NewNode::wire("row").at(pos(0)))
+        .err()
+        .unwrap();
+    assert!(detail(err).contains("Unmerge"));
+    let file = input("", "", ROWS, "", "");
+    let err = file
+        .add("/S", NewNode::wire("row").at(pos(9)))
+        .err()
+        .unwrap();
+    assert!(detail(err).contains("last stored row"));
+    let hidden = packed(&xml(&file).replace(
+        r#"table:number-columns-repeated="4""#,
+        r#"table:number-columns-repeated="16384" table:visibility="collapse""#,
+    ))
+    .must();
+    let err = hidden
+        .add("/S", NewNode::wire("col").at(pos(0)))
+        .err()
+        .unwrap();
+    assert!(detail(err).contains("hidden"));
 }

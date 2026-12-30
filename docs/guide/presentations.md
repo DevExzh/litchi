@@ -203,9 +203,30 @@ In PPT, `border.*` can restyle existing divider lines only.
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
 equal rows. An overall `width` or `height` divides that dimension evenly.
-Choose one sizing method per axis. PPT dumps restore plain table grids
-and text after the other drawings. Merged tables and tables with literal
-commas or semicolons in their cells are skipped with a warning.
+Choose one sizing method per axis. PPT dumps restore plain tables before
+pictures and merged tables afterward. This can change the order of
+overlapping tables. A warning identifies omissions, including tables
+with literal commas or semicolons in their cells. A connector attached
+to a drawing prevents merge replay on that slide. A free connector
+leaves merges intact.
+
+On a top-level native PPT table, inserting a row or column inside a
+merged cell extends it. A new row takes the following row’s height and
+a new column shares the existing table width unless you give a size.
+A new row copies horizontal merges from the following row, or the last
+row when appending. A new column copies vertical merges in the same
+way. New cells inherit the formatting of the neighboring cell’s final
+paragraph mark. Only visible cells can take seed text. With `--unsupported warn`, a
+covered `c2` leaves the other seeds intact. If any cell in a new column
+is covered, the whole `text` assignment is skipped.
+
+Removing a row or column shortens a merge. Deleting the row or column
+that holds its first cell clears its text and resets the exposed cell’s
+formatting. Each remaining row and column must still have a cell starting
+there. PowerPoint opens a rotated binary table as a
+group of shapes. Remove rotations and flips and ungroup the table
+before editing its grid. If PowerPoint stored a second copy of the grid
+inside the table, edit that table in PowerPoint.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
