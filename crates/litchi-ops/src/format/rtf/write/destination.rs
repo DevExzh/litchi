@@ -416,7 +416,15 @@ pub(super) fn publish_texts(
     for target in targets {
         stage(&mut edit, file, *target, text)?;
     }
-    finish(file, edit.commit().map_err(Error::from)?, limits)
+    let native = edit.commit().map_err(|err| {
+        let key = props.iter().next().map(|(key, _)| key.as_str());
+        if file.package().has_story_deletions() {
+            super::scripts::named_refusal(key, err.into())
+        } else {
+            err.into()
+        }
+    })?;
+    finish(file, native, limits)
 }
 
 /// Remove the selected pictures through the native exact-source editor.

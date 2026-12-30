@@ -12,7 +12,7 @@
 
 use super::{Error, HeaderFooterParagraph, Operation, Package};
 
-use crate::lexer::{Lexer, Token};
+use crate::lexer::{ControlWord as C, Lexer, Token};
 use crate::model::provenance::StorySource;
 use bumpalo::Bump;
 use std::collections::HashMap;
@@ -217,7 +217,6 @@ struct Visibility {
 /// The first retained text range can start inside a hidden group. Follow
 /// scopes once for all edits, including groups opened before that range.
 fn hidden_tokens(tokens: &[Token<'_>]) -> Vec<Visibility> {
-    use crate::lexer::ControlWord as C;
     let mut stack = Vec::new();
     let mut state = Visibility::default();
     let mut flags = Vec::with_capacity(tokens.len());
@@ -357,9 +356,14 @@ fn formatting(
         match token {
             // Leave the original tokens, including every Unicode fallback,
             // inside their deletion. A visible replacement goes beside them.
-            Token::Control(crate::lexer::ControlWord::Deleted(_)) => keep = true,
-            // Word can put the note number inside the first text group.
-            Token::Control(crate::lexer::ControlWord::FootnoteNumber(_)) => keep = true,
+            Token::Control(
+                C::Deleted(_)
+                | C::Revised(_)
+                | C::RevisionAuthor(_)
+                | C::RevisionDate(_)
+                | C::Pard
+                | C::FootnoteNumber(_),
+            ) => keep = true,
             Token::Control(_) | Token::Text(_) if hidden.get(i).is_some_and(|v| v.deleted) => {
                 keep = true
             },

@@ -7437,6 +7437,14 @@ fn commit_destinations(edit: Edit, operation_count: usize) -> Result<Commit, Err
         ));
     }
 
+    // The canonical writer has only the current text of secondary stories.
+    // Falling back here would accept every deletion, even in unrelated notes.
+    if edit.source.has_story_deletions() {
+        return Err(Error::unsupported_source(
+            "rewriting this RTF destination would erase tracked deletions. Edit it in Word to preserve those changes",
+        ));
+    }
+
     let mut model = crate::document::Tree::parse_bytes(source_bytes, edit.source.options())?;
     for operation in &edit.operations {
         match operation {

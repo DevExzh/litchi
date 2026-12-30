@@ -346,3 +346,30 @@ fn remeasure_deletion_positions_after_replacing_visible_cell_and_note_text() {
         }
     }
 }
+
+#[test]
+fn an_adjacent_insertion_does_not_flatten_other_review_history() {
+    let original = br"{\rtf1\ansi{\*\revtbl{Unknown;}{Ada;}}{\header H{\deleted Earlier}I}Body{\footnote A{\deleted Old}{\revised\revauth1\revdttm132500111 B}\pard C}}";
+    let source = litchi_rtf::Package::from_bytes(original).unwrap();
+    let mut edit = source.edit();
+    edit.set_note_text(0, "Changed").unwrap();
+    let committed = edit.commit().unwrap();
+    assert_eq!(committed.package().notes()[0].content, "Changed");
+    let bytes = committed.package().to_bytes().unwrap();
+    let saved = std::str::from_utf8(&bytes).unwrap();
+    assert!(saved.contains(r"{\header H{\deleted Earlier}I}"), "{saved}");
+    assert!(saved.contains(r"{\deleted Old}"), "{saved}");
+}
+
+#[test]
+fn a_story_that_needs_rewriting_cannot_erase_a_different_deletion() {
+    let bytes = br"{\rtf1\ansi{\header H{\deleted Earlier}I}Body{\footnote A\qc B}}";
+    let source = litchi_rtf::Package::from_bytes(bytes).unwrap();
+    let mut edit = source.edit();
+    edit.set_note_text(0, "Changed").unwrap();
+    let Err(error) = edit.commit() else {
+        panic!("unexpected story rewrite")
+    };
+    assert!(error.to_string().contains("tracked deletions"), "{error}");
+    assert_eq!(source.to_bytes().unwrap(), bytes);
+}
