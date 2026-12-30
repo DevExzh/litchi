@@ -168,6 +168,9 @@ pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 /// `base` (string): ruby in odm, odt, oth.
 pub const BASE: PropKey<Text> = PropKey::new("base");
 
+/// `baseCell` (string): namedrange in ods.
+pub const BASE_CELL: PropKey<Text> = PropKey::new("baseCell");
+
 /// `basedOn` (string): style in doc, docx, odm, odt, oth, rtf.
 pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
 
@@ -7617,6 +7620,10 @@ pub mod modern_comment {
 /// The `namedrange.*` properties.
 pub mod namedrange {
     use super::*;
+
+    /// `baseCell` (string), scoped to the `namedrange` element.
+    /// Declared by ods.
+    pub const BASE_CELL: PropKey<Text> = PropKey::new("baseCell");
 
     /// `comment` (string), scoped to the `namedrange` element.
     /// Declared by xls, xlsb, xlsx.

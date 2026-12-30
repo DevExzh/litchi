@@ -469,6 +469,7 @@ PropertyKey: TypeAlias = Literal[
     "bandedColumns",
     "bandedRows",
     "base",
+    "baseCell",
     "basedOn",
     "basedOn.path",
     "baseline",
@@ -3937,6 +3938,7 @@ ModernCommentProps = TypedDict(
 NamedrangeProps = TypedDict(
     "NamedrangeProps",
     {
+        "baseCell": str,
         "comment": str,
         "hidden": bool,
         "name": str,
