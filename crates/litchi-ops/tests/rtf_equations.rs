@@ -1,0 +1,124 @@
+#![cfg(feature = "rtf")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, File, create, open_bytes};
+
+const FORMS: &[u8] = include_bytes!("../../../test-data/equations/word/forms.rtf");
+
+fn property(file: &File, path: &str, name: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == name)
+        .unwrap_or_else(|| panic!("missing {name} at {path}"))
+        .to_string()
+}
+
+#[test]
+#[cfg(all(feature = "docx", feature = "equation"))]
+fn word_equations_have_the_same_latex_in_both_formats() {
+    let docx =
+        open_bytes(include_bytes!("../../../test-data/equations/word/forms.docx").as_slice())
+            .unwrap();
+    let rtf = open_bytes(FORMS).unwrap();
+    let paths = |file: &File| {
+        file.query("equation")
+            .unwrap()
+            .map(|node| node.unwrap().path().to_string())
+            .collect::<Vec<_>>()
+    };
+    let paths_docx = paths(&docx);
+    assert_eq!(paths_docx.len(), 9);
+    let paths_rtf = paths(&rtf);
+    assert_eq!(paths_rtf.len(), 9);
+    for (left, right) in paths_docx.iter().zip(&paths_rtf) {
+        for key in ["mode", "latex"] {
+            assert_eq!(
+                property(&docx, left, key),
+                property(&rtf, right, key),
+                "{right} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unreadable_math_has_a_position_and_the_next_equation_is_readable() {
+    let source = br"{\rtf1 A{\mmath{\munknown{\mr x}}}B{\mmath{\mr y}}C}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    assert_eq!(file.text().unwrap(), "ABC");
+    assert!(property(&file, "/equation[1]", "error").contains("math"));
+    assert_eq!(property(&file, "/equation[2]", "mode"), "inline");
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn dump_warns_once_and_keeps_replayable_text() {
+    let file = open_bytes(FORMS).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.to_string().contains("equations"))
+            .count(),
+        1
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        let text = copy.file().text().unwrap();
+        assert!(text.contains("Inline") && text.contains("Finish"));
+    }
+}
+
+#[test]
+fn editing_metadata_retains_the_whole_math_destination_and_undo_is_exact() {
+    let items = litchi_ops::batch::from_bytes(
+        br#"[{"command":"set","path":"/","props":{"title":"Algebra"}}]"#,
+        &litchi_ops::batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for bytes in [
+        FORMS,
+        include_bytes!("../../../test-data/equations/word/stories.rtf").as_slice(),
+        br"{\rtf1 A{\mmath{\munknown{\mr x}}}B}",
+    ] {
+        let file = open_bytes(bytes).unwrap();
+        let offset = bytes
+            .windows(8)
+            .position(|part| part == br"{\mmath{")
+            .unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch(&items, mode).unwrap();
+            assert_eq!(property(commit.file(), "/", "title"), "Algebra");
+            assert!(
+                commit
+                    .file()
+                    .to_bytes()
+                    .unwrap()
+                    .ends_with(&bytes[offset..])
+            );
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "markdown-equations")]
+fn word_story_equations_are_in_source_order_without_the_text_box_preview() {
+    let file =
+        open_bytes(include_bytes!("../../../test-data/equations/word/stories.rtf").as_slice())
+            .unwrap();
+    // Word repeats the header after the text box.
+    let expected = ["{h}", r"\frac", "{f}", r"\sqrt", "{h}"];
+    assert_eq!(file.query("equation").unwrap().count(), expected.len());
+    for (index, part) in expected.iter().enumerate() {
+        let path = format!("/equation[{}]", index + 1);
+        assert!(property(&file, &path, "latex").contains(part), "{path}");
+    }
+}

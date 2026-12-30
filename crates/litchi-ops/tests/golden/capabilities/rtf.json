@@ -204,6 +204,10 @@
         {
           "element": "toc",
           "pathSegment": "toc"
+        },
+        {
+          "element": "equation",
+          "pathSegment": "equation"
         }
       ],
       "properties": {
@@ -3975,6 +3979,59 @@
     },
     {
       "format": "rtf",
+      "element": "equation",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/equation[N]"
+        ]
+      },
+      "properties": {
+        "mode": {
+          "type": "enum",
+          "values": [
+            "display",
+            "inline"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "error": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "latex": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      },
+      "elementAliases": [
+        "math",
+        "omath",
+        "omathpara"
+      ]
+    },
+    {
+      "format": "rtf",
       "element": "metadata",
       "parent": "document",
       "operations": {
@@ -4128,11 +4185,12 @@
       "reason": "this native RTF concept is not yet integrated into generic paths and queries"
     },
     {
-      "subject": "element",
+      "subject": "property",
       "element": "equation",
+      "key": "eqField",
       "code": "unsupported_capability",
-      "followUp": "follow-up: RTF EQ fields and math zones as equation nodes",
-      "reason": "RTF equation fields and math zones are read by the native model but not yet projected"
+      "followUp": "RTF EQ fields as equation nodes",
+      "reason": "legacy EQ field equations are read as fields"
     },
     {
       "subject": "element",
