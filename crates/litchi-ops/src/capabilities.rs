@@ -1909,7 +1909,7 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 20] = [
+static XLSB_WRITE_GAPS: [GapSpec; 16] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -1944,16 +1944,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 20] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Sheet,
-            context: "noncontiguous-3d-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB 3-D dependency-aware sheet insertion",
-        reason: "Inserting inside a 3-D reference would expand it, so choose a position outside the referenced sheets.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Workbook,
             context: "non-sheet-elements",
@@ -1970,17 +1960,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 20] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet removal",
-        reason: "Use Excel to remove a sheet if Litchi cannot update shared parts or workbook dependencies such as tables, connections or VBA.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Sheet,
-            context: "removed-scoped-names",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB dependency-aware scoped-name removal",
-        reason: "A defined name still refers to this sheet, so remove or redirect the name first.",
+        reason: "Use Excel to remove a sheet if shared parts, tables, connections, VBA or a conflicting local name block removal.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -1990,7 +1970,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 20] = [
         },
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware textual-reference removal",
-        reason: "A surviving formula or link still refers to this sheet, so update the reference first.",
+        reason: "A chart formula, XML reference or hyperlink still points to this sheet, so update it first.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2071,26 +2051,6 @@ static XLSB_WRITE_GAPS: [GapSpec; 20] = [
         code: Code::UnsupportedCapability,
         follow_up: "XLSB dependency-aware complete-catalog sheet ordering",
         reason: "Use Excel to reorder sheets if revision history, separate chart titles or unrecognized workbook records block the change.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Sheet,
-            context: "noncontiguous-3d-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB 3-D dependency-aware sheet ordering",
-        reason: "Reordering would split a 3-D reference, so keep the referenced sheets together.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Sheet,
-            context: "noncontiguous-3d-dependency",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSB 3-D dependency-aware sheet ordering",
-        reason: "Reordering would split a 3-D reference, so keep the referenced sheets together.",
     },
 ];
 

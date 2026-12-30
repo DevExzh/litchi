@@ -26,11 +26,44 @@ fn may_contain_name(bytes: &[u8], removed: u32, count: u32) -> bool {
     false
 }
 
+/// A saved deletion can only rewrite the operands its writer understood.
+#[derive(Clone, Copy)]
+pub(super) enum Grammar {
+    Current,
+    Original,
+}
+
+impl Grammar {
+    fn parser<'a>(self, tokens: &'a [u8], extra: &'a [u8], limits: Limits) -> Parser<'a> {
+        match self {
+            // The base only helps parse relative operands. We keep their coordinates.
+            Self::Current => Parser::with_base_cell_and_extra(tokens, extra, 0, 0, limits),
+            Self::Original => Parser::with_extra(tokens, extra, limits),
+        }
+    }
+
+    fn rules(
+        self,
+        removal: &Removal<'_>,
+        kind: Kind,
+        payload: &[u8],
+    ) -> Result<Vec<[super::Span<usize>; 2]>> {
+        match self {
+            Self::Current => crate::sheet::settings::formulas(kind, payload, removal.limits)
+                .map_err(|_error| removal.opaque(kind)),
+            Self::Original => Err(removal.opaque(kind)),
+        }
+    }
+}
+
 pub(super) struct Removal<'a> {
     removed: u32,
+    pub(super) grammar: Grammar,
     count: u32,
     limits: Limits,
     part: &'a PackURI,
+    // For a sheet deletion several names can disappear in the same edit.
+    pub(super) remap: Option<&'a [u32]>,
 }
 impl Removal<'_> {
     fn opaque(&self, record: Kind) -> Error {
@@ -56,10 +89,31 @@ impl Removal<'_> {
             return Ok(());
         }
         let (formula, _) = ParsedFormula::parse(data, self.limits)?;
-        if !may_contain_name(&formula.rgce, self.removed, self.count) {
+        self.operands(
+            &formula.rgce,
+            &formula.rgcb,
+            base + offset + 4,
+            record,
+            cell,
+            patches,
+        )
+    }
+
+    fn operands(
+        &self,
+        tokens: &[u8],
+        extra: &[u8],
+        base: usize,
+        record: Kind,
+        cell: Option<Cell>,
+        patches: &mut Vec<Splice>,
+    ) -> Result<()> {
+        if !may_contain_name(tokens, self.removed, self.count) {
             return Ok(());
         }
-        let tokens = Parser::with_extra(&formula.rgce, &formula.rgcb, self.limits)
+        let tokens = self
+            .grammar
+            .parser(tokens, extra, self.limits)
             .parse_spanned()
             .map_err(|error| match error {
                 crate::formula::Error::Wire(source) => Error::Wire(source),
@@ -72,21 +126,24 @@ impl Removal<'_> {
             })?;
         for (token, span) in tokens {
             match token {
-                Token::Name(index) if index == self.removed => {
-                    return Err(Error::ReferencedName {
-                        part: self.part.clone(),
-                        cell,
-                    });
-                },
                 Token::Name(index) if index > self.count => return Err(self.opaque(record)),
-                Token::Name(index) if index > self.removed => {
-                    // ParsedFormula starts with the byte length of rgce; the token's
-                    // first byte is its opcode. Changing its index keeps all BIFF12
+                Token::Name(index) if index >= self.removed => {
+                    let new = self.remap.map_or_else(
+                        || if index == self.removed { 0 } else { index - 1 },
+                        |map| map[index as usize - 1],
+                    );
+                    if new == 0 {
+                        return Err(Error::ReferencedName {
+                            part: self.part.clone(),
+                            cell,
+                        });
+                    }
+                    // Only the four bytes after the opcode change, keeping BIFF12
                     // record lengths and binary-index offsets intact.
-                    let at = base + offset + 4 + span.start + 1;
+                    let at = base + span.start + 1;
                     patches.push(Splice {
                         span: at..at + 4,
-                        bytes: (index - 1).to_le_bytes().to_vec(),
+                        bytes: new.to_le_bytes().to_vec(),
                     });
                 },
                 Token::Unknown(_) => return Err(self.opaque(record)),
@@ -150,6 +207,25 @@ impl Removal<'_> {
                     .ok_or(Error::InvalidFormat("formula string length overflow"))?,
                 kind::ARR_FMLA => 17,
                 kind::SHR_FMLA => 16,
+                kind::D_VAL
+                | kind::BEGIN_CF_RULE
+                | kind::CFVO
+                | kind::D_VAL14
+                | kind::BEGIN_CF_RULE14
+                | kind::CFVO14 => {
+                    for [tokens, extra] in self.grammar.rules(self, kind, payload)? {
+                        let at = base + tokens.start;
+                        self.operands(
+                            &payload[tokens],
+                            &payload[extra],
+                            at,
+                            kind,
+                            None,
+                            &mut edits,
+                        )?;
+                    }
+                    continue;
+                },
                 // Scalar cells, cell metadata, and worksheet layout records contain no Ptgs.
                 kind::CELL_BLANK
                 | kind::CELL_RK
@@ -188,6 +264,8 @@ impl<'a> Removal<'a> {
         Self {
             part,
             removed,
+            remap: None,
+            grammar: Grammar::Current,
             count,
             limits,
         }
@@ -198,12 +276,12 @@ impl<'a> Removal<'a> {
         package: &OpcPackage,
         stream: &[u8],
         records: &[Record],
-        deleted: usize,
+        deleted: Option<usize>,
         book_edits: &mut Vec<Splice>,
     ) -> Result<Vec<(PackURI, Vec<u8>)>> {
         let removal = self;
         for (index, r) in records.iter().enumerate() {
-            if index == deleted {
+            if Some(index) == deleted {
                 continue;
             }
             let payload = &stream[r.payload.clone()];
