@@ -566,3 +566,29 @@ fn settling_text_box_copies_rebases_cell_and_row_deletions() {
         }
     }
 }
+
+#[test]
+fn promoting_a_merge_continuation_preserves_extension_bindings() {
+    for continuation in [
+        r#"<w:vMerge xmlns:merge="urn:extension" merge:val="keep"/>"#,
+        r#"<vMerge xmlns="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:merge="urn:extension" merge:val="keep"/>"#,
+    ] {
+        let mut body = String::from("<w:tbl>");
+        for marker in [
+            r#"<w:vMerge w:val="restart"/>"#,
+            continuation,
+            "<w:vMerge/>",
+        ] {
+            body.push_str(&format!(
+                "<w:tr><w:tc><w:tcPr>{marker}</w:tcPr><w:p/></w:tc></w:tr>"
+            ));
+        }
+        body.push_str("</w:tbl>");
+        let file = open(&body);
+        let deleted = file.apply(remove("/body/tbl[1]/tr[1]")).unwrap();
+        let accepted = xml(&review(deleted.file(), "accept"));
+        assert_eq!(accepted.matches("xmlns:merge=").count(), 1);
+        assert!(accepted.contains(r#"merge:val="keep""#));
+        assert!(accepted.contains(r#":val="restart""#));
+    }
+}

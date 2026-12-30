@@ -192,6 +192,31 @@ impl Index<'_> {
 // promotes the first surviving continuation in each group and drops
 // isolated markers. Rejection leaves the original chain intact.
 impl Index<'_> {
+    fn restart(&self, i: usize) -> (std::ops::Range<usize>, Vec<u8>) {
+        let node = &self.elements[i];
+        let at = node.name.end;
+        // A Word element's own prefix can also qualify its attributes.
+        // A default namespace cannot, so avoid shadowing extension names.
+        let name = &self.xml[node.name.clone()];
+        let attribute = if let Some(end) = memchr::memchr(b':', name) {
+            [b" ".as_slice(), &name[..=end], br#"val="restart""#].concat()
+        } else {
+            let ns = node.namespace();
+            let raw = &self.xml[node.range()];
+            let mut prefix = String::from("merge");
+            // Continue past each match. Earlier bytes cannot contain
+            // a longer name with the same prefix.
+            let mut rest = raw;
+            while let Some(at) = memchr::memmem::find(rest, prefix.as_bytes()) {
+                rest = &rest[at + prefix.len()..];
+                let n = rest.iter().take_while(|c| **c == b'_').count();
+                prefix.extend(std::iter::repeat_n('_', n + 1));
+            }
+            format!(r#" xmlns:{prefix}="{ns}" {prefix}:val="restart""#).into_bytes()
+        };
+        (at..at, attribute)
+    }
+
     pub(super) fn vertical_merges(
         &self,
         table: usize,
@@ -243,12 +268,7 @@ impl Index<'_> {
                         let slot = word_attribute(self.xml, node.start, node.namespace(), b"val")?;
                         edits.push((slot, b"restart".to_vec()));
                     } else {
-                        let at = node.name.end;
-                        let ns = node.namespace();
-                        edits.push((
-                            at..at,
-                            format!(r#" xmlns:merge="{ns}" merge:val="restart""#).into_bytes(),
-                        ));
+                        edits.push(self.restart(i));
                     }
                 }
             }
