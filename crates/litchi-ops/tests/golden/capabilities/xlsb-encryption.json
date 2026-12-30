@@ -6168,9 +6168,18 @@
       "verb": "remove",
       "element": "cell",
       "context": "formula-groups",
-      "code": "unsupported_type",
-      "followUp": "XLSB dependency-aware formula-group removal",
-      "reason": "A member of a shared, array or data table formula cannot be removed alone, so edit the group in Excel."
+      "code": "unsupported_capability",
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when removing an array or a what-if data table."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "cell",
+      "context": "existing-formula-cells",
+      "code": "unsupported_property",
+      "followUp": "Select the entire range named in the error.",
+      "reason": "Excel requires the entire output range when changing an array or a what-if data table."
     },
     {
       "subject": "operation",
