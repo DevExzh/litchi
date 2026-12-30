@@ -58,14 +58,14 @@ fn removing_layout_releases_its_picture_but_keeps_shared_media() {
         .unwrap();
     let mut graph = edit.commit().unwrap().package().opc().unwrap().clone();
     let image = |id| PackURI::new(format!("/ppt/media/{id}.png")).unwrap();
-    for id in ["private", "shared"] {
+    for id in ["private", "shared", "logo", "icon"] {
         graph.add_part(Box::new(BlobPart::new(
             image(id),
             "image/png".into(),
             id.as_bytes().to_vec(),
         )));
         for owner in [&layout.part_name, &keep.part_name] {
-            if id == "private" && owner == &keep.part_name {
+            if id != "shared" && owner == &keep.part_name {
                 continue;
             }
             graph
@@ -89,6 +89,15 @@ fn removing_layout_releases_its_picture_but_keeps_shared_media() {
     let result = commit.package().opc().unwrap();
     assert!(result.part_metadata(&image("private")).is_none());
     assert_eq!(result.get_part(&image("shared")).unwrap().blob(), b"shared");
+    let replay = source.apply_master_layout(commit.patch()).unwrap();
+    let revisions = replay.package().opc().unwrap().package_revision()
+        - source.opc().unwrap().package_revision();
+    // One cleanup of all four detached parts, plus the master change and
+    // the relationship and content type manifests.
+    assert!(
+        revisions <= 5,
+        "layout replay revoked the source {revisions} times"
+    );
     let undo = commit
         .package()
         .apply_master_layout(&commit.patch().inverse())
