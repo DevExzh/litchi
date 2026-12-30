@@ -21,9 +21,10 @@ fn workbook() -> Package {
         ("B1*2", FormulaCache::Number(8.)),
         ("Rate+1", FormulaCache::Number(4.)),
         ("F1&\"!\"", FormulaCache::String("4!".into())),
-        ("K1+1", FormulaCache::Number(1.)),
+        ("M1+1", FormulaCache::Number(1.)),
         ("RAND()", FormulaCache::Number(0.25)),
         ("I1+1", FormulaCache::Number(1.25)),
+        ("ROW(A1)+COLUMNS(A1:B1)", FormulaCache::Number(3.)),
     ];
     let mut edit = package.edit().unwrap();
     for (i, (formula, _)) in formulas.iter().enumerate() {
@@ -78,7 +79,7 @@ fn input_changes_reach_ranges_names_and_other_sheets_and_undo_exactly() {
             );
         }
         assert_eq!(cache(&changed, "Totals", 0), FormulaCache::Empty);
-        for column in [4, 7] {
+        for column in [4, 7, 10] {
             assert_eq!(
                 cache(&changed, "Data", column),
                 cache(&source, "Data", column)
@@ -108,7 +109,7 @@ fn added_input_and_equal_writes() {
         source.to_bytes().unwrap()
     );
     let mut edit = source.edit().unwrap();
-    edit.insert_cell("Data", at(10), Value::Number(7.)).unwrap();
+    edit.insert_cell("Data", at(12), Value::Number(7.)).unwrap();
     let (changed, _) = edit.commit().unwrap().into_parts();
     assert_eq!(cache(&changed, "Data", 7), FormulaCache::Empty);
     assert_eq!(

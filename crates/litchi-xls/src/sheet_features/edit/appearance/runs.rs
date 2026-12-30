@@ -297,7 +297,7 @@ impl Edit {
             )?;
         }
         if !updated_cells.is_empty() {
-            crate::cell_values::invalidate_results(&mut output, &updated_cells, None)?;
+            crate::cell_values::InputChange::Text(&updated_cells).invalidate(&mut output)?;
         }
         self.stream = output;
         self.operations = next;

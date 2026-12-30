@@ -61,6 +61,7 @@ impl Source {
 enum Usage {
     Text(bool),
     Position,
+    Coordinates,
     Aggregate,
     Cell,
     Area,
@@ -88,6 +89,7 @@ pub(super) struct Results {
     dynamic: Vec<Source>,
     offsets: HashMap<usize, Vec<Source>>,
     name_changed: bool,
+    renamed_name: Option<u32>,
     pub(super) cells_moved: bool,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
@@ -133,9 +135,10 @@ impl Results {
         }
     }
 
-    pub(super) fn change_name(&mut self, definition: Option<u32>) {
+    pub(super) fn change_name(&mut self, definition: Option<u32>, renamed: Option<u32>) {
         // INDIRECT can resolve a new spelling even without a PtgName.
         self.name_changed = true;
+        self.renamed_name = renamed;
         if let Some(index) = definition {
             self.pending.push(Source::Name(index));
         }
@@ -318,6 +321,9 @@ impl Results {
             if !local_name(index) {
                 continue;
             }
+            if self.renamed_name == Some(n) {
+                self.changed_text(owner);
+            }
             self.links.push((Source::Name(n), owner));
             if let Source::Name(m) = owner {
                 self.links.push((Source::Address(n), Source::Address(m)));
@@ -347,12 +353,17 @@ impl Results {
             }
         }
         let array = self.array;
+        let writes = self.target == usize::MAX;
         let usage = |span, prefix: usize| {
             let at = match span {
                 crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
                 crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
             };
-            if let Some(&(_, presence)) = formula
+            if writes && formula.coordinates.contains(&(at - prefix)) {
+                // ROW, COLUMN, ROWS and COLUMNS use only the coordinates
+                // of a direct reference. No address changes in a value edit.
+                Usage::Coordinates
+            } else if let Some(&(_, presence)) = formula
                 .text
                 .iter()
                 .find(|&&(start, _)| start + prefix == at)
@@ -448,6 +459,9 @@ impl Results {
         usage: Usage,
         shape: Source,
     ) {
+        if matches!(usage, Usage::Coordinates) {
+            return;
+        }
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
         if let Usage::Text(presence) = usage {

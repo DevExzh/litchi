@@ -33,7 +33,7 @@ pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
 pub(crate) use structural::{
-    Band, invalidate_results, references_name_from, shift_cells, write_run_strings,
+    Band, InputChange, references_name_from, shift_cells, write_run_strings,
 };
 mod tabs;
 

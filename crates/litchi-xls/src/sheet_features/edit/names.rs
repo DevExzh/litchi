@@ -451,7 +451,11 @@ impl Edit {
             stream::u16_at(payload, 8),
         )?;
         stream::splice(&mut candidate, r.start, end, &[])?;
-        crate::cell_values::invalidate_results(&mut candidate, &[], None)?;
+        crate::cell_values::InputChange::Name {
+            definition: None,
+            renamed: None,
+        }
+        .invalidate(&mut candidate)?;
         self.step()?;
         self.stream = candidate;
         Ok(())
@@ -661,11 +665,11 @@ impl Edit {
             stream::splice(&mut candidate, at, at, &bytes)?;
         }
         if changed || name.is_some() || old_scope != itab {
-            crate::cell_values::invalidate_results(
-                &mut candidate,
-                &[],
-                record_index.filter(|_| changed),
-            )?;
+            crate::cell_values::InputChange::Name {
+                definition: record_index.filter(|_| changed || old_scope != itab),
+                renamed: record_index.filter(|_| name.is_some() || old_scope != itab),
+            }
+            .invalidate(&mut candidate)?;
         }
         self.step()?;
         self.stream = candidate;

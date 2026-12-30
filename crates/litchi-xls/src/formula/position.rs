@@ -30,6 +30,7 @@ pub(crate) struct ShiftFormula {
     // not its cached value. A computed reference can select any formula.
     pub text: Vec<(usize, bool)>,
     pub computed_text: bool,
+    pub coordinates: Vec<usize>,
 }
 
 impl ShiftFormula {
@@ -160,6 +161,12 @@ impl ShiftFormula {
                 // ROW and COLUMN with no argument read the formula cell.
                 // CELL, GET.CELL and INDIRECT can depend on it too.
                 let axis = matches!(kind, Sensitivity::Position | Sensitivity::Length);
+                if (axis || kind == Sensitivity::OtherAxis)
+                    && let &[arg] = args
+                    && direct_base(&tokens[arg..at]).is_some()
+                {
+                    result.coordinates.push(arg);
+                }
                 result.origin |= (axis && count == 0)
                     || matches!(kind, Sensitivity::Indirect | Sensitivity::Cell);
                 // OFFSET with a known base is already tracked on that sheet.
@@ -198,6 +205,9 @@ impl ShiftFormula {
             prior.end = prior.end.max(next.end);
             true
         });
+        // Excel can mark a function volatile even without a built-in
+        // function ID. Preserve the narrower dependency of a direct OFFSET.
+        result.dynamic |= tokens.starts_with(&[0x19, 1]) && result.offset_bases.is_empty();
         result.indirect = decoder.indirect;
         result.same = decoder.references;
         result.offsets = decoder.references_relative;

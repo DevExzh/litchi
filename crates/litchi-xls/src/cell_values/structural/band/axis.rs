@@ -6,8 +6,8 @@ mod writes;
 use super::*;
 use crate::cell_values::{Snapshot, parse_reference, record_group};
 use litchi_core::patch::PatchOperation;
+pub(crate) use writes::InputChange;
 pub(in crate::cell_values) use writes::formula_observer;
-pub(crate) use writes::invalidate_results;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(in crate::cell_values) struct Caches {
