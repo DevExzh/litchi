@@ -46,7 +46,8 @@ pub(super) fn apply_item(
     let warn = unsupported == Unsupported::Warn
         && item.props.as_ref().is_some_and(|props| !props.is_empty())
         && (matches!(verb, Verb::Set | Verb::Add)
-            || (format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Remove)
+            || (format == Some(litchi_core::FileFormat::Docx)
+                && matches!(verb, Verb::Remove | Verb::Move))
             || (format == Some(litchi_core::FileFormat::Xlsx)
                 && (verb == Verb::Remove
                     || (verb == Verb::Import && item.kind.as_deref() == Some("cells")))));
@@ -423,7 +424,7 @@ fn apply_skipping(
         }
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
-            && verb == Verb::Set
+            && matches!(verb, Verb::Set | Verb::Move)
             && let Some(rest) =
                 crate::format::docx::warnings::retry(attempt, &error, index, &mut warnings)
         {
