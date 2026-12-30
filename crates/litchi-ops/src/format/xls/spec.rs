@@ -649,15 +649,15 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "remove",
         "sheet",
         "native-dependency-closure",
-        "XLS dependency-closing tab removal",
-        "A sheet that a name, formula or drawing uses or has used cannot be removed, so hide it instead.",
+        "XLS pivot and embedded object removal",
+        "Use Excel to remove sheets with pivot connections, embedded objects, shared drawing resources or unreadable name references.",
     ),
     operation_gap(
         Code::DocumentProtected,
         "move",
         "sheet",
         "native-dependency-closure",
-        "XLS 3-D range rewriting",
+        "Unlock the workbook structure or stop sharing the workbook.",
         "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first.",
     ),
     operation_gap(
