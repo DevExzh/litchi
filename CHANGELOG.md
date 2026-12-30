@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
+- In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
 - DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Removing or moving the last block out of a content control leaves a paragraph inside it. This also fixes a bug in the document body that prevented Word from opening the file. Moved tables keep their namespace bindings, and tables added or moved to the end of a cell get a trailing paragraph.
@@ -37,7 +38,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Batches can run `get`, `query`, `view`, `raw`, `validate` and `dump` between edits. Each read sees earlier edits and returns the standalone JSON value in the indexed item’s `output` field.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - Binary PPT slides support adding and replaying pictures with crop, rotation, flips, brightness, contrast and alt text, removing pictures, tables, groups and runs, and inserting or removing soft line breaks.
-- In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - XLSX embedded files follow their Excel placement settings when rows, columns or cells shift, even when a corner lands in a smaller or hidden cell. Edits that would erase an attachment stop and identify it.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
