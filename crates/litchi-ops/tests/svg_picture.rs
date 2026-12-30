@@ -194,8 +194,22 @@ fn replacing_the_fallback_itself_also_removes_the_vector() {
         let vector = paint(&file, SVG);
         let slide = "/ppt/slides/slide1.xml";
         assert!(member(&vector, slide).contains("svgBlip"));
+        let original = vector.to_bytes().unwrap();
         let same = paint(&vector, SVG);
-        assert_eq!(same.to_bytes().unwrap(), vector.to_bytes().unwrap());
+        assert_eq!(same.to_bytes().unwrap(), original);
+        let package = litchi_opc::OpcPackage::from_bytes(&original, Default::default()).unwrap();
+        let png = package
+            .iter_parts()
+            .find(|p| {
+                p.content_type() == "image/png"
+                    && package.get_part(p.partname()).unwrap().blob() == preview
+            })
+            .unwrap();
+        let produced = with_part(&vector, png.partname().as_str(), PNG.to_vec());
+        assert!(
+            paint(&produced, SVG).to_bytes().unwrap() == produced.to_bytes().unwrap(),
+            "{path}"
+        );
         let raster = paint(&vector, preview);
         assert!(!member(&raster, slide).contains("svgBlip"));
         let bytes = raster.to_bytes().unwrap();

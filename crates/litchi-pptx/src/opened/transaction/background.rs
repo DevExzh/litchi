@@ -185,11 +185,12 @@ impl Edit {
             let next = super::super::text_format::background::replace(
                 owner.blob(),
                 &fill,
+                vector.as_deref(),
                 change,
                 (p, a, r),
                 limit,
             )?;
-            if next != owner.blob() {
+            if next != owner.blob() || vector.is_some() {
                 // Retire only image references removed by this splice. An
                 // image may also be in a shape, or on a different slide.
                 if change.paint.is_some()
@@ -200,11 +201,13 @@ impl Edit {
                         owner,
                         &before,
                         &next,
-                        &mut std::iter::empty(),
+                        &mut rid.into_iter(),
                     )?);
                 }
-                owner.set_blob(next);
-                changed = true;
+                if next != owner.blob() {
+                    owner.set_blob(next);
+                    changed = true;
+                }
             }
         }
         if changed {

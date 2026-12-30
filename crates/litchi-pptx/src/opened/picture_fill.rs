@@ -39,6 +39,25 @@ pub struct PictureFill {
     pub(super) preview: Option<String>,
 }
 
+pub(super) fn vector_blip(
+    fill: &[u8],
+    inner: &NamespaceResolver,
+) -> Result<litchi_ooxml_common::picture::Blip> {
+    let root = root(fill)?;
+    let kids = drawing_children(fill, &root, Some(inner))?;
+    let at = child(fill, &kids, b"blip")
+        .ok_or_else(|| unsupported("image", "the fill has no picture to replace"))?
+        .span
+        .start;
+    let scope = super::element_scope(fill, &root, inner)?;
+    litchi_ooxml_common::picture::Blip::scoped(fill, 0, at, Some(&scope)).ok_or_else(|| {
+        unsupported(
+            "image",
+            "cannot identify the SVG picture, remove the image fill first",
+        )
+    })
+}
+
 impl PictureFill {
     /// Read the rectangles of the `a:blipFill` element `xml`. One without
     /// sides is absent.
@@ -175,27 +194,15 @@ impl PictureFill {
                 };
                 match current {
                     Some(fill) if memchr::memmem::find(fill, b"svgBlip").is_some() => {
-                        let root = root(fill)?;
-                        let kids = drawing_children(fill, &root, Some(&inner))?;
-                        let at = child(fill, &kids, b"blip")
-                            .ok_or_else(|| {
-                                unsupported("image", "the fill has no picture to replace")
-                            })?
-                            .span
-                            .start;
-                        let scope = super::element_scope(fill, &root, &inner)?;
-                        let blip =
-                            litchi_ooxml_common::picture::Blip::scoped(fill, 0, at, Some(&scope))
-                                .ok_or_else(|| {
-                                unsupported(
-                                    "image",
-                                    "cannot identify the SVG picture, remove the image fill first",
-                                )
-                            })?;
+                        let blip = vector_blip(fill, &inner)?;
                         let raster = self.preview.as_deref().unwrap_or(id);
                         let vector = self.preview.as_ref().map(|_| id);
-                        let replaced = blip.replace(fill, raster, vector, strict);
-                        Some(self.place(&replaced, &inner, strict)?)
+                        if vector.is_some() && blip.svg() == vector {
+                            Some(self.place(fill, &inner, strict)?)
+                        } else {
+                            let replaced = blip.replace(fill, raster, vector, strict);
+                            Some(self.place(&replaced, &inner, strict)?)
+                        }
                     },
                     Some(fill)
                         if self.preview.is_none()
