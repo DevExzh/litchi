@@ -303,27 +303,6 @@ pub(super) fn placement(
     Ok(applied)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_object_goes_above_the_highest_one() {
-        let any = FloatingPosition::default();
-        assert_eq!(height(&any, b"<w:document/>"), 251_659_264);
-        let story =
-            br#"<a relativeHeight="7"/><b relativeHeight='251700000'/><c relativeHeight="x"/>"#;
-        assert_eq!(height(&any, story), 251_701_024);
-        let top = br#"<a relativeHeight="4294967295"/>"#;
-        assert_eq!(height(&any, top), u32::MAX);
-        let asked = FloatingPosition {
-            relative_height: Some(5),
-            ..any
-        };
-        assert_eq!(height(&asked, story), 5);
-    }
-}
-
 impl super::Edit {
     /// Locate the image after any earlier changes to the same paragraph.
     pub(crate) fn picture_source(
@@ -346,5 +325,26 @@ impl super::Edit {
         let source = litchi_ooxml_common::picture::Blip::read_in(self.main_xml(), start, at)
             .ok_or_else(|| refusal(Refusal::UnmodelledProperty))?;
         Ok((before, source))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_object_goes_above_the_highest_one() {
+        let any = FloatingPosition::default();
+        assert_eq!(height(&any, b"<w:document/>"), 251_659_264);
+        let story =
+            br#"<a relativeHeight="7"/><b relativeHeight='251700000'/><c relativeHeight="x"/>"#;
+        assert_eq!(height(&any, story), 251_701_024);
+        let top = br#"<a relativeHeight="4294967295"/>"#;
+        assert_eq!(height(&any, top), u32::MAX);
+        let asked = FloatingPosition {
+            relative_height: Some(5),
+            ..any
+        };
+        assert_eq!(height(&asked, story), 5);
     }
 }
