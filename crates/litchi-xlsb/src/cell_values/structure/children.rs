@@ -47,19 +47,21 @@ pub(super) fn collect(
     Ok(true)
 }
 
-/// Excel wraps row descent and default row metrics in alternate content.
-/// Neither record can contain a sheet reference.
+/// Excel wraps row metrics and worksheet identifiers in alternate content.
+/// The 16-byte BrtUid shares its record number with a workbook revision pointer.
 pub(super) fn layout(records: &mut Records<'_>) -> Result<bool> {
     const WS_FMT_INFO_EX14: u16 = 0x0415;
     let Some(record) = records.next().transpose()? else {
         return Ok(false);
     };
-    Ok(
-        (record.kind() == kind::RW_DESCENT || record.kind().get() == WS_FMT_INFO_EX14)
-            && record.len() == 2
-            && records
-                .next()
-                .transpose()?
-                .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()),
-    )
+    let known = match record.kind() {
+        kind::REVISION_PTR => record.len() == 16,
+        k if k == kind::RW_DESCENT || k.get() == WS_FMT_INFO_EX14 => record.len() == 2,
+        _ => false,
+    };
+    Ok(known
+        && records
+            .next()
+            .transpose()?
+            .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()))
 }
