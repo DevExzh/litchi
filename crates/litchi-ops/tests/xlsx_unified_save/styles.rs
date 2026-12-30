@@ -1,7 +1,7 @@
 //! Cell style edits beside extension data owned by the source workbook.
 
 use super::{File, FileFormat, create, member, open_bytes_owner, settings};
-use litchi_ops::{BatchItem, BatchMode, Code, ItemResult, Props, batch};
+use litchi_ops::{BatchItem, BatchMode, Code, ItemResult, PropValue, Props, batch};
 
 const AT: &str = "/Sheet1/A1";
 const STYLES: &str = "xl/styles.xml";
@@ -219,18 +219,20 @@ fn logical_border_line_and_color_clears_work_independently() {
             ("border.end.style", "border.right.color", [false, true]),
             ("border.end", "border.end.color", [false, true]),
         ] {
-            let no_line = edit_and_undo(&book, Props::from_wire([(name, "none")]));
-            let no_color = edit_and_undo(&book, Props::from_wire([(color, "none")]));
-            for (side, clear) in ["border.left", "border.right"].into_iter().zip(sides) {
-                assert_eq!(
-                    property(&no_line, side).as_deref(),
-                    (!clear).then_some("thin")
-                );
-                assert_eq!(property(&no_color, side).as_deref(), Some("thin"));
-                assert_eq!(
-                    property(&no_color, &format!("{side}.color")).as_deref(),
-                    (!clear).then_some("#FF0000")
-                );
+            for clear_to in [PropValue::from("none"), PropValue::Null] {
+                let no_line = edit_and_undo(&book, Props::from_wire([(name, clear_to.clone())]));
+                let no_color = edit_and_undo(&book, Props::from_wire([(color, clear_to.clone())]));
+                for (side, clear) in ["border.left", "border.right"].into_iter().zip(sides) {
+                    assert_eq!(
+                        property(&no_line, side).as_deref(),
+                        (!clear).then_some("thin")
+                    );
+                    assert_eq!(property(&no_color, side).as_deref(), Some("thin"));
+                    assert_eq!(
+                        property(&no_color, &format!("{side}.color")).as_deref(),
+                        (!clear).then_some("#FF0000")
+                    );
+                }
             }
         }
     }
@@ -304,7 +306,7 @@ fn clearing_a_font_color_keeps_its_extension_bytes() {
     for key in ["font.color", "color"] {
         let cleared = edit_and_undo(
             &book,
-            Props::new().with(litchi_ops::Key::wire(key), litchi_ops::PropValue::Null),
+            Props::new().with(litchi_ops::Key::wire(key), PropValue::Null),
         );
         assert_eq!(property(&cleared, "font.color"), None);
         let xml = String::from_utf8(member(&cleared.to_bytes().unwrap(), STYLES)).unwrap();
