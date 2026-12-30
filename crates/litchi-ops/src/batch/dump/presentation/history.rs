@@ -77,6 +77,12 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
     bytes <= SemanticLimits::default().max_snapshot_bytes()
 }
 
+// Even a reference to a shared picture can carry the SVG extension
+// and a second image relationship on its own slide.
+fn paired(source: &str) -> bool {
+    source.starts_with("data:image/svg+xml;") || source.starts_with("cid:")
+}
+
 /// The markup an item adds to its slide.
 fn growth(item: &BatchItem<'_>) -> usize {
     let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
@@ -84,6 +90,9 @@ fn growth(item: &BatchItem<'_>) -> usize {
     for (key, value) in props {
         // A picture is a part of its own.
         if key.as_str() == "src" {
+            if value.as_text().is_some_and(paired) {
+                bytes += 320;
+            }
             continue;
         }
         let text = value.as_text().unwrap_or_default();
@@ -127,7 +136,11 @@ pub(super) fn size(item: &BatchItem<'_>, before: &mut Before) -> Size {
     for (key, value) in props {
         if key.as_str() == "src" {
             // The slide has a relationship to the picture.
-            once += 10;
+            once += if value.as_text().is_some_and(paired) {
+                26
+            } else {
+                10
+            };
             continue;
         }
         let value = value.as_text().unwrap_or_default();
@@ -522,8 +535,11 @@ fn beside(slide: &mut Share, item: &BatchItem<'_>, before: usize, slides: usize)
     let source = property(item, "src").and_then(|value| value.as_text());
     let link = property(item, "link").and_then(|value| value.as_text());
     let mut added = 0;
-    if source.is_some() {
+    if let Some(src) = source {
         added += RELATIONSHIP;
+        if paired(src) {
+            added += RELATIONSHIP;
+        }
     }
     if let Some(link) = link {
         added += RELATIONSHIP + link.len() + 4 * link.matches('&').count();
@@ -536,9 +552,10 @@ fn beside(slide: &mut Share, item: &BatchItem<'_>, before: usize, slides: usize)
     if property(item, "zorder").is_some() {
         bytes += 2 * slide.relationships;
     }
-    if source.is_some_and(|source| !source.starts_with("cid:")) {
-        bytes += 2 * (CONTENT_TYPES + CONTENT_TYPE * slides) + PATCH;
-        slide.parts += 1;
+    if let Some(src) = source.filter(|source| !source.starts_with("cid:")) {
+        let parts = if paired(src) { 2 } else { 1 };
+        bytes += parts * (2 * (CONTENT_TYPES + CONTENT_TYPE * slides) + PATCH);
+        slide.parts += parts;
     }
     bytes
 }

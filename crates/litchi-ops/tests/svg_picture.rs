@@ -1,0 +1,185 @@
+//! An Office picture may use two image relationships for one visible source.
+#![cfg(all(feature = "xlsx", feature = "xlsb", feature = "pptx", feature = "docx"))]
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use litchi_core::FileFormat;
+use litchi_ops::{BatchItem, BatchMode, File, Key, NewNode, Overwrite, create, open_bytes, props};
+
+const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="12"/></svg>"#;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nreplacement";
+const SHEET: &str = "/sheet[8]/picture[1]";
+
+fn src(data: &[u8]) -> String {
+    let kind = if data == SVG { "svg+xml" } else { "png" };
+    format!("data:image/{kind};base64,{}", STANDARD.encode(data))
+}
+
+fn image(file: &File, path: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let output = file.extract(path, dir.path(), Overwrite::Refuse).unwrap();
+    std::fs::read(&output.saved[0].path).unwrap()
+}
+
+fn sample(name: &str) -> File {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    open_bytes(std::fs::read(root.join(name)).unwrap()).unwrap()
+}
+
+fn set(path: &str, data: &[u8]) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(props! {Key::wire("src") => src(data)});
+    item
+}
+
+#[test]
+fn replace_the_visible_source_and_release_unused_media() {
+    for (name, path) in [
+        ("microsoft-office/excel/excel-chart-families.xlsx", SHEET),
+        ("microsoft-office/excel/excel-chart-families.xlsb", SHEET),
+        (
+            "microsoft-office/word/word-vector-diagram.docx",
+            "/body/p[3]/picture[1]",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-modern-media.pptx",
+            "/slide[5]/picture[1]",
+        ),
+        (
+            "libreoffice-core/sd/qa/unit/data/pptx/tdf163852.pptx",
+            "/slide[1]/picture[1]",
+        ),
+    ] {
+        let file = sample(name);
+        let bytes = file.to_bytes().unwrap();
+        let old = image(&file, path);
+        assert!(old.windows(4).any(|w| w == b"<svg"), "{name}");
+        for data in [PNG, SVG] {
+            let changed = file
+                .set(path, props! {Key::wire("src") => src(data)})
+                .unwrap();
+            let after = changed.to_bytes().unwrap();
+            let package = litchi_opc::OpcPackage::from_bytes(&after, Default::default()).unwrap();
+            assert!(
+                !package
+                    .iter_parts()
+                    .any(|p| package.get_part(p.partname()).unwrap().blob() == old),
+                "{name}"
+            );
+            let reopened = open_bytes(after.clone()).unwrap();
+            assert_eq!(image(&reopened, path), data, "{name}");
+            let same = reopened
+                .set(path, props! {Key::wire("src") => src(data)})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), after, "{name}");
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changes = [set(path, PNG), set(path, SVG), set(path, PNG)];
+            let batch = file.batch(&changes, mode).unwrap();
+            assert_eq!(image(batch.file(), path), PNG, "{name}");
+            let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), bytes, "{name}");
+        }
+    }
+}
+
+#[test]
+fn replacement_splits_both_shared_relationships() {
+    let file = sample("libreoffice-core/sc/qa/unit/data/xlsx/tdf169496_hidden_graphic.xlsx");
+    let first = "/sheet[1]/picture[1]";
+    let second = "/sheet[1]/picture[2]";
+    let old = image(&file, second);
+    for data in [PNG, SVG] {
+        let replaced = file
+            .set(first, props! {Key::wire("src") => src(data)})
+            .unwrap();
+        assert_eq!(image(&replaced, first), data);
+        assert_eq!(image(&replaced, second), old);
+    }
+}
+
+#[test]
+fn dump_replays_the_vector_not_its_transparent_preview() {
+    for (format, parent) in [
+        (FileFormat::Xlsx, "/sheet[1]"),
+        (FileFormat::Pptx, "/slide[1]"),
+        (FileFormat::Docx, "/body/p[1]"),
+    ] {
+        let blank = create(format).unwrap();
+        let file = if format == FileFormat::Pptx {
+            blank.add("/", NewNode::wire("slide")).unwrap().into_file()
+        } else if format == FileFormat::Docx {
+            blank
+                .add(
+                    "/body",
+                    NewNode::wire("paragraph").prop(Key::wire("text"), "Example"),
+                )
+                .unwrap()
+                .into_file()
+        } else {
+            create(format).unwrap()
+        };
+        let picture = NewNode::wire("picture")
+            .prop(Key::wire("src"), src(SVG))
+            .prop(Key::wire("alt"), "Keep");
+        let file = file.add(parent, picture).unwrap().into_file();
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            assert_eq!(image(replay.file(), &format!("{parent}/picture[1]")), SVG);
+        }
+    }
+}
+
+fn member(file: &File, name: &str) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let member = package
+        .get_part(&litchi_opc::PackURI::new(name).unwrap())
+        .unwrap();
+    String::from_utf8(member.blob().to_vec()).unwrap()
+}
+
+#[test]
+fn replacing_the_fallback_itself_also_removes_the_vector() {
+    let file = create(FileFormat::Pptx)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .into_file()
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "3cm")
+                .prop(Key::wire("height"), "2cm"),
+        )
+        .unwrap()
+        .into_file();
+    let preview = litchi_ooxml_common::picture::TRANSPARENT_PNG;
+    for (path, key, prefix) in [
+        ("/slide[1]/shape[1]", "image", ""),
+        ("/slide[1]", "background", "image:"),
+    ] {
+        let paint = |file: &File, data: &[u8]| {
+            file.set(
+                path,
+                props! {Key::wire(key)=>format!("{prefix}{}",src(data))},
+            )
+            .unwrap()
+        };
+        let vector = paint(&file, SVG);
+        let slide = "/ppt/slides/slide1.xml";
+        assert!(member(&vector, slide).contains("svgBlip"));
+        let same = paint(&vector, SVG);
+        assert_eq!(same.to_bytes().unwrap(), vector.to_bytes().unwrap());
+        let raster = paint(&vector, preview);
+        assert!(!member(&raster, slide).contains("svgBlip"));
+        let bytes = raster.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        assert!(
+            !package
+                .iter_parts()
+                .any(|p| p.content_type() == "image/svg+xml")
+        );
+    }
+}

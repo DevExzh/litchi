@@ -530,6 +530,17 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                     // The cache has at most one button per source row.
                     // The frame, view and links have fixed overhead too.
                     Some("slicer") => n += 8192 + growth / 4 + 4 * len,
+                    // A vector adds a second image part, its relationship
+                    // and the extension in the drawing.
+                    Some("picture")
+                        if props
+                            .get(Key::wire("src"))
+                            .and_then(|p| p.as_text())
+                            .is_some_and(|s| s.starts_with("data:image/svg+xml;")) =>
+                    {
+                        n += 1024;
+                        additional += 2 * PART;
+                    },
                     // VML, drawing, worksheet, image and payload, their
                     // relationships and content type declarations.
                     Some("ole") => {
