@@ -160,8 +160,15 @@ removing a sheet, retarget any references to it on the remaining sheets.
 
 Inserting a blank row or column inside a merged range extends the merge.
 Removing a covered line shortens it. Unmerge the cells first if the edit
-would separate the top-left cell from the rest of the merge. Cell notes
-move with their cells unless the note has a fixed position.
+would separate the top-left cell from the rest of the merge. Sheets padded
+to the grid limit use the trailing blank rows or columns to make room.
+If the last line contains data, clear or move that data first.
+
+Cell notes move with their cells. When a note has a saved position, litchi
+uses the row heights or column widths to shift its caption. If the size
+cannot be determined, set an explicit height or width before the edit.
+Removing a row or column also removes pictures and shapes anchored in it.
+The CLI and batch results identify the removed drawings in a warning.
 
 When a row or column removal deletes the entire input of a cell formula,
 litchi replaces that reference with `#REF!`. For example, deleting row 2

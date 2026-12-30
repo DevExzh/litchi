@@ -932,13 +932,13 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "add",
         "row",
         "logical-row-shift",
-        "Row shifts update cell formulas, merges, drawing anchors and cell notes. Edits that split a merge or affect positioned notes, unsupported objects or ranges can be refused.",
+        "Row shifts update cell formulas, merges, drawing anchors and cell notes. Inserts can use trailing blank lines. Split merges, unknown note offsets and unsupported objects or ranges can prevent a shift.",
     ),
     operation_gap(
         "add",
         "col",
         "logical-column-shift",
-        "Column shifts update cell formulas, merges, drawing anchors and cell notes. Edits that split a merge or affect positioned notes, unsupported objects or ranges can be refused.",
+        "Column shifts update cell formulas, merges, drawing anchors and cell notes. Inserts can use trailing blank lines. Split merges, unknown note offsets and unsupported objects or ranges can prevent a shift.",
     ),
     operation_gap(
         "set",

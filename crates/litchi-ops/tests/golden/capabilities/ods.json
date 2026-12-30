@@ -3853,7 +3853,7 @@
       "context": "logical-row-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Row shifts update cell formulas, merges, drawing anchors and cell notes. Edits that split a merge or affect positioned notes, unsupported objects or ranges can be refused."
+      "reason": "Row shifts update cell formulas, merges, drawing anchors and cell notes. Inserts can use trailing blank lines. Split merges, unknown note offsets and unsupported objects or ranges can prevent a shift."
     },
     {
       "subject": "operation",
@@ -3862,7 +3862,7 @@
       "context": "logical-column-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "Column shifts update cell formulas, merges, drawing anchors and cell notes. Edits that split a merge or affect positioned notes, unsupported objects or ranges can be refused."
+      "reason": "Column shifts update cell formulas, merges, drawing anchors and cell notes. Inserts can use trailing blank lines. Split merges, unknown note offsets and unsupported objects or ranges can prevent a shift."
     },
     {
       "subject": "operation",
