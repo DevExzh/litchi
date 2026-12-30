@@ -11,7 +11,7 @@ const TEXT: &str = "=== Sheet: Data ===
 [/sheet[1]/row[3]] A3=East\tB3=800\tC3=closed\tD3=TRUE
 [/sheet[1]/row[4]] A4=North\tB4=450.5\tC4=open\tD4=#DIV/0!
 [/sheet[1]/row[5]] A5=South\tB5=2000\tC5=closed\tD5=South!
-[/sheet[1]/row[6]] B6=4450.5\tC6=\tD6=2000
+[/sheet[1]/row[6]] B6=4450.5\tC6=B6*2\tD6=2000
 [/sheet[1]/row[7]] A7=West
 
 === Sheet: Notes ===
