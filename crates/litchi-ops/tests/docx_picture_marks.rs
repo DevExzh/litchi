@@ -654,3 +654,33 @@ fn source_removal_preserves_the_other_drawing_and_chart() {
     assert!(!members.contains(&"word/media/image1.jpg".into()));
     assert!(members.contains(&"word/media/image2.png".into()));
 }
+
+#[test]
+fn consecutive_picture_paragraph_removals_publish_once() {
+    let mut file = sample();
+    for index in 2..=9 {
+        file = add(&file, "/body", "p", &[("text", "photo")]);
+        file = add(
+            &file,
+            &format!("/body/p[{index}]"),
+            "picture",
+            &[("src", PNG)],
+        );
+    }
+    let source = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let commit = source
+        .edit(|edit| {
+            for _ in 0..8 {
+                edit.remove("/body/p[2]")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(commit.diagnostics().commits(), 1);
+    assert_eq!(commit.file().text().unwrap(), "one");
+    assert!(
+        !names(commit.file())
+            .iter()
+            .any(|n| n.starts_with("word/media/"))
+    );
+}
