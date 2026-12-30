@@ -678,13 +678,8 @@ struct SourceRowLexical {
     declared_prefixes: std::collections::BTreeSet<String>,
 }
 
-/// Apply one bounded atomic batch of logical row edits to an ordinary,
-/// dependency-free worksheet.
-///
-/// This deliberately narrow closure refuses any coordinate-bearing or opaque
-/// spreadsheet owner rather than leaving formulas, ranges, merges, annotations,
-/// drawings, validation bindings, or tracked changes stale. Repeated row runs
-/// are split and compacted without expanding them into logical-row objects.
+/// Route logical row edits with dependencies through the reference planner.
+/// Both paths split repeated runs without expanding every logical row.
 pub(crate) fn edit_logical_rows(
     source: &[u8],
     sheet: &str,
@@ -718,17 +713,34 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
-    let wrapped = package
-        .styles_xml()
-        .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
+    // A mixed batch may remove rows before inserting replacements. Its
+    // sequential positions belong to the ordinary row editor.
+    let needs_space = sheet_model.logical_row_count().saturating_add(edits.len())
+        > crate::worksheet::validation::MAX_LOGICAL_ROWS
+        && edits.iter().all(|op| {
+            matches!(op, LogicalRowOperation::Insert { rows, .. } if matches!(rows.as_slice(), [r] if r.repeat() == 1))
+        });
+    let wrapped = xml[spans[table].start..spans[table].tag_end].starts_with("<table:table")
+        && (needs_space
+            || package.package().has_file("settings.xml")?
+            || package.package().has_file("styles.xml")?
+            || spans
+                .iter()
+                .any(|s| is_element(s, OFFICE, "automatic-styles")))
+        || package
+            .styles_xml()
+            .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
                 || sheet_features::drawing::grid_object(s)
                 || is_element(s, CALCEXT, "conditional-formats")
+                || is_element(s, OFFICE, "annotation")
                 || is_element(s, TABLE, "table")
                     && xml[s.start..s.tag_end].contains("table:print-ranges")
                 || is_element(s, TABLE, "table-cell")
-                    && xml[s.start..s.tag_end].contains("table:formula")
+                    && (xml[s.start..s.tag_end].contains("table:formula")
+                        || xml[s.start..s.tag_end].contains("table:number-rows-spanned")
+                        || xml[s.start..s.tag_end].contains("table:number-columns-spanned"))
                 || s.namespace.as_deref() == Some(TABLE)
                     && matches!(
                         s.local.as_str(),
@@ -1128,8 +1140,7 @@ fn audit_structure_package(package: &Archive, scope: Structure) -> Result<()> {
             continue;
         }
         // Older Calc documents include an empty keyboard shortcut file.
-        if matches!(scope, Structure::Sheet)
-            && path == "Configurations2/accelerator/current.xml"
+        if path == "Configurations2/accelerator/current.xml"
             && package
                 .package()
                 .package()?
