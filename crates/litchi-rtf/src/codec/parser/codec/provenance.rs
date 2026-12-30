@@ -198,10 +198,14 @@ impl Parser<'_> {
         );
     }
 
-    pub(super) fn record_cell_mark(&mut self) {
-        if let Some(state) = self.states.last() {
-            self.text_provenance.grid_mut().paragraph(&state.paragraph);
-        }
+    pub(super) fn record_cell_mark(&mut self) -> crate::Result<crate::table::CellParagraphFormat> {
+        let state = self.states.last().ok_or_else(|| {
+            crate::Error::ParserError("missing parser state at an RTF cell mark".into())
+        })?;
+        Ok(self
+            .text_provenance
+            .grid_mut()
+            .paragraph(&state.paragraph, self.pos))
     }
 }
 
@@ -222,6 +226,7 @@ impl Parser<'_> {
             &state.formatting,
             state.unicode_skip,
             state.in_table,
+            self.pos,
         );
         let depth = self.states.len();
         match edge {

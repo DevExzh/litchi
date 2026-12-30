@@ -2,7 +2,7 @@
 //! stays in Cell. Paragraphs and runs share consecutive equal formats.
 
 use super::{CellKey, TextProvenance};
-use crate::{Formatting, Paragraph};
+use crate::{Formatting, Paragraph, table::CellParagraphFormat};
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Grid {
@@ -14,6 +14,10 @@ pub(crate) struct Grid {
     runs: Vec<Span>,
     characters: Vec<Formatting>,
     layouts: Vec<Paragraph>,
+    summaries: Vec<CellParagraphFormat>,
+    last_mark: Option<(usize, u32)>,
+    #[cfg(test)]
+    layout_lookups: usize,
     join_at: Option<usize>,
 }
 
@@ -32,13 +36,52 @@ pub(crate) struct Span {
 
 // Cell bytes and the token count are bounded by the parser's source limits.
 // Reuse alternating formats too, as in rows with a bold first column.
-fn intern<T: Copy + Eq>(pool: &mut Vec<T>, value: &T) -> u32 {
-    if let Some(distance) = pool.iter().rev().take(4).position(|x| x == value) {
+fn intern<T: Copy>(pool: &mut Vec<T>, value: &T, same: impl Fn(&T, &T) -> bool) -> u32 {
+    if let Some(distance) = pool.iter().rev().take(4).position(|x| same(x, value)) {
         return (pool.len() - distance - 1) as u32;
     }
     let index = pool.len() as u32;
     pool.push(*value);
     index
+}
+
+// TabStops has fixed capacity. Comparing all its unused slots for each
+// cell is costly. Match the stored stops and all other paragraph fields.
+// The exhaustive pattern makes a new field a compile-time error.
+fn same_layout(a: &Paragraph, b: &Paragraph) -> bool {
+    macro_rules! compare {
+        ($($field:ident),+) => {{
+            let Paragraph { tab_stops, $($field),+ } = a;
+            tab_stops.as_slice() == b.tab_stops.as_slice() $(&& *$field == b.$field)+
+        }};
+    }
+    compare!(
+        paragraph_style,
+        paragraph_rsid,
+        outline_level,
+        direction,
+        alignment,
+        spacing,
+        spacing_policy,
+        indentation,
+        logical_indentation,
+        borders,
+        shading,
+        keep_together,
+        keep_next,
+        side_by_side,
+        page_break_before,
+        widow_control,
+        no_line_numbering,
+        no_auto_tab_indent,
+        drop_cap,
+        frame,
+        line_breaking,
+        list_override,
+        list_level,
+        legacy_numbering,
+        revision
+    )
 }
 
 impl Grid {
@@ -54,7 +97,7 @@ impl Grid {
             return;
         }
         let end = (start + text.len()) as u32;
-        let format = intern(&mut self.characters, raw);
+        let format = intern(&mut self.characters, raw, PartialEq::eq);
         if next.is_some()
             && self.join_at == Some(token)
             && let Some(span) = self.runs.last_mut()
@@ -72,12 +115,30 @@ impl Grid {
         self.join_at = next;
     }
 
-    pub(crate) fn paragraph(&mut self, raw: &Paragraph) {
+    fn layout(&mut self, raw: &Paragraph) -> u32 {
+        #[cfg(test)]
+        {
+            self.layout_lookups += 1;
+        }
+        let id = intern(&mut self.layouts, raw, same_layout);
+        if id as usize == self.summaries.len() {
+            self.summaries.push(CellParagraphFormat::from(raw));
+        }
+        id
+    }
+
+    pub(crate) fn paragraph(&mut self, raw: &Paragraph, token: usize) -> CellParagraphFormat {
+        let layout = self.layout(raw);
+        self.last_mark = Some((token, layout));
         self.paragraphs.push(Mark {
-            layout: intern(&mut self.layouts, raw),
+            layout,
             end: self.runs.len() as u32,
         });
         self.join_at = None;
+        self.summaries
+            .get(layout as usize)
+            .copied()
+            .unwrap_or_else(|| CellParagraphFormat::from(raw))
     }
 
     pub(crate) fn finish(&mut self) {
@@ -155,14 +216,20 @@ impl Grid {
         fmt: &Formatting,
         skip: i32,
         in_table: bool,
+        token: usize,
     ) -> u32 {
+        // The same token ends the last paragraph and the cell.
+        let layout = match self.last_mark.take() {
+            Some((at, layout)) if at == token => layout,
+            _ => self.layout(layout),
+        };
         let state = State {
-            layout: intern(&mut self.layouts, layout),
-            character: intern(&mut self.characters, fmt),
+            layout,
+            character: intern(&mut self.characters, fmt, PartialEq::eq),
             skip,
             in_table,
         };
-        intern(&mut self.states, &state)
+        intern(&mut self.states, &state, PartialEq::eq)
     }
 
     pub(crate) fn properties(&self, index: u32) -> Option<(&Paragraph, &Formatting, i32, bool)> {
@@ -221,4 +288,21 @@ impl Grid {
         }
         self.start(pos, depth, state);
     }
+}
+
+#[test]
+fn a_cell_and_its_final_paragraph_share_one_layout_lookup() {
+    let rows = r"\trowd\cellx1000\cellx2000\pard\intbl\tx180 A\cell\pard\intbl\tx360 B\cell\row "
+        .repeat(100);
+    let package = crate::Package::from_bytes(format!(r"{{\rtf1{rows}}}").as_bytes()).unwrap();
+    let grid = package.model().text_provenance().grid.as_ref().unwrap();
+    assert_eq!(grid.cells.len(), 200);
+    assert!(
+        grid.layout_lookups <= 401,
+        "{} lookups",
+        grid.layout_lookups
+    );
+    let left = package.cell_paragraph(0, 0, 0, 0).unwrap();
+    let right = package.cell_paragraph(0, 0, 1, 0).unwrap();
+    assert_ne!(left.format().tab_stops(), right.format().tab_stops());
 }
