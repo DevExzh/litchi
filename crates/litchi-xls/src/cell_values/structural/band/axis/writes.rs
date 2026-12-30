@@ -55,11 +55,12 @@ impl Caches {
         &self,
         source: &Snapshot,
         splices: &mut Vec<SameLengthStreamSplice>,
-    ) -> Result<()> {
+    ) -> Result<StreamSpliceLimits> {
+        let limits = StreamSpliceLimits::default();
         let stream = &source.inner.workbook_stream;
         let path = &source.inner.workbook_path;
         if self.fixed.len() == self.entries.len() + self.tables.len()
-            && self.fixed.len() + splices.len() <= StreamSpliceLimits::default().max_splices()
+            && self.fixed.len() + splices.len() <= limits.max_splices()
         {
             for &start in &self.fixed {
                 // Through the low option byte of Formula or TABLE.
@@ -73,7 +74,7 @@ impl Caches {
                     Arc::from(&after[10..]),
                 ));
             }
-            return Ok(());
+            return Ok(limits);
         }
         // Removing String records relocates later fields. Apply the input
         // splices at their original offsets and keep the CFB stream length
@@ -110,7 +111,16 @@ impl Caches {
             Arc::clone(stream),
             bytes.into(),
         ));
-        Ok(())
+        // The admitted stream bounds this one replacement, including
+        // workbooks larger than the default aggregate splice budget.
+        StreamSpliceLimits::new(
+            1,
+            1,
+            stream.len() as u64,
+            limits.max_physical_spans().max(stream.len().div_ceil(512)),
+            limits.max_path_bytes(),
+        )
+        .map_err(crate::cell_values::source_backed_overlay_error)
     }
 
     // The saved results belong to the same atomic change as their inputs.
