@@ -4,13 +4,24 @@ use super::{Command, ElementKind, FileFormat, Node, Out, Props, Result, children
 use crate::batch::dump::{BatchItem, trial};
 use crate::format::pptx::{TextLoss, fits_attribute, has_least_height, paragraph_props};
 use crate::{BatchMode, Key};
+use litchi_ooxml_common::mce::InScopeNamespaces;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
+mod budget;
+
 #[derive(Default)]
-pub(super) struct Tables(Vec<Entry>);
+pub(super) struct Tables(Vec<Entry>, Option<PlainGrid>);
+
+/// One previous, unformatted frame. Repeated slides can share the
+/// projection, but inherited namespace bindings must agree as well.
+struct PlainGrid {
+    xml: Vec<u8>,
+    scope: InScopeNamespaces,
+    props: Props<'static>,
+}
 
 struct Entry {
     path: String,
@@ -58,7 +69,8 @@ impl Tables {
             // A table whose formatting cannot be written still has its texts.
             for full in [true, false].into_iter().skip(usize::from(!full)) {
                 entry.loss = Loss::default();
-                entry.kept = write(out, node, slide, index, full, &mut entry.loss).unwrap_or(false);
+                entry.kept = write(out, node, slide, index, full, &mut entry.loss, &mut self.1)
+                    .unwrap_or(false);
                 if entry.kept {
                     break;
                 }
@@ -90,32 +102,43 @@ impl Tables {
         let mode = BatchMode::BestEffort;
         let stopped = true;
         let all = history::weigh(&mut out.items.iter(), trial::Replay { mode, stopped });
-        let near = history::near(all);
+        let near = history::near(all) && !history::paired_tables_fit(&out.items);
         let (mut ranks, by_rank) = self.rank(out, near);
         number(&mut out.items, &self.0);
         let mut known = out.items.len();
         let mut left = 0;
-        trial::settle(
-            FileFormat::Pptx,
-            &mut out.items,
-            &mut ranks,
-            near,
-            &history::weigh,
-            &mut |items, rank, _| {
-                if left == 0 {
-                    left = known - items.len();
-                    known = items.len();
-                }
-                match by_rank[rank as usize - 1] {
-                    (entry, false) => self.0[entry].kept = false,
-                    (entry, true) => self.0[entry].loss.alt = true,
-                }
-                left -= 1;
-                if left == 0 {
-                    number(items, &self.0);
-                }
-            },
-        );
+        let mut omit = |items: &mut Vec<BatchItem<'static>>, rank: u32, _| {
+            if left == 0 {
+                left = known - items.len();
+                known = items.len();
+            }
+            match by_rank[rank as usize - 1] {
+                (entry, false) => self.0[entry].kept = false,
+                (entry, true) => self.0[entry].loss.alt = true,
+            }
+            left -= 1;
+            if left == 0 {
+                number(items, &self.0);
+            }
+        };
+        if near
+            && out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
+            && let Some((kept, join)) = budget::prefix(&out.items, &ranks, by_rank.len())
+        {
+            trial::cut(&mut out.items, &mut ranks, kept, &mut omit);
+            if join {
+                budget::join_names(&mut out.items);
+            }
+        } else {
+            trial::settle(
+                FileFormat::Pptx,
+                &mut out.items,
+                &mut ranks,
+                near,
+                &history::weigh,
+                &mut omit,
+            );
+        }
         self.warn(out);
     }
 
@@ -325,7 +348,33 @@ fn write(
     index: usize,
     full: bool,
     flags: &mut Loss,
+    previous: &mut Option<PlainGrid>,
 ) -> Result<bool> {
+    let Some(table) = node.as_pptx() else {
+        return Ok(false);
+    };
+    // Bound both the cached bytes and the walk to the frame. A later
+    // table must never scan all preceding shapes just to test for reuse.
+    let source = table.shape().and_then(|shape| {
+        let frame = shape.view();
+        let xml = frame.xml().ok()?;
+        let offset = frame.span().ok()?.start() as usize;
+        if !(64 * 1024..=1024 * 1024).contains(&xml.len()) || offset > 64 * 1024 {
+            return None;
+        }
+        let scene = shape.scene();
+        let owner = litchi_pptx::shape::owned::raw::xml(&scene);
+        let scope = InScopeNamespaces::at_offset(owner, offset, &Default::default()).ok()?;
+        Some((xml, scope))
+    });
+    if let (Some(last), Some((xml, scope))) = (previous.as_ref(), source.as_ref())
+        && last.xml == *xml
+        && last.scope == *scope
+    {
+        out.add(slide, ElementKind::Table, last.props.clone());
+        return Ok(true);
+    }
+    let warnings = out.warnings.len();
     let mut add = out.props(
         node,
         ElementKind::Table,
@@ -341,16 +390,13 @@ fn write(
             "border.right",
         ],
     )?;
-    let Some(table) = node.as_pptx() else {
-        return Ok(false);
-    };
     let Some((rows, cols)) = table.replay_table(&mut add, full, &mut flags.style) else {
         return Ok(false);
     };
+    let mut data = String::new();
     let Some(grid) = table.dump_table_index() else {
         return Ok(false);
     };
-    let mut data = String::new();
     let plain = flags.inspect(grid.frame_reader()?, &mut data, cols);
     let loss = &mut flags.text;
     if let Some(shape) = table.shape() {
@@ -400,6 +446,21 @@ fn write(
             out.set(&format!("{path} > tr > tc"), cell.props);
         }
         add.push(Key::wire("data"), data);
+        if exact
+            && plain == Some(false)
+            && let Some((xml, scope)) = source
+            && out.items.len() == start
+            && warnings == out.warnings.len()
+            && !flags.frame
+            && !flags.alt
+            && !flags.style
+        {
+            *previous = Some(PlainGrid {
+                xml: xml.to_vec(),
+                scope,
+                props: add.clone(),
+            });
+        }
         out.add(slide, ElementKind::Table, add);
         out.items[start..].rotate_right(1);
         return Ok(true);

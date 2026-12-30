@@ -17,7 +17,7 @@ doc	docx	word-tracked-moves	4399	4ced5fc7e097b30e
 doc	docx	word-vector-diagram	27105	8de1b156d6654479
 doc	docx	word-visual-objects	152971	cf9b32e0668d0cd9
 docx	doc	word-bidi-eastasia	20992	60d305990ac362b4
-docx	doc	word-document-protection	16896	f3d4ffd70335d776
+docx	doc	word-document-protection	16896	3ad6983b8b3218d3
 docx	doc	word-embedded-fonts	16896	e2ce2f6db1df52d5
 docx	doc	word-embedded-fonts-subset	16896	b205c6e767b6dc5f
 docx	doc	word-encrypted	error	the source is encrypted and requires a password or decryption support
@@ -29,9 +29,9 @@ docx	doc	word-mailmerge-fields	20992	d4c65b773ddb0e0e
 docx	doc	word-mailmerge-source	21504	e69f697299172346
 docx	doc	word-master-document	16896	43c60520655e23d0
 docx	doc	word-math-navigation	38400	7c818ca008308c7b
-docx	doc	word-review-controls	21504	a2786b9cbe47352d
+docx	doc	word-review-controls	21504	6f09560979e723ea
 docx	doc	word-tables-layout	26112	e0f3a6f2a283a9bf
-docx	doc	word-text-structure	25088	0a53362dfee3a9a0
+docx	doc	word-text-structure	25088	4574a77bc3217d54
 docx	doc	word-tracked-moves	16896	96f6249ca7043b76
 docx	doc	word-vector-diagram	29184	99c3cb590bdf3773
 docx	doc	word-visual-objects	177664	8cb642b87693fdeb

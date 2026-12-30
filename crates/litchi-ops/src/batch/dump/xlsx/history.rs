@@ -40,6 +40,9 @@ impl Bound {
         if self.fits() {
             return Some(Modes::Both);
         }
+        if oversized_grid(&out.items) {
+            return None;
+        }
         let limit = SemanticLimits::default().max_snapshot_bytes();
         let atomic = || {
             (!self.publication && self.atomic <= limit)
@@ -64,6 +67,80 @@ impl Bound {
             (false, false) => None,
         }
     }
+}
+
+/// A lower bound for the scalar projection, even after every optional
+/// command is removed. Each address occurs once. A formatted value ends
+/// the streaming run and retains both workbook endpoints and both images
+/// of the changed sheet. Typed dates can still join a run.
+pub(super) fn oversized_grid(items: &[BatchItem<'_>]) -> bool {
+    let mut room = trial::Budget::history();
+    // The empty package retains 5,920 bytes, including a short tab name.
+    let mut book = 5800;
+    let mut pages = vec![(SHEET, 0); 2];
+    for item in items {
+        if item.kind.as_deref() == Some("sheet") {
+            // Empty sheet, catalog entry and package relationships.
+            book += 721 + Patch::sheet_entry_overhead();
+        }
+        if item.kind.is_some() {
+            continue;
+        }
+        let Some(path) = item.path.as_deref() else {
+            continue;
+        };
+        let Some(sheet) = sheet_number(path) else {
+            continue;
+        };
+        let Some((_, at)) = path.rsplit_once('/') else {
+            continue;
+        };
+        let Some(props) = &item.props else { continue };
+        let Some(((key, value), style)) = props.as_slice().split_last() else {
+            continue;
+        };
+        if !matches!(key.as_str(), "value" | "formula") {
+            continue;
+        }
+        let Ok(cell) = litchi_sheet::Cell::from_a1(at) else {
+            continue;
+        };
+        if pages.len() <= sheet {
+            pages.resize(sheet + 1, (SHEET, 0));
+        }
+        let (page, last) = &mut pages[sheet];
+        let typed = props.get(Key::wire("type")).is_some();
+        if !typed
+            && !style.is_empty()
+            && !room.take(
+                2 * (book + *page)
+                    + CHANGE
+                    + Patch::part_change_overhead("/xl/worksheets/sheet1.xml"),
+            )
+        {
+            return true;
+        }
+        let mut bytes = match value {
+            PropValue::Text(t) if !typed && key.as_str() == "value" => {
+                r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len()
+                    + Patch::inline_string_xml_len(t)
+            },
+            _ => r#"<c r=""><v>0</v></c>"#.len(),
+        } + at.len();
+        // The blank stylesheet has no font name. An explicit name
+        // therefore needs a nonzero style index, even when reused.
+        if props.get(Key::wire("font.name")).is_some() {
+            bytes += r#" s="1""#.len();
+        }
+        let row = cell.row().get() + 1;
+        if row > *last {
+            *last = row;
+            bytes += r#"<row r=""></row>"#.len() + digits(row as usize);
+        }
+        *page += bytes;
+        book += bytes;
+    }
+    false
 }
 
 #[derive(Default)]
@@ -208,6 +285,12 @@ fn cell_size(fields: Fields<'_>, at: &str, page: &mut Page) -> usize {
     let payload = match fields.split_last() {
         Some(((key, v), _)) if matches!(key.as_str(), "formula" | "value") => {
             let bytes = match v {
+                // Typed dates and errors store their text in v. Charging
+                // inline strings here repeats the extra markup at every
+                // subsequent edit of a pivot source.
+                PropValue::Text(_) if fields.iter().any(|(k, _)| k.as_str() == "type") => {
+                    r#"<c r="" t="d"><v></v></c>"#.len()
+                },
                 PropValue::Text(_) if key.as_str() == "value" => {
                     r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len()
                 },
@@ -380,6 +463,14 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                 if row {
                     rows += units;
                 }
+                if !row && props.get(Key::wire("numberformat")).is_some() {
+                    let added = styles.assign(delta, &mut 0);
+                    more += added;
+                    if added != 0 {
+                        additional +=
+                            2 * styles.bytes + Patch::part_change_overhead("/xl/styles.xml");
+                    }
+                }
                 dimensions(units, delta, row, page)
             },
             None if cell => {
@@ -449,14 +540,21 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                     Some("chart") => {
                         // The chart, its style and colour parts and the frame.
                         n += 1536;
-                        more += 12 * 1024 + 32 * len;
-                        additional += 4 * more;
+                        let series = delta
+                            .iter()
+                            .filter(|(k, _)| k.as_str().ends_with(".values"))
+                            .count();
+                        more += 12 * 1024 + 1024 * series + 32 * len;
+                        // The worksheet is already included in edit. Even
+                        // replacing every existing drawing and relationship
+                        // would retain at most the rest of the book twice.
+                        additional += 2 * book + 4 * (more + n);
                     },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,
                     _ => {},
                 }
-                if !rule {
+                if !rule && kind != Some("chart") {
                     additional += 2 * edit + 4 * n;
                 }
                 n
