@@ -528,18 +528,20 @@ impl File {
                     }));
                     continue;
                 }
-                // Isolated writes replace the preceding native comparison just
-                // like a write followed by a read. Keep the original proof and
-                // the last full publication when budgeting the next command.
-                if index > 1
+                // These isolated commands replace the preceding native comparison.
+                // DOCX dump replay prices standalone additions separately when
+                // deciding whether there is room for a final story import.
+                let replace = verb == Verb::Set
                     && matches!(
-                        (self.format(), verb),
-                        (
-                            Some(FileFormat::Xls | FileFormat::Xlsb | FileFormat::Ods),
-                            Verb::Set
-                        ) | (Some(FileFormat::Docx), Verb::Add | Verb::Move)
-                    )
-                {
+                        self.format(),
+                        Some(FileFormat::Xls | FileFormat::Xlsb | FileFormat::Ods)
+                    );
+                #[cfg(feature = "docx")]
+                let replace = replace
+                    || matches!(self, File::Docx(_))
+                        && (verb == Verb::Move
+                            || verb == Verb::Add && (lists.is_none() || item.from.is_some()));
+                if index > 1 && replace {
                     edit.batch_revision(&mut history)?;
                 } else {
                     edit.flush_pending()?;
