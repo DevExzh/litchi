@@ -135,13 +135,15 @@ impl Pptx {
         let resource = if shared.is_none() {
             let data = read_source(&src, balance.max_staged_bytes())
                 .map_err(|e| e.with_property_wire(spelling.to_owned()))?;
-            let (content_type, extension) = classify(&data).ok_or_else(|| {
-                error(
-                    Code::UnsupportedCapability,
-                    "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                )
-                .with_property_wire(spelling.to_owned())
-            })?;
+            let (content_type, extension) = classify(&data)
+                .or_else(|| litchi_ooxml_common::picture::svg_type(&data))
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+                    )
+                    .with_property_wire(spelling.to_owned())
+                })?;
             Some(litchi_pptx::media_parts::Resource::new(
                 format!("/ppt/media/image1.{extension}"),
                 content_type,
@@ -324,13 +326,15 @@ impl Pptx {
         let resource = match &src {
             Some(src) => {
                 let data = read_source(src, payload_limit)?;
-                let (content_type, extension) = classify(&data).ok_or_else(|| {
-                    error(
-                        Code::UnsupportedCapability,
-                        "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                    )
-                    .with_property_wire("src")
-                })?;
+                let (content_type, extension) = classify(&data)
+                    .or_else(|| litchi_ooxml_common::picture::svg_type(&data))
+                    .ok_or_else(|| {
+                        error(
+                            Code::UnsupportedCapability,
+                            "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+                        )
+                        .with_property_wire("src")
+                    })?;
                 Some(litchi_pptx::media_parts::Resource::new(
                     format!("/ppt/media/image1.{extension}"),
                     content_type,
@@ -405,23 +409,14 @@ fn set_drawing(
 
 impl super::Node<'_> {
     fn picture_part(&self) -> Option<litchi_opc::PackURI> {
-        use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
         let Item::Tree(tree) = self.item() else {
             return None;
         };
         if tree.kind != Kind::Picture {
             return None;
         }
-        let payload = litchi_pptx::shape::raw::payload(tree.handle.view()).ok()??;
-        let id = payload.relationship_id().ok()?;
-        let rel = self
-            .file()
-            .picture_relationships(tree.container)?
-            .get(&id)?;
-        if rel.is_external() || !matches!(rel.reltype(), IMAGE | STRICT_IMAGE) {
-            return None;
-        }
-        rel.target_partname().ok()
+        litchi_pptx::media_parts::Reference::original_picture(tree.handle.view())?
+            .target(self.file().picture_relationships(tree.container)?)
     }
 
     pub(crate) fn picture_source(&self, pictures: &mut Pictures, path: &str) -> Option<String> {
@@ -455,7 +450,8 @@ impl super::Node<'_> {
         };
         use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
-        let (mime, _) = classify(bytes)?;
+        let (mime, _) =
+            classify(bytes).or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?;
         let hash = STANDARD.encode(Sha256::digest(bytes));
         let src = if let Some(shared) = pictures.sources.get(&hash) {
             slot.clone_from(shared);

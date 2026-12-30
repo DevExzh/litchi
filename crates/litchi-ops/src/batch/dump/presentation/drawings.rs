@@ -526,7 +526,7 @@ pub(super) fn picture(
         }
     }
     if svg {
-        loss.note(node, "SVG source");
+        loss.note(node, "original SVG raster fallback");
     }
     if effects {
         loss.note(node, "unsupported effects");

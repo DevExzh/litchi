@@ -14,7 +14,7 @@ use litchi_opc::{BlobPart, PackURI};
 
 use super::{
     Edit, available_transfer_name, conformance_image_relationship, invalid,
-    remove_unreferenced_dependencies, shape_relationship_ids, transfer_reservations,
+    remove_unreferenced_dependencies, transfer_reservations,
 };
 use crate::{Error, Result};
 
@@ -127,7 +127,7 @@ impl Edit {
     /// points at a new image part holding `resource`, and the old
     /// relationship and image part are removed when nothing else uses them.
     /// Returns whether the slide changed; the picture's current bytes are an
-    /// exact no-op. Media pictures and SVG pictures are refused.
+    /// exact no-op. Media posters are refused.
     ///
     /// # Errors
     ///
@@ -185,38 +185,21 @@ impl Edit {
             ));
         }
         let span = picture.common().span()?.range(xml.len())?;
-        let fragment = &xml[span.clone()];
-        if fragment.windows(7).any(|window| window == b"svgBlip") {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedTarget,
-                "set_picture_image",
-                "an SVG picture's image is not replaced",
-            ));
-        }
-        let (tag, embed) = crate::opened::property_guard::picture_embed(xml, span.clone())?;
-        let tag = tag.start - span.start..tag.end - span.start;
-        let (value, _, _) = unqualified_attribute(&fragment[tag.clone()], &embed)
-            .ok_or_else(|| invalid("the picture's image is not embedded"))?;
-        let value = tag.start + value.start..tag.start + value.end;
-        let old_id = quick_xml::events::attributes::Attribute::from((
-            b"".as_slice(),
-            &fragment[value.clone()],
-        ))
-        .normalized_value(quick_xml::XmlVersion::Explicit1_0)
-        .map_err(|_| invalid("invalid picture relationship ID"))?
-        .into_owned();
-        let old_target = owner
-            .rels()
-            .get(&old_id)
-            .filter(|relationship| !relationship.is_external())
-            .map(litchi_opc::Relationship::target_partname)
-            .transpose()?
-            .ok_or_else(|| invalid("the picture's image relationship is missing"))?;
-        if self
-            .working
-            .get_part(&old_target)
-            .is_ok_and(|part| part.blob() == resource.data.as_slice())
-        {
+        let blip = crate::opened::property_guard::picture_source(xml, span)?;
+        let same = |id: Option<&str>, bytes: &[u8]| {
+            id.and_then(|id| owner.rels().get(id))
+                .filter(|rel| !rel.is_external())
+                .and_then(|rel| rel.target_partname().ok())
+                .and_then(|name| self.working.get_part(&name).ok())
+                .is_some_and(|part| part.blob() == bytes)
+        };
+        let svg = resource.content_type == litchi_ooxml_common::picture::SVG;
+        if if svg {
+            same(blip.svg(), resource.data.as_slice())
+                && same(blip.raster(), litchi_ooxml_common::picture::TRANSPARENT_PNG)
+        } else {
+            blip.svg().is_none() && same(blip.raster(), resource.data.as_slice())
+        } {
             return Ok(false);
         }
         let conformance = crate::media_parts::edit_conformance(
@@ -235,11 +218,15 @@ impl Edit {
         let new_id = candidate
             .get_part_mut(&selected.part_name)?
             .relate_to(&target, conformance_image_relationship(conformance));
-        let absolute = span.start + value.start..span.start + value.end;
-        let mut next = Vec::with_capacity(xml.len() + new_id.len());
-        next.extend_from_slice(&xml[..absolute.start]);
-        next.extend_from_slice(new_id.as_bytes());
-        next.extend_from_slice(&xml[absolute.end..]);
+        let preview = preview(&mut candidate, &selected.part_name, conformance, svg)?;
+        let raster = preview.as_deref().unwrap_or(&new_id);
+        let vector = svg.then_some(new_id.as_str());
+        let next = blip.replace(
+            xml,
+            raster,
+            vector,
+            conformance == crate::media_parts::Conformance::Strict,
+        );
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         if staged.len() != scene.len()
             || scene
@@ -254,25 +241,13 @@ impl Edit {
             .direct(staged.shape(key)?, "set_picture_image")?
             .span()?
             .range(next.len())?;
-        let (tag, embed) = crate::opened::property_guard::picture_embed(&next, published)?;
-        if unqualified_attribute(&next[tag.clone()], &embed).is_none_or(|(value, _, _)| {
-            &next[tag.start + value.start..tag.start + value.end] != new_id.as_bytes()
-        }) {
+        let check = crate::opened::property_guard::picture_source(&next, published)?;
+        if check.raster() != Some(raster) || check.svg() != vector {
             return Err(invalid("the picture image edit did not round-trip"));
         }
-        let retained =
-            shape_relationship_ids(&next, candidate.get_part(&selected.part_name)?.rels())?;
-        let mut roots = Vec::new();
-        {
-            let owner = candidate.get_part_mut(&selected.part_name)?;
-            owner.set_blob(next);
-            if !retained.contains(&old_id)
-                && let Some(relationship) = owner.rels_mut().remove(&old_id)
-                && !relationship.is_external()
-            {
-                roots.push(relationship.target_partname()?);
-            }
-        }
+        let owner = candidate.get_part_mut(&selected.part_name)?;
+        let roots = super::picture_fill::retire_images(owner, xml, &next, &mut std::iter::empty())?;
+        owner.set_blob(next);
         remove_unreferenced_dependencies(&mut candidate, roots)?;
         self.working = candidate;
         self.note_scene_read(&selected.part_name);
@@ -464,4 +439,25 @@ impl Edit {
         self.note_scene_read(&selected.part_name);
         Ok(true)
     }
+}
+
+/// A new SVG can share the same transparent preview as earlier ones.
+pub(super) fn preview(
+    package: &mut litchi_opc::OpcPackage,
+    owner: &PackURI,
+    conformance: crate::media_parts::Conformance,
+    svg: bool,
+) -> Result<Option<String>> {
+    if !svg {
+        return Ok(None);
+    }
+    let name = super::picture_fill::embed_image(
+        package,
+        litchi_ooxml_common::picture::TRANSPARENT_PNG,
+        Some(&crate::ImageFormat::Png),
+    )?;
+    Ok(Some(package.get_part_mut(owner)?.relate_to(
+        &name.relative_ref(owner.base_uri()),
+        conformance_image_relationship(conformance),
+    )))
 }

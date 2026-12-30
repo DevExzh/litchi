@@ -1601,7 +1601,17 @@ impl Edit {
         let relationship_id = candidate
             .get_part_mut(&selected.part_name)?
             .relate_to(&target, conformance_image_relationship(conformance));
-        let fragment = picture_fragment(name, bounds, shape_id, &relationship_id, conformance);
+        let svg =
+            candidate.get_part(&part_name)?.content_type() == litchi_ooxml_common::picture::SVG;
+        let preview = picture::preview(&mut candidate, &selected.part_name, conformance, svg)?;
+        let fragment = picture_fragment(
+            name,
+            bounds,
+            shape_id,
+            &relationship_id,
+            preview.as_deref(),
+            conformance,
+        );
         let xml = super::xml::append_shape_with_limit(
             candidate.get_part(&selected.part_name)?.blob(),
             fragment.as_bytes(),
@@ -4020,13 +4030,23 @@ fn picture_fragment(
     name: &str,
     bounds: (i64, i64, i64, i64),
     shape_id: u32,
-    relationship_id: &str,
+    source: &str,
+    preview: Option<&str>,
     conformance: crate::media_parts::Conformance,
 ) -> String {
+    let relationship_id = preview.unwrap_or(source);
+    let end = if preview.is_some() {
+        format!(
+            ">{}</a:blip>",
+            litchi_ooxml_common::picture::extension_list(source)
+        )
+    } else {
+        "/>".into()
+    };
     let (pml, dml, rel) = conformance_namespaces(conformance);
     let (x, y, width, height) = bounds;
     format!(
-        "<p:pic xmlns:p=\"{pml}\" xmlns:a=\"{dml}\" xmlns:r=\"{rel}\"><p:nvPicPr><p:cNvPr id=\"{shape_id}\" name=\"{}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{relationship_id}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
+        "<p:pic xmlns:p=\"{pml}\" xmlns:a=\"{dml}\" xmlns:r=\"{rel}\"><p:nvPicPr><p:cNvPr id=\"{shape_id}\" name=\"{}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{relationship_id}\"{end}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
         litchi_drawingml::lexical::escape_attribute(name)
     )
 }
