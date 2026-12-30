@@ -359,6 +359,15 @@ fn changing_the_run_before_a_field_moves_only_that_field() {
 }
 
 #[test]
+fn unsupported_cell_properties_keep_their_reason_and_spelling() {
+    let src=br"{\rtf1\trowd\cellx1000\pard\intbl A{\revised\revauth0 new}{\deleted\revauthdel0 old} z\cell\row}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    let e = f.set(RUN, Props::from_wire([("TeXt", "New")])).unwrap_err();
+    assert!(e.message().contains("tracked"), "{}", e.message());
+    assert_eq!(e.property_wire(), Some("TeXt"));
+}
+
+#[test]
 fn removing_a_paragraph_preserves_the_preceding_cell_word() {
     let f = open_bytes(
         include_bytes!(

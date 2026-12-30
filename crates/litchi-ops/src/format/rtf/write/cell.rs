@@ -160,15 +160,10 @@ pub(super) fn edit(
         Ok((super::publish_format(file, result, limits)?, added))
     };
     apply().map_err(|error| {
-        if error.code()==Code::UnsupportedCapability
-            && error.property_wire().is_none()
-            && let Some((key,_))=props.and_then(|p|p.iter().next())
-        {
-            return super::appearance::unsupported(
-                key.as_str(),
-                "cannot isolate this RTF cell safely. Edit its text as a whole or save the table in Word",
-            );
+        if error.code() != Code::UnsupportedCapability || error.property_wire().is_some() {
+            return error;
         }
-        error
+        let key = props.and_then(|p| p.iter().next()).map(|(k, _)| k.as_str());
+        super::scripts::named_refusal(key, error)
     })
 }
