@@ -426,3 +426,26 @@ fn batch_sort_warns_when_using_the_pre_edit_key_without_publishing_it() {
         );
     }
 }
+
+#[test]
+fn a_second_sort_uses_the_saved_key_of_the_moved_formula() {
+    let input = sheet(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>1.5</v></c></row>
+       <row r="2"><c r="A2"><v>1</v></c><c r="B2"><f>ROW(A2)</f><v>2</v></c></row>"#,
+        "",
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let out = input
+            .batch([set("/Sheet1/A1:B2", "A"), set("/Sheet1/A1:B2", "B")], mode)
+            .unwrap();
+        let ItemResult::Applied(second) = &out.value()[1] else {
+            panic!("sort failed")
+        };
+        assert_eq!(second.warnings.len(), 1);
+        assert_eq!(
+            read(out.file(), "/Sheet1/A1", "value").as_deref(),
+            Some("2")
+        );
+        assert_eq!(read(out.file(), "/Sheet1/B2", "cachedValue"), None);
+    }
+}

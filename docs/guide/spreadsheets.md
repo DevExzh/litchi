@@ -325,7 +325,8 @@ cached result, recalculate and save the workbook before sorting.
 
 If an earlier command in the same batch cleared a key's result, the sort
 can use the value saved at the start of the batch for the same formula
-at the same cell. Litchi warns when this happens. The result stays cleared.
+at the same cell. If the previous sort moved that cell, its saved key follows
+the row. Litchi warns when it uses a saved key. The result stays cleared.
 To order rows by the updated values, recalculate before sorting.
 
 Values, styles, notes, comment threads, hyperlinks and

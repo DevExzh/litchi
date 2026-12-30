@@ -26,6 +26,8 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
+pub(crate) type SortSource = (Xlsx, xlsx::sort::BatchKeys);
+
 /// Complete result of one XLSX cell operation.
 ///
 /// The native source and target snapshots remain alongside the native patch;
@@ -380,7 +382,7 @@ impl Xlsx {
         target: TargetArg<'_>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
-        prior: Option<(&Self, (&mut Vec<Error>, usize))>,
+        prior: Option<(&mut SortSource, (&mut Vec<Error>, usize))>,
     ) -> Result<Commit> {
         if self.signature() == super::Signature::Signed {
             self.check_source_for_replay()?;
@@ -415,7 +417,7 @@ impl Xlsx {
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
-        prior: Option<(&Self, (&mut Vec<Error>, usize))>,
+        prior: Option<(&mut SortSource, (&mut Vec<Error>, usize))>,
     ) -> Result<Commit> {
         let props = Props::from_props(props)?;
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
@@ -3935,6 +3937,8 @@ mod tests {
     use crate::props::Props;
     use crate::transaction::SemanticLimits;
     use crate::value::Scalar;
+
+    pub(crate) type SortSource = (Xlsx, xlsx::sort::BatchKeys);
     use litchi_xlsx as xlsx;
 
     #[test]

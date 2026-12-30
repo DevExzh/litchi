@@ -284,3 +284,28 @@ mod tests {
         );
     }
 }
+
+/// Transient key origins for consecutive sorts in a command list.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct BatchKeys {
+    pub used: Option<crate::Address>,
+    pub(crate) permutation: Option<std::sync::Arc<(usize, crate::Rect, Vec<u32>)>>,
+}
+
+impl BatchKeys {
+    pub(crate) fn source(
+        &self,
+        sheet: usize,
+        cell: crate::Address,
+    ) -> crate::Result<crate::Address> {
+        if let Some((tab, area, rows)) = self.permutation.as_deref()
+            && sheet == *tab
+            && area.contains(cell)
+        {
+            let row = rows[(cell.row().get() - area.start().row().get()) as usize];
+            return Ok(crate::Address::at(row, cell.column().get())?);
+        }
+        Ok(cell)
+    }
+}

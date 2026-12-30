@@ -77,7 +77,7 @@ impl Order {
         area: Rect,
         keys: &[Key],
         system: DateSystem,
-        prior: Option<(&crate::Package, &mut Option<Address>)>,
+        prior: Option<(&crate::Package, &mut crate::sort::BatchKeys)>,
     ) -> Result<Self> {
         let mut previous = prior
             .map(|(book, used)| {
@@ -110,14 +110,33 @@ impl Order {
                 if !hidden[i] {
                     values[i] = match rank(cell, value, system) {
                         Err(Error::UncalculatedSortKey(_))
-                            if let Some((Some(old), used)) = &mut previous
-                                && let Cell::Formula(now) = value
-                                && let Some(entry) = old.store()?.entry(cell)
-                                && let Cell::Formula(before) = &entry.cell
-                                && now.text() == before.text()
-                                && now.kind() == before.kind() =>
+                            if let Some((Some(old), context)) = &mut previous
+                                && let Cell::Formula(now) = value =>
                         {
-                            used.get_or_insert(cell);
+                            let from = context.source(sheet.position(), cell)?;
+                            let entry = old
+                                .store()?
+                                .entry(from)
+                                .ok_or(Error::UncalculatedSortKey(cell))?;
+                            let Cell::Formula(before) = &entry.cell else {
+                                return Err(Error::UncalculatedSortKey(cell));
+                            };
+                            let same = if from == cell {
+                                now.text() == before.text()
+                            } else {
+                                now.text()
+                                    == crate::raw::formula::translate(
+                                        before.text(),
+                                        from.row().get(),
+                                        0,
+                                        cell.row().get(),
+                                        0,
+                                    )
+                            };
+                            if !same || now.kind() != before.kind() {
+                                return Err(Error::UncalculatedSortKey(cell));
+                            }
+                            context.used.get_or_insert(cell);
                             rank(cell, &entry.cell, system)?
                         },
                         other => other?,

@@ -93,7 +93,7 @@ impl Package {
         keys: &[Key],
         header: Option<bool>,
         options: EditOptions,
-        prior: Option<(&Package, &mut Option<Address>)>,
+        prior: Option<(&Package, &mut crate::sort::BatchKeys)>,
     ) -> Result<(crate::opc::Commit, bool)> {
         let mut staged = Staged::new_with_options(self, "sort", options)?;
         let skipped = self.apply_sort(&mut staged, position, range, keys, header, prior)?;
@@ -107,7 +107,7 @@ impl Package {
         range: Option<Rect>,
         keys: &[Key],
         header: Option<bool>,
-        prior: Option<(&Package, &mut Option<Address>)>,
+        prior: Option<(&Package, &mut crate::sort::BatchKeys)>,
     ) -> Result<bool> {
         let uri = staged.worksheet(position)?;
         let book = self.workbook_ref();
@@ -192,7 +192,14 @@ impl Package {
                 return Err(refused("cannot sort a pivot table result"));
             }
         }
-        let order = Order::new(&sheet, area, keys, book.date_system(), prior)?;
+        let mut prior = prior;
+        let order = Order::new(
+            &sheet,
+            area,
+            keys,
+            book.date_system(),
+            prior.as_mut().map(|(p, context)| (*p, &mut **context)),
+        )?;
         if same.is_some() && !order.changed() {
             return Ok(false);
         }
@@ -233,6 +240,11 @@ impl Package {
                     order.destination(row)
                 }),
             )?;
+            if let Some((_, context)) = prior {
+                // Preserve the exact permutation used by the worksheet writer.
+                // Keys move with their formula even when the text is translated.
+                context.permutation = Some(std::sync::Arc::new((position, area, order.sources)));
+            }
         }
         Ok(skipped)
     }

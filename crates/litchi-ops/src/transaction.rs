@@ -624,7 +624,7 @@ struct Savepoint {
 /// Reads observe successful changes staged so far.
 pub struct Edit {
     #[cfg(feature = "xlsx")]
-    sort_source: Option<crate::format::xlsx::Xlsx>,
+    sort_source: Option<crate::format::xlsx::write::SortSource>,
     #[cfg(feature = "ppt")]
     ppt_removals: Option<Box<litchi_ppt::package::edit::SlideRemovals>>,
     identity: Arc<()>,
@@ -763,7 +763,7 @@ impl File {
             let mut edit = Edit {
                 #[cfg(feature = "xlsx")]
                 sort_source: match self {
-                    File::Xlsx(handle) => Some(handle.clone()),
+                    File::Xlsx(handle) => Some((handle.clone(), Default::default())),
                     _ => None,
                 },
                 identity: Arc::clone(&identity),
@@ -1025,7 +1025,7 @@ impl Edit {
             #[cfg(feature = "ppt")]
             let removals = self.ppt_removals.take();
             #[cfg(feature = "xlsx")]
-            let sort_source = self.sort_source.clone();
+            let mut sort_source = self.sort_source.clone();
             let result = self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
@@ -1060,10 +1060,7 @@ impl Edit {
                         target,
                         props,
                         &operation_limits,
-                        sort_source
-                            .as_ref()
-                            .zip(_warnings)
-                            .filter(|(_, (_, index))| *index > 0),
+                        sort_source.as_mut().zip(_warnings),
                     )?,
                     (),
                 ),
@@ -1135,6 +1132,10 @@ impl Edit {
                 #[allow(unreachable_patterns)]
                 _ => Err(pending()),
             });
+            #[cfg(feature = "xlsx")]
+            if result.is_ok() {
+                self.sort_source = sort_source;
+            }
             #[cfg(feature = "ppt")]
             {
                 self.ppt_removals = removals;
