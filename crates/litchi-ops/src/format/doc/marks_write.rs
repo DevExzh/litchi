@@ -285,6 +285,8 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "table",
                 "row",
                 "cell",
+                "comment",
+                "comments",
                 "footnote",
                 "header",
                 "footer",
@@ -345,6 +347,9 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
+        if kind == Kind::Comment {
+            return super::edit::comments::set(&node, props, limits).map(Some);
+        }
         if matches!(kind, Kind::Header | Kind::Footer) {
             return super::edit::headers::set(&node, props, limits).map(Some);
         }
@@ -846,6 +851,9 @@ impl Doc {
             return super::edit::story_text::remove(&node, limits).map(Some);
         }
         let mut edit = match node.element_kind() {
+            Kind::Comment | Kind::Comments => {
+                return super::edit::comments::remove(&node, limits).map(Some);
+            },
             Kind::Table | Kind::Row | Kind::Cell | Kind::Column => {
                 return table::rows::remove(&node, limits).map(Some);
             },
