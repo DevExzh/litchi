@@ -4,6 +4,7 @@ mod cells;
 pub(super) mod compatibility;
 pub(super) mod external;
 mod insert;
+mod moves;
 mod resize;
 mod rows;
 mod width;

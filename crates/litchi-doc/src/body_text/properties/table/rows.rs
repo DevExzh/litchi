@@ -8,7 +8,7 @@ use crate::tracked_revision::{RevisionEditor, Splices, StorySlot, StoryText};
 use crate::{CpRange, Row, Table};
 use litchi_core::Position;
 
-fn check_merge(row: &Row) -> Result<()> {
+pub(super) fn check_merge(row: &Row) -> Result<()> {
     if row.cells_slice().iter().any(|c| {
         c.vertical_merge_status()
             .is_some_and(|s| s != VerticalMergeStatus::None)
@@ -76,7 +76,7 @@ impl Edit {
         Ok(r)
     }
 
-    fn check_row_content(&self, range: CpRange) -> Result<()> {
+    pub(super) fn check_row_content(&self, range: CpRange) -> Result<()> {
         self.check_row_boundaries(range)?;
         self.refuse_tracked(range.start, range.end)
     }
@@ -127,7 +127,7 @@ impl Edit {
         };
         if self
             .editor
-            .exposes_nested_table(range)
+            .exposes_nested_table(range.start, range.end)
             .map_err(Error::Invalid)?
         {
             return Err(Error::Refused(Refusal::NestedTable));
@@ -142,14 +142,11 @@ impl Edit {
         self.remove_table_rows(std::slice::from_ref(row))
     }
 
-    pub(crate) fn insert_table_row(
-        &mut self,
-        table: &Table,
+    pub(super) fn row_insertion<'t>(
+        &self,
+        table: &'t Table,
         position: Position,
-        copy: Option<&Row>,
-        cells: &[&str],
-        values: &[TableValue],
-    ) -> Result<()> {
+    ) -> Result<(&'t Row, u32)> {
         let rows = table.iter_rows().as_slice();
         let (template, at) = match rows.get(position.get()) {
             Some(row) => (row, self.row_range(row)?.start),
@@ -166,19 +163,34 @@ impl Edit {
         }) {
             return Err(Error::Refused(Refusal::VerticallyMergedRow));
         }
+        Ok((template, at))
+    }
+
+    pub(crate) fn insert_table_row(
+        &mut self,
+        table: &Table,
+        position: Position,
+        copy: Option<&Row>,
+        cells: &[&str],
+        values: &[TableValue],
+    ) -> Result<()> {
+        let (template, at) = self.row_insertion(table, position)?;
         let insertion = CpRange { start: at, end: at };
         self.check_row_content(insertion)?;
         let source = copy.unwrap_or(template);
         check_template(source)?;
         let r = self.row_range(source)?;
-        let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
+        let mut editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         let text = if copy.is_some() {
             if !cells.is_empty() {
                 return Err(INVALID);
             }
             self.ensure_replacement_capacity(r.len() as usize)?;
             self.check_row_content(r)?;
-            editor.capture_row(r).map_err(stories::anchored)?
+            let mut text = editor.capture_row(r).map_err(stories::anchored)?;
+            let mark = template.cp_range().ok_or(COMPLEX)?.end - 1;
+            external::place_row(&mut editor, &mut text, r.end - 1, mark)?;
+            text
         } else {
             self.refuse_tracked(r.start, r.end)?;
             self.new_row_text(source, r, cells)?
