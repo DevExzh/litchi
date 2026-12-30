@@ -160,10 +160,13 @@ impl Grid<'_> {
                 (Some(from), Some(to.saturating_add(u32::from(to > from))))
             },
         };
-        if rows && (cut.is_some_and(|i| i >= total) || put.is_some_and(|i| i > total))
-            || !rows && matches!(action, Action::Insert(_)) && total >= MAX_COLUMNS
-        {
+        if rows && (cut.is_some_and(|i| i >= total) || put.is_some_and(|i| i > total)) {
             return invalid("ODS line edit exceeds the grid");
+        }
+        if let Action::Insert(at) = action
+            && total >= MAX_COLUMNS
+        {
+            self.reserve(runs, MAX_COLUMNS - 1, at, edits)?;
         }
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
         let fragment =
@@ -227,9 +230,14 @@ impl Grid<'_> {
             } else {
                 let n = at - r.first;
                 let inner = nested(s, &mut edits[..refs]);
-                let text = fragment(r, n, inner, true)?
-                    + &data
-                    + &fragment(r, r.repeat - n, inner, false)?;
+                let mut text = fragment(r, n, inner, true)? + &data;
+                let mut end = r.first + r.repeat;
+                if matches!(action, Action::Insert(_)) {
+                    end = end.min(MAX_COLUMNS - 1);
+                }
+                if at < end {
+                    text.push_str(&fragment(r, end - at, inner, false)?);
+                }
                 consume(inner);
                 put_lines(edits, s.start..s.end, text)?;
             }

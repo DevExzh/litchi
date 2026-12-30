@@ -16,6 +16,7 @@ mod columns;
 mod database;
 mod insert;
 mod merges;
+mod padding;
 mod parts;
 mod pictures;
 mod references;
@@ -590,6 +591,12 @@ pub(in crate::advanced) fn shift(
         Action::Remove(at)
     };
     let (mut edits, covered) = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
+    let refs = edits.len();
+    if let [row] = added
+        && row.repeat() == 1
+    {
+        grid.reserve(&rows, MAX_ROWS - 1, at, &mut edits)?;
+    }
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     // A database may extend far beyond the last materialized row.
     if at >= total && (at > total || insert.is_none()) {
@@ -634,7 +641,7 @@ pub(in crate::advanced) fn shift(
                     && super::is_element(prev, crate::advanced::TEXT, "soft-page-break")
             })
             .map_or(s.start, |prev| prev.start);
-        let inner = columns::nested(s, &mut edits);
+        let inner = columns::nested(s, &mut edits[..refs]);
         let repeat = |n, keep| grid.fragment(run, n, "table:number-rows-repeated", inner, keep);
         if let Some(mut data) = insert {
             if filtered(xml, s)? && data == sf::row_markup(1, &[], "", None) {
@@ -645,7 +652,7 @@ pub(in crate::advanced) fn shift(
                 );
             }
             data = covered.row(at, data)?;
-            if run.repeat < MAX_ROWS && data == repeat(1, true)? {
+            if run.first + run.repeat < MAX_ROWS && data == repeat(1, true)? {
                 markup = repeat(run.repeat + 1, true)?;
                 columns::consume(inner);
                 s.start..s.end
@@ -655,7 +662,10 @@ pub(in crate::advanced) fn shift(
             } else {
                 markup = repeat(at - run.first, true)?;
                 markup.push_str(&data);
-                markup.push_str(&repeat(run.repeat - (at - run.first), false)?);
+                let end = (run.first + run.repeat).min(MAX_ROWS - 1);
+                if at < end {
+                    markup.push_str(&repeat(end - at, false)?);
+                }
                 columns::consume(inner);
                 s.start..s.end
             }

@@ -714,7 +714,9 @@ pub(crate) fn edit_logical_rows(
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
     let wrapped = xml[spans[table].start..spans[table].tag_end].starts_with("<table:table")
-        && (package.package().has_file("settings.xml")?
+        && (sheet_model.logical_row_count().saturating_add(edits.len())
+            > crate::worksheet::validation::MAX_LOGICAL_ROWS
+            || package.package().has_file("settings.xml")?
             || package.package().has_file("styles.xml")?
             || spans
                 .iter()

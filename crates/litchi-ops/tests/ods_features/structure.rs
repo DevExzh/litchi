@@ -276,3 +276,6 @@ fn disjoint_merges_keep_separate_covered_runs_in_a_batch() {
         }));
     }
 }
+
+#[path = "structure/padding.rs"]
+mod padding;

@@ -34,7 +34,7 @@ pub(super) fn batch(
         if !matches!(added.as_slice(),[r] if r==&crate::Row::new())
             || index < previous
             || index > total.saturating_add(count)
-            || total.saturating_add(count) >= MAX_ROWS
+            || index >= MAX_ROWS
         {
             return invalid("ODS bulk insert requires ordered blank rows inside the grid");
         }
@@ -47,6 +47,8 @@ pub(super) fn batch(
     }
     let (mut edits, covered) = grid.plan_with_rows(Change::InsertRows(&at), &[])?;
     let refs = edits.len();
+    let keep = MAX_ROWS - at.len() as u32;
+    grid.reserve(&rows, keep, at.last().copied().unwrap_or(0), &mut edits)?;
     let mut rest = &at[..];
     for r in rows {
         let Some(&first) = rest.first() else {
@@ -94,7 +96,9 @@ pub(super) fn batch(
             cuts = &cuts[count..];
             start = cut;
         }
-        bounded_append(&mut text, &piece(start, end)?, max)?;
+        if start < end.min(keep) {
+            bounded_append(&mut text, &piece(start, end.min(keep))?, max)?;
+        }
         super::columns::consume(inner);
         put_lines(&mut edits, s.start..s.end, text)?;
     }
