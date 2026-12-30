@@ -15,7 +15,7 @@
 mod picture;
 mod scan;
 pub use picture::source::DrawingSource;
-pub use picture::{Effects, Gradient, PictureFormat, format_picture, format_shape};
+pub use picture::{Effects, Gradient, PictureFormat, format_picture, format_shape, replace_source};
 use scan::scan;
 
 use std::fmt::{self, Write as _};
@@ -1203,6 +1203,7 @@ fn write_picture_xml<W: fmt::Write>(
     spec: &PictureSpec,
     id: u32,
     relationship_id: &str,
+    svg: Option<&str>,
 ) -> Result<()> {
     spec.placement.validate()?;
     check_text(&spec.name, "name")?;
@@ -1221,9 +1222,16 @@ fn write_picture_xml<W: fmt::Write>(
         "<xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r=\"{RELATIONSHIP_NS}\" r:embed=\""
     );
     escaped(out, relationship_id)?;
+    if let Some(svg) = svg {
+        put(out, "\">")?;
+        put(out, svg)?;
+        put(out, "</a:blip>")?;
+    } else {
+        put(out, "\"/>")?;
+    }
     put(
         out,
-        "\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>",
+        "<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>",
     )?;
     xfrm(out, spec.placement, rotation, spec.flip_h, spec.flip_v);
     put(
@@ -1759,12 +1767,25 @@ pub fn picture_fragment(
     relationship_id: &str,
     limits: &Limits,
 ) -> Result<String> {
+    picture_with_preview(spec, id, relationship_id, None, limits)
+}
+
+/// Like [`picture_fragment`], with a second relationship for an SVG's PNG fallback.
+pub fn picture_with_preview(
+    spec: &PictureSpec,
+    id: u32,
+    source: &str,
+    preview: Option<&str>,
+    limits: &Limits,
+) -> Result<String> {
     let limits = limits.validate()?;
+    let relationship_id = preview.unwrap_or(source);
+    let svg = preview.map(|_| litchi_ooxml_common::picture::extension_list(source));
     let mut measured = LengthWriter::default();
-    write_picture_xml(&mut measured, spec, id, relationship_id)?;
+    write_picture_xml(&mut measured, spec, id, relationship_id, svg.as_deref())?;
     limits.drawing_bytes(measured.length)?;
     let mut fragment = String::with_capacity(measured.length);
-    write_picture_xml(&mut fragment, spec, id, relationship_id)?;
+    write_picture_xml(&mut fragment, spec, id, relationship_id, svg.as_deref())?;
     debug_assert_eq!(fragment.len(), measured.length);
     Ok(fragment)
 }

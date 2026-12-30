@@ -9,7 +9,7 @@ use litchi_opc::package::BlobChange;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
-static EXTENSIONS: [&str; 5] = ["png", "jpeg", "gif", "bmp", "tiff"];
+static EXTENSIONS: [&str; 6] = ["png", "jpeg", "gif", "bmp", "tiff", "svg"];
 
 struct Anchor {
     span: Range<usize>,
@@ -34,7 +34,7 @@ pub struct Batch {
     rels: litchi_opc::Relationships,
     changes: Vec<BlobChange>,
     media: HashSet<String>,
-    next_media: [usize; 5],
+    next_media: [usize; 6],
     references: HashMap<String, usize>,
     owners: HashMap<String, usize>,
     bytes: usize,
@@ -92,7 +92,7 @@ impl Edit {
             next_rel: 1,
             rels: rels.clone(),
             changes: Vec::new(),
-            next_media: [1; 5],
+            next_media: [1; 6],
             media: self
                 .staged
                 .opc()
@@ -211,10 +211,30 @@ impl Batch {
     #[inline(never)]
     pub fn add_picture(&mut self, spec: &PictureSpec) -> Result<usize> {
         objects::check_picture(spec, &self.limits)?;
-        let ext = &spec.extension;
+        let id = self.image_part(&spec.extension, &spec.content_type, &spec.image)?;
+        let preview = if spec.content_type == litchi_ooxml_common::picture::SVG {
+            Some(self.image_part(
+                "png",
+                "image/png",
+                litchi_ooxml_common::picture::TRANSPARENT_PNG,
+            )?)
+        } else {
+            None
+        };
+        let fragment = objects::picture_with_preview(
+            spec,
+            self.next_id(),
+            &id,
+            preview.as_deref(),
+            &self.limits,
+        )?;
+        self.append(ElementKind::Picture, spec.placement, fragment)
+    }
+
+    fn image_part(&mut self, ext: &str, mime: &str, data: &[u8]) -> Result<String> {
         let bucket = EXTENSIONS
             .iter()
-            .position(|s| s == ext)
+            .position(|s| *s == ext)
             .ok_or_else(unsupported_drawing)?;
         let cursor = &mut self.next_media[bucket];
         let name = loop {
@@ -233,7 +253,6 @@ impl Batch {
             }
         };
         let media = PackURI::new(name).map_err(|_| unsupported_drawing())?;
-        let object_id = self.next_id();
         let id = loop {
             let id = format!("rId{}", self.next_rel);
             self.next_rel += 1;
@@ -241,7 +260,6 @@ impl Batch {
                 break id;
             }
         };
-        let fragment = objects::picture_fragment(spec, object_id, &id, &self.limits)?;
         self.rels.add_relationship(
             if self.strict {
                 rt::STRICT_IMAGE
@@ -250,13 +268,13 @@ impl Batch {
             }
             .to_owned(),
             media.relative_ref(self.drawing.base_uri()),
-            id,
+            id.clone(),
             false,
         );
-        let image = BlobPart::new(media.clone(), spec.content_type.clone(), spec.image.clone());
+        let image = BlobPart::new(media.clone(), mime.to_owned(), data.to_vec());
         self.changes.push(BlobChange::Put(Box::new(image)));
         self.owners.insert(media.as_str().to_owned(), 1);
-        self.append(ElementKind::Picture, spec.placement, fragment)
+        Ok(id)
     }
 
     // Give the existing anchor writers a single-object part. Names on the

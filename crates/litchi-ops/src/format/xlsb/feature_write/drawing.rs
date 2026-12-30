@@ -60,13 +60,15 @@ fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
 
 fn image_source(src: &str, staged: usize) -> Result<(Vec<u8>, &'static str, &'static str)> {
     let image = read_source(src, staged)?;
-    let (content_type, extension) = classify(&image).ok_or_else(|| {
-        error(
-            Code::UnsupportedCapability,
-            "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-        )
-        .with_property_wire("src")
-    })?;
+    let (content_type, extension) = classify(&image)
+        .or_else(|| litchi_ooxml_common::picture::svg_type(&image))
+        .ok_or_else(|| {
+            error(
+                Code::UnsupportedCapability,
+                "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+            )
+            .with_property_wire("src")
+        })?;
     Ok((image, content_type, extension))
 }
 
@@ -571,7 +573,7 @@ impl Xlsb {
                     .id
                     .ok_or_else(|| invalid("src", "the picture has no drawing ID"))?;
                 edit.replace_image(sheet, id, bytes, content_type, extension)
-                    .map_err(|e| authored(e).with_property_wire("src"))?;
+                    .map_err(|e| effects::spelled(authored(e).with_property_wire("src"), props))?;
             }
             if change != Change::default() {
                 edit.set(sheet, kind, feature.index as usize, &change)

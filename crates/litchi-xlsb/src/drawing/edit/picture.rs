@@ -77,6 +77,43 @@ impl Edit {
         }
         let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
         let part = package.get_part(&drawing)?;
+        if content_type == litchi_ooxml_common::picture::SVG
+            || memchr::memmem::find(part.blob(), b"svgBlip").is_some()
+        {
+            let elements = self.elements(sheet)?;
+            let mut pictures = elements
+                .iter()
+                .filter(|e| e.kind == ElementKind::Picture)
+                .enumerate()
+                .filter(|(_, e)| e.id == Some(id));
+            let (index, picture) = pictures.next().ok_or_else(unsupported_drawing)?;
+            if id == 0 || pictures.next().is_some() {
+                return Err(unsupported_drawing());
+            }
+            let old = litchi_opc::PackURI::new(
+                &picture.image.as_ref().ok_or_else(unsupported_drawing)?.part,
+            )
+            .map_err(|_| unsupported_drawing())?;
+            let preview = (content_type == litchi_ooxml_common::picture::SVG)
+                .then(|| self.staged.free_name("/xl/media/image", ".png"))
+                .transpose()?;
+            let media = self
+                .staged
+                .free_name("/xl/media/image", &format!(".{extension}"))?;
+            let touched = objects::replace_source(
+                self.staged.opc_mut()?,
+                &drawing,
+                index,
+                &old,
+                BlobPart::new(media, content_type.to_owned(), image),
+                preview,
+            )
+            .map_err(format_error)?;
+            for name in &touched {
+                self.staged.touch(name);
+            }
+            return Ok(!touched.is_empty());
+        }
         let (relationship, shared) = drawing_layout(part.blob(), &limits, false)?
             .picture_relationship(id)
             .map_err(|_error| unsupported_drawing())?;

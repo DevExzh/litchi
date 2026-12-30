@@ -95,13 +95,15 @@ impl Xlsx {
             error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
         })?;
         let image = read_source(&src, limits.max_staged_bytes())?;
-        let (content_type, extension) = classify(&image).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-            )
-            .with_property_wire("src")
-        })?;
+        let (content_type, extension) = classify(&image)
+            .or_else(|| litchi_ooxml_common::picture::svg_type(&image))
+            .ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+                )
+                .with_property_wire("src")
+            })?;
         let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
             geometry.mode = Some("twocell".to_owned());
             geometry.placement(None, [0, 0, 5, 5])?

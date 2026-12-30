@@ -445,7 +445,7 @@ impl Xlsx {
                 content_type,
                 extension,
             )
-            .map_err(|failure| authored(failure).with_property_wire("src"))?;
+            .map_err(|failure| spelled(authored(failure).with_property_wire("src"), props))?;
         }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
@@ -534,13 +534,15 @@ fn assignment(
                         .with_property_wire("src")
                 })?;
                 let bytes = read_source(&src, limits.max_staged_bytes())?;
-                let (content_type, extension) = classify(&bytes).ok_or_else(|| {
-                    error(
-                        Code::UnsupportedCapability,
-                        "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                    )
-                    .with_property_wire("src")
-                })?;
+                let (content_type, extension) = classify(&bytes)
+                    .or_else(|| litchi_ooxml_common::picture::svg_type(&bytes))
+                    .ok_or_else(|| {
+                        error(
+                            Code::UnsupportedCapability,
+                            "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
+                        )
+                        .with_property_wire("src")
+                    })?;
                 image = Some((bytes, content_type, extension));
             },
             "flipBoth" => {

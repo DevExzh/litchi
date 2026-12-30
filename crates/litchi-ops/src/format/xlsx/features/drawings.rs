@@ -46,20 +46,44 @@ impl Node<'_> {
                 continue;
             };
             if picture {
-                let Some(image) = e.image else {
+                let Some(path) = e.original_image_part() else {
                     pictures = true;
                     continue;
                 };
                 // An add needs its own bytes. Never expand a shared media
                 // part once per anchor or read a large part just to warn.
-                let size = usize::try_from(image.size).unwrap_or(usize::MAX);
-                if size.saturating_add(*bytes) > 4 * 1024 * 1024
-                    || !media.insert(image.part.clone())
-                {
+                let size = e
+                    .image
+                    .as_ref()
+                    .filter(|i| i.part == path)
+                    .map(|i| i.size)
+                    .or_else(|| {
+                        let uri = PackURI::new(path).ok()?;
+                        match &self.file().0.owner {
+                            XlsxOwner::Source(book) => book
+                                .source_backed_package()
+                                .ok()?
+                                .part(&uri)
+                                .ok()?
+                                .declared_uncompressed_size()
+                                .ok(),
+                            XlsxOwner::Eager(book) => u64::try_from(
+                                eager
+                                    .get_or_init(|| book.clone().into_plain_opc())
+                                    .part_metadata(&uri)?
+                                    .payload_len()
+                                    .ok()?,
+                            )
+                            .ok(),
+                        }
+                    })
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(usize::MAX);
+                if size.saturating_add(*bytes) > 4 * 1024 * 1024 || !media.insert(path.to_owned()) {
                     pictures = true;
                     continue;
                 }
-                let Some((src, _)) = self.part_uri(&image.part, &eager, None) else {
+                let Some((src, _)) = self.part_uri(path, &eager, None) else {
                     pictures = true;
                     continue;
                 };
@@ -168,7 +192,11 @@ impl Node<'_> {
             use super::super::feature_write::{classify, ole};
             let mut protected = false;
             let mime = match attachment {
-                None => classify(bytes)?.0,
+                None => {
+                    classify(bytes)
+                        .or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?
+                        .0
+                },
                 Some((_, true)) => ole::preview(bytes)?.0,
                 Some((part, false)) => {
                     if !crate::format::embedded::admits(part.name.ext(), &part.content_type, bytes)

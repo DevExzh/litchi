@@ -2,6 +2,8 @@
 //! owns these properties. Other anchors can share its click relationship.
 
 mod effects;
+mod media;
+pub use media::replace_source;
 pub(super) mod source;
 pub use effects::{Effects, Gradient};
 
