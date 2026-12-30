@@ -142,9 +142,6 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        ("move" | "swap", "run", "native-run-edit") => {
-            structural(&file, verb, run, "/body/p[2]/r[1]")
-        },
         ("get", "paragraph", "table-cell-paragraphs") => {
             grid().get(format!("{cell}/p[1]").as_str()).map(drop)
         },
@@ -204,14 +201,11 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
                 detached.remove(run).map(drop)
             }
         },
-        ("set", "paragraph", "native-source-closure") => {
-            let field = br"{\rtf1\ansi\pard One{\field{\*\fldinst PAGE}{\fldrslt 42}}Two\par}";
-            change(
-                &open_bytes(field.as_slice()).unwrap(),
-                "/body/p[1]",
-                &["text=New"],
-            )
-        },
+        ("set", "paragraph", "native-source-closure") => change(
+            &fixture("rtf/repeated-deftab.rtf"),
+            "/body/p[1]",
+            &["text=New"],
+        ),
         ("remove", "paragraph", "native-source-closure") => {
             let unknown = br"{\rtf1\ansi\pard Text\future42 More\par Next\par}";
             open_bytes(unknown.as_slice())
@@ -324,29 +318,6 @@ fn pptx(f: &File, (verb, element, context): Operation) -> Result<()> {
             deck.add(parent, node).map(drop)
         },
         ("remove", "master-or-layout") => deck.remove("/slideMaster[1]/shape[1]").map(drop),
-        ("remove", "dependency-topology") if element == "slide" => {
-            let second = add(&deck, "/", "slide", &["layout=Blank"]);
-            let link = add(
-                &second,
-                "/slide[1]",
-                "shape",
-                &["width=1in", "height=1in", "text=Jump", "link=slide[2]"],
-            );
-            open_bytes(link.to_bytes()?)
-                .unwrap()
-                .remove("/slide[2]")
-                .map(drop)
-        },
-        ("move" | "swap", "positional-owner") => {
-            let second = add(&deck, "/", "slide", &["layout=Blank"]);
-            let deck = xml(
-                &second,
-                "/ppt/presentation.xml",
-                "</p:presentation>",
-                r#"<p:extLst><p:ext uri="{00000000-0000-0000-0000-000000000001}"><p:unknown/></p:ext></p:extLst></p:presentation>"#,
-            );
-            structural(&deck, verb, "/slide[1]", "/slide[2]")
-        },
         ("set", "native-shape-text-preservation") => change(
             &fixture("libreoffice-core/sd/qa/unit/data/pptx/tdf89064.pptx"),
             "/slide[1]/shape[1]",
@@ -531,9 +502,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
     Some(match (fmt, op) {
         (Ppt, ("remove", "notes", "notes-page")) => {
             "A shared or dangling notes reference requires inconsistent slide records."
-        },
-        (Pptx, ("remove", "slide", "canonical-target")) => {
-            "The package writer normalizes relationship targets on save."
         },
         (Xlsb, ("remove", "namedrange", "opaque-name-reference")) => {
             "Requires an opaque formula referencing a shifted name index."

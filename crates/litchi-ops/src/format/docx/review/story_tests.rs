@@ -305,3 +305,51 @@ fn pending_stories_are_reported_in_part_order_across_reopens() {
         }
     }
 }
+
+#[test]
+fn accepting_a_header_deletion_releases_its_image_and_restores_both_stories_on_undo() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter, TargetMode};
+    let header = r#"<w:p><w:del w:id="11" w:author="Ada"><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="img"/></w:drawing></w:r></w:del></w:p>"#;
+    let data = package_with_header(&format!("<w:p>{REV}</w:p>"), REV, Some(header));
+    let mut graph = OpcPackage::from_vec(data, Default::default()).unwrap();
+    let image = PackURI::new("/word/media/private.png").unwrap();
+    graph.add_part(Box::new(BlobPart::new(
+        image.clone(),
+        "image/png".into(),
+        vec![1, 2, 3],
+    )));
+    graph
+        .get_part_mut(&PackURI::new("/word/item0.xml").unwrap())
+        .unwrap()
+        .rels_mut()
+        .try_add_relationship(
+            litchi_opc::constants::relationship_type::IMAGE.into(),
+            "media/private.png".into(),
+            "img".into(),
+            TargetMode::Internal,
+        )
+        .unwrap();
+    let original = PackageWriter::to_bytes(&graph).unwrap();
+    let file = crate::open_bytes(original.clone()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch(&[action("accept")], mode).unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        let result = OpcPackage::from_vec(saved, Default::default()).unwrap();
+        assert!(
+            result.part_metadata(&image).is_none(),
+            "{:?}",
+            commit.value()
+        );
+        assert!(part(commit.file(), 1).contains(">new<"));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}

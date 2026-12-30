@@ -6,6 +6,14 @@ use super::super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Pro
 use super::{BatchItem, Props};
 use crate::transaction::SemanticLimits;
 
+/// Whether a value has white space only, which the metadata part cannot hold.
+fn blank_text(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+}
+
 #[inline(never)]
 pub(super) fn warn(out: &mut Out, message: &'static str, property: Option<&'static str>) {
     let mut error = Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Odt);
@@ -73,6 +81,16 @@ pub(in crate::batch::dump) fn document_properties(
             {
                 warning = Some("dump skipped ODT keywords containing an empty entry");
                 props.retain(&mut |key, _| key != "keywords");
+            }
+            // Only the edit that writes the value refuses it, and would then
+            // take all properties of the document with it.
+            let count = props.len();
+            props.retain(&mut |_, value| match value {
+                PropValue::List(words) => !words.iter().any(|word| blank_text(word)),
+                value => !value.as_text().is_some_and(blank_text),
+            });
+            if props.len() < count {
+                warning = Some("dump skipped ODT metadata that consists of white space");
             }
             if !props.is_empty() {
                 if out.items.len() >= limits.max_operations() {

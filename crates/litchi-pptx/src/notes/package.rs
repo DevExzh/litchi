@@ -724,27 +724,7 @@ fn load_index_with_slide_root_proofs_and_limits<'a>(
             return Err(invalid("multiple slides reference the same notes slide"));
         }
         require_content_type(notes_part, ct::PML_NOTES_SLIDE, "notes slide")?;
-        validate_resource_xml_with_limits(
-            notes_part.blob(),
-            MAX_NOTES_XML,
-            conformance,
-            "notes",
-            "notes slide",
-            limits,
-        )?;
-        let known_relationships = notes_part
-            .rels()
-            .iter()
-            .filter(|relationship| {
-                relationship.reltype() == conformance.slide_rel()
-                    || relationship.reltype() == conformance.notes_master_rel()
-            })
-            .count();
-        if known_relationships != 2 {
-            return Err(invalid(
-                "notes slide must have exactly slide and notes-master relationships",
-            ));
-        }
+        let jumps = super::jump_ids(notes_part, conformance, limits)?;
         let mut backlink = None;
         let mut notes_master = None;
         for child in notes_part.rels().iter() {
@@ -753,6 +733,14 @@ fn load_index_with_slide_root_proofs_and_limits<'a>(
                 return Err(invalid("notes slide has an external relationship"));
             }
             if child.reltype() == conformance.slide_rel() {
+                if jumps.contains(child.r_id()) {
+                    require_content_type(
+                        package.get_part(&child.target_partname()?)?,
+                        SLIDE_CT,
+                        "notes jump target",
+                    )?;
+                    continue;
+                }
                 if backlink.replace(child).is_some() {
                     return Err(invalid("notes slide has multiple slide backlinks"));
                 }
@@ -1386,9 +1374,7 @@ fn apply_notes_removals(
     for removal in removals {
         package.remove_part(&removal.notes_part_name);
     }
-    for descendant in descendants {
-        package.remove_part(descendant);
-    }
+    package.remove_parts(descendants);
     settle_unsigned_change(package)?;
     Ok(removals.len())
 }

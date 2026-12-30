@@ -414,6 +414,7 @@ pub(crate) fn remove_slide_layout(
     let master_xml = package.get_part(&master_uri)?.blob().to_vec();
     let patched = remove_id_list_entry(&master_xml, "sldLayoutId", &relationship_id)?;
     refuse_signed_change(package)?;
+    let before = package.reachable_parts(litchi_opc::BrokenTarget::Skip)?;
     let master_part = package.get_part_mut(&master_uri)?;
     master_part.set_blob(patched);
     if master_part.rels_mut().remove(&relationship_id).is_none() {
@@ -421,7 +422,7 @@ pub(crate) fn remove_slide_layout(
             "slide master lost slide-layout relationship '{relationship_id}'"
         )));
     }
-    package.remove_part(&layout_uri);
+    package.remove_detached_parts(before, litchi_opc::BrokenTarget::Skip)?;
 
     settle_unsigned_change(package)?;
     validate_master_layout_graph(package)?;
