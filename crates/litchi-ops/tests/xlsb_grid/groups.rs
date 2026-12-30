@@ -178,3 +178,25 @@ fn what_if_inputs_require_exact_outputs_and_keep_the_table() {
         .unwrap_err();
     assert_eq!(err.code(), Code::InvalidValue);
 }
+
+#[test]
+fn removing_a_cell_preserves_a_different_row_with_a_reserved_record() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    use litchi_xlsb::raw::Kind;
+    let mut package = OpcPackage::from_bytes(OWNERS, Default::default()).unwrap();
+    let uri = PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let mut data = part.blob().to_vec();
+    let at = Records::new(&data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::END_SHEET_DATA)
+        .unwrap()
+        .offset();
+    data.splice(at..at, [12, 4, 0, 0, 0, 0]);
+    part.set_blob(data);
+    let file = litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    let removed = file.remove("/Sheet1/D5").unwrap();
+    assert_eq!(records(&removed, Kind::new(12).unwrap()), [vec![0; 4]]);
+    assert_eq!(text(&removed, "/Sheet1/D5").as_deref(), Some("(empty)"));
+    assert!(file.remove("/Sheet1/D102:D103").is_err());
+}

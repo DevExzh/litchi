@@ -60,11 +60,21 @@ impl Draft {
             .is_some_and(|m| !m.definitions.is_empty())
     }
 
+    pub(super) fn metadata_at(&mut self, at: Reference) -> Result<&super::SourceMetadata> {
+        let metadata = self.source_metadata()?;
+        if metadata.reserved_rows.contains(&at.row()) {
+            return Err(unsupported(
+                "this row contains a reserved cell record, so resave it in Excel first",
+            ));
+        }
+        Ok(metadata)
+    }
+
     pub(in crate::cell_values) fn group_at(
         &mut self,
         at: Reference,
     ) -> Result<Option<FormulaGroupRange>> {
-        let metadata = self.source_metadata()?;
+        let metadata = self.metadata_at(at)?;
         if metadata.formula_group_metadata_invalid {
             return Err(inconsistent());
         }
