@@ -245,9 +245,12 @@ with minimum and maximum values for each position accessor.
 Use triangle surfaces. PowerPoint can leave points, lines and surfaces
 seen edge-on invisible. Rotate a flat model to face the camera. If the
 origin is far from the mesh, recenter the mesh before export. Export
-without Draco compression or mesh quantisation to avoid problems when
-PowerPoint saves a PDF. Positions, normals and tangents need floating-point
+without Draco, meshopt compression or mesh quantisation to avoid problems
+when PowerPoint saves a PDF. Positions, normals and tangents need floating-point
 values. Texture coordinates can also use unsigned bytes or unsigned shorts.
+For WebP or KTX2 textures, include a PNG or JPEG fallback in each texture's
+`source` field. For skinned models, the frame encloses the mesh bounds
+transformed by each joint. Export inverse bind matrices as dense arrays.
 
 ```sh
 litchi add deck.pptx "/slide[1]" --type model3d --prop src=triangle.glb --prop preview=triangle.png --prop name=Triangle --prop width=8cm --prop height=6cm
