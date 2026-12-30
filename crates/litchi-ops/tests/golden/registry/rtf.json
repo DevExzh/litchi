@@ -3991,24 +3991,6 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "cell",
-      "context": "native-source-closure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Use Word to replace cell text split by paragraph resets or to format merged cells."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "table",
-      "context": "native-table-structure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "Table formatting requires explicit unmerged rows, so unmerge the cells and remove nested tables first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "header",
       "context": "native-source-closure",
       "code": "unsupported_capability",

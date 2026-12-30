@@ -1679,7 +1679,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 20] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 18] = [
     operation_gap(
         crate::Code::InvalidPath,
         "get",
@@ -1759,22 +1759,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 20] = [
         "style-application",
         STYLE_EDITOR,
         "Character styles cannot be applied by name, so set formatting directly on the run.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "cell",
-        "native-source-closure",
-        TABLE_EDITOR,
-        "Use Word to replace cell text split by paragraph resets or to format merged cells.",
-    ),
-    operation_gap(
-        crate::Code::UnsupportedCapability,
-        "set",
-        "table",
-        "native-table-structure",
-        TABLE_EDITOR,
-        "Table formatting requires explicit unmerged rows, so unmerge the cells and remove nested tables first.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,

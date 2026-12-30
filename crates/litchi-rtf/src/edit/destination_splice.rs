@@ -74,7 +74,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
         .try_reserve_exact(operations.len())
         .map_err(|_error| allocation_error("destination splices", operations.len()))?;
     for operation in operations {
-        let (story, after, paragraphs) = match operation {
+        let (story, after) = match operation {
             Operation::TableCellText { path, after, .. } => {
                 if !path.nested.is_empty() {
                     return Err(Error::unsupported_source(
@@ -86,16 +86,14 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
                     path.root.row_index,
                     path.root.cell_index,
                 );
-                (provenance.cell(key), after, true)
+                (provenance.cell(key), after)
             },
-            Operation::HeaderFooterText { target, after, .. } => (
-                header_footer_source(source, *target, provenance),
-                after,
-                false,
-            ),
-            Operation::NoteText { index, after, .. } => (provenance.note(*index), after, true),
+            Operation::HeaderFooterText { target, after, .. } => {
+                (header_footer_source(source, *target, provenance), after)
+            },
+            Operation::NoteText { index, after, .. } => (provenance.note(*index), after),
             Operation::AnnotationText { index, after, .. } => {
-                (provenance.annotation(*index), after, true)
+                (provenance.annotation(*index), after)
             },
             _ => {
                 return Err(Error::unsupported_operation(
@@ -112,8 +110,8 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             &spans,
             &hidden,
             story,
+            operation,
             after,
-            paragraphs,
         )?);
     }
     splices.sort_by_key(|splice| splice.range.start);
@@ -216,9 +214,11 @@ fn locate(
     spans: &[Range<usize>],
     hidden: &[bool],
     story: &StorySource,
+    operation: &Operation,
     after: &str,
-    paragraphs: bool,
 ) -> Result<Splice, Error> {
+    let cell = matches!(operation, Operation::TableCellText { .. });
+    let paragraphs = !matches!(operation, Operation::HeaderFooterText { .. });
     let range = match (&story.text, story.terminator) {
         (Some(text), _) => text.clone(),
         (None, Some(terminator)) => terminator..terminator,
@@ -237,7 +237,7 @@ fn locate(
         mut bytes,
         retained,
         at,
-    } = formatting(source, tokens, spans, hidden, &range)?;
+    } = formatting(source, tokens, spans, hidden, &range, cell)?;
     let prefix = bytes.len();
     // If only hidden text remains, scope an explicit reset to the new
     // text so it never changes visibility outside the replacement.
@@ -305,6 +305,7 @@ fn formatting(
     spans: &[Range<usize>],
     hidden: &[bool],
     range: &Range<usize>,
+    cell: bool,
 ) -> Result<Placement, Error> {
     let first = first_token_at_or_after(spans, range.start);
     let mut at =
@@ -345,6 +346,7 @@ fn formatting(
                     "destination text contains binary data",
                 ));
             },
+            Token::Control(control) if cell && cell_format(control) => keep = true,
             Token::Control(_) => match control_name(word) {
                 None if word != br"\*" => {
                     observe();
@@ -419,6 +421,44 @@ fn is_text_control(name: &[u8]) -> bool {
             | b"ltrmark"
             | b"rtlmark"
     )
+}
+
+// Replacing cell text consumes paragraph marks but leaves resets and
+// formatting in place. Those controls still govern the final cell mark.
+fn cell_format(control: &crate::lexer::ControlWord<'_>) -> bool {
+    use crate::lexer::ControlWord as C;
+    control.is_character_formatting()
+        || matches!(
+            control,
+            C::Pard
+                | C::InTable
+                | C::TableNestingLevel(Some(1))
+                | C::LeftAlign
+                | C::RightAlign
+                | C::Center
+                | C::Justify
+                | C::LeftToRightParagraph
+                | C::RightToLeftParagraph
+                | C::ParagraphStyle(_)
+                | C::ParagraphRsid(_)
+                | C::SpaceBefore(_)
+                | C::SpaceAfter(_)
+                | C::SpaceBetween(_)
+                | C::LineMultiple(_)
+                | C::LeftIndent(_)
+                | C::RightIndent(_)
+                | C::LogicalLeftIndent(_)
+                | C::LogicalRightIndent(_)
+                | C::FirstLineIndent(_)
+                | C::TabPosition(_)
+                | C::WidowControl
+                | C::NoWidowControl(_)
+                | C::AdjustRightIndent(_)
+                | C::AutoSpaceNumbers(_)
+                | C::AutoSpaceAlphabetic(_)
+                | C::WrapDefault(_)
+                | C::FontAlignAuto(_)
+        )
 }
 
 /// Character-formatting controls whose effect ends with their group.
