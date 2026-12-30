@@ -425,6 +425,39 @@ fn assert_embedding(
 }
 
 #[test]
+fn a_compound_attachment_keeps_its_name_when_the_part_extension_changes() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-encrypted.xlsx");
+    let dir = tempfile::tempdir().unwrap();
+    for (name, key, hint) in [
+        ("protected.xls", "embedExt", "xlsx"),
+        ("protected.zip", "oleKind", "package"),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let file = slide()
+            .add(
+                "/slide[1]",
+                NewNode::wire("ole")
+                    .prop(Key::wire("src"), path.to_str().unwrap())
+                    .prop(Key::wire(key), hint),
+            )
+            .unwrap()
+            .file;
+        assert_eq!(value(&file, "name"), name);
+        if key == "embedExt" {
+            assert_embedding(
+                &file,
+                bytes,
+                "xlsx",
+                "Excel.Sheet.12",
+                XLSX,
+                litchi_opc::constants::relationship_type::OLE_OBJECT,
+            );
+        }
+    }
+}
+
+#[test]
 fn a_protected_office_file_uses_an_object_relationship_on_add_and_set() {
     use litchi_opc::constants::relationship_type::OLE_OBJECT;
     for (path, id, mime) in [

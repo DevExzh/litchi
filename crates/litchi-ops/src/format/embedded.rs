@@ -50,6 +50,9 @@ pub(super) struct Hints {
 pub(super) struct Content {
     pub(super) content: ObjectContent,
     pub(super) prog_id: &'static str,
+    /// A native package can have compound storage, as with an encrypted workbook.
+    #[cfg(feature = "pptx")]
+    pub(super) keep_source_name: bool,
 }
 
 fn invalid(message: &'static str) -> Error {
@@ -110,6 +113,8 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
             return Ok(Some(Content {
                 content,
                 prog_id: PACKAGE,
+                #[cfg(feature = "pptx")]
+                keep_source_name: false,
             }));
         }
     }
@@ -214,6 +219,8 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         return Ok(Content {
             content: ObjectContent::compound_file(wrap(&name, &bytes)?, OBJECT_TYPE, "bin"),
             prog_id: PACKAGE,
+            #[cfg(feature = "pptx")]
+            keep_source_name: false,
         });
     }
     let content_type = hints
@@ -241,6 +248,8 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     Ok(Content {
         content,
         prog_id: office.map_or(PACKAGE, |office| office.1),
+        #[cfg(feature = "pptx")]
+        keep_source_name: package,
     })
 }
 
