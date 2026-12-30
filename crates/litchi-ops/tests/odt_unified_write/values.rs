@@ -551,3 +551,35 @@ fn writer_replay_orders_forward_formulas_after_their_inputs() {
         );
     }
 }
+
+#[test]
+fn fractional_precision_underflow_and_negative_currency_follow_writer() {
+    let file = one_cell("", "<text:p/>");
+    for (input, visible) in [
+        ("-0", "0"),
+        ("EUR -1.005", "-EUR 1.01"),
+        ("GBP -45.995", "-GBP 46.00"),
+        ("0.3333333333333333", "0.3333333333333330"),
+        ("1.2345678901234567", "1.2345678901234600"),
+        ("0.30000000000000004", "0.30000000000000000"),
+        ("1e-9", "0.000000001"),
+    ] {
+        let changed = file.set(CELL, cli([("value", input)])).unwrap();
+        check(&changed, CELL, &[("text", visible)]);
+        let same = changed.set(CELL, cli([("value", input)])).unwrap();
+        assert_eq!(changed.to_bytes().unwrap(), same.to_bytes().unwrap());
+    }
+    for invalid in [
+        "1e-350",
+        "123456789012345678.0",
+        "123456789012345678e0",
+        "EUR 123456789012345678.0",
+    ] {
+        assert_eq!(
+            file.set(CELL, cli([("value", invalid)]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}

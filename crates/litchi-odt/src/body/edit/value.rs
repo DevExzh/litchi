@@ -61,13 +61,36 @@ pub(super) static VALUE_ATTRIBUTES: &[&str] = &[
 
 fn number(s: &str) -> Option<f64> {
     let n = s.parse::<f64>().ok().filter(|n| n.is_finite())?;
-    // Large integer strings must not quietly change their last digits.
-    let digits = s.trim_start_matches(['+', '-']).trim_start_matches('0');
-    if digits.len() >= 16
-        && digits.bytes().all(|d| d.is_ascii_digit())
-        && digits != n.abs().to_string()
-    {
-        return None;
+    // A decimal or exponent spelling must not conceal lost integer
+    // digits or a nonzero input that underflowed to zero.
+    fn significant(s: &str) -> impl Iterator<Item = u8> + '_ {
+        s.bytes()
+            .take_while(|&b| b != b'e' && b != b'E')
+            .filter(u8::is_ascii_digit)
+            .skip_while(|&b| b == b'0')
+    }
+    if n == 0.0 {
+        return significant(s).next().is_none().then_some(0.0);
+    }
+    if s.len() >= 16 || n.abs() > 9_007_199_254_740_992.0 {
+        let stored = n.abs().to_string();
+        let mut digits = significant(s);
+        let mut actual = significant(&stored);
+        let mut count = 0;
+        loop {
+            let a = digits.next();
+            let b = actual.next();
+            if a.is_none() && b.is_none() {
+                break;
+            }
+            if a.unwrap_or(b'0') != b.unwrap_or(b'0') {
+                return None;
+            }
+            count += 1;
+            if count > 15 && n.abs() > 9_007_199_254_740_992.0 && a.is_some_and(|v| v != b'0') {
+                return None;
+            }
+        }
     }
     Some(n)
 }
@@ -109,7 +132,7 @@ impl CellValue {
             let display = if code == "USD" {
                 format!("{sign}${amount}")
             } else {
-                format!("{code} {sign}{amount}")
+                format!("{sign}{code} {amount}")
             };
             (Currency, n.to_string(), display)
         } else if value.len() == 10 && value.as_bytes()[4] == b'-' {
@@ -133,8 +156,19 @@ impl CellValue {
             }
             (Time, format!("PT{h}H{m}M{s}S"), value.to_owned())
         } else {
-            let n = number(value)?.to_string();
-            (Number, n.clone(), n)
+            let n = number(value)?;
+            let raw = n.to_string();
+            let display = if let Some((_, fraction)) = raw.split_once('.') {
+                let (negative, digits) = decimal::fixed(n, fraction.len());
+                if negative {
+                    format!("-{digits}")
+                } else {
+                    digits
+                }
+            } else {
+                raw.clone()
+            };
+            (Number, raw, display)
         };
         Some(Self {
             format,
