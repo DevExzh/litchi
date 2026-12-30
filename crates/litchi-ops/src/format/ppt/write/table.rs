@@ -116,6 +116,11 @@ pub(super) fn insert(
     let mut texts = Vec::new();
     let mut seen = 0u32;
     let mut covered = None;
+    let change = if row {
+        TableChange::InsertRow(at)
+    } else {
+        TableChange::InsertColumn(at)
+    };
     for (key, value) in node.props().iter() {
         let (index, entry) = if row {
             ROW_WRITE_TABLE.resolve(key.as_str())
@@ -154,13 +159,10 @@ pub(super) fn insert(
                         // before reporting a skipped assignment.
                         let pos = at.get();
                         if !text.is_empty()
-                            && let Some((r, c, ..)) = table.merged_cells().find(|&(r, c, w, h)| {
-                                if row {
-                                    r < pos && pos < r + h && (c..c + w).contains(&col)
-                                } else {
-                                    c < pos && pos < c + w
-                                }
-                            })
+                            && let Some((r, c, ..)) =
+                                change.inserted_merges(table).find(|&(r, c, w, _)| {
+                                    !row || ((r < pos || c < col) && (c..c + w).contains(&col))
+                                })
                         {
                             covered = Some((key.as_str(), r + 1, c + 1));
                         }

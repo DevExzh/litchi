@@ -188,7 +188,9 @@ with literal commas or semicolons in their cells.
 On a top-level native PPT table, inserting a row or column inside a
 merged cell extends it. A new row takes the following row’s height and
 a new column shares the existing table width unless you give a size.
-Only visible cells can take seed text. With `--unsupported warn`, a
+A new row copies horizontal merges from the following row, or the last
+row when appending. A new column copies vertical merges in the same
+way. Only visible cells can take seed text. With `--unsupported warn`, a
 covered `c2` leaves the other seeds intact. If any cell in a new column
 is covered, the whole `text` assignment is skipped.
 

@@ -40,6 +40,39 @@ pub enum TableChange {
     },
 }
 
+impl TableChange {
+    /// Merges in the new row or column, given as zero-based anchor row,
+    /// anchor column, width and height. Other changes yield no rectangles.
+    pub fn inserted_merges(
+        self,
+        table: &TableShape,
+    ) -> impl Iterator<Item = (usize, usize, usize, usize)> {
+        let (row, at, end) = match self {
+            Self::InsertRow(p) => (true, p.get(), table.rows()),
+            Self::InsertColumn(p) => (false, p.get(), table.columns()),
+            _ => (false, 0, 0),
+        };
+        table.merged_cells().filter_map(move |(r, c, w, h)| {
+            let (start, depth, span) = if row { (r, h, w) } else { (c, w, h) };
+            let neighbor = at.min(end.saturating_sub(1));
+            if end == 0 || at > end || !(start..start + depth).contains(&neighbor) {
+                return None;
+            }
+            // A crossing expands the old cell. Otherwise the new cell
+            // takes only the neighboring span perpendicular to insertion.
+            if start < at && at < start + depth {
+                Some((r, c, w + usize::from(!row), h + usize::from(row)))
+            } else if span == 1 {
+                None
+            } else if row {
+                Some((at, c, w, 1))
+            } else {
+                Some((r, at, 1, h))
+            }
+        })
+    }
+}
+
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",

@@ -198,3 +198,64 @@ fn an_embedded_powerpoint_grid_cannot_be_left_out_of_sync() {
     }
     assert_eq!(file.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn insertion_carries_the_neighbors_span_and_validates_covered_seeds() {
+    let mut file = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "A,,C,D;,,G,;I,J,K,L;M,,O,P"),
+        )
+        .unwrap()
+        .file;
+    for (r, c, h, w) in [(1, 1, 2, 2), (2, 3, 1, 2), (3, 2, 2, 1)] {
+        file = file
+            .set(
+                format!("{TABLE}/tr[{r}]/tc[{c}]").as_str(),
+                props! {Key::wire("rowspan")=>h, Key::wire("colspan")=>w},
+            )
+            .unwrap();
+    }
+    let mut add = insert("tr");
+    let col = insert("col");
+    let wide = file.apply(&col).unwrap();
+    assert_eq!(
+        prop(wide.file(), "/slide[1]/table[1]/tr[3]/tc[2]", "rowspan").as_deref(),
+        Some("2")
+    );
+    for args in [
+        [("C4", "hidden"), ("c3", "shown")],
+        [("c3", "shown"), ("C4", "hidden")],
+    ] {
+        add.props = Some(Props::from_wire(args));
+        let err = file.apply(&add).unwrap_err();
+        assert_eq!(err.property_wire(), Some("C4"));
+        for mode in MODES {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let saved = file.batch_with([&add], &options).unwrap();
+            let [ItemResult::Applied(done)] = saved.value() else {
+                panic!("missing row")
+            };
+            assert_eq!(done.warnings[0].property_wire(), Some("C4"));
+            let cell = "/slide[1]/table[1]/tr[2]/tc[3]";
+            let deck = reopen(saved.file());
+            assert_eq!(text(&deck, cell), "shown");
+            assert_eq!(prop(&deck, cell, "colspan").as_deref(), Some("2"));
+            assert_eq!(text(&deck, "/slide[1]/table[1]/tr[3]/tc[3]"), "G");
+            assert_eq!(
+                saved
+                    .patch()
+                    .inverse()
+                    .apply(&deck)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}

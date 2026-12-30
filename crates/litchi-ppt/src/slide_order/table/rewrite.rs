@@ -152,15 +152,25 @@ pub(super) fn rewrite(
             };
 
             let at = pos.get();
-            let crossing = insert
-                && size.is_none()
-                && table.merged_cells().any(|(r, c, w, h)| {
-                    if row {
-                        r < at && at < r + h
-                    } else {
-                        c < at && at < c + w
+            let mut crossing = false;
+            if insert {
+                inserted = Some((row, at));
+                templates.resize(
+                    if row { table.columns() } else { table.rows() },
+                    (&[][..], 1),
+                );
+                for (r, c, w, h) in change.inserted_merges(table) {
+                    let (first, span, extends) = if row { (c, w, r < at) } else { (r, h, c < at) };
+                    crossing |= extends;
+                    let band = &mut templates[first..first + span];
+                    for (_, length) in band.iter_mut() {
+                        *length = 0;
                     }
-                });
+                    if !extends {
+                        band[0].1 = span;
+                    }
+                }
+            }
             // If the default would overflow the short slide anchor,
             // keep the native neighboring size for blank insertions.
             let size = size.or_else(|| {
@@ -182,12 +192,8 @@ pub(super) fn rewrite(
             band(sizes, pos, insert, size)?;
             // Rows grow by the following height. PowerPoint fits a new
             // column and its neighbors into the existing table width.
-            if crossing && !row {
+            if crossing && size.is_none() && !row {
                 *sizes = crate::shapes::shape_enum::extents(&edges(0, sizes)?, table.width());
-            }
-            if insert {
-                inserted = Some((row, at));
-                templates.resize(if row { table.columns() } else { table.rows() }, &[][..]);
             }
         },
     }
@@ -197,7 +203,7 @@ pub(super) fn rewrite(
     if rows * cols > MAX_SLOTS {
         return Err(unsupported());
     }
-    let mut added = templates.len();
+    let added = templates.iter().filter(|(_, span)| *span != 0).count();
     // All records below are slices of the original slide. Build the
     // replacement once and patch the lengths of its enclosing containers.
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
@@ -268,14 +274,7 @@ pub(super) fn rewrite(
                 let (lo, hi) = (part.rect[axis], part.rect[axis + 2]);
                 if insert {
                     if !line && (lo..hi).contains(&at.min(end - 1)) {
-                        let covered = &mut templates[part.rect[1 - axis]..part.rect[3 - axis]];
-                        if lo < at && at < hi {
-                            // Moving only the far edge extends this cell.
-                            // No new shape or ID belongs under the span.
-                            added -= covered.len();
-                        } else {
-                            covered.fill(part.shape);
-                        }
+                        templates[part.rect[1 - axis]].0 = part.shape;
                     }
                     // A cell-side line must still end at the corner of
                     // that cell. Give the new band its own segment.
@@ -352,13 +351,13 @@ pub(super) fn rewrite(
             return Err(invalid());
         }
         let mut style = Vec::new();
-        for (i, template) in templates.into_iter().enumerate() {
+        for (i, (template, span)) in templates.into_iter().enumerate() {
             let (c, r) = if row { (i, at) } else { (at, i) };
             let text = texts
                 .get(if row { i } else { 0 })
                 .copied()
                 .unwrap_or_default();
-            if template.is_empty() {
+            if span == 0 {
                 if !text.is_empty() {
                     return Err(Error::Refused(Refusal::UnsupportedElement {
                         element: "table cell",
@@ -380,7 +379,12 @@ pub(super) fn rewrite(
                 &mut payload,
                 allocate()?,
                 text,
-                bounds([c, r, c + 1, r + 1]),
+                bounds([
+                    c,
+                    r,
+                    c + if row { span } else { 1 },
+                    r + if row { 1 } else { span },
+                ]),
                 &style,
             )
             .map_err(|_| unsupported())?;
