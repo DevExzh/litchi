@@ -23,6 +23,7 @@ use litchi_docx::{
 use litchi_ooxml_common::properties::time::DateTime;
 use std::collections::HashSet;
 
+mod deletion;
 mod mark;
 
 pub(in crate::format::docx) struct Insertion<'a> {
@@ -43,6 +44,10 @@ fn unsupported(name: &str, reason: &'static str) -> Error {
 
 impl<'a> Insertion<'a> {
     pub(in crate::format::docx) fn parse(props: &'a Props<'_>) -> Result<Option<Self>> {
+        Self::parse_for(props, false)
+    }
+
+    fn parse_for(props: &'a Props<'_>, deleting: bool) -> Result<Option<Self>> {
         let revision = |key: &str| {
             key.get(..9)
                 .is_some_and(|s| s.eq_ignore_ascii_case("revision."))
@@ -82,14 +87,24 @@ impl<'a> Insertion<'a> {
             seen |= 1 << field;
             // Validate the entire metadata group before a warning can drop it.
             if field == 3
-                && value.as_text().is_some_and(|text| {
-                    ["del", "format", "moveFrom", "moveTo"]
-                        .iter()
-                        .any(|kind| kind.eq_ignore_ascii_case(text))
-                })
+                && let Some(text) = value.as_text()
             {
-                refused = Some(unsupported(name, "add supports only revision.type=ins"));
-                continue;
+                if deleting && text.eq_ignore_ascii_case("del") {
+                    continue;
+                }
+                if ["del", "format", "moveFrom", "moveTo"]
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(text))
+                    || deleting && text.eq_ignore_ascii_case("ins")
+                {
+                    let reason = if deleting {
+                        "remove supports only revision.type=del"
+                    } else {
+                        "add supports only revision.type=ins"
+                    };
+                    refused = Some(unsupported(name, reason));
+                    continue;
+                }
             }
             entry.prepare(Operation::Add,value,|_,value|{
                     match (field, value) {
@@ -113,7 +128,7 @@ impl<'a> Insertion<'a> {
                             result.date = Some(date.into());
                         },
                         (2, Some(Scalar::Int(id))) => result.id = Some((id, name.to_owned())),
-                        (3, Some(Scalar::Token("ins"))) => {},
+                        (3, Some(Scalar::Token("ins"))) if !deleting => {},
                         _ => {
                             return Err(Error::new(
                                 Code::InvalidValue,
@@ -145,7 +160,41 @@ pub(in crate::format::docx) enum Target {
     Run(Position, Position),
 }
 
+fn identifiers(
+    revisions: &[litchi_docx::revision::Revision],
+) -> impl FnMut(Option<&(i64, String)>) -> Result<i64> + use<> {
+    let mut ids = revisions
+        .iter()
+        .filter_map(|r| r.id().parse::<i64>().ok())
+        .collect::<HashSet<_>>();
+    let mut next = 1;
+    move |requested: Option<&(i64, String)>| -> Result<i64> {
+        if let Some((id, name)) = requested {
+            if !ids.insert(*id) {
+                return Err(unsupported(name, "revision ID already in use"));
+            }
+            return Ok(*id);
+        }
+        while !ids.insert(next) {
+            next += 1;
+        }
+        Ok(next)
+    }
+}
+
 impl Metadata {
+    fn attributes(&self, snapshot: &Snapshot) -> String {
+        let mut attributes = format!(
+            r#"xmlns:w="{}" w:author="{}""#,
+            snapshot.word_namespace(),
+            escape_xml(&self.author)
+        );
+        if let Some(date) = &self.date {
+            attributes.push_str(&format!(r#" w:date="{date}""#));
+        }
+        attributes
+    }
+
     fn refusal(&self, error: Error) -> Error {
         if error.code() == Code::UnsupportedCapability {
             Error::new(Code::UnsupportedProperty, error.message().to_owned())
@@ -227,36 +276,13 @@ pub(in crate::format::docx) fn publish(
             };
             let reader = Reader::new(limits.revisions_value());
             let revisions = reader.main_xml(before)?;
-            let mut ids = revisions
-                .iter()
-                .filter_map(|r| r.id().parse::<i64>().ok())
-                .collect::<HashSet<_>>();
-            let mut next = 1;
+            let mut ids = identifiers(&revisions);
             let mut changes = Vec::new();
             let mut wrappers = Vec::new();
             let mut marks = mark::Cursor::new(&snapshot, inserts, &revisions);
             for (meta, target) in inserts {
-                let mut allocate = |requested: Option<&(i64, String)>| -> Result<i64> {
-                    if let Some((id, name)) = requested {
-                        if !ids.insert(*id) {
-                            return Err(unsupported(name, "revision ID already in use"));
-                        }
-                        return Ok(*id);
-                    }
-                    while !ids.insert(next) {
-                        next += 1;
-                    }
-                    Ok(next)
-                };
-                let id = allocate(meta.id.as_ref())?;
-                let mut attributes = format!(
-                    r#"xmlns:w="{}" w:author="{}""#,
-                    snapshot.word_namespace(),
-                    escape_xml(&meta.author)
-                );
-                if let Some(date) = &meta.date {
-                    attributes.push_str(&format!(r#" w:date="{date}""#));
-                }
+                let id = ids(meta.id.as_ref())?;
+                let attributes = meta.attributes(&snapshot);
                 let (range, extend) = match *target {
                     Target::Run(p, run) => marks
                         .run(p, run, meta.id.is_none().then_some(&attributes))
@@ -271,7 +297,7 @@ pub(in crate::format::docx) fn publish(
                                     has_run,
                                     author: &meta.author,
                                 },
-                                &mut || allocate(None),
+                                &mut || ids(None),
                                 &mut changes,
                             )
                             .map_err(|e| meta.refusal(e))?;

@@ -501,6 +501,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "extended.applicationVersion": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.lines": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.paragraphs": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -2216,6 +2234,18 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "matchedTable": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tableSource": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2303,6 +2333,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2416,8 +2452,20 @@
         "totalsRowFunction": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalLabel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -5555,6 +5603,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "anchoredTo": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -6293,14 +6347,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "in-cell pictures are not read"
-    },
-    {
-      "subject": "property",
-      "element": "column",
-      "key": "numberformat",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "column styles are not readable on the source-backed owner yet"
     },
     {
       "subject": "element",

@@ -7,8 +7,7 @@
 //! these snapshots.
 //!
 //! As with the capability goldens, a build with `encryption` writes the DOCX,
-//! XLSX and XLSB snapshots as `<format>-encryption.json`: that feature adds
-//! operation gaps to those formats.
+//! XLSX and XLSB snapshots as `<format>-encryption.json`.
 #[cfg(not(feature = "equation"))]
 #[path = "support/equations.rs"]
 mod equations;

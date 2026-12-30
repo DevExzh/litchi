@@ -9,6 +9,26 @@ use crate::format::docx::{Docx, ListAdd, write::Commit};
 pub(crate) type AddedLists = (Vec<Path<'static>>, HashMap<i64, i64>);
 
 impl Edit {
+    pub(crate) fn remove_docx(
+        &mut self,
+        target: crate::TargetArg<'_>,
+        props: &crate::Props<'_>,
+    ) -> Result<()> {
+        self.admit_docx_operation()?;
+        self.flush_pending()?;
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        self.execute(|file| {
+            let File::Docx(handle) = file else {
+                return Err(super::pending());
+            };
+            super::wrap(handle, handle.remove_tracked(target, props, &limits)?, ())
+        })
+    }
+
     /// `None` when the commands go to the ordinary writer one by one.
     pub(crate) fn docx_lists(&mut self, items: &[ListAdd<'_>]) -> Result<Option<AddedLists>> {
         self.docx_group(items.len(), false, |base, budget| {

@@ -75,7 +75,8 @@ impl Lists {
                     || path.starts_with("/styles/")
                     || path == "/"
                         && item.props.as_ref().is_some_and(|p| {
-                            p.iter().all(|(k, _)| k.as_str() == "evenAndOddHeaders")
+                            p.iter()
+                                .all(|(k, _)| matches!(k.as_str(), "evenAndOddHeaders" | "locale"))
                         })
             },
             "remove" => path.starts_with("/body/tbl["),

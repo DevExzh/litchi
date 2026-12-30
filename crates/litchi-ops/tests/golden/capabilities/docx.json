@@ -352,6 +352,12 @@
           "set": false,
           "get": true
         },
+        "locale": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "docDefaults.font": {
           "type": "string",
           "clearable": true,
@@ -3067,6 +3073,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "dirty": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         },
         "effective.size": {
           "type": "font-size",

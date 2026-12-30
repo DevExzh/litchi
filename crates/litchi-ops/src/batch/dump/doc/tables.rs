@@ -1,4 +1,4 @@
-//! Replay plain rectangular DOC tables after the paragraphs have their final positions.
+//! Replay plain DOC tables after the paragraphs have their final positions.
 use super::{Code, Error, FileFormat, Key, Out, Props, SemanticLimits};
 use crate::batch::BatchItem;
 use crate::format::doc::Node;
@@ -47,16 +47,36 @@ impl Tables {
             self.omit("floating table position (table skipped)");
             return;
         }
-        let Some(widths) = Node::replay_widths(table) else {
+        let widths = Node::replay_widths(table);
+        if widths.is_none()
+            && !table.iter_rows().any(|r| {
+                r.properties().is_some_and(|p| {
+                    table
+                        .properties()
+                        .is_some_and(|first| p.cell_boundaries != first.cell_boundaries)
+                })
+            })
+        {
             self.omit("table width or grid (table skipped)");
             return;
-        };
+        }
+        let fallback = widths
+            .is_none()
+            .then_some((self.omitted.len(), self.check_layout));
         let before = self.formatting.len();
         let rows_before = self.row_edits.len();
         let Some((props, bytes)) = self.properties(table, widths, node) else {
             self.formatting.truncate(before);
             self.row_edits.truncate(rows_before);
-            self.omit("table content or layout (table skipped)");
+            if let Some((warnings, layout)) = fallback {
+                // No row was emitted. Discard any cell-specific diagnostics
+                // and trial requirement collected for this grid.
+                self.omitted.truncate(warnings);
+                self.check_layout = layout;
+                self.omit("table width or grid (table skipped)");
+            } else {
+                self.omit("table content or layout (table skipped)");
+            }
             return;
         };
         let mut item = BatchItem::new("add");
@@ -71,11 +91,20 @@ impl Tables {
     fn properties(
         &mut self,
         table: &litchi_doc::Table,
-        widths: String,
+        widths: Option<String>,
         node: &Node<'_>,
     ) -> Option<(Props<'static>, usize)> {
         let first = table.iter_rows().next()?.properties()?;
-        let cols = first.cell_count;
+        let separate = widths.is_none();
+        let mut widths = widths.unwrap_or_default();
+        let cols = if separate {
+            table
+                .iter_rows()
+                .map(|r| r.properties().map_or(0, |p| p.cell_count))
+                .max()?
+        } else {
+            first.cell_count
+        };
         let limits = SemanticLimits::default();
         let count = cols.checked_mul(table.row_count().ok()?)?;
         if !(1..=63).contains(&cols)
@@ -152,9 +181,40 @@ impl Tables {
         }
         for (r, row) in table.iter_rows().enumerate() {
             let p = row.properties()?;
-            if p.cell_boundaries != first.cell_boundaries
-                || row.cell_count().ok()? != cols
-                || p.preferred_width != first.preferred_width
+            if separate {
+                use std::fmt::Write;
+                if p.cell_count == 0
+                    || p.cell_count != row.cell_count().ok()?
+                    || p.cell_boundaries.len() != p.cell_count + 1
+                    || p.cell_properties.len() != p.cell_count
+                {
+                    return None;
+                }
+                if r != 0 {
+                    widths.push(';');
+                }
+                let mut total = indent.max(0);
+                for (i, edges) in p.cell_boundaries.windows(2).enumerate() {
+                    let width = match p.cell_properties[i].preferred_width {
+                        Some(w) if w.width_type == WidthType::Twips => i32::from(w.value),
+                        None => i32::from(edges[1]) - i32::from(edges[0]),
+                        _ => return None,
+                    };
+                    total += width;
+                    if width <= 0 || total > 31680 {
+                        return None;
+                    }
+                    if i != 0 {
+                        widths.push(',');
+                    }
+                    write!(widths, "{width}dxa").ok()?;
+                }
+                expected.cell_count = p.cell_count;
+                expected.cell_boundaries.clone_from(&p.cell_boundaries);
+            } else if p.cell_boundaries != first.cell_boundaries || row.cell_count().ok()? != cols {
+                return None;
+            }
+            if p.preferred_width != first.preferred_width
                 || p.preferred_indent != first.preferred_indent
                 || p.justification != first.justification
                 || p.auto_fit != first.auto_fit

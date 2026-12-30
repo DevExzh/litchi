@@ -2093,6 +2093,10 @@
         {
           "element": "row",
           "pathSegment": "tr"
+        },
+        {
+          "element": "column",
+          "pathSegment": "col"
         }
       ],
       "properties": {
@@ -2306,11 +2310,11 @@
         "tc"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2326,7 +2330,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -2338,7 +2342,7 @@
         },
         "width": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3209,7 +3213,7 @@
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -3236,11 +3240,11 @@
       "element": "comment",
       "parent": "comments",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3256,26 +3260,26 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "author": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "initials": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "anchoredTo": {
@@ -3283,6 +3287,42 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "range": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "runStart": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "runEnd": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "endParagraph": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "end": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -7167,6 +7207,47 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "doc",
+      "element": "column",
+      "parent": "table",
+      "elementAliases": [
+        "col"
+      ],
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/tbl[N]/col[N]"
+        ]
+      },
+      "properties": {
+        "width": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -7240,13 +7321,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "positional tabs are not projected as nodes"
-    },
-    {
-      "subject": "element",
-      "element": "col",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "table columns are not nodes; cell widths are read on each cell"
     },
     {
       "subject": "element",

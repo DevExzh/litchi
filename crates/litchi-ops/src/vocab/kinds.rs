@@ -28,7 +28,7 @@ element_kinds! {
     Col => "col",
     /// The `colbreak` element (ods, xls, xlsb, xlsx).
     ColBreak => "colbreak",
-    /// The `column` element (docx, odb, odm, ods, odt, oth, xls, xlsb, xlsx).
+    /// The `column` element (doc, docx, odb, odm, ods, odt, oth, xls, xlsb, xlsx).
     Column => "column",
     /// The `comment` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Comment => "comment",

@@ -2,6 +2,7 @@
 
 use super::{
     Docx, DocxEditor, DocxOwner,
+    review::stories::StoryEdit,
     write::{Commit, WorkEdit},
 };
 use crate::{
@@ -57,6 +58,28 @@ impl Docx {
             &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
+        self.publish_stories(
+            editor,
+            budget,
+            operations,
+            review,
+            |before, limits, source, edit| Ok((change(before, limits, source, edit)?, Vec::new())),
+        )
+    }
+
+    pub(super) fn publish_stories(
+        &self,
+        editor: DocxEditor,
+        budget: usize,
+        operations: usize,
+        review: bool,
+        change: impl FnOnce(
+            &Arc<Vec<u8>>,
+            &litchi_docx::SemanticLimits,
+            &litchi_docx::document::Snapshot,
+            &WorkEdit,
+        ) -> Result<(Arc<Vec<u8>>, Vec<StoryEdit>)>,
+    ) -> Result<Commit> {
         let edit = WorkEdit::from(editor)?;
         let source = match &edit {
             WorkEdit::Source(edit) => edit.source()?,
@@ -68,13 +91,10 @@ impl Docx {
             DocxOwner::Eager(p) => p.semantic_limits(),
         };
         if review {
-            match self.owner() {
-                DocxOwner::Source(p) => p.check_revision_review_policy()?,
-                DocxOwner::Eager(p) => p.check_revision_review_policy()?,
-            }
+            self.check_review_policy()?;
         }
-        let after = change(&before, limits, &source, &edit)?;
-        if before == after {
+        let (after, stories) = change(&before, limits, &source, &edit)?;
+        if before == after && stories.is_empty() {
             return edit.commit(self);
         }
         self.edit_policy()?;
@@ -89,7 +109,35 @@ impl Docx {
         }
         if review {
             source.validate_replacement(&after)?;
+        } else if !stories.is_empty() {
+            self.check_review_policy()?;
         }
+        self.publish_parts(
+            before,
+            after,
+            operations,
+            review || !stories.is_empty(),
+            stories,
+        )
+    }
+
+    fn check_review_policy(&self) -> Result<()> {
+        super::parts::source_or(
+            self,
+            |p| p.check_revision_review_policy(),
+            |p| p.check_revision_review_policy(),
+        )
+    }
+
+    // Keep the OPC graph publication shared across the different edit closures.
+    fn publish_parts(
+        &self,
+        before: Arc<Vec<u8>>,
+        after: Arc<Vec<u8>>,
+        operations: usize,
+        review: bool,
+        stories: Vec<StoryEdit>,
+    ) -> Result<Commit> {
         let next = match self.owner() {
             DocxOwner::Source(package)
                 if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
@@ -99,7 +147,15 @@ impl Docx {
                 }
                 let graph = package.document_topology()?;
                 let main = graph.main_document_part()?.partname().clone();
-                let changed = graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?;
+                let mut changed = if before == after {
+                    graph
+                } else {
+                    graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?
+                };
+                for part in &stories {
+                    changed =
+                        changed.apply_xml_bytes(&part.name, &part.before, part.after.clone())?;
+                }
                 self.adopt_source_package(package.with_prepared_topology(changed)?)?
             },
             owner => {
@@ -118,12 +174,19 @@ impl Docx {
                 }
                 let mut edit = package.edit_opc();
                 let main = edit.package().main_document_part()?.partname().clone();
-                edit.package_mut()
-                    .get_part_mut(&main)?
-                    .set_blob_shared(Arc::clone(&after));
+                if before != after {
+                    edit.package_mut()
+                        .get_part_mut(&main)?
+                        .set_blob_shared(Arc::clone(&after));
+                }
+                for part in &stories {
+                    edit.package_mut()
+                        .get_part_mut(&part.name)?
+                        .set_blob_shared(part.after.clone());
+                }
                 self.adopt_eager_package(edit.commit()?.into_package())
             },
         };
-        Ok(Commit::from_main(next, before, after, operations))
+        Ok(Commit::from_main(next, before, after, operations).with_stories(stories))
     }
 }

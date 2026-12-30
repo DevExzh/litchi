@@ -1,6 +1,9 @@
 //! Track dependencies at their original coordinates while the splice planner
 //! reads the tags. A repeated run and a matrix each have a single owner.
 
+mod changes;
+pub(crate) use changes::{Input, independent, refresh, stable_tabs};
+
 use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
 use crate::codec::formula::pieces::pieces;
 use litchi_core::sheet::shift::{Sensitivity, sensitivity};
@@ -19,18 +22,28 @@ impl Area {
     }
 }
 
-struct Formula {
+#[derive(Clone, Copy)]
+enum Scan {
+    Splice,
+    Inputs(Area),
+    Sheets,
+}
+
+struct Formula<'a> {
     span: usize,
     edit: usize,
     at: Area,
     matrix: bool,
-    text: String,
+    text: std::borrow::Cow<'a, str>,
+    named: bool,
+    repeated: bool,
 }
 
-// Three-argument LOOKUP can read past the result vector. Only direct
-// ranges of matching shape prove that the written bounds suffice.
+// LOOKUP can read past its result vector. SUMIF and AVERAGEIF always
+// use the shape of their first range starting at the third range's origin.
 #[derive(Default)]
 struct Lookup {
+    conditional: bool,
     argument: usize,
     search: Option<[u32; 2]>,
     result: Option<[u32; 2]>,
@@ -79,10 +92,10 @@ impl Readers {
 }
 
 #[derive(Default)]
-pub(super) struct Results {
+pub(super) struct Results<'a> {
     sheets: HashMap<String, usize>,
     names: HashMap<(usize, String), usize>,
-    formulas: Vec<Formula>,
+    formulas: Vec<Formula<'a>>,
     matrix_end: u32,
     members: Readers,
     here: Area,
@@ -92,10 +105,14 @@ pub(super) struct Results {
     target: usize,
     moved: bool,
     inserted_data: bool,
+    writes: Vec<(Area, bool, usize)>,
+    supplied: HashMap<(usize, [u32; 2]), usize>,
+    aliases: bool,
+    tabs: Option<changes::Tabs>,
     removed: Vec<(u32, u32)>,
 }
 
-impl Results {
+impl Results<'_> {
     pub(super) fn database(
         &mut self,
         span: usize,
@@ -125,7 +142,27 @@ impl Results {
                 r + 1,
                 sf::column_letters(x),
                 y + 1
-            ),
+            )
+            .into(),
+            named: true,
+            repeated: false,
+        });
+    }
+
+    fn definition(&mut self, name: &str, local: usize, span: usize, edit: usize, text: String) {
+        self.names
+            .insert((local, name.to_lowercase()), self.formulas.len());
+        self.formulas.push(Formula {
+            span,
+            edit,
+            at: Area {
+                sheet: local,
+                ..Area::default()
+            },
+            matrix: false,
+            text: text.into(),
+            named: true,
+            repeated: false,
         });
     }
 
@@ -217,7 +254,9 @@ impl Results {
                         edit,
                         at,
                         matrix: at.hi != self.here.hi,
-                        text: text.to_owned(),
+                        text: text.to_owned().into(),
+                        named: false,
+                        repeated: self.here.lo != self.here.hi,
                     });
                 }
             },
@@ -230,22 +269,11 @@ impl Results {
                     .and_then(|p| grid.spans[p].parent)
                     .filter(|&p| sf::is_element(&grid.spans[p], TABLE, "table"))
                     .unwrap_or(0);
-                self.names
-                    .insert((local, name.to_lowercase()), self.formulas.len());
                 let text = attr("table:expression").map_or_else(
                     || format!("[{}]", attr("table:cell-range-address").unwrap_or("")),
                     str::to_owned,
                 );
-                self.formulas.push(Formula {
-                    span: index,
-                    edit,
-                    at: Area {
-                        sheet: local,
-                        ..Area::default()
-                    },
-                    matrix: false,
-                    text,
-                });
+                self.definition(name, local, index, edit, text);
             },
             _ => {},
         }
@@ -289,7 +317,7 @@ fn body(text: &str) -> &str {
         .trim()
 }
 
-impl Results {
+impl Results<'_> {
     fn name(&self, sheet: usize, token: &str) -> Option<usize> {
         if self.names.is_empty() || token.starts_with('[') {
             return None;
@@ -327,7 +355,7 @@ impl Results {
         } else {
             #[cfg(test)]
             OWNED_ADDRESSES.set(OWNED_ADDRESSES.get() + 1);
-            sf::parse_address(raw)?
+            sf::parse_address(raw).or_else(|| super::references::whole_axis(raw))?
         };
         let sheet = match name {
             Some(n) => *self.sheets.get(&n.to_lowercase())?,
@@ -335,7 +363,9 @@ impl Results {
         };
         let last = if let Some((_, tail)) = raw.rsplit_once(':')
             && !tail.starts_with('.')
-            && let Some((Some(name), _)) = sf::address_cell(tail)
+            && let Some(name) = tail
+                .rsplit_once('.')
+                .and_then(|(name, _)| super::references::owner(name))
         {
             *self.sheets.get(&name.to_lowercase())?
         } else {
@@ -353,7 +383,7 @@ impl Results {
 
     fn scan(
         &self,
-        grid: &Grid<'_>,
+        scan: Scan,
         change: Change<'_>,
         inputs: &mut Vec<(Area, usize)>,
         links: &mut HashMap<usize, Vec<usize>>,
@@ -376,7 +406,7 @@ impl Results {
             }
         };
         for (index, f) in self.formulas.iter().enumerate() {
-            let named = grid.spans[f.span].local != "table-cell";
+            let named = f.named;
             let moved = self.touched(f.at, change);
             let text = body(&f.text);
             let mut rest = text;
@@ -437,6 +467,22 @@ impl Results {
                         direct = true;
                         continue;
                     },
+                    // Both operands bound the cells in an intersection. A
+                    // structural change can also change the overlap itself.
+                    "!" if change.rows().is_none() && {
+                        let right = rest.trim_start();
+                        right.starts_with('[')
+                            || self
+                                .name(
+                                    f.at.sheet,
+                                    &right[..crate::codec::formula::pieces::word(right)],
+                                )
+                                .is_some()
+                    } =>
+                    {
+                        direct = false;
+                        continue;
+                    },
                     ":" | "!" => {
                         pending.push(index);
                         continue;
@@ -448,15 +494,66 @@ impl Results {
                 {
                     let function = token.to_ascii_uppercase();
                     let short_name = function.rsplit('.').next();
-                    lookup = (short_name == Some("LOOKUP")).then(Lookup::default);
+                    lookup = match short_name {
+                        Some("LOOKUP") => Some(Lookup::default()),
+                        Some("SUMIF" | "AVERAGEIF") => Some(Lookup {
+                            conditional: true,
+                            ..Lookup::default()
+                        }),
+                        _ => None,
+                    };
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
-                    // SUMIF and AVERAGEIF project the criteria rectangle from
-                    // the first cell of their third argument. Like OFFSET,
-                    // they can read outside every explicit reference.
-                    if matches!(call, Offset | Indirect)
-                        || matches!(short_name, Some("SUMIF" | "AVERAGEIF"))
+                    if matches!(scan, Scan::Sheets)
+                        && (matches!(short_name, Some("SHEET" | "SHEETS"))
+                            || matches!(call, Cell | Indirect)
+                            || formula_text)
                     {
+                        pending.push(index);
+                        return expressions;
+                    }
+                    if change.rows().is_none() {
+                        // A single literal A1 address is an ordinary input.
+                        // Concatenation, a name or a mode flag can change
+                        // the address and must take the dynamic path.
+                        if call == Indirect
+                            && matches!(scan, Scan::Splice)
+                            && !named
+                            && let Some((raw, tail)) = rest.trim_start()[1..]
+                                .trim_start()
+                                .strip_prefix('"')
+                                .and_then(|s| s.split_once('"'))
+                            && tail.trim_start().starts_with(')')
+                            && self.name(f.at.sheet, raw).is_none()
+                            && let Some((area, last)) = self.area(f.at.sheet, raw)
+                            && area.sheet == last
+                            && self
+                                .tabs
+                                .as_ref()
+                                .is_none_or(|tabs| !tabs.renamed && tabs.added != Some(area.sheet))
+                        {
+                            inputs.push((area, index));
+                            call = General;
+                        }
+                        if matches!(short_name, Some("SHEET" | "SHEETS")) {
+                            call = OtherAxis;
+                            if self.ordinal_changed(
+                                f.at.sheet,
+                                named,
+                                short_name == Some("SHEETS"),
+                                rest,
+                            ) {
+                                pending.push(index);
+                            }
+                        }
+                        if let Some(tabs) = &self.tabs
+                            && (matches!(call, Cell | Indirect)
+                                || formula_text && (tabs.renamed || tabs.added == Some(f.at.sheet)))
+                        {
+                            pending.push(index);
+                        }
+                    }
+                    if matches!(call, Offset | Indirect) {
                         if self.moved {
                             pending.push(index);
                             break;
@@ -509,16 +606,54 @@ impl Results {
                         links.entry(n).or_default().push(index);
                         continue;
                     }
+                } else if (!matches!(scan, Scan::Splice)
+                    || self
+                        .tabs
+                        .as_ref()
+                        .is_some_and(|tabs| tabs.count && tabs.added.is_none()))
+                    && !token.starts_with('[')
+                {
+                    // Even a cell-shaped word can be an unknown database name.
+                    pending.push(index);
+                    break;
+                }
+                if matches!(addr, "[#REF!]" | "[.#REF!]") {
+                    continue;
+                }
+                // The quoted IRI and its following # select another file,
+                // even when that file has a sheet with a local name.
+                if let Some(source) = addr.strip_prefix('[').map(str::trim_start)
+                    && source.starts_with('\'')
+                    && let Some(end) = crate::codec::formula::pieces::enclosed(source)
+                    && source[end..].trim_start().starts_with('#')
+                {
+                    if arg
+                        && let Some((_, _, lookup)) = stack.last_mut()
+                        && lookup.as_ref().is_some_and(|l| l.argument == 2)
+                    {
+                        // A projected result stays in its external workbook.
+                        *lookup = None;
+                    }
+                    continue;
+                }
+                // Calc preserves imported add-in calls as [n]!function(...).
+                // The local arguments still participate in the scan.
+                if rest.starts_with('!')
+                    && addr
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .is_some_and(|s| s.parse::<u32>().is_ok())
+                {
+                    literal = 1;
+                    continue;
                 }
                 // A relative name denotes a displacement from its base cell.
                 // Its operand can point at a different cell at every call site.
                 // Repeated formulas likewise have only one shared cache.
-                if (named || addr != token || f.at.lo != f.at.hi)
-                    && super::references::relative(addr)
-                {
+                if (named || addr != token || f.repeated) && super::references::relative(addr) {
                     dynamic.push(index);
                 }
-                let Some((area, last)) = self.area(f.at.sheet, addr) else {
+                let Some((mut area, last)) = self.area(f.at.sheet, addr) else {
                     // An unresolved operand may read any shifted cell.
                     pending.push(index);
                     break;
@@ -528,11 +663,29 @@ impl Results {
                     && let Some((_, _, Some(lookup))) = stack.last_mut()
                 {
                     let shape = [0, 1].map(|i| area.hi[i] - area.lo[i]);
-                    match lookup.argument {
-                        1 => lookup.search = Some(shape),
-                        2 => lookup.result = Some(shape),
-                        _ => {},
+                    if lookup.argument == usize::from(!lookup.conditional) {
+                        lookup.search = Some(shape);
+                    } else if lookup.argument == 2 {
+                        lookup.result = Some(shape);
+                        if lookup.conditional
+                            && change.rows().is_none()
+                            && let Some(size) = lookup.search
+                        {
+                            area.hi = [0, 1].map(|d| area.lo[d] + size[d]);
+                            lookup.result = Some(size);
+                        }
                     }
+                }
+                // During the preliminary check a single possible reader
+                // suffices. Leave the reverse index to the splice planner.
+                if !matches!(scan, Scan::Splice) {
+                    if area.sheet != last
+                        || matches!(scan, Scan::Inputs(bounds) if area.overlaps(bounds))
+                    {
+                        pending.push(index);
+                        return expressions;
+                    }
+                    continue;
                 }
                 // Only a direct range argument can inherit its function's
                 // range semantics. Operators can force scalar intersection
@@ -544,6 +697,9 @@ impl Results {
                 };
                 if stack.iter().any(|frame| frame.1) {
                     expressions.add(area, index);
+                    if arg && !self.writes.is_empty() && stack.last().is_some_and(|frame| frame.1) {
+                        continue;
+                    }
                 }
                 let position = stack.iter().any(|frame| matches!(frame.0, Position | Cell));
                 let (lo, hi) = (area.lo[d], area.hi[d]);
@@ -558,6 +714,13 @@ impl Results {
                     continue;
                 }
                 if area.sheet != last {
+                    if self
+                        .tabs
+                        .as_ref()
+                        .is_some_and(|t| t.planes(area.sheet, last))
+                    {
+                        pending.push(index);
+                    }
                     let planes = area.sheet.min(last)..=area.sheet.max(last);
                     for &sheet in self.sheets.values().filter(|s| planes.contains(s)) {
                         let part = Area { sheet, ..area };
@@ -585,15 +748,16 @@ impl Results {
                                 .partition_point(|&(_, end)| end < area.lo[1 - d]),
                         )
                         .is_some_and(|&(start, _)| start <= area.hi[1 - d]);
-                if (translated && position)
-                    || (resized || reorder)
-                        && (!aggregate || self.inserted_data || lost || reorder && resized)
-                    || (lo != hi
-                        && !f.matrix
-                        && !matches!(kind, Aggregate | Position | Length)
-                        && (offset(area) != offset(f.at)
-                            || named
-                            || (moved && f.at.lo[d] != f.at.hi[d])))
+                if change.rows().is_some()
+                    && ((translated && position)
+                        || (resized || reorder)
+                            && (!aggregate || self.inserted_data || lost || reorder && resized)
+                        || (lo != hi
+                            && !f.matrix
+                            && !matches!(kind, Aggregate | Position | Length)
+                            && (offset(area) != offset(f.at)
+                                || named
+                                || (moved && f.at.lo[d] != f.at.hi[d]))))
                 {
                     pending.push(index);
                 }
@@ -626,10 +790,13 @@ impl Results {
             });
         let mut inputs = Vec::new();
         let mut links = HashMap::new();
-        let mut pending = Vec::new();
+        let mut pending = self
+            .tabs
+            .as_mut()
+            .map_or_else(Vec::new, |tabs| std::mem::take(&mut tabs.circular));
         let mut dynamic = Vec::new();
         let mut expressions = self.scan(
-            grid,
+            Scan::Splice,
             change,
             &mut inputs,
             &mut links,
@@ -652,16 +819,30 @@ impl Results {
         if self.moved {
             pending.append(&mut dynamic);
         }
-        if pending.is_empty() {
+        if pending.is_empty() && self.writes.is_empty() {
             return Ok(());
         }
         let mut readers = Readers::default();
         for (area, index) in inputs {
             readers.add(area, index);
         }
+        // Visit the newest input first. Once a result is reached, every
+        // remaining cause is older, so each reader still needs one visit.
+        let mut order = self.writes.last().map_or(0, |w| w.2);
         let mut followers = Vec::new();
         let mut seen = vec![false; self.formulas.len()];
-        while let Some(i) = pending.pop() {
+        loop {
+            let Some(i) = pending.pop() else {
+                let Some((area, formula, position)) = self.writes.pop() else {
+                    break;
+                };
+                order = position;
+                readers.visit(area, &mut pending);
+                if formula {
+                    expressions.visit(area, &mut pending);
+                }
+                continue;
+            };
             if std::mem::replace(&mut seen[i], true) {
                 continue;
             }
@@ -669,7 +850,12 @@ impl Results {
             if let Some(next) = links.remove(&i) {
                 pending.extend(next);
             }
-            if grid.spans[f.span].local != "table-cell" {
+            if grid.spans[f.span].local != "table-cell"
+                || self
+                    .supplied
+                    .get(&(f.at.sheet, f.at.lo))
+                    .is_some_and(|&at| at >= order)
+            {
                 continue;
             }
             pending.append(&mut dynamic);
@@ -677,12 +863,12 @@ impl Results {
             if f.matrix {
                 self.members.visit(f.at, &mut followers);
             }
-            grid.clear_result(f.span, Some(f.edit), edits)?;
+            grid.clear_result(f.span, Some(f.edit), edits, self.aliases)?;
         }
         followers.sort_unstable();
         followers.dedup();
         for span in followers {
-            grid.clear_result(span, None, edits)?;
+            grid.clear_result(span, None, edits, self.aliases)?;
         }
         Ok(())
     }
@@ -694,6 +880,7 @@ impl Grid<'_> {
         index: usize,
         edit: Option<usize>,
         edits: &mut Vec<Splice>,
+        aliases: bool,
     ) -> Result<()> {
         let s = &self.spans[index];
         let original = &self.xml[s.start..s.tag_end];
@@ -706,7 +893,42 @@ impl Grid<'_> {
             .unwrap_or(original);
         let (name, mut attrs, empty) = sf::tag_parts(tag)?;
         let old_len = attrs.len();
-        attrs.retain(|(key, _)| !key.starts_with("office:") && key != "calcext:value-type");
+        let mut resolved = if aliases {
+            crate::advanced::resolved_attributes(self.xml, self.spans, index)?
+        } else {
+            Vec::new()
+        }
+        .into_iter();
+        attrs.retain(|(key, _)| {
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                return true;
+            }
+            let attr = resolved.next();
+            let (office, calc, local) = if let Some(a) = &attr {
+                (
+                    a.namespace.as_deref() == Some(sf::OFFICE),
+                    a.namespace.as_deref() == Some(sf::CALCEXT),
+                    a.local.as_str(),
+                )
+            } else {
+                (
+                    key.starts_with("office:"),
+                    key.starts_with("calcext:"),
+                    key.rsplit(':').next().unwrap_or(""),
+                )
+            };
+            !((office || calc) && local == "value-type"
+                || office
+                    && matches!(
+                        local,
+                        "value"
+                            | "string-value"
+                            | "date-value"
+                            | "time-value"
+                            | "boolean-value"
+                            | "currency"
+                    ))
+        });
         if old_len != attrs.len() {
             // A replacement start tag must be compact even if the input
             // used additional spaces around its attributes.
