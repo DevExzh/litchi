@@ -10,6 +10,7 @@ use litchi_opc::{OpcPackage, PackURI};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 
+type PictureLoss = Option<(&'static str, usize)>;
 type AttachmentDump = Result<(Props<'static>, Vec<&'static str>), &'static str>;
 
 impl Node<'_> {
@@ -18,7 +19,7 @@ impl Node<'_> {
         media: &mut HashSet<String>,
         bytes: &mut usize,
         attachments: &HashSet<u32>,
-        add: &mut dyn FnMut(Kind, Props<'static>, Option<&'static str>),
+        add: &mut dyn FnMut(Kind, Props<'static>, PictureLoss),
     ) -> Option<(bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
             return None;
@@ -29,10 +30,14 @@ impl Node<'_> {
         }
         let eager = OnceCell::new();
         let mut pictures = false;
+        let mut ordinal = 0;
         let mut shapes = false;
         for e in objects {
             let picture = match e.kind {
-                ElementKind::Picture => true,
+                ElementKind::Picture => {
+                    ordinal += 1;
+                    true
+                },
                 ElementKind::Shape => false,
                 ElementKind::Frame => continue,
                 ElementKind::Other if e.id.is_some_and(|id| attachments.contains(&id)) => continue,
@@ -85,11 +90,11 @@ impl Node<'_> {
                         && let Ok(name) = PackURI::new(path)
                         && parts.loses_preview(&name)
                     {
-                        omission = Some(PREVIEW);
+                        omission = Some((PREVIEW, ordinal));
                     }
                     src
                 } else if let Some(src) = preview.filter(|_| preview != original).and_then(encode) {
-                    omission = Some(SOURCE);
+                    omission = Some((SOURCE, ordinal));
                     src
                 } else {
                     pictures = true;

@@ -74,6 +74,10 @@ fn check(svg: &[u8], preview: &[u8], expected: &[u8], loss: Option<&str>) {
         );
         if let Some(reason) = loss {
             assert!(warnings[0].contains(reason), "{format:?} {warnings:?}");
+            assert!(
+                warnings[0].ends_with(&format!(", first at {path}")),
+                "{format:?} {warnings:?}"
+            );
         }
     }
 }
