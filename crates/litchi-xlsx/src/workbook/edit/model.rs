@@ -195,7 +195,7 @@ impl ColumnState {
                     ))
                 }),
                 outline: column.properties.outline,
-                flags: column.properties.flags,
+                flags: column.properties.flags - ColumnFlags::STANDARD_WIDTH,
             })
         })
     }
@@ -225,6 +225,10 @@ impl ColumnState {
                 WidthEffect::Set(width) => {
                     properties.width = Some(width);
                     properties.flags.insert(ColumnFlags::CUSTOM_WIDTH);
+                },
+                WidthEffect::Default(width) => {
+                    properties.width = Some(width);
+                    properties.flags.remove(ColumnFlags::CUSTOM_WIDTH);
                 },
                 WidthEffect::Reset => {
                     properties.width = None;
@@ -346,6 +350,14 @@ impl RowState {
         }
         Self::Stored(properties)
     }
+}
+
+/// The width of the columns without their own.
+pub(super) fn default_column_width(defaults: Option<&Defaults>) -> crate::column::Width {
+    crate::column::Width::sheet_default(
+        defaults.and_then(Defaults::stored_base_width),
+        defaults.and_then(Defaults::width).map(|width| width.get()),
+    )
 }
 
 pub(super) fn defaults_after(
