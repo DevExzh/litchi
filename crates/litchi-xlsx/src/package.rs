@@ -64,7 +64,11 @@ impl Package {
     /// Keep discarded results for sort keys only within a command list.
     #[doc(hidden)]
     pub fn track_sort_keys(mut self, enabled: bool) -> Self {
-        self.workbook.sort_keys.enable(enabled);
+        let mut keys = self.workbook.sort_keys();
+        if keys.enabled() != enabled {
+            keys.enable(enabled);
+            self.workbook.set_sort_keys(keys);
+        }
         self
     }
 

@@ -16,6 +16,10 @@ impl std::fmt::Debug for BatchKeys {
 }
 
 impl BatchKeys {
+    pub(crate) fn enabled(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub(crate) fn enable(&mut self, active: bool) {
         if active {
             self.0.get_or_insert_with(Default::default);

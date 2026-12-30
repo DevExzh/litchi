@@ -338,7 +338,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     scan_removal_dependencies(&base, &parts, &removed, reachable)?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
-    let mut sort_keys = base.sort_keys.clone();
+    let mut sort_keys = base.sort_keys();
     super::arrays::remove_tabs(&base, &removed, &mut parts, &mut strings, &mut sort_keys)?;
     for position in &removed {
         let sheet = &base.inner.sheets[*position];
@@ -354,7 +354,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             .set_blob_shared(Arc::clone(&part.after));
     }
     let mut workbook = Workbook::from_package_with_styles(package, Some(&base))?;
-    workbook.sort_keys = sort_keys;
+    workbook.set_sort_keys(sort_keys);
     if let Some(appended) = appended {
         appended.adopt(&workbook);
     } else {

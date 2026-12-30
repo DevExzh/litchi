@@ -34,7 +34,7 @@ impl Staged {
         Ok(Self {
             operation,
             source: package.clone(),
-            sort_keys: package.workbook_ref().sort_keys.clone(),
+            sort_keys: package.workbook_ref().sort_keys(),
             staged: Default::default(),
             recount_strings: false,
             removed_links: false,
@@ -262,7 +262,7 @@ impl Staged {
                 }));
             }
         }
-        package.workbook.sort_keys = self.sort_keys;
+        package.workbook.set_sort_keys(self.sort_keys);
         Ok((package, patch))
     }
 }

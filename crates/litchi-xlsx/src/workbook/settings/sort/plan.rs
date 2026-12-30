@@ -72,6 +72,7 @@ impl Order {
         mut used: Option<&mut Option<Address>>,
     ) -> Result<Self> {
         let system = book.date_system();
+        let saved = book.sort_keys();
         let start = area.start().row();
         let first = start.get();
         let index = |row: u32| (row - first) as usize;
@@ -99,8 +100,7 @@ impl Order {
                         Cell::Formula(f) => match f.cached() {
                             Some(cache) => cache.value(),
                             None => {
-                                let value = book
-                                    .sort_keys
+                                let value = saved
                                     .get(sheet.part_uri(), cell)
                                     .ok_or(Error::UncalculatedSortKey(cell))?;
                                 used.as_deref_mut()

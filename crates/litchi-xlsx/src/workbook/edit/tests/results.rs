@@ -31,6 +31,26 @@ fn cached(book: &Package, sheet: usize, at: &str) -> bool {
 }
 
 #[test]
+fn tracking_sort_keys_preserves_snapshot_size_and_limits() {
+    let plain = Package::new().unwrap();
+    let limits =
+        crate::SemanticLimits::default().survey(crate::survey::Limits::new().with_max_surveys(4));
+    let limited = plain.with_semantic_limits(limits);
+    for source in [plain, limited] {
+        let batch = source.clone().track_sort_keys(true);
+        assert!(std::mem::size_of_val(batch.workbook_ref()) <= 2 * std::mem::size_of::<usize>());
+        assert_eq!(batch.retained_bytes(), source.retained_bytes());
+        let done = batch.track_sort_keys(false);
+        assert_eq!(done.semantic_limits(), source.semantic_limits());
+        assert_eq!(done.retained_bytes(), source.retained_bytes());
+        assert_eq!(
+            done.workbook_ref().policy.is_some(),
+            source.workbook_ref().policy.is_some()
+        );
+    }
+}
+
+#[test]
 fn change_follows_uncached_links_ranges_and_array_followers_in_both_orders() {
     let source = book(
         r#"<row r="1"><c r="A1"><v>4</v></c><c r="B1"><f>Sheet2!A2</f><v>8</v></c>
