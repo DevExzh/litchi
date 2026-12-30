@@ -20,6 +20,24 @@ mod tables;
 #[cfg(feature = "pptx")]
 mod zoom;
 
+#[cfg(feature = "pptx")]
+pub(super) fn metadata_near(items: &[super::BatchItem<'static>], reserve: usize) -> bool {
+    [crate::BatchMode::Atomic, crate::BatchMode::BestEffort]
+        .into_iter()
+        .any(|mode| {
+            let mut bytes = reserve;
+            for slide in history::bounds_for(items, mode, true) {
+                if slide.crowded {
+                    return true;
+                }
+                bytes = bytes
+                    .saturating_add(slide.history)
+                    .saturating_add(slide.parts.saturating_mul(512));
+            }
+            history::near(bytes)
+        })
+}
+
 #[derive(Default)]
 struct Omissions {
     paint: bool,

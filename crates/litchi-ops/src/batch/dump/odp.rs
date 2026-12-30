@@ -2,7 +2,7 @@
 //! slide's positions, since its XML identifiers are allocated on attachment.
 mod content;
 mod fallback;
-mod replay;
+pub(super) mod replay;
 mod stack;
 use super::{Code, ElementKind, Error, Out, Props, Result};
 use crate::{

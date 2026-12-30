@@ -315,8 +315,6 @@ impl Rtf {
             Some("RTF template creation is not supported")
         } else if options.conformance_value() == Conformance::Strict {
             Some("RTF does not support OOXML Strict conformance")
-        } else if options.metadata_value().is_some() {
-            Some("initial RTF metadata authoring is not integrated")
         } else {
             None
         };
@@ -326,7 +324,7 @@ impl Rtf {
                 .with_suggestion("use default CreateOptions for an ordinary empty RTF document"));
         }
         let package = Package::new()?;
-        Ok(Self(Arc::new(RtfState {
+        let file = Self(Arc::new(RtfState {
             bookmark_warning: None,
             breaks: Default::default(),
             lists: Default::default(),
@@ -334,7 +332,11 @@ impl Rtf {
             stories: Default::default(),
             package,
             origin: None,
-        })))
+        }));
+        if let Some(metadata) = options.metadata_value() {
+            return write::metadata::create(file, metadata.clone());
+        }
+        Ok(file)
     }
 
     /// Parses the RTF bytes detection retained (`DetectedFormat::Rtf`): plain,

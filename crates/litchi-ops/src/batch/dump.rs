@@ -7,7 +7,7 @@
 //! `add`) already made, and `remove` for the ones the source does not have.
 //! Each command carries the node's readable properties that the registry
 //! marks as writable by that command, so a dump never names a property the
-//! replay would refuse. A DOCX dump may end with a batch-only `import`
+//! replay would refuse. A DOCX dump may include a batch-only `import`
 //! of type `wordStories` for the document's related parts and the blocks
 //! containing pictures, fields, comments and other anchors. Keep this item
 //! with its preceding commands and replay it once on a new document.
@@ -19,6 +19,18 @@ mod doc;
 mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "ods",
+    feature = "odp"
+))]
+mod metadata;
 #[cfg(feature = "odp")]
 mod odp;
 #[cfg(feature = "ods")]
@@ -44,13 +56,14 @@ mod sorts;
 #[cfg(any(
     feature = "doc",
     feature = "docx",
-    feature = "odt",
-    feature = "ods",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
     feature = "ppt",
     feature = "pptx",
-    feature = "odp",
-    feature = "xlsx",
-    feature = "xls"
+    feature = "odt",
+    feature = "ods",
+    feature = "odp"
 ))]
 mod trial;
 #[cfg(feature = "xlsb")]
@@ -354,6 +367,20 @@ impl File {
             if let File::Docx(doc) = self {
                 docx::locale(&mut out, doc, stories)?;
             }
+        }
+        #[cfg(any(
+            feature = "doc",
+            feature = "docx",
+            feature = "xls",
+            feature = "xlsx",
+            feature = "xlsb",
+            feature = "ppt",
+            feature = "pptx",
+            feature = "ods",
+            feature = "odp"
+        ))]
+        if format != FileFormat::Ppt {
+            metadata::emit(&mut out, self, 0);
         }
         Ok(Dump {
             items: out.items,
