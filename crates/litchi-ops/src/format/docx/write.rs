@@ -73,6 +73,7 @@ pub(crate) enum StepPatch {
         before: std::sync::Arc<Vec<u8>>,
         after: std::sync::Arc<Vec<u8>>,
         parts: Option<Box<litchi_docx::document::Changes>>,
+        story_bytes: usize,
     },
 }
 
@@ -99,6 +100,7 @@ impl StepPatch {
                 before,
                 after,
                 parts,
+                ..
             } => {
                 let mut main = Changes::main(before, after);
                 if let Some(parts) = parts {
@@ -116,6 +118,7 @@ impl StepPatch {
                 before,
                 after,
                 parts,
+                ..
             } => before == after && !parts.as_ref().is_some_and(|p| p.changed()),
         }
     }
@@ -161,9 +164,30 @@ impl Commit {
                 before,
                 after,
                 parts: None,
+                story_bytes: 0,
             },
             operations,
         }
+    }
+
+    pub(super) fn with_stories(mut self, stories: Vec<super::review::stories::StoryEdit>) -> Self {
+        if !stories.is_empty()
+            && let StepPatch::Main {
+                after,
+                parts,
+                story_bytes,
+                ..
+            } = &mut self.patch
+        {
+            let mut changes = litchi_docx::document::Changes::main(after.clone(), after.clone());
+            self.operations += stories.len();
+            for part in stories {
+                *story_bytes += part.before.len() + part.after.len();
+                changes.record_part(part.name.as_str().to_owned(), part.before, part.after);
+            }
+            *parts = Some(Box::new(changes));
+        }
+        self
     }
 
     /// A mixed root set publishes both graph and layout changes. An
@@ -172,7 +196,12 @@ impl Commit {
         if let StepPatch::Main { parts, .. } = &mut self.patch {
             self.operations += next.operations;
             self.file = next.file;
-            *parts = Some(Box::new(next.patch.into_changes()));
+            let changes = next.patch.into_changes();
+            if let Some(previous) = parts {
+                previous.append(changes);
+            } else {
+                *parts = Some(Box::new(changes));
+            }
             self
         } else {
             next
@@ -289,7 +318,7 @@ impl Docx {
         // makes a source revision win over every failure path too: target
         // resolution, property admission, leaf staging, and commit errors
         // cannot leak a stale leaf error after the input changed.
-        let result = self.set_inner(target, props, false, limits);
+        let result = self.set_inner(target, props, false, limits, None);
         self.owner().finish(result)
     }
 
@@ -311,7 +340,7 @@ impl Docx {
             Some(position) => {
                 self.set_paragraph_text(position, &props, limits.max_snapshot_bytes())
             },
-            None => self.set_inner(target, props, false, limits),
+            None => self.set_inner(target, props, false, limits, None),
         };
         self.owner().finish(result)
     }
@@ -384,9 +413,10 @@ impl Docx {
         target: &TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         self.owner()
-            .finish(self.set_inner(target, props, true, limits))
+            .finish(self.set_inner(target, props, true, limits, warnings))
     }
 
     fn set_inner<'p, 'v, O: Publish>(
@@ -395,6 +425,7 @@ impl Docx {
         props: impl IntoProps<'v>,
         command_text: bool,
         limits: &SemanticLimits,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<O> {
         let snapshot_budget = limits.max_snapshot_bytes();
         // Build the editor first. Besides preserving the signed exact-no-op
@@ -425,7 +456,14 @@ impl Docx {
         };
         if nodes.iter().all(|node| node.kind == Kind::Revision) {
             return self
-                .review(editor, &nodes, &props, snapshot_budget)
+                .review(
+                    editor,
+                    &nodes,
+                    &props,
+                    snapshot_budget,
+                    super::review::selection::all(target),
+                    warnings,
+                )
                 .map(O::from_commit);
         }
         if nodes.iter().all(|node| node.kind == Kind::Sdt) {

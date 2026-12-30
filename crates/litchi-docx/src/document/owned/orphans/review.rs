@@ -57,12 +57,29 @@ fn references(xml: &[u8], strict: bool) -> Result<References> {
 }
 
 impl Edit<Package> {
-    /// Release pictures and notes no longer referenced by the reviewed main story.
-    /// `before` is the same story immediately before review.
-    #[doc(hidden)]
-    pub fn release_reviewed_content(&mut self, before: &[u8]) -> Result<()> {
+    pub(crate) fn review_cleanup(
+        mut self,
+        main: Option<&[u8]>,
+        stories: &[(&str, &[u8])],
+    ) -> Result<(crate::document::Patch, crate::document::Diagnostics)> {
+        for &(name, before) in stories {
+            self.release_reviewed_content(Some(name), before)?;
+        }
+        if let Some(before) = main {
+            self.release_reviewed_content(None, before)?;
+        }
+        let commit = self.into_inner()?.commit()?;
+        let diagnostics = commit.diagnostics();
+        Ok((commit.into_parts().1, diagnostics))
+    }
+
+    fn release_reviewed_content(&mut self, part: Option<&str>, before: &[u8]) -> Result<()> {
         let strict = self.is_strict()?;
         let mut old = references(before, strict)?;
+        if let Some(name) = part {
+            let owner = self.owner(Some(super::super::StoryTarget::Part(name)))?;
+            return self.drop_released(&owner, &old.links);
+        }
         let current = references(self.inner_mut()?.main_xml(), strict)?;
         old.links.retain(|id| !current.links.contains(id));
         if !old.links.is_empty() {

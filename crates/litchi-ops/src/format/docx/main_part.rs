@@ -2,6 +2,7 @@
 
 use super::{
     Docx, DocxEditor, DocxOwner,
+    review::stories::StoryEdit,
     write::{Commit, WorkEdit},
 };
 use crate::{
@@ -57,6 +58,28 @@ impl Docx {
             &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
+        self.publish_stories(
+            editor,
+            budget,
+            operations,
+            review,
+            |before, limits, source, edit| Ok((change(before, limits, source, edit)?, Vec::new())),
+        )
+    }
+
+    pub(super) fn publish_stories(
+        &self,
+        editor: DocxEditor,
+        budget: usize,
+        operations: usize,
+        review: bool,
+        change: impl FnOnce(
+            &Arc<Vec<u8>>,
+            &litchi_docx::SemanticLimits,
+            &litchi_docx::document::Snapshot,
+            &WorkEdit,
+        ) -> Result<(Arc<Vec<u8>>, Vec<StoryEdit>)>,
+    ) -> Result<Commit> {
         let edit = WorkEdit::from(editor)?;
         let source = match &edit {
             WorkEdit::Source(edit) => edit.source()?,
@@ -68,13 +91,10 @@ impl Docx {
             DocxOwner::Eager(p) => p.semantic_limits(),
         };
         if review {
-            match self.owner() {
-                DocxOwner::Source(p) => p.check_revision_review_policy()?,
-                DocxOwner::Eager(p) => p.check_revision_review_policy()?,
-            }
+            self.check_review_policy()?;
         }
-        let after = change(&before, limits, &source, &edit)?;
-        if before == after {
+        let (after, stories) = change(&before, limits, &source, &edit)?;
+        if before == after && stories.is_empty() {
             return edit.commit(self);
         }
         self.edit_policy()?;
@@ -89,65 +109,126 @@ impl Docx {
         }
         if review {
             source.validate_replacement(&after)?;
+        } else if !stories.is_empty() {
+            self.check_review_policy()?;
         }
+        self.publish_parts(
+            before,
+            after,
+            operations,
+            review || !stories.is_empty(),
+            stories,
+            budget,
+        )
+    }
+
+    fn check_review_policy(&self) -> Result<()> {
+        super::parts::source_or(
+            self,
+            |p| p.check_revision_review_policy(),
+            |p| p.check_revision_review_policy(),
+        )
+    }
+
+    // Keep the OPC graph publication shared across the different edit closures.
+    fn publish_parts(
+        &self,
+        before: Arc<Vec<u8>>,
+        after: Arc<Vec<u8>>,
+        operations: usize,
+        review: bool,
+        stories: Vec<StoryEdit>,
+        budget: usize,
+    ) -> Result<Commit> {
+        // Pending deletions still own their content. Promote a source
+        // only when review actually discards an object or note reference.
+        let released_stories: Vec<_> = stories
+            .iter()
+            .filter(|part| released(&part.before, &part.after))
+            .map(|part| &part.name)
+            .collect();
+        let release = review && (released(&before, &after) || !released_stories.is_empty());
+        let mut cleanup = None;
         let next = match self.owner() {
             DocxOwner::Source(package)
-                if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
+                if !release
+                    && self.signature()
+                        != crate::format::signature::Signature::RemovalAuthorized =>
             {
                 if !review {
                     package.check_document_edit_policy()?;
                 }
                 let graph = package.document_topology()?;
                 let main = graph.main_document_part()?.partname().clone();
-                let changed = graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?;
+                let mut changed = if before == after {
+                    graph
+                } else {
+                    graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?
+                };
+                for part in &stories {
+                    changed =
+                        changed.apply_xml_bytes(&part.name, &part.before, part.after.clone())?;
+                }
                 self.adopt_source_package(package.with_prepared_topology(changed)?)?
             },
             owner => {
                 let package =
                     if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
                         self.unsigned_package()?
-                    } else if let DocxOwner::Eager(package) = owner {
-                        package.clone()
                     } else {
-                        return Err(super::element::refusal(
-                            "the main-document editor requires its own package",
-                        ));
+                        match owner {
+                            DocxOwner::Eager(package) => package.clone(),
+                            DocxOwner::Source(source) => self.promoted(source)?,
+                        }
                     };
                 if !review {
                     package.check_document_edit_policy()?;
                 }
                 let mut edit = package.edit_opc();
                 let main = edit.package().main_document_part()?.partname().clone();
-                edit.package_mut()
-                    .get_part_mut(&main)?
-                    .set_blob_shared(Arc::clone(&after));
-                self.adopt_eager_package(edit.commit()?.into_package())
+                if before != after {
+                    edit.package_mut()
+                        .get_part_mut(&main)?
+                        .set_blob_shared(Arc::clone(&after));
+                }
+                for part in &stories {
+                    edit.package_mut()
+                        .get_part_mut(&part.name)?
+                        .set_blob_shared(part.after.clone());
+                }
+                if release {
+                    let options =
+                        litchi_docx::document::EditOptions::default().max_snapshot_bytes(budget);
+                    let commit = edit.commit_review(&released_stories, options)?;
+                    let diagnostics = commit.diagnostics();
+                    let (package, patch) = commit.into_parts();
+                    let file = self.adopt_eager_package(package);
+                    cleanup = Some(Commit::from_parts(file.clone(), patch, diagnostics));
+                    file
+                } else {
+                    self.adopt_eager_package(edit.commit()?.into_package())
+                }
             },
         };
-        // Only materialize a package editor if review discarded an object
-        // or note reference. A pending deletion still owns its content.
-        if review
-            && [
-                b"drawing".as_slice(),
-                b"imagedata",
-                b"object",
-                b"footnoteReference",
-                b"endnoteReference",
-            ]
-            .iter()
-            .any(|tag| {
-                memchr::memmem::find_iter(&before, tag).count()
-                    > memchr::memmem::find_iter(&after, tag).count()
-            })
-        {
-            let mut edit =
-                WorkEdit::from(next.eager_editor(next.edit_with_snapshot_budget(budget)?)?)?;
-            if let WorkEdit::Eager(editor) = &mut edit {
-                editor.release_reviewed_content(&before)?;
-            }
-            let parts = edit.commit(&next)?;
-            return Ok(Commit::from_main(next, before, after, operations).with_parts(parts));
-        }
-        Ok(Commit::from_main(next, before, after, operations))
+        let commit = Commit::from_main(next, before, after, operations).with_stories(stories);
+        Ok(match cleanup {
+            Some(parts) => commit.with_parts(parts),
+            None => commit,
+        })
     }
+}
+
+fn released(before: &[u8], after: &[u8]) -> bool {
+    [
+        b"drawing".as_slice(),
+        b"imagedata",
+        b"object",
+        b"footnoteReference",
+        b"endnoteReference",
+    ]
+    .iter()
+    .any(|tag| {
+        memchr::memmem::find_iter(before, tag).count()
+            > memchr::memmem::find_iter(after, tag).count()
+    })
 }
