@@ -989,7 +989,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- ODT dumps keep styled runs around field results and restore section contents without displacing existing commands. Warnings identify skipped content and hidden text that replay can expose.
+- ODT dumps preserve styled runs around field results and keep section text, including long paragraphs, within replay limits. Warnings identify skipped content and hidden text that replay can expose.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
 - ODS cell and sheet edits clear outdated results while preserving unrelated conditional sums, averages, matrix results and external references. Atomic cell batches report the failing command.
