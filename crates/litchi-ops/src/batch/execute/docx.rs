@@ -334,3 +334,57 @@ pub(super) fn stories(
         found: 0,
     })
 }
+
+/// These moves need the current document even to validate their placement.
+/// Keep them out of the ordinal-only paragraph reorder run.
+pub(super) fn extended_move(item: &BatchItem<'_>) -> bool {
+    item.props.is_some()
+        || item.parent.is_some()
+        || item.to.is_some() && (item.before.is_some() || item.after.is_some())
+}
+
+pub(super) fn move_item(edit: &mut Edit, item: &BatchItem<'_>) -> Result<()> {
+    use super::{aliases, invalid, placement, required};
+    use crate::{PathArg, Placement};
+
+    item.validate()?;
+    fields(
+        item,
+        &["path", "parent", "to", "index", "after", "before", "props"],
+    )?;
+    let path = PathArg::parse(required(item.path.as_deref(), "move requires path")?)?;
+    let parent = aliases(
+        item.to.as_deref(),
+        item.parent.as_deref(),
+        "move accepts either parent or to",
+    )?;
+    let mut to = placement(item, false)?;
+    if let Some(parent) = parent {
+        match &to {
+            Placement::Before(anchor) | Placement::After(anchor) => {
+                // Aliases and identity predicates may spell the same parent differently.
+                let expected = edit.get(parent)?.positional_path().to_path().into_owned();
+                let sibling = edit.get(anchor.clone())?;
+                if sibling
+                    .positional_path()
+                    .to_path()
+                    .steps()
+                    .split_last()
+                    .map(|(_, p)| p)
+                    != Some(expected.steps())
+                {
+                    return Err(invalid(
+                        "choose a before or after anchor directly under the move parent",
+                    ));
+                }
+            },
+            Placement::Position(position) => to = Placement::inside_at(parent, *position)?,
+            _ => to = Placement::inside(parent)?,
+        }
+    }
+    if let Some(props) = item.props.as_ref().filter(|p| !p.is_empty()) {
+        edit.move_docx(path, to, props)
+    } else {
+        edit.move_to(path, to)
+    }
+}

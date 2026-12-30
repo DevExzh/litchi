@@ -403,7 +403,11 @@ impl File {
                         )
                     },
                     #[cfg(feature = "docx")]
-                    Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
+                    Verb::Move
+                        if coalesce
+                            && matches!(self, File::Docx(_))
+                            && !docx::extended_move(&item) =>
+                    {
                         let command = match admit(verb, &item, self.format()) {
                             Ok(command) => command,
                             Err(error) => {

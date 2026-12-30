@@ -11,6 +11,94 @@ use super::{
 use std::ops::Range;
 
 impl Snapshot {
+    /// Resolve both ends of a copy in the original main story. The returned
+    /// position counts direct children of the copied kind before insertion.
+    /// The flags indicate adjacent tables to the left and right of the slot.
+    ///
+    /// # Errors
+    /// Refuses a missing element, incompatible parent or split field.
+    pub fn copy_slot(
+        &self,
+        path: &ElementPath,
+        parent: &ElementPath,
+        anchor: super::ElementAnchor,
+    ) -> Result<(Range<usize>, usize, Position, [bool; 2])> {
+        let (_, step) = path.split_last().ok_or_else(not_found)?;
+        let range = self.element_range(path)?;
+        let (children, local) = container_children(self, parent)?;
+        if !step.fits(local) {
+            return Err(not_found());
+        }
+        let child = match (step, anchor) {
+            (ElementStep::Row(_), super::ElementAnchor::Before(ElementStep::Row(row))) => {
+                self.row_boundary(parent, &children, row)?
+            },
+            _ => super::child_index(&children, local, anchor)?,
+        };
+        let offset = children.insertion_offset(child).ok_or_else(not_found)?;
+        self.check_field_boundary(step.position(), range.start)?;
+        self.check_field_boundary(step.position(), offset)?;
+        let mut adjacent = [false; 2];
+        if matches!(step, ElementStep::Table(_)) {
+            let (before, after) = children.children.split_at(child);
+            adjacent = [
+                before.iter().rev().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
+                after.iter().find_map(|c| c.2.as_deref()) == Some(b"tbl"),
+            ];
+        }
+        Ok((
+            range,
+            offset,
+            Position::new(children.count_before(step.local(), child)),
+            adjacent,
+        ))
+    }
+
+    // The reader counts rows inside a wrapper, while the splice must fall
+    // between direct table children. Never split a group to reach its interior.
+    fn row_boundary(
+        &self,
+        parent: &ElementPath,
+        children: &super::Children,
+        row: Position,
+    ) -> Result<usize> {
+        let table = self.element_range(parent)?;
+        let mut remaining = row.get();
+        let mut previous = None;
+        let mut selected = None;
+        crate::namespace::scan_word_element_ranges_with_context_until(
+            &self.xml_bytes()[table.clone()],
+            &bindings_at(self.xml_bytes(), table.start)?,
+            &[b"tr"],
+            |_| false,
+            |_, start, _, _| {
+                let offset = table.start + start as usize;
+                if remaining == 0 {
+                    selected = Some(offset);
+                    return Ok(std::ops::ControlFlow::Break(()));
+                }
+                previous = Some(offset);
+                remaining -= 1;
+                Ok(std::ops::ControlFlow::Continue(()))
+            },
+        )?;
+        let offset = selected.ok_or_else(not_found)?;
+        let (index, (start, _, _)) = children
+            .children
+            .iter()
+            .enumerate()
+            .find(|(_, (a, b, _))| (*a..*b).contains(&offset))
+            .ok_or_else(not_found)?;
+        if previous.is_some_and(|p| p >= *start) {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "copy table row",
+                "choose the first row of the group or insert after the group to keep its wrapper intact",
+            ).into());
+        }
+        Ok(index)
+    }
+
     /// The exact source range of a movable paragraph, or of one addressable
     /// run in it. The run position counts visible runs across inline wrappers.
     ///
