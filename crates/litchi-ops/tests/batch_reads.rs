@@ -380,3 +380,80 @@ fn document_properties_survive_a_pptx_text_edit_before_the_first_read() {
         assert_eq!(read, output(&again.value()[0]));
     }
 }
+
+#[test]
+fn isolated_commands_release_superseded_snapshots_without_a_read() {
+    let paragraph =
+        json!({"op":"add","parent":"/body","type":"paragraph","props":{"text":"seed".repeat(120)}});
+    let mut paragraphs = vec![paragraph; 32];
+    paragraphs[0]["props"]["text"] = json!("first");
+    let document = execute(
+        &create(FileFormat::Docx).unwrap(),
+        &json!(paragraphs),
+        BatchMode::Atomic,
+    )
+    .unwrap()
+    .into_file();
+    let mut cases = vec![
+        (
+            document.clone(),
+            json!({"op":"add","parent":"/body","from":"/body/p[1]"}),
+        ),
+        (
+            document,
+            json!({"op":"move","path":"/body/p[1]","to":"/body","index":31}),
+        ),
+    ];
+    for format in [
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb,
+        #[cfg(feature = "xls")]
+        FileFormat::Xls,
+        #[cfg(feature = "ods")]
+        FileFormat::Ods,
+    ] {
+        let numbers = (1..=16)
+            .map(|i| json!({"op":"set","path":format!("/sheet[1]/A{i}"),"props":{"value":i}}))
+            .collect::<Vec<_>>();
+        let sheet = execute(&create(format).unwrap(), &json!(numbers), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        cases.push((
+            sheet,
+            json!({"op":"set","path":"/sheet[1]/A1","props":{"font.bold":true}}),
+        ));
+    }
+    for (file, item) in cases {
+        let original = file.to_bytes().unwrap();
+        let mut commands = vec![item; 16];
+        if file.format() != Some(FileFormat::Docx) {
+            for (i, cmd) in commands.iter_mut().enumerate() {
+                cmd["path"] = json!(format!("/sheet[1]/A{}", i + 1));
+            }
+        }
+        let text = json!(commands).to_string();
+        let items = batch::from_bytes(text.as_bytes(), &Default::default()).unwrap();
+        let first = file
+            .apply(&items[0])
+            .unwrap()
+            .diagnostics()
+            .snapshot_bytes();
+        let limits = litchi_ops::transaction::SemanticLimits::builder()
+            .max_snapshot_bytes(first * 8)
+            .unwrap()
+            .build()
+            .unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file
+                .batch_with_options(&items, mode, EditOptions::new().semantic_limits(limits))
+                .unwrap_or_else(|e| panic!("{:?} {mode:?}: {e}", file.format()));
+            assert_eq!(result.diagnostics().operations(), items.len());
+            let undo = result.patch().inverse().apply(result.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), original);
+            assert_eq!(
+                result.patch().apply(&undo).unwrap().to_bytes().unwrap(),
+                result.file().to_bytes().unwrap()
+            );
+        }
+    }
+}

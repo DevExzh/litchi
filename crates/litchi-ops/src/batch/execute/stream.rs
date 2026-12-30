@@ -520,7 +520,22 @@ impl File {
                     }));
                     continue;
                 }
-                edit.flush_pending()?;
+                // Isolated writes replace the preceding native comparison just
+                // like a write followed by a read. Keep the original proof and
+                // the last full publication when budgeting the next command.
+                if index > 1
+                    && matches!(
+                        (self.format(), verb),
+                        (
+                            Some(FileFormat::Xls | FileFormat::Xlsb | FileFormat::Ods),
+                            Verb::Set
+                        ) | (Some(FileFormat::Docx), Verb::Add | Verb::Move)
+                    )
+                {
+                    edit.batch_revision(&mut history)?;
+                } else {
+                    edit.flush_pending()?;
+                }
                 #[cfg(all(feature = "xlsx", feature = "eval"))]
                 if matches!(self, File::Xlsx(_))
                     && let Some(formula) = item
