@@ -1,5 +1,7 @@
 //! Dependency-checked cross-package paragraph transfer planning.
 
+mod related;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
