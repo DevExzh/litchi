@@ -22,7 +22,7 @@ use unicode_normalization::UnicodeNormalization;
 
 pub use crate::workbook::{Selector, Visibility, Worksheet, WorksheetKind};
 
-/// Maximum number of Unicode scalar values Office accepts in a sheet name.
+/// Maximum number of UTF-16 code units Office accepts in a sheet name.
 pub const MAX_NAME_CHARS: usize = 31;
 
 /// A validated, case-preserving Office worksheet name.
@@ -66,6 +66,15 @@ impl Name {
     }
 
     fn from_string(value: String) -> Result<Self, NameError> {
+        // Attribute whitespace normalization would silently turn a tab
+        // into a space. Keep the reader tolerant of legacy spellings.
+        if value.contains('\t') {
+            return Err(NameError::Forbidden { character: '\t' });
+        }
+        let characters = value.encode_utf16().count();
+        if characters > MAX_NAME_CHARS {
+            return Err(NameError::TooLong { characters });
+        }
         validate_str(&value)?;
         let key = key(&value);
         Ok(Self {
@@ -167,7 +176,9 @@ impl From<Name> for litchi_core::Selector<'_, Infallible> {
 pub enum NameError {
     #[error("sheet name cannot be empty")]
     Empty,
-    #[error("sheet name has {characters} characters; Office allows at most {MAX_NAME_CHARS}")]
+    #[error(
+        "sheet name has {characters} UTF-16 code units and Office allows at most {MAX_NAME_CHARS}"
+    )]
     TooLong { characters: usize },
     #[error("sheet name cannot begin with an apostrophe")]
     LeadingApostrophe,

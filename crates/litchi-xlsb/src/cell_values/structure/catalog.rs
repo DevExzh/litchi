@@ -72,10 +72,10 @@ pub(super) fn supported(k: Kind) -> bool {
 pub(super) fn publish(
     workbook: &mut Workbook,
     package: OpcPackage,
-    affected: &dyn Fn(usize, usize) -> bool,
+    recalculate: bool,
 ) -> Result<()> {
     let mut candidate = workbook.reparse_candidate(package)?;
-    if any_internal_range(workbook, affected) {
+    if recalculate {
         candidate.request_full_calculation()?;
     }
     *workbook = candidate;
@@ -130,14 +130,7 @@ pub(super) fn endpoints(
     first: usize,
     last: usize,
 ) -> (usize, usize) {
-    let (a, b) = (inverse[first], inverse[last]);
-    if a <= b {
-        (a, b)
-    } else if moved == Some(first) {
-        (inverse[first + 1], b)
-    } else if moved == Some(last) {
-        (a, inverse[last - 1])
-    } else {
-        (b, a)
-    }
+    let (left, right) =
+        litchi_ooxml_common::xml::sheet_name::ordered_endpoints(inverse, moved, first, last);
+    (inverse[left], inverse[right])
 }
