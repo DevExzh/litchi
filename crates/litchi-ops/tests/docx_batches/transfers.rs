@@ -12,6 +12,8 @@ use std::{
 mod ranges;
 #[path = "transfers/related.rs"]
 mod related;
+#[path = "transfers/whole.rs"]
+mod whole;
 
 fn parts(file: &File) -> BTreeMap<String, Vec<u8>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();

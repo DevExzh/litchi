@@ -474,14 +474,7 @@ impl Docx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let budget = limits.max_snapshot_bytes();
-        let result = self
-            .move_inner(path.clone(), placement.clone(), budget)
-            .or_else(|error| {
-                if !cut::partial(&error) {
-                    return Err(error);
-                }
-                self.move_cut(path, placement, budget)
-            });
+        let result = self.move_inner(path, placement, budget);
         self.owner().finish(result)
     }
 
@@ -493,10 +486,20 @@ impl Docx {
     ) -> Result<Commit> {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let node = resolve_path(self, &path)?;
+        if let Some(cut) = cut::Cut::prepare(
+            self,
+            &editor,
+            &node,
+            None,
+            Some(&placement),
+            snapshot_budget,
+        )? {
+            return cut.move_block(self, &node, &placement, snapshot_budget);
+        }
         let selection = match Selection::from_node(&node) {
             Ok(selection) => selection,
             Err(error) if error.code() == Code::UnsupportedCapability => {
-                return self.move_nested(editor, &node, &placement, snapshot_budget);
+                return self.move_nested(editor, &node, &placement, snapshot_budget, None);
             },
             Err(error) => return Err(error),
         };
@@ -504,7 +507,7 @@ impl Docx {
             Selection::Paragraph(position) => {
                 match move_anchor(self, &node, position, &placement) {
                     Err(e) if e.code() == Code::UnsupportedCapability => {
-                        return self.move_nested(editor, &node, &placement, snapshot_budget);
+                        return self.move_nested(editor, &node, &placement, snapshot_budget, None);
                     },
                     result => MoveDestination::Paragraph(result?),
                 }
@@ -573,16 +576,7 @@ impl Docx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let budget = limits.max_snapshot_bytes();
-        let result = self
-            .swap_inner(a.clone(), b.clone(), budget)
-            .or_else(|error| {
-                if !cut::partial(&error) {
-                    return Err(error);
-                }
-                let cut = self.cut_boundaries(&a, Some(&b), budget)?;
-                let moved = cut.file().swap_inner(a, b, budget)?;
-                cut.with_overrides(moved)
-            });
+        let result = self.swap_inner(a, b, budget, true);
         self.owner().finish(result)
     }
 
@@ -591,10 +585,21 @@ impl Docx {
         a: PathArg<'p>,
         b: PathArg<'q>,
         snapshot_budget: usize,
+        prepare: bool,
     ) -> Result<Commit> {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let left = resolve_path(self, &a)?;
         let right = resolve_path(self, &b)?;
+        if prepare
+            && let Some(cut) =
+                cut::Cut::prepare(self, &editor, &left, Some(&right), None, snapshot_budget)?
+        {
+            let moved = cut
+                .prepared
+                .file()
+                .swap_inner(a, b, snapshot_budget, false)?;
+            return cut.finish(moved, None, snapshot_budget);
+        }
         let (left, right) = match (Selection::from_node(&left), Selection::from_node(&right)) {
             (Ok(a), Ok(b)) => (a, b),
             (Err(e), _) | (_, Err(e)) if e.code() == Code::UnsupportedCapability => {
