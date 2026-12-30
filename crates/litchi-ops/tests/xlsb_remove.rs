@@ -467,39 +467,111 @@ const OWNERS: &[u8] =
     include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
 
 #[test]
-fn array_formula_changes_from_a_follower_and_clears_from_another() {
+fn ordinary_writes_must_cover_every_result() {
+    use litchi_ops::{Key, props};
     for bytes in [OWNERS, &grouped_formula_fixture()] {
         let file = open_owner(bytes, false);
-        let formula = |book: &File, path: &str| cell_property(book, path, "formula").unwrap();
-        let set = |book: &File, text: &str| {
-            book.set(
-                "/sheet[1]/C6",
-                litchi_ops::props! {litchi_ops::Key::wire("formula") => text},
-            )
-            .unwrap()
-        };
-        let same = set(&file, &formula(&file, "/sheet[1]/C6"));
-        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
-        let changed = set(&file, "A4:A7+B4:B7");
-        let read = open_owner(&changed.to_bytes().unwrap(), false);
-        let repeated = set(&read, "A4:A7+B4:B7");
-        assert_eq!(repeated.to_bytes().unwrap(), read.to_bytes().unwrap());
-        for path in ["/sheet[1]/C4", "/sheet[1]/C5", "/sheet[1]/C7"] {
-            assert!(formula(&read, path).contains("A4:A7+B4:B7"));
-            assert_eq!(
-                cell_property(&read, path, "arrayformula").as_deref(),
-                Some("true")
-            );
+        let before = file.to_bytes().unwrap();
+        for path in ["/sheet[1]/C6", "/sheet[1]/A2:C5", "/sheet[1]/C5:D7"] {
+            for error in [
+                file.remove(path).unwrap_err(),
+                file.set(path, props! {Key::wire("value") => 9})
+                    .unwrap_err(),
+                file.set(path, props! {Key::wire("clear") => true})
+                    .unwrap_err(),
+                file.set(path, props! {Key::wire("formula") => "2+3"})
+                    .unwrap_err(),
+            ] {
+                assert!(
+                    error.message().contains("edit the entire array C4:C7"),
+                    "{error}"
+                );
+            }
         }
-        let clear = read
-            .set(
-                "/sheet[1]/C5",
-                litchi_ops::props! {litchi_ops::Key::wire("clear") => true},
-            )
-            .unwrap();
-        assert_eq!(cell_text(&clear, "/sheet[1]/C4").as_deref(), Some(""));
-        assert!(cell_property(&clear, "/sheet[1]/C7", "formula").is_none());
+        assert_eq!(file.to_bytes().unwrap(), before);
+        for (key, value) in [("value", "new"), ("formula", "2+3"), ("clear", "true")] {
+            let changed = file
+                .set("/sheet[1]/C3:C8", props! {Key::wire(key)=>value})
+                .unwrap();
+            let read = open_owner(&changed.to_bytes().unwrap(), false);
+            for path in ["/sheet[1]/C4", "/sheet[1]/C6", "/sheet[1]/C7"] {
+                assert!(cell_property(&read, path, "arrayformula").is_none());
+                if key == "formula" {
+                    assert_eq!(
+                        cell_property(&read, path, "formula").as_deref(),
+                        Some("(2+3)")
+                    );
+                } else {
+                    assert_eq!(
+                        cell_text(&read, path).as_deref(),
+                        Some(if key == "clear" { "" } else { value })
+                    );
+                }
+            }
+        }
     }
+}
+
+#[test]
+fn a_partial_table_cannot_be_overwritten_or_combined_across_batch_items() {
+    use litchi_ops::{Key, props};
+    let file = open_owner(OWNERS, false);
+    for path in ["/sheet[1]/N5", "/sheet[1]/L3:P6"] {
+        let err = file.remove(path).unwrap_err();
+        assert!(
+            err.message()
+                .contains("edit the entire what-if table M4:P7"),
+            "{err}"
+        );
+    }
+    let items = [
+        batch_remove("/sheet[1]/D6"),
+        batch_remove("/sheet[1]/J4"),
+        batch_remove("/sheet[1]/J5:J7"),
+    ];
+    let err = file.batch(items.clone(), BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(1));
+    assert!(err.message().contains("J4:J7"), "{err}");
+    let best = file.batch(items, BatchMode::BestEffort).unwrap();
+    assert!(
+        best.value()[1..]
+            .iter()
+            .all(|r| matches!(r, ItemResult::Failed(e) if e.message().contains("J4:J7")))
+    );
+    assert_eq!(
+        cell_text(best.file(), "/sheet[1]/D6").as_deref(),
+        Some("(empty)")
+    );
+    for at in ["/sheet[1]/J4", "/sheet[1]/J7"] {
+        assert_eq!(cell_text(&file, at), cell_text(best.file(), at));
+    }
+    let full = file
+        .set("/sheet[1]/M4:P7", props! {Key::wire("value")=>5})
+        .unwrap();
+    for at in ["/sheet[1]/M4", "/sheet[1]/P7"] {
+        assert_eq!(cell_text(&full, at).as_deref(), Some("5"));
+    }
+    full.remove("/sheet[1]/N5").unwrap();
+}
+
+#[test]
+fn imports_check_the_actual_fields_before_overwriting_results() {
+    use litchi_ops::import::Options;
+    let file = open_owner(OWNERS, false);
+    let csv = Options::csv().formulas(true);
+    for input in [b"1,2\n".as_slice(), b",\n", b"=1,=2\n"] {
+        let err = file.import("/sheet[1]/B5", input, &csv).unwrap_err();
+        assert!(err.message().contains("C4:C7"), "{err}");
+    }
+    let changed = file
+        .import("/sheet[1]/C4", b"10\n20\n30\n40\n", &csv)
+        .unwrap();
+    assert_eq!(
+        cell_text(changed.file(), "/sheet[1]/C7").as_deref(),
+        Some("40")
+    );
+    let partial = file.import("/sheet[1]/N6", b"1\n", &csv).unwrap_err();
+    assert!(partial.message().contains("M4:P7"), "{partial}");
 }
 
 #[test]
@@ -510,9 +582,9 @@ fn excel_groups_remove_only_the_selected_results_and_undo_exactly() {
             .batch(
                 [
                     "/sheet[1]/D6",
-                    "/sheet[1]/C5",
-                    "/sheet[1]/N6",
-                    "/sheet[1]/J7",
+                    "/sheet[1]/C4:C7",
+                    "/sheet[1]/M4:P7",
+                    "/sheet[1]/J4:J7",
                 ]
                 .map(batch_remove),
                 mode,
@@ -834,7 +906,7 @@ fn removing_a_group_then_writing_a_different_member_observes_the_removal() {
     let file = open_owner(OWNERS, false);
     let edit = file
         .edit(|tx| {
-            tx.remove("Sheet1!J5")?;
+            tx.remove("Sheet1!J4:J7")?;
             tx.set(
                 "Sheet1!J6",
                 litchi_ops::props! {litchi_ops::Key::wire("value") => 77},

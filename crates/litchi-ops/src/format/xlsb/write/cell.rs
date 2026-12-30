@@ -583,6 +583,11 @@ pub(in crate::format::xlsb) fn duplicate_cell_property(property: &'static str) -
 /// A refusal about a formula group belongs to the requested cell content.
 /// The warning policy can still apply formatting to that same cell.
 pub(super) fn assignment_error(error: litchi_xlsb::package::PackageError, key: &str) -> Error {
+    if let litchi_xlsb::package::PackageError::GridDependency { reason, .. } = error {
+        return Error::new(Code::UnsupportedProperty, String::from(reason))
+            .with_format(FileFormat::Xlsb)
+            .with_property_wire(key);
+    }
     if let litchi_xlsb::package::PackageError::Refused(refusal) = &error
         && refusal.operation() == "edit_formula_group"
     {

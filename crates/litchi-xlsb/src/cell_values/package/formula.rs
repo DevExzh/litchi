@@ -3,6 +3,34 @@
 use super::CellFormula;
 use crate::formula::{Compiler, Parser, Token};
 
+impl super::Edit {
+    /// Clear only arrays and what-if tables covered by the selection, keeping formats.
+    /// Call this before assigning values or deleting cells in the same edit.
+    ///
+    /// # Errors
+    /// Refuses the entire selection if a result range is incomplete or inconsistent.
+    pub fn clear_result_groups(
+        &mut self,
+        cells: &mut dyn Iterator<Item = super::Result<super::Reference>>,
+    ) -> super::Result<()> {
+        self.raw_mut()?.clear_result_groups(cells)
+    }
+
+    /// Replace the expression of an existing array and return its complete result range.
+    ///
+    /// # Errors
+    /// Refuses an invalid expression or a cell outside an existing array.
+    pub fn replace_array_formula(
+        &mut self,
+        at: super::Reference,
+        text: &str,
+    ) -> super::Result<crate::formula::Range> {
+        let parsed = crate::package::formula::text::Compiler::compile_array(text, None)?;
+        let compiled = CellFormula::new(2, parsed.rgce, parsed.rgcb, self.base.raw_limits_value())?;
+        self.raw_mut()?.replace_array(at, text, compiled)
+    }
+}
+
 impl CellFormula {
     pub(in crate::cell_values) fn matches(
         &self,

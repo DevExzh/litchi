@@ -11,8 +11,6 @@ use crate::raw::{Header, Limits};
 pub(crate) enum Assignment<'a> {
     Value,
     Formula(&'a str, &'a CellFormula),
-    Clear,
-    Remove,
 }
 
 fn unsupported(reason: &'static str) -> Error {
@@ -21,6 +19,14 @@ fn unsupported(reason: &'static str) -> Error {
         "edit_formula_group",
         reason,
     )
+}
+
+pub(crate) fn partial_result_group(range: crate::formula::Range, table: bool) -> Error {
+    let kind = if table { "what-if table" } else { "array" };
+    Error::GridDependency {
+        reason: format!("edit the entire {kind} {}", range.to_a1()).into_boxed_str(),
+        placement: false,
+    }
 }
 
 fn inconsistent() -> Error {
@@ -93,24 +99,59 @@ impl Draft {
         Ok(selected)
     }
 
-    /// Some means the entire assignment was handled here. None leaves an
-    /// ordinary cell to the caller, possibly after unsharing its formula.
-    pub(crate) fn edit_group(
+    // Select by the actual coordinates, not their bounding box. Selections
+    // may be sparse. A batch never pools coordinates across commands.
+    pub(in crate::cell_values) fn clear_result_groups(
         &mut self,
-        at: Reference,
-        action: Assignment<'_>,
-    ) -> Result<Option<bool>> {
-        let group = self.group_at(at)?;
-        self.apply_group(at, group, action)
+        cells: &mut dyn Iterator<Item = Result<Reference>>,
+    ) -> Result<()> {
+        let metadata = self.source_metadata()?;
+        if !metadata
+            .formula_groups
+            .iter()
+            .any(|g| g.kind != Kind::Shared)
+        {
+            return Ok(());
+        }
+        let mut selected = super::BTreeSet::new();
+        let mut groups = super::BTreeMap::new();
+        for cell in cells {
+            let at = cell?;
+            if let Some(group) = self.group_at(at)?
+                && group.kind != Kind::Shared
+            {
+                groups.insert(group.offset, group);
+                selected.insert(at);
+            }
+        }
+        for &group in groups.values() {
+            let members = self.members(group)?;
+            if members
+                .iter()
+                .any(|&i| !selected.contains(&self.entries[i].cell.reference))
+            {
+                return Err(group.partial());
+            }
+        }
+        for group in groups.values() {
+            self.source_metadata()?
+                .definitions
+                .insert(group.offset, Vec::new());
+        }
+        for at in selected {
+            let index = self.required_index(at)?;
+            self.entries[index].cell.formula = None;
+            self.entries[index].cell.value = Value::Blank;
+        }
+        Ok(())
     }
 
-    pub(in crate::cell_values) fn apply_group(
+    pub(in crate::cell_values) fn edit_group(
         &mut self,
         at: Reference,
-        selected: Option<FormulaGroupRange>,
         action: Assignment<'_>,
     ) -> Result<Option<bool>> {
-        let Some(group) = selected else {
+        let Some(group) = self.group_at(at)? else {
             return Ok(None);
         };
         let range = group.range;
@@ -135,57 +176,48 @@ impl Draft {
             return Ok(None);
         }
 
-        let members = self.members(group)?;
-        let count = u64::from(range.row_last - range.row_first + 1)
-            * u64::from(range.col_last - range.col_first + 1);
-        if members.len() as u64 != count {
-            return Err(inconsistent());
+        if group.count() != 1 {
+            return Err(group.partial());
         }
-        let replacement = match action {
-            Assignment::Formula(text, compiled) if group.kind == Kind::Array => {
-                let metadata = self.metadata.as_ref().ok_or_else(inconsistent)?;
-                let data = match metadata.definitions.get(&group.offset) {
-                    Some(bytes) => bytes.as_slice(),
-                    None => group.payload(&self.source, self.limits.raw)?,
-                };
-                let mut array = Group::parse_array(data, self.limits.raw)?;
-                let stored = CellFormula::from_source(0, array.formula.rgce, array.formula.rgcb)?;
-                if stored.matches(compiled, text, self.limits.raw) {
-                    return Ok(Some(false));
-                }
-                array.formula = ParsedFormula {
-                    rgce: compiled.tokens.clone(),
-                    rgcb: compiled.ancillary.clone(),
-                };
-                array.always_calculate = true;
-                array.to_record_data(self.limits.raw)?
-            },
-            Assignment::Clear | Assignment::Remove => {
-                for index in members {
-                    let cell = &mut self.entries[index].cell;
-                    if matches!(action, Assignment::Remove) {
-                        self.removed.insert(cell.reference);
-                    } else {
-                        cell.formula = None;
-                        cell.value = Value::Blank;
-                    }
-                }
-                Vec::new()
-            },
-            Assignment::Value | Assignment::Formula(..) => {
-                return Err(unsupported(
-                    "clear the entire array or data table with clear=true before writing an individual result",
-                ));
-            },
-        };
+        self.members(group)?;
         self.source_metadata()?
             .definitions
-            .insert(group.offset, replacement);
-        Ok(Some(true))
+            .insert(group.offset, Vec::new());
+        Ok(None)
     }
-}
 
-impl Draft {
+    pub(in crate::cell_values) fn replace_array(
+        &mut self,
+        at: Reference,
+        text: &str,
+        compiled: CellFormula,
+    ) -> Result<crate::formula::Range> {
+        let group = self
+            .group_at(at)?
+            .filter(|g| g.kind == Kind::Array)
+            .ok_or_else(|| unsupported("select a member of an existing array formula"))?;
+        self.members(group)?;
+        let metadata = self.metadata.as_ref().ok_or_else(inconsistent)?;
+        let data = match metadata.definitions.get(&group.offset) {
+            Some(bytes) => bytes.as_slice(),
+            None => group.payload(&self.source, self.limits.raw)?,
+        };
+        let mut array = Group::parse_array(data, self.limits.raw)?;
+        let stored = CellFormula::from_source(0, array.formula.rgce, array.formula.rgcb)?;
+        if !stored.matches(&compiled, text, self.limits.raw) {
+            array.formula = ParsedFormula {
+                rgce: compiled.tokens,
+                rgcb: compiled.ancillary,
+            };
+            array.always_calculate = true;
+            let replacement = array.to_record_data(self.limits.raw)?;
+            self.source_metadata()?
+                .definitions
+                .insert(group.offset, replacement);
+        }
+        Ok(group.range)
+    }
+
     fn unshare(&mut self, group: FormulaGroupRange, definition: &ParsedFormula) -> Result<()> {
         let members = self.members(group)?;
         // Bound the expansion before making any copies. Keep the cached
@@ -233,13 +265,21 @@ impl Draft {
                 }
             }
         }
+        if group.kind != Kind::Shared && members.len() as u64 != group.count() {
+            return Err(inconsistent());
+        }
         Ok(members)
     }
 }
 
 impl FormulaGroupRange {
-    pub(in crate::cell_values) fn is_array(self) -> bool {
-        self.kind == Kind::Array
+    fn count(self) -> u64 {
+        u64::from(self.range.row_last - self.range.row_first + 1)
+            * u64::from(self.range.col_last - self.range.col_first + 1)
+    }
+
+    fn partial(self) -> Error {
+        partial_result_group(self.range, self.kind == Kind::Table)
     }
 
     fn owns(self, formula: Option<&CellFormula>) -> bool {

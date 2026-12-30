@@ -335,8 +335,8 @@ impl Edit {
     ///
     /// Missing cells are inserted with the default style.  Assigning
     /// [`Scalar::Blank`] to a missing cell is an exact no-op. A shared formula
-    /// can be replaced independently. Clearing an array or what-if table
-    /// clears its entire result range and retains the cell formats.
+    /// can be replaced independently. To overwrite a multi-cell array or
+    /// what-if table, first select all results with [`Self::clear_result_groups`].
     ///
     /// # Examples
     ///
@@ -367,10 +367,7 @@ impl Edit {
                 "scalar edits cannot target a cell already staged for removal",
             ));
         }
-        let clear = matches!(scalar, Scalar::Blank);
-        if clear && let Some(changed) = self.raw_mut()?.edit_group(reference, Assignment::Clear)? {
-            return Ok(changed);
-        }
+        self.raw_mut()?.edit_group(reference, Assignment::Value)?;
         let current = self.raw_mut()?.current_cell(reference)?.cloned();
         let Some(current) = current else {
             if matches!(scalar, Scalar::Blank) {
@@ -383,7 +380,6 @@ impl Edit {
                 }
                 return Ok(false);
             }
-            self.raw_mut()?.edit_group(reference, Assignment::Value)?;
             let value = scalar_value(scalar);
             self.raw_mut()?
                 .insert(reference, StyleIndex::new(0)?, value)?;
@@ -459,9 +455,6 @@ impl Edit {
                 | Value::FormulaErrorCache(_) => Value::Blank,
             },
         };
-        if !clear {
-            self.raw_mut()?.edit_group(reference, Assignment::Value)?;
-        }
         self.raw_mut()?
             .replace_scalar_value(reference, replacement)?;
         Ok(true)
@@ -553,8 +546,8 @@ impl Edit {
     /// when the workbook opens; no value is computed here. An ordinary
     /// formula cell keeps its cached result; a value cell keeps its value as
     /// the cached result, and a blank or new cell caches an empty string.
-    /// A shared member gets its own formula. An array member changes the
-    /// expression for the entire array. Returns whether the staged cell changed.
+    /// A shared member gets its own formula. This refuses partial array or
+    /// what-if table edits. Returns whether the staged cell changed.
     ///
     /// Formulas that name another sheet or a defined name need the workbook's
     /// extern-sheet and name tables and are refused
@@ -568,12 +561,7 @@ impl Edit {
     pub fn set_formula_text(&mut self, reference: Reference, formula: &str) -> Result<bool> {
         use crate::package::formula::text::Compiler;
         let expression = formula;
-        let group = self.raw_mut()?.group_at(reference)?;
-        let parsed = if group.is_some_and(|group| group.is_array()) {
-            Compiler::compile_array(formula, None)
-        } else {
-            Compiler::compile(formula)
-        }.map_err(|error| {
+        let parsed = Compiler::compile(formula).map_err(|error| {
             if let Error::UnresolvedDependency(_message) = error {
                 Error::refused(litchi_core::edit::RefusalKind::UnsupportedContent, "edit_cell_values", "the formula needs workbook context; only formulas within the sheet are compiled")
             } else {
@@ -582,11 +570,10 @@ impl Edit {
         })?;
         let limits = self.base.raw_limits_value();
         let formula = CellFormula::new(0x0002, parsed.rgce, parsed.rgcb, limits)?;
-        if let Some(changed) = self.raw_mut()?.apply_group(
-            reference,
-            group,
-            Assignment::Formula(expression, &formula),
-        )? {
+        if let Some(changed) = self
+            .raw_mut()?
+            .edit_group(reference, Assignment::Formula(expression, &formula))?
+        {
             return Ok(changed);
         }
         if self.raw_mut()?.is_removed(reference) {
@@ -763,7 +750,7 @@ impl Edit {
     /// cell/value metadata references are removed together; shared-string
     /// occurrence counts are reconciled at commit. Removing a stored formula
     /// invalidates the optional calculation order. A shared member is removed
-    /// individually. Any array or what-if table member selects all its results.
+    /// individually. A partial array or what-if table cannot be removed.
     ///
     /// # Errors
     ///
@@ -773,9 +760,7 @@ impl Edit {
         if self.raw_mut()?.is_removed(reference) {
             return Ok(false);
         }
-        if let Some(changed) = self.raw_mut()?.edit_group(reference, Assignment::Remove)? {
-            return Ok(changed);
-        }
+        self.raw_mut()?.edit_group(reference, Assignment::Value)?;
         if self.raw_mut()?.current_cell(reference)?.is_none() {
             if self.raw_mut()?.source_has_cell(reference)? {
                 return Err(Error::refused(

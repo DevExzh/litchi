@@ -694,7 +694,12 @@ fn patch_lists_the_anchor_of_a_replaced_array() {
     book.add_worksheet(sheet);
     let package = book.build().unwrap();
     let mut edit = package.edit_cell_values(0).unwrap();
-    edit.set_formula_text(b1(), "A1:A5*9").unwrap();
+    let follower = Reference::new(2, 1).unwrap();
+    assert!(edit.set_formula_text(follower, "A1:A5*9").is_err());
+    assert!(edit.set_scalar(follower, Scalar::Blank).is_err());
+    assert!(edit.remove(follower).is_err());
+    let range = edit.replace_array_formula(follower, "A1:A5*9").unwrap();
+    assert_eq!(range.to_a1(), "B1:B5");
     let commit = edit.commit().unwrap();
     let patch = commit.patch();
     assert_eq!(patch.changes().len(), 1);
