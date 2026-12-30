@@ -2411,8 +2411,7 @@ impl ChartEdit {
             if self.reference.is_some() {
                 return Err(Assigned::duplicate(reference::KEY, property));
             }
-            self.reference = Some(reference::parse(value, variant)?);
-            return Ok(());
+            return self.set_reference(summary, variant, value);
         }
         if key == FormatKey::Preset {
             if self.requested.contains(&key) {

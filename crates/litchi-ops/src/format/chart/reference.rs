@@ -80,6 +80,7 @@ fn marked(series: &litchi_drawingml::chart::Series) -> Option<bool> {
     let xml = series.extension_list.as_ref()?.as_xml();
     memchr::memmem::find(xml, ReferenceLine::ID.as_bytes())?;
     let mut reader = quick_xml::reader::NsReader::from_reader(xml);
+    let mut found = false;
     use quick_xml::{events::Event, name::ResolveResult};
     loop {
         match reader.read_resolved_event().ok()? {
@@ -87,12 +88,15 @@ fn marked(series: &litchi_drawingml::chart::Series) -> Option<bool> {
                 if e.local_name().as_ref() == b"uniqueId"
                     && ns.as_ref() == b"http://schemas.microsoft.com/office/drawing/2014/chart" =>
             {
-                return Some(
-                    e.try_get_attribute("val").ok()??.value.as_ref()
-                        == ReferenceLine::ID.as_bytes(),
-                );
+                if found
+                    || e.try_get_attribute("val").ok()??.value.as_ref()
+                        != ReferenceLine::ID.as_bytes()
+                {
+                    return None;
+                }
+                found = true;
             },
-            (_, Event::Eof) => return None,
+            (_, Event::Eof) => return Some(found),
             _ => {},
         }
     }
@@ -122,7 +126,11 @@ pub(super) fn take(chart: &mut Chart) -> Option<Box<Target>> {
         value,
         label: title_text(line.title.as_ref())?,
         color: points::color(shape, true)?,
-        dash: series::dash(&get(shape, "ln prstDash", b"val")?).ok()?,
+        dash: match get(shape, "ln prstDash", b"val") {
+            Some(v) => series::dash(&v).ok()?,
+            None if !shape.windows(8).any(|w| w == b"custDash") => PresetDash::Solid,
+            None => return None,
+        },
     };
     let target = Target {
         index: line.index,
@@ -152,14 +160,71 @@ pub(super) fn display(target: &Target) -> crate::node::Value<'static> {
 }
 
 impl ChartEdit {
+    pub(super) fn set_reference(
+        &mut self,
+        summary: &Summary,
+        variant: Option<Variant>,
+        value: Option<Scalar<'_>>,
+    ) -> Result<()> {
+        let next = parse(value, variant)?;
+        if let Some(chart) = &summary.chart {
+            for s in chart
+                .plot_area
+                .type_groups
+                .iter()
+                .flat_map(|g| &g.common().series)
+            {
+                if s.extension_list.as_ref().is_some_and(|e| {
+                    memchr::memmem::find(e.as_xml(), ReferenceLine::ID.as_bytes()).is_some()
+                }) || next.is_some()
+                    && summary
+                        .reference
+                        .as_ref()
+                        .is_some_and(|t| t.index == s.index)
+                {
+                    return Err(unsupported(
+                        KEY,
+                        "the reference series is ambiguous or has unsupported formatting",
+                    ));
+                }
+            }
+        }
+        self.reference = Some(next);
+        Ok(())
+    }
+
     pub(crate) fn apply(mut self, xml: Vec<u8>, embedded: bool) -> Result<Option<Edited>> {
+        // Edits confined to individual series or the frame leave the line
+        // alone, including extra style information retained by Office.
+        let local = self.rebuild.is_none()
+            && self.categories.is_none()
+            && self.series_values.is_empty()
+            && self.sources.is_empty()
+            && self.formats.iter().all(|(id, _, _)| id.is_some())
+            && self.formatting.is_none();
+        if local && self.reference.is_none() {
+            return self.apply_plain(xml, embedded);
+        }
         let marked = memchr::memmem::find(&xml, ReferenceLine::ID.as_bytes()).is_some();
         if !marked && self.reference.is_none() {
             return self.apply_plain(xml, embedded);
         }
+        let key = if self.reference.is_some() {
+            KEY
+        } else if self.data_replaced {
+            "data"
+        } else if let Some(&field) = self.requested.first() {
+            super::admission::property(field)
+        } else if self.rebuild.is_some() {
+            "chartType"
+        } else if self.categories.is_some() {
+            "categories"
+        } else {
+            "values"
+        };
         let unavailable = || {
             unsupported(
-                KEY,
+                key,
                 "the reference line needs two or more categories and a compatible plot",
             )
         };
@@ -178,13 +243,11 @@ impl ChartEdit {
         // Keep Office's series formatting and other extensions on an in-place
         // change. Literal target values never update the embedded worksheet.
         if let (Some(target), Some(next)) = (&old, &desired)
-            && self.rebuild.is_none()
-            && self.categories.is_none()
-            && self.series_values.is_empty()
-            && self.sources.is_empty()
-            && self.formats.is_empty()
-            && self.formatting.is_none()
+            && local
         {
+            if target.line == **next {
+                return self.apply_plain(xml, embedded);
+            }
             let names = !self.series_names.is_empty();
             let id = target.index;
             if target.line.label != next.label {
@@ -209,14 +272,14 @@ impl ChartEdit {
             return Ok(result);
         }
         let plain = if let Some(target) = old {
-            let data = ReferenceLine::detach(&xml, target.index).map_err(|_| unavailable())?;
+            let data = ReferenceLine::detach(&xml).map_err(|_| unavailable())?;
             if desired.is_some() {
                 let chart =
                     litchi_drawingml::chart::reader::read(data.as_slice(), &Limits::DEFAULT)
                         .map_err(|e| super::parsed(e, "chart part"))?;
                 if target.line.attach(&data, &chart).ok().as_deref() != Some(xml.as_slice()) {
                     return Err(unsupported(
-                        KEY,
+                        key,
                         "the reference line contains additional formatting",
                     ));
                 }
@@ -263,4 +326,31 @@ pub(super) fn check_data(spec: &super::Spec) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::chart::{Series, Spec};
+
+    #[test]
+    fn a_reused_index_does_not_select_the_data_series() {
+        let variant = Variant::new(Kind::Column);
+        let spec = Spec::new(variant).with_series(Series::new("Actual", vec![2., 4.]));
+        let plain = spec.to_xml(None).unwrap();
+        let line = parse(Some(Scalar::Text("8")), Some(variant))
+            .unwrap()
+            .unwrap();
+        let xml = String::from_utf8(spec.with_reference_line(*line).to_xml(None).unwrap())
+            .unwrap()
+            .replace(r#"<c:idx val="1"/>"#, r#"<c:idx val="0"/>"#);
+        let summary = Summary::read(xml.as_bytes()).unwrap();
+        let mut edit = ChartEdit::default();
+        edit.set_reference(&summary, Some(variant), Some(Scalar::Text("none")))
+            .unwrap();
+        assert_eq!(
+            edit.apply(xml.into_bytes(), false).unwrap().unwrap().xml,
+            plain
+        );
+    }
 }

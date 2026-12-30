@@ -119,14 +119,44 @@ impl ReferenceLine {
     ///
     /// # Errors
     /// Returns an error when the series identity or parent is ambiguous.
-    pub fn detach(xml: &[u8], index: u32) -> Result<Vec<u8>> {
+    pub fn detach(xml: &[u8]) -> Result<Vec<u8>> {
         let doc = Document::parse(xml)?;
-        let series = doc.series(xml, index)?;
-        let group = doc.node(series).parent.ok_or_else(unsupported)?;
-        if doc.node(group).local != b"lineChart" || doc.node(group).parent != Some(doc.plot_area()?)
-        {
-            return Err(unsupported());
+        let mut target = None;
+        // Office can reuse c:idx between plot groups. Only the extension
+        // on the direct series child identifies the requested line.
+        let plot = doc.plot_area()?;
+        for (id, node) in doc.nodes.iter().enumerate() {
+            if node.local != b"uniqueId"
+                || doc.attribute_from(xml, id, b"val")?.as_deref() != Some(Self::ID.as_bytes())
+                || !doc.in_scope(
+                    xml,
+                    id,
+                    b"http://schemas.microsoft.com/office/drawing/2014/chart",
+                )?
+            {
+                continue;
+            }
+            let parent = |i| doc.node(i).parent.ok_or_else(unsupported);
+            let ext = parent(id)?;
+            let list = parent(ext)?;
+            let series = parent(list)?;
+            let group = parent(series)?;
+            for (i, name) in [
+                (ext, "ext"),
+                (list, "extLst"),
+                (series, "ser"),
+                (group, "lineChart"),
+            ] {
+                let n = doc.node(i);
+                if n.local != name.as_bytes() || !doc.matches_namespace(n, C) {
+                    return Err(unsupported());
+                }
+            }
+            if parent(group)? != plot || target.replace((group, series)).is_some() {
+                return Err(unsupported());
+            }
         }
+        let (group, series) = target.ok_or_else(unsupported)?;
         let remove = if doc.children(group, b"ser", C).len() == 1 {
             group
         } else {

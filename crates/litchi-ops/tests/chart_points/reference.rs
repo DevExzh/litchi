@@ -155,3 +155,31 @@ fn duplicate_or_unavailable_lines_name_the_assignment() {
         .is_err()
     );
 }
+
+#[test]
+fn a_warning_skips_the_alias_and_still_changes_the_title() {
+    use litchi_ops::ItemResult;
+    use litchi_ops::batch::{Options, Unsupported};
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let path = "/Sheet1/chart[1]";
+    let key = "TargetLine";
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (kind, data) in [("pie", "A:1,2,3"), ("column", "A:1")] {
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), kind)
+            .prop(Key::wire("data"), data);
+        let file = blank.add("/Sheet1", chart).unwrap().file;
+        let command = set(path, &[(key, "2"), ("title", "Updated")]);
+        let one = file.apply_with(&command, &warn).unwrap();
+        assert_eq!(one.value().warnings[0].property_wire(), Some(key));
+        check(one.file(), path, &[("title", "Updated")]);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch_with([&command], &warn.mode(mode)).unwrap();
+            let ItemResult::Applied(applied) = &batch.value()[0] else {
+                panic!("title change missing from {kind}")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(key));
+            assert_eq!(xml(batch.file()), xml(one.file()));
+        }
+    }
+}
