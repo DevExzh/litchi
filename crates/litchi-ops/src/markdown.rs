@@ -134,7 +134,8 @@ impl File {
     }
 
     /// Like [`Self::export_markdown`], with an omission warning if the
-    /// document contains DOCX drawing shapes without text.
+    /// document contains DOCX drawing shapes without text, or a warning
+    /// when RTF field results or subdocuments may show deleted text.
     ///
     /// # Errors
     ///
@@ -220,6 +221,14 @@ impl File {
         };
         #[cfg(not(feature = "docx"))]
         let warnings = Vec::new();
+        #[cfg(feature = "rtf")]
+        let warnings = if let Self::Rtf(rtf) = self
+            && let Some(message) = rtf.package().deletion_warning()
+        {
+            vec![unrepresentable(message)]
+        } else {
+            warnings
+        };
         let output = MarkdownOutput {
             text,
             #[cfg(any(workbook_view, document_view, presentation_view))]

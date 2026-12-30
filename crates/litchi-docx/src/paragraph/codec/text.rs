@@ -47,8 +47,8 @@ pub(crate) fn extract_word_text_with_bindings(
     collect_word_text::<false, true>(xml_bytes, "", bindings, false)
 }
 
-/// [`extract_word_text_with_bindings`] of a run; the symbols of a `removed`
-/// run, one inside a tracked deletion or the source of a move, are left out.
+/// [`extract_word_text_with_bindings`] of a run. The contents of a `removed`
+/// run inside a tracked deletion or the source of a move are left out.
 pub(super) fn extract_run_text(
     xml_bytes: &[u8],
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
@@ -206,9 +206,7 @@ where
                 let (prefix, local) = split_qualified_name(element.name().into_inner());
                 let paragraph = PARAGRAPHS && paragraph_depth == 0 && local == b"p";
                 let character = word_control_character(local);
-                // `w:delText` is no visible text, and neither is a symbol in
-                // the same deletion.
-                let is_symbol = local == b"sym" && deleted_depth.is_none();
+                let is_symbol = local == b"sym";
                 let discover_prefix =
                     !empty && (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none();
                 let reads_word = paragraph
@@ -254,7 +252,7 @@ where
                         ))));
                     }
                 }
-                if !is_word {
+                if !is_word || deleted_depth.is_some() {
                     continue;
                 }
                 if paragraph {
@@ -988,7 +986,7 @@ struct SemanticTextParser {
     text_box_depth: Option<usize>,
     text_box_paragraph_depth: Option<usize>,
     tabs_depth: Option<usize>,
-    /// Depth of the outermost open `w:del` or `w:moveFrom`, whose symbols are no visible text.
+    /// Depth of the outermost open `w:del` or `w:moveFrom`.
     deleted_depth: Option<usize>,
     text_depth: Option<usize>,
     /// Depth of the outermost open foreign `*:t` element (OMML `m:t`,
@@ -1019,7 +1017,7 @@ impl SemanticTextParser {
     }
 
     fn append(&mut self, value: &str) -> Result<()> {
-        if value.is_empty() {
+        if value.is_empty() || self.deleted_depth.is_some() {
             return Ok(());
         }
         let paragraph = self.paragraph.as_mut().ok_or_else(|| {
@@ -1695,6 +1693,9 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                 {
                     deleted_depth = Some(depth);
                 }
+                if deleted_depth.is_some() {
+                    continue;
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -1721,7 +1722,8 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     )));
                 }
-                if tabs_depth.is_none()
+                if deleted_depth.is_none()
+                    && tabs_depth.is_none()
                     && let Some(character) =
                         word_special_character(&namespace, element.name(), &fragment_prefix)
                             .or_else(|| {
@@ -1839,6 +1841,9 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                 {
                     deleted_depth = Some(depth);
                 }
+                if deleted_depth.is_some() {
+                    continue;
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -1864,7 +1869,8 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     )));
                 }
-                if tabs_depth.is_none()
+                if deleted_depth.is_none()
+                    && tabs_depth.is_none()
                     && let Some(character) =
                         word_special_character(&namespace, element.name(), &fragment_prefix)
                             .or_else(|| {
