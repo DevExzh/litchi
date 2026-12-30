@@ -340,3 +340,6 @@ mod language;
 
 #[path = "metadata_read/limits.rs"]
 mod limits;
+
+#[path = "metadata_read/keywords.rs"]
+mod keywords;
