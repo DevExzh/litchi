@@ -653,7 +653,7 @@ pub(crate) fn with_app_props(mut metadata: Metadata, package: &litchi_opc::OpcPa
 }
 
 /// [`with_app_props`] over a source-backed package.
-#[cfg(any(test, feature = "xlsb", feature = "pptx"))]
+#[cfg(any(test, feature = "docx", feature = "pptx", feature = "xlsb"))]
 pub(crate) fn with_source_app_props(
     mut metadata: Metadata,
     package: &litchi_opc::SourceBackedPackage,
