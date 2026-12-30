@@ -136,24 +136,7 @@ impl Blocks {
                 .as_deref()
                 .is_some_and(|s| !s.is_empty() && s.len() <= 1024)
                 && !(out.marks.blocks.limited && !protected && hidden.is_none());
-            let prefix = leaf.children().next().map_or(leaf.xml(), |n| {
-                &leaf.xml()[..n.range().start - leaf.range().start]
-            });
-            if leaf.xml().contains(":table-of-content") {
-                out.warnings.push(Error::new(Code::UnsupportedElement, format!(
-                    "dump keeps the cached text of the table of contents in section {name:?} without a live index"
-                )));
-            }
-            if !valid
-                || leaf.style_name().is_some()
-                || prefix.contains(":section-source")
-                || prefix.contains(":dde-source")
-                || prefix.contains(":protection-key")
-                || hidden.as_deref() == Some("condition")
-                || prefix.contains(":is-hidden")
-            {
-                warn(out, leaf, !valid);
-            }
+            warn(out, leaf, !valid);
             if !valid {
                 if depth < 20 {
                     let old = out.marks.blocks.plain_cells;
@@ -245,15 +228,49 @@ impl Blocks {
 
 fn warn(out: &mut Out, leaf: litchi_odt::body::Node<'_>, flat: bool) {
     let name = leaf.attribute(Attribute::Name).unwrap_or_default();
-    let loss = if flat {
-        "the section boundary, columns, protection, hidden state and links"
-    } else {
-        "the section style and columns, protection key, hidden conditions and links"
-    };
-    out.warnings.push(Error::new(
-        Code::UnsupportedProperty,
-        format!("dump replays ODT section {name:?} without {loss}"),
-    ));
+    let mut losses = Vec::new();
+    let prefix = leaf.children().next().map_or(leaf.xml(), |n| {
+        &leaf.xml()[..n.range().start - leaf.range().start]
+    });
+    if flat {
+        losses.push("the section boundary");
+    }
+    if leaf.style_name().is_some() {
+        losses.push("section styles and columns");
+    }
+    if flat && leaf.attribute(Attribute::Protected).is_some() || prefix.contains(":protection-key")
+    {
+        losses.push("section protection or its key");
+    }
+    if prefix.contains(":section-source") || prefix.contains(":dde-source") {
+        losses.push("external links");
+    }
+    if leaf.xml().contains(":table-of-content") {
+        losses.push("the live table of contents (only cached text is available)");
+    }
+    let display = leaf.attribute(Attribute::Display);
+    if display.as_deref() == Some("condition") || prefix.contains(":is-hidden") {
+        losses.push("conditional visibility");
+    }
+    let hidden =
+        matches!(display.as_deref(), Some("none" | "condition")) || prefix.contains(":is-hidden");
+    if losses.is_empty() && !hidden {
+        return;
+    }
+    let mut message = format!("ODT section {name:?}");
+    if !losses.is_empty() {
+        message.push_str(" replays without ");
+        message.push_str(&losses.join(", "));
+    }
+    if hidden {
+        message.push_str(if flat {
+            ". Its hidden text becomes visible"
+        } else {
+            ". Word may display hidden text"
+        });
+    }
+    out.warnings
+        .push(Error::new(Code::UnsupportedProperty, message));
 }
 
 /// A field between runs has no run of its own. Preserve its result when
@@ -385,13 +402,14 @@ pub(in crate::batch::dump) fn compact(
                     .with(Key::wire("text"), content.into_owned()),
             );
         } else {
+            // Start a new batch paragraph at a source paragraph boundary.
+            if text.len() + content.len() >= CHUNK {
+                flush(out, &mut text);
+            }
             if !text.is_empty() {
                 text.push('\n');
             }
             text.push_str(&content);
-            if text.len() >= CHUNK {
-                flush(out, &mut text);
-            }
         }
     }
     flush(out, &mut text);

@@ -49,6 +49,13 @@ fn sections_keep_their_own_block_ordinals() {
     </text:section><text:p>After</text:p>"#,
         "",
     );
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("Outer") && w.to_string().contains("hidden"))
+    );
     check(&file, |copy| {
         assert_eq!(copy.text().unwrap(), file.text().unwrap());
         assert_eq!(text(copy, "/body/p[2]"), "After");
@@ -161,7 +168,13 @@ fn long_blocks_and_more_paragraphs_than_commands_keep_their_text() {
                     .any(|w| w.to_string().contains("Large") && w.to_string().contains("hidden"))
             );
         }
-        let text = |doc: &File| doc.text().unwrap().split_whitespace().collect::<String>();
+        let text = |doc: &File| {
+            doc.text()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         let expected = text(&file);
         check(&file, |copy| assert_eq!(text(copy), expected));
     }
