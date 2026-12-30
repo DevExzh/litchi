@@ -19,7 +19,12 @@ properties. Write a formula with or without its initial `=`. For example,
 `formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
 In XLS, you can change or remove any cell in a shared formula. The other
-cells keep their formulas. To replace an array or a what-if data table
+cells keep their formulas. This also works for shared columns with more
+than 255 cells. When you shift cells through a shared formula, surviving
+formulas follow their inputs. If a referenced cell is deleted, Excel shows
+`#REF!` for that reference.
+
+To replace an array or a what-if data table
 with ordinary values or formulas, select its entire output range, such as
 `/Sheet1/C4:C7`. Use the same range to clear or remove the results.
 Selecting only part of the group reports the range to use.

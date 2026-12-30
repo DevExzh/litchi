@@ -1050,7 +1050,7 @@ fn capture_internal(
         }
         let target = relationship.target_partname()?;
         let part_name = slide.part().part().partname().clone();
-        if target != part_name {
+        if !target.is_equivalent_to(&part_name) {
             return Err(invalid(
                 "opened-presentation slide relationship target changed during capture",
             ));
