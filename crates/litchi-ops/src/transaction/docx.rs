@@ -9,6 +9,38 @@ use crate::format::docx::{Docx, ListAdd, write::Commit};
 pub(crate) type AddedLists = (Vec<Path<'static>>, HashMap<i64, i64>);
 
 impl Edit {
+    /// Apply overrides while the source still occupies its original position.
+    /// Both native commits share one wire operation and one rollback boundary.
+    pub(crate) fn move_docx(
+        &mut self,
+        path: crate::PathArg<'_>,
+        to: crate::Placement<'_>,
+        props: &crate::Props<'_>,
+    ) -> Result<()> {
+        use crate::IntoTarget as _;
+        let budget = self
+            .limits
+            .max_snapshot_bytes()
+            .saturating_sub(self.snapshot_bytes);
+        let limits = self.limits.with_snapshot_budget(budget);
+        self.execute_steps(|file| {
+            let File::Docx(base) = file else {
+                return Err(super::pending());
+            };
+            base.check_move_props(&path, props)?;
+            let set =
+                base.set_command_with_limits(&path.clone().into_target()?, props, &limits, None)?;
+            let first = docx_step(base, set, false);
+            let File::Docx(updated) = &first.after else {
+                return Err(super::pending());
+            };
+            let limits = limits.with_snapshot_budget(budget.saturating_sub(first.snapshot_bytes));
+            let moved = updated.move_to_with_limits(path, to, &limits)?;
+            let second = docx_step(updated, moved, false);
+            Ok((vec![first, second], ()))
+        })
+    }
+
     pub(crate) fn remove_docx(
         &mut self,
         target: crate::TargetArg<'_>,
