@@ -10,6 +10,15 @@ use litchi_sheet::Cell;
 use std::collections::HashSet;
 
 fn scalar<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, Cell, usize)> {
+    // A formula can read cells changed by a later command.
+    if item
+        .props
+        .as_ref()?
+        .get(crate::Key::wire("formula"))
+        .is_some()
+    {
+        return None;
+    }
     let (sheet, bytes, address) = candidate(item)?;
     // The get repeats the same path, with no other variable-length field.
     Some((sheet, address?, bytes.saturating_mul(2)))

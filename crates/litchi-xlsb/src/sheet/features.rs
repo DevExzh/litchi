@@ -238,7 +238,10 @@ pub(crate) fn read(
     };
     let mut content = litchi_sheet::content::Content::default();
     if presence {
-        for unit in &layout()?.units {
+        let layout = layout()?;
+        content.arrays = layout.arrays;
+        content.data_tables = layout.data_tables;
+        for unit in &layout.units {
             note_content(unit.kind, &mut content);
             // Office 2010 rules and validations are in an extension block.
             if unit.kind == crate::raw::kind::FRT_BEGIN {

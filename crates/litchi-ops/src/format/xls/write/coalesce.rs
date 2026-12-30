@@ -272,10 +272,6 @@ impl Xls {
             } else {
                 (target, signed.then(|| current.clone()).flatten())
             };
-            // The ordinary setter checks the ownership of the formula group.
-            if target.formula {
-                return Ok(None);
-            }
             if limits.max_operations() < 1 {
                 return Err(operation_limit(1, limits.max_operations()));
             }
@@ -393,9 +389,6 @@ impl Xls {
             } else {
                 (target, signed.then(|| current.clone()).flatten())
             };
-            if target.formula {
-                return Ok(None);
-            }
             if limits.max_operations() < 1 {
                 return Err(operation_limit(1, limits.max_operations()));
             }
@@ -935,6 +928,26 @@ fn direct_target(
             super::CellState::Missing | super::CellState::Stub => None,
         };
         (present, formula, current)
+    };
+    // A scalar replaces the formula even when it matches its cached
+    // result. Array and table members still need the individual handler
+    // to check the selection and identify the offending property.
+    let current = if formula {
+        if file.signature() == crate::format::signature::Signature::Signed {
+            return Ok(None);
+        }
+        let Some(sheet) = super::super::owner::SheetHandle::at(file, node.sheet_position())? else {
+            return Ok(None);
+        };
+        let Some(cell) = sheet.eager_worksheet()?.get_cell(row, column) else {
+            return Ok(None);
+        };
+        if cell.is_array_formula() || matches!(cell.formula_bytes(), Some([2, ..])) {
+            return Ok(None);
+        }
+        None
+    } else {
+        current
     };
     // Inside a run the leaf `source_cell` read above checked the source.
     if source.is_none() {
