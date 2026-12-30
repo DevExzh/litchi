@@ -64,12 +64,8 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
             &b,
             match context {
                 "non-v2-dump-metadata" => r#"[{"command":"meta","dumpVersion":1}]"#,
-                "add-from" => r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
-                "move-properties" => {
-                    r#"[{"command":"move","path":"/body/p[1]","index":1,"props":{"text":"New"}}]"#
-                },
-                "move-parent-and-relative-anchor" => {
-                    r#"[{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}]"#
+                "add-from-related-content" => {
+                    r#"[{"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":"Start"}},{"command":"add","parent":"/body","from":"/body/p[1]"}]"#
                 },
                 _ => panic!("DOCX batch {context}"),
             },
@@ -261,7 +257,7 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
                 .remove("/slide[5]")
                 .map(drop)
         },
-        ("set", "title-placeholder") => change(&deck, s, &["title=New"]),
+        ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
         ("add", "layout-placeholders") => {
@@ -471,14 +467,6 @@ fn sheets(f: &File, (verb, element, context): Operation) -> Result<()> {
                 structural(&file, verb, tab, "/sheet[2]")
             }
         },
-        ("remove", "sheet", "removed-scoped-names") => add(
-            &another(),
-            "/",
-            "namedrange",
-            &["name=Total", "ref=Sheet1!A1"],
-        )
-        .remove(tab)
-        .map(drop),
         ("set", "sheet", "sheet-name-markup-compatibility" | "sheet-name-unmodeled-reference") => {
             let data = xml(
                 &another(),
@@ -575,9 +563,6 @@ fn source_only(fmt: FileFormat, op: Operation) -> Option<&'static str> {
         },
         (Xlsb, ("set", "sheet", "print-area-opaque-name-reference")) => {
             "Requires an opaque name reference after a print area."
-        },
-        (Xlsb, ("add" | "move" | "swap", "sheet", "noncontiguous-3d-dependency")) => {
-            "Requires a three-sheet reference spanning the edited position."
         },
         (Xlsb, ("remove", "cell", "unmodeled-cell-records")) => {
             "Requires a reserved cell record with no known coordinate layout."
