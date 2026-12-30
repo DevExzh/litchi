@@ -14,9 +14,9 @@ use std::ops::Range;
 type Edits = Vec<(Range<usize>, Vec<u8>)>;
 
 pub(in crate::format::docx) struct Writer<'a> {
-    attributes: String,
+    pub(super) attributes: String,
     namespace: &'a str,
-    allocate: &'a mut dyn FnMut() -> Result<i64>,
+    pub(super) allocate: &'a mut dyn FnMut() -> Result<i64>,
     own: HashSet<usize>,
     insertions: Vec<Range<usize>>,
     source: &'a [u8],
@@ -129,7 +129,16 @@ fn children(
             ResolveResult::Unknown(_)
                 if matches!(
                     name.as_ref(),
-                    b"pPr" | b"rPr" | b"pPrChange" | b"rPrChange" | b"sectPr"
+                    b"pPr"
+                        | b"rPr"
+                        | b"pPrChange"
+                        | b"rPrChange"
+                        | b"sectPr"
+                        | b"trPr"
+                        | b"tcPr"
+                        | b"tblPrEx"
+                        | b"trPrChange"
+                        | b"tcPrChange"
                 ) =>
             {
                 return Err(refusal(
@@ -192,13 +201,13 @@ fn marker_id(xml: &[u8], start: usize, namespace: &str) -> Result<Range<usize>> 
     Err(invalid())
 }
 
-fn head(xml: &[u8]) -> Result<usize> {
+pub(super) fn head(xml: &[u8]) -> Result<usize> {
     let mut reader = XmlReader::from_reader(xml);
     reader.read_event().map_err(bad_xml)?;
     Ok(reader.buffer_position() as usize)
 }
 
-fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
+pub(super) fn property(namespace: &str, xml: &[u8], key: &[u8]) -> Result<Range<usize>> {
     let mut range = 0..0;
     children(namespace, xml, &mut |name, r| {
         if name == key {
@@ -302,7 +311,12 @@ impl Writer<'_> {
 
 // Preserve the enclosing element, creating its property set only when
 // the native setter cleared the last property.
-fn insert(xml: &[u8], range: Range<usize>, replacement: &[u8], out: &mut Vec<u8>) -> Result<()> {
+pub(super) fn insert(
+    xml: &[u8],
+    range: Range<usize>,
+    replacement: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<()> {
     if range.is_empty() {
         let head = head(xml)?;
         if head == 0 {

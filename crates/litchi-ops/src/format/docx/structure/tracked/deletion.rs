@@ -46,6 +46,13 @@ impl Docx {
         let result = self.publish_main(editor, budget, nodes.len(), true, |xml, limits, doc, _| {
             let reader = Reader::new(limits.revisions_value());
             let revisions = reader.main_xml(xml)?;
+            if !nodes.is_empty()
+                && nodes
+                    .iter()
+                    .all(|n| matches!(n.kind, Kind::Row | Kind::Cell))
+            {
+                return super::table::remove(self, doc, &nodes, &meta, &revisions, &reader, budget);
+            }
             let origin = ReaderOrigin::of(xml);
             let own = revisions
                 .iter()

@@ -1,6 +1,9 @@
 #[path = "tracked/set.rs"]
 mod set;
 
+#[path = "tracked/table.rs"]
+mod table;
+
 #[path = "tracked/deletion.rs"]
 mod deletion;
 

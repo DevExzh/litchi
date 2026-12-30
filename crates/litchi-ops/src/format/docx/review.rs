@@ -141,6 +141,27 @@ impl Docx {
         )
     }
 
+    pub(super) fn review_table(
+        &self,
+        xml: &Arc<Vec<u8>>,
+        selected: &HashMap<usize, R>,
+        accept: bool,
+        budget: usize,
+    ) -> Result<Arc<Vec<u8>>> {
+        structural::apply(
+            self,
+            xml,
+            selected,
+            &HashSet::new(),
+            accept,
+            Vec::new(),
+            &mut bulk::Trial {
+                budget,
+                chain: Vec::new(),
+            },
+        )
+    }
+
     fn review_xml(
         &self,
         before: &Arc<Vec<u8>>,
