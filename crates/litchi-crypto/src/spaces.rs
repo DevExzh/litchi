@@ -1947,7 +1947,7 @@ fn push_bounded<T>(
     Ok(())
 }
 
-fn parse_clsid(value: &str) -> Result<Option<[u8; 16]>, Error> {
+pub(crate) fn parse_clsid(value: &str) -> Result<Option<[u8; 16]>, Error> {
     if value.is_empty() {
         return Ok(None);
     }
@@ -2438,28 +2438,32 @@ pub fn inspect<R: Read + Seek>(
     limits: &Limits,
 ) -> Result<Option<Graph>, Error> {
     let limits = limits.validate()?;
-    inspect_inner(ole, false, &limits)
+    inspect_inner::<_, false>(ole, &limits)
 }
 
 /// Inspect an OOXML encryption DataSpaces graph with narrowly scoped native
 /// producer compatibility. Generic DataSpaces callers continue to use the
-/// strict [`inspect`] path.
+/// strict [`inspect`] path. The OOXML adapter excludes sensitivity labels,
+/// custom XML stores and promotion markers before inspecting the graph.
 #[cfg(any(feature = "ooxml", test))]
 pub(crate) fn inspect_ooxml<R: Read + Seek>(
     ole: &mut OleFile<R>,
     limits: &Limits,
 ) -> Result<Option<Graph>, Error> {
     let limits = limits.validate()?;
-    inspect_inner(ole, true, &limits)
+    inspect_inner::<_, true>(ole, &limits)
 }
 
-fn inspect_inner<R: Read + Seek>(
+fn inspect_inner<R: Read + Seek, const OOXML: bool>(
     ole: &mut OleFile<R>,
-    allow_ooxml_encryption_compatibility: bool,
     limits: &Limits,
 ) -> Result<Option<Graph>, Error> {
-    let custom_xml_data_store = inspect_custom_xml(ole, custom_xml_limits(limits))
-        .map_err(|error| invalid(format!("MsoDataStore validation failed: {error}")))?;
+    let custom_xml_data_store = if OOXML {
+        None
+    } else {
+        inspect_custom_xml(ole, custom_xml_limits(limits))
+            .map_err(|error| invalid(format!("MsoDataStore validation failed: {error}")))?
+    };
     if !ole.exists(&[STORAGE]) {
         validate_custom_xml_promotion(custom_xml_data_store.as_ref(), None)?;
         return Ok(None);
@@ -2552,8 +2556,7 @@ fn inspect_inner<R: Read + Seek>(
             map_directory_visit_error(error, LimitKind::Entries, limits.max_entries)
         })?;
         let bytes = read_stream(ole, &[STORAGE, "TransformInfo", &name, PRIMARY], limits)?;
-        let encryption_compatibility =
-            allow_ooxml_encryption_compatibility && name == "StrongEncryptionTransform";
+        let encryption_compatibility = OOXML && name == "StrongEncryptionTransform";
         let (header, consumed) =
             parse_transform_header_with_compat(&bytes, encryption_compatibility, limits)?;
         let irm = if header.transform_id == DRM_ID && header.transform_name == DRM_NAME {
@@ -2623,7 +2626,7 @@ fn inspect_inner<R: Read + Seek>(
 
     validate_graph(ole, &map, &definitions, &transforms, limits)?;
     let irm = classify_irm(&map, &definitions, &transforms)?;
-    let (label_info, labels) = if ole.exists(&[STORAGE, "TransformInfo", "LabelInfo"]) {
+    let (label_info, labels) = if !OOXML && ole.exists(&[STORAGE, "TransformInfo", "LabelInfo"]) {
         let bytes = read_stream(ole, &[STORAGE, "TransformInfo", "LabelInfo"], limits)?;
         let labels = labels::parse(&bytes, &labels::Limits::from_spaces(limits))
             .map_err(map_labels_error)?;
