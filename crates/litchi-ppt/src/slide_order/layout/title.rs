@@ -205,14 +205,7 @@ impl TextOwners {
         Ok(())
     }
 
-    fn verify(
-        &self,
-        slide: &crate::Slide<'_>,
-        declared: u32,
-        kind: P,
-        master: u32,
-        unchanged: bool,
-    ) -> Result<()> {
+    fn verify(&self, slide: &crate::Slide<'_>, declared: u32, kind: P, master: u32) -> Result<()> {
         let expected = super::outline::title_role(kind);
         // The slide reader retains these in physical header order, not in
         // recInstance order. Check the entire group against cTexts.
@@ -247,9 +240,9 @@ impl TextOwners {
                     role,
                     TextType::Body | TextType::HalfBody | TextType::QuarterBody
                 ),
-                // A picture can leave an empty outline entry for a body.
-                // It cannot be used as a second title or for a mutation.
-                (_, None) if unchanged && role == TextType::Body => body.text()?.is_empty(),
+                // A deleted body or an object can leave an empty header.
+                // The title edit preserves every later outline record.
+                (_, None) if role == TextType::Body => body.text()?.is_empty(),
                 // Deleting the subtitle can leave its empty header and formatting.
                 (1, None) if kind == P::CenterTitle => {
                     role == TextType::CenterBody && vacant(body)?
@@ -264,7 +257,7 @@ impl TextOwners {
     }
 }
 
-fn vacant(body: &crate::OutlineTextBody) -> Result<bool> {
+pub(super) fn vacant(body: &crate::OutlineTextBody) -> Result<bool> {
     for record in wire::sequence(body.records())? {
         if matches!(
             T::from(wire::record_type(record)?),
@@ -358,7 +351,7 @@ fn check_owner(
         },
     )?;
     let (kind, reference) = title.ok_or_else(ambiguous)?;
-    text.verify(slide, declared, kind, reference, unchanged)?;
+    text.verify(slide, declared, kind, reference)?;
     check_master(snapshot, layout, reference)
 }
 
@@ -400,7 +393,7 @@ impl Transaction {
         {
             return Err(Error::Refused(Refusal::InvalidElementValue {
                 element: "title",
-                reason: "use a nonempty title with line breaks or tabs and no other control characters",
+                reason: "use a nonempty title with line breaks or tabs and no other control characters. To clear the title, set text= on its shape",
             }));
         }
         if existing.is_none() {
