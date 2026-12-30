@@ -472,12 +472,12 @@ impl Docx {
             if let Some(data) = &replacement {
                 let id = picture.r_embed();
                 if picture.original_embed() != id
-                    || !super::parts::source_or(
+                    || super::parts::source_or(
                         self,
                         |p| p.related_part_payload(None, id),
                         |p| p.related_part_payload(None, id),
                     )?
-                    .is_some_and(|bytes| bytes.as_slice() == data)
+                    .is_none_or(|bytes| bytes.as_slice() != data)
                 {
                     change = change.with_image(data.clone());
                 }

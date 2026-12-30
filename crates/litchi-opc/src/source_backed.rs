@@ -9598,7 +9598,10 @@ impl SourceBackedPackage {
             && plan.raw_relationships.is_empty()
             && plan.raw_content_types.is_none()
             && plan.relationships.iter().all(|change| {
-                matches!(change.operation, TopologyRelationshipOperation::Remove { .. })
+                matches!(
+                    change.operation,
+                    TopologyRelationshipOperation::Remove { .. }
+                )
             });
         let introduces_signature = plan.introduces_signature_infrastructure();
         self.validate_topology_source_boundary()?;
