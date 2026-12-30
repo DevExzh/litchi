@@ -128,13 +128,21 @@ impl<'f> SheetHandle<'f> {
     pub(super) fn text_cells(&self) -> Result<Vec<Positioned<CellValue>>> {
         // Like XLSX, text views include the address of a formula whose
         // result has not yet been calculated. A formatted blank has no text.
-        let text = |formula, value| match value {
-            CellValue::Empty if formula => CellValue::String(String::new()),
-            _ => value,
-        };
         self.cells::<false, _>(
-            |cell| text(cell.is_formula(), cell.into_value()),
-            |cell| text(cell.is_formula(), cell.value().clone()),
+            |cell| {
+                if cell.is_formula() && matches!(cell.value(), CellValue::Empty) {
+                    CellValue::String(String::new())
+                } else {
+                    cell.into_value()
+                }
+            },
+            |cell| {
+                if cell.is_formula() && matches!(cell.value(), CellValue::Empty) {
+                    CellValue::String(String::new())
+                } else {
+                    cell.value().clone()
+                }
+            },
             |_, _| {},
         )
     }
