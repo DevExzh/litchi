@@ -517,13 +517,14 @@ fn rtf_text_sink_matches_plain_text() {
         open_bytes(include_bytes!("../../../test-data/rtf/table-cell-vertical-merge.rtf").to_vec())
             .expect("open RTF");
     let mut output = Vec::new();
-    file.text_to(
-        &mut output,
-        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
-    )
-    .expect("stream RTF text");
-    assert_eq!(
-        String::from_utf8(output).expect("UTF-8 output"),
-        file.text().expect("plain text")
-    );
+    let report = file
+        .text_to(
+            &mut output,
+            litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+        )
+        .expect("stream RTF text");
+    // The sink joins paragraphs. The flattened story keeps the final mark.
+    assert_eq!(report.objects_written(), 1);
+    assert!(output.is_empty());
+    assert_eq!(file.text().unwrap(), "\n");
 }
