@@ -63,13 +63,25 @@ pub(in crate::batch::dump::odt) fn settle_tail(
     }
     let first = 1 + u32::from(settings.is_some());
     ranks.extend(first..first + (out.items.len() - keep) as u32);
-    trial::settle_with(
+    let weigh: trial::Weigh<'_> = &|items, _| retained(items);
+    if outline_only {
+        trial::settle_with(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            true,
+            true,
+            weigh,
+            &mut |_, _, _| {},
+        );
+        return;
+    }
+    trial::settle(
         out.format,
         &mut out.items,
         &mut ranks,
         true,
-        outline_only,
-        &|items, _| retained(items),
+        weigh,
         &mut |_, rank, item| {
             if rank == 1 && settings.is_some() {
                 removed = Some(item);
