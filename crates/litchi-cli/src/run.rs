@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use litchi_ops::batch::{BatchItem, ItemResult, Options, SourceLimits, Unsupported};
 use litchi_ops::capabilities::Capabilities;
-use litchi_ops::conversion::{Category, Finding};
+use litchi_ops::conversion::{Category, Finding, Location, Reason};
 use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveTo};
@@ -195,6 +195,31 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
     let show_pivots = file.format() == Some(litchi_core::FileFormat::Xls)
         && exported.target != litchi_core::FileFormat::Xlsb
         && !args.upgrade_biff8;
+    // A structural deletion and a change in a flattened story can be
+    // settled at different stages of the same conversion.
+    let accepted = exported
+        .report
+        .findings_in(Category::TrackedChanges)
+        .filter_map(|f| {
+            if let Reason::FormattingProperty { name, count } = f.reason {
+                Some((name, count))
+            } else {
+                None
+            }
+        })
+        .reduce(|(name, total), (next, count)| {
+            let summary = if name == next { name } else {
+                "some tracked changes could not be preserved. Review the content, formatting and paragraph breaks"
+            };
+            (summary, total.saturating_add(count))
+        })
+        .map(|(name, count)| {
+            Finding::degraded(
+                Category::TrackedChanges,
+                Location::Document,
+                Reason::FormattingProperty { name, count },
+            )
+        });
     let warnings = exported.report.xlsb_warnings().chain(
         exported
             .report
@@ -204,10 +229,8 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 ((exported.target == litchi_core::FileFormat::Ppt
                     || (exported.target == litchi_core::FileFormat::Pptx
                         && f.category == Category::Hyperlinks))
-                    && matches!(
-                        f.reason,
-                        litchi_ops::conversion::Reason::UnmappedSourceItem { .. }
-                    ))
+                    && matches!(f.reason, Reason::UnmappedSourceItem { .. }))
+                    || matches!(f.reason, Reason::UnresolvedDeletion { .. })
                     || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
@@ -215,10 +238,11 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                     ) && matches!(
                         f.category,
                         Category::DataValidation | Category::ConditionalFormatting
-                    ) && f.reason == litchi_ops::conversion::Reason::FormulaNotTranslatable)
+                    ) && f.reason == Reason::FormulaNotTranslatable)
             })
             .map(|finding| (finding, 1)),
     );
+    let warnings = warnings.chain(accepted.iter().map(|f| (f, 1)));
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
     if json {
@@ -791,6 +815,7 @@ fn write(
     out: &mut impl Write,
 ) -> Result<u8> {
     let file = crate::limits::open(path)?;
+    let review = render::review_action(&item);
     let commit = file.apply_with(item, &options(policy))?;
     let warned = partial(policy, &commit.value().warnings);
     if !json {
@@ -799,7 +824,7 @@ fn write(
     let changed = commit.diagnostics().changed();
     let saved = publish(commit.file(), changed, output)?;
     let report = Report {
-        results: vec![ItemJson::applied(0, commit.value())],
+        results: vec![ItemJson::applied(0, commit.value(), review)],
         summary: Summary {
             total: 1,
             executed: 1,

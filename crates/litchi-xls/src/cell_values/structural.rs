@@ -250,6 +250,7 @@ pub(super) fn update_shared_strings(
     )
 }
 
+mod anchors;
 mod band;
 pub(super) mod discard;
 pub(super) use band::axis::updates as result_updates;
@@ -2066,7 +2067,7 @@ fn rewrite_worksheet(
     let worksheet = workbook
         .get(start..end)
         .ok_or_else(|| Error::InvalidData("worksheet range is outside Workbook".into()))?;
-    let replacement = rebuild_sheet(
+    let mut replacement = rebuild_sheet(
         worksheet,
         start,
         sheet,
@@ -2075,6 +2076,7 @@ fn rewrite_worksheet(
         layout,
         shared_strings,
     )?;
+    anchors::retarget(&mut replacement, source, operations)?;
     replace_range_and_adjust_bounds(workbook, start, end, &replacement)
 }
 
@@ -2519,7 +2521,14 @@ fn patch_dependencies(
                 let tokens = payload
                     .get_mut(tokens_at..tokens_at + length)
                     .ok_or_else(|| Error::InvalidData("formula tokens are truncated".into()))?;
-                rules::patch_rule_3d_references(tokens, &sheets, tab, shift, edges)?;
+                rules::patch_rule_3d_references(
+                    tokens,
+                    &sheets,
+                    tab,
+                    shift,
+                    edges,
+                    record.kind == ARRAY,
+                )?;
             },
             CF | rules::CF12 | DV if reachable => {
                 let payload = workbook
@@ -4891,8 +4900,7 @@ fn shift_columns(
                 continue;
             }
             if kind == MUL_RK || kind == MUL_BLANK {
-                // A packed run moves whole when the shift point is outside
-                // it; a run the point falls inside is not split.
+                // Packed inputs can straddle the same gap as a shared formula.
                 let length = record.len();
                 if length < 10 {
                     return Err(Error::InvalidData("packed cell record is truncated".into()));
@@ -4900,6 +4908,25 @@ fn shift_columns(
                 let first = binary::read_u16_le_at(&record, 6)?;
                 let last = binary::read_u16_le_at(&record, length - 2)?;
                 let (start16, count16) = (u16::from(start), u16::from(count));
+                if insert && first < start16 && start16 <= last {
+                    shift_axis_point(last, start16, count16, true, 256)?;
+                    let split = usize::from(start16 - first);
+                    let row = binary::read_u16_le_at(&record, 4)?;
+                    if kind == MUL_RK {
+                        let (_, _, items) = decode_rk_items(&record)?;
+                        retained.push(encode_rk_segment(row, first, &items[..split])?);
+                        retained.push(encode_rk_segment(row, start16 + count16, &items[split..])?);
+                    } else {
+                        let styles = decode_blank_styles(&record)?;
+                        if styles.len() != usize::from(last - first + 1) {
+                            return Err(Error::InvalidData("invalid MulBlank range".into()));
+                        }
+                        let (left, right) = styles.split_at(split);
+                        retained.push(encode_blank_segment(row, first, left)?);
+                        retained.push(encode_blank_segment(row, start16 + count16, right)?);
+                    }
+                    continue;
+                }
                 let delta: Option<i32> = if last < start16 {
                     Some(0)
                 } else if insert && first >= start16 {
@@ -5625,11 +5652,9 @@ fn patch_formula_record(
     patch_formula_tokens(tokens, shift, edges)
 }
 
-/// Shifts a `ShrFmla` record (`[MS-XLS]` 2.4.260): its range moves whole
-/// (a shift point inside it would split it and is refused), absolute
-/// references shift like ordinary ones, and a relative `PtgRefN`/`PtgAreaN`
-/// component stays when every cell and the cell it names lie on the same
-/// side of the shift point. 3-D references are closed by the workbook pass.
+/// A shared formula range can contain holes. Inserting blank lines or
+/// removing them again changes the bounds, but preserves every PtgExp
+/// and the participant count when the offsets remain uniform.
 fn patch_shared_formula(
     payload: &mut [u8],
     shift: AxisShift,
@@ -5639,43 +5664,13 @@ fn patch_shared_formula(
         return Err(Error::InvalidData("ShrFmla record is truncated".into()));
     }
     let token_length = usize::from(binary::read_u16_le_at(payload, 8)?);
-    let (range_first, range_last, start, count, insert, limit) = match shift {
-        AxisShift::Rows {
-            start,
-            count,
-            insert,
-        } => (
+    let (start, count, insert, limit) = rules::axis(shift);
+    let (range_first, range_last) = match shift {
+        AxisShift::Rows { .. } => (
             binary::read_u16_le_at(payload, 0)?,
             binary::read_u16_le_at(payload, 2)?,
-            start,
-            count,
-            insert,
-            65_536_u32,
         ),
-        AxisShift::Columns {
-            start,
-            count,
-            insert,
-        } => (
-            u16::from(payload[4]),
-            u16::from(payload[5]),
-            u16::from(start),
-            u16::from(count),
-            insert,
-            256,
-        ),
-    };
-    let end = start.saturating_add(count);
-    let moves = if range_last < start {
-        false
-    } else if (insert && range_first >= start) || (!insert && range_first >= end) {
-        true
-    } else {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedTarget,
-            "edit cells",
-            "a row/column shift through a shared formula's range would split it",
-        ));
+        AxisShift::Columns { .. } => (u16::from(payload[4]), u16::from(payload[5])),
     };
     let tokens = payload
         .get_mut(10..10 + token_length)
@@ -5696,37 +5691,24 @@ fn patch_shared_formula(
     // A relative offset must keep naming the same cell for every cell of
     // the range.
     for reference in relative {
-        match reference {
-            crate::formula::FormulaReferenceSpan::Cell { row, column } => {
-                rules::patch_relative_component(
-                    tokens,
-                    row,
-                    column,
-                    shift,
-                    range_first,
-                    range_last,
-                )?;
-            },
-            crate::formula::FormulaReferenceSpan::Area {
-                first_row,
-                last_row,
-                first_column,
-                last_column,
-            } => {
-                for (row, column) in [(first_row, first_column), (last_row, last_column)] {
-                    rules::patch_relative_component(
-                        tokens,
-                        row,
-                        column,
-                        shift,
-                        range_first,
-                        range_last,
-                    )?;
+        for (row, column) in rules::endpoints(reference) {
+            if range_first < start && range_last >= start {
+                // Offset zero follows the evaluating cell on either side
+                // of the gap. The gap itself has no participating cells.
+                let flags = binary::read_u16_le_at(tokens, column)?;
+                if match shift {
+                    AxisShift::Rows { .. } => {
+                        flags & 0x8000 != 0 && binary::read_u16_le_at(tokens, row)? == 0
+                    },
+                    AxisShift::Columns { .. } => flags & 0x40ff == 0x4000,
+                } {
+                    continue;
                 }
-            },
+            }
+            rules::patch_relative_component(tokens, row, column, shift, range_first, range_last)?;
         }
     }
-    if moves {
+    if range_last >= start {
         let shifted = |value: u16| shift_axis_point(value, start, count, insert, limit);
         match shift {
             AxisShift::Rows { .. } => {
@@ -6978,7 +6960,10 @@ mod tests {
         row = rows.remove(&0).unwrap();
         assert_eq!(&row.cell_records[0][4..], &[0, 0, 6, 0, 15, 0, 15, 0, 7, 0]);
         let mut rows = BTreeMap::from([(0, row)]);
-        assert!(shift_columns(&mut rows, 7, 1, true).is_err());
+        shift_columns(&mut rows, 7, 1, true).unwrap();
+        let cells = &rows[&0].cell_records;
+        assert_eq!(&cells[0][4..], &[0, 0, 6, 0, 15, 0]);
+        assert_eq!(&cells[1][4..], &[0, 0, 8, 0, 15, 0]);
     }
 
     #[test]

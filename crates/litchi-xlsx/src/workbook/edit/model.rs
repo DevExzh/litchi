@@ -2360,6 +2360,8 @@ pub struct Patch {
     pub(super) content_types: Option<ContentTypesChange>,
     pub(super) svg_parts: Box<[SvgPartChange]>,
     pub(super) graph: Box<[GraphChange]>,
+    /// Names only. The immutable endpoints retain the payloads and relationships.
+    pub(super) sheet_parts: Option<Box<[PackURI]>>,
     pub(super) web: Option<common_web::Patch>,
     pub(super) style_guard: Option<StyleGuard>,
     pub(super) string_guard: Option<super::strings::Guard>,
@@ -2996,6 +2998,12 @@ impl Patch {
                 .saturating_add(change.part.content_type().len())
                 .saturating_add(change.part.blob().len());
         }
+        if let Some(names) = &self.sheet_parts {
+            bytes = bytes.saturating_add(size_of_val(&**names));
+            for name in names {
+                bytes = bytes.saturating_add(name.as_str().len());
+            }
+        }
         bytes = bytes.saturating_add(self.graph.len().saturating_mul(size_of::<GraphChange>()));
         for change in &self.graph {
             bytes = bytes
@@ -3085,6 +3093,7 @@ impl Patch {
                 })
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
+            sheet_parts: self.sheet_parts.clone(),
             graph: self
                 .graph
                 .iter()
@@ -3161,6 +3170,10 @@ impl Patch {
             guard.validate(&workbook.inner.package)?;
         }
         let source = workbook.clone();
+        // The original endpoints also preserve the exact ZIP and relationship XML.
+        if self.sheet_parts.is_some() && Arc::ptr_eq(&self.source()?.inner, &workbook.inner) {
+            return Ok(Commit::new(self.target()?.clone(), self.clone()));
+        }
         if let Some(guard) = &self.style_guard {
             guard.validate(workbook)?;
         }
@@ -3258,6 +3271,7 @@ impl Patch {
             change.validate(&package)?;
             change.apply(&mut package)?;
         }
+        self.replay_sheet_parts(workbook, &mut package)?;
         for change in &self.svg_parts {
             if change.action == GraphAction::Remove {
                 change.validate(&package)?;

@@ -50,8 +50,11 @@ mod layout;
 mod lists;
 mod paragraph_ends;
 mod pictures;
+mod pieces;
 mod properties;
 mod reclaim;
+#[cfg(test)]
+mod revision_visits;
 mod story;
 mod styles;
 mod table;
@@ -3302,6 +3305,7 @@ impl RevisionEditor {
     }
 
     pub(crate) fn revisions_in(&self, story: std::ops::Range<u32>) -> Result<Vec<Revision>> {
+        let mut pieces = pieces::Pieces::new(&self.pieces);
         let mut output = Vec::new();
         for run in &self.chpx {
             let group = super::codec::strict_grpprl(&run.grpprl)?;
@@ -3347,7 +3351,15 @@ impl RevisionEditor {
                         rsid_op,
                         &self.authors,
                     )?;
-                    self.push_fc_revision(&mut output, &story, run.start, run.end, kind, metadata)?;
+                    Self::push_fc_revision(
+                        &mut pieces,
+                        &mut output,
+                        &story,
+                        run.start,
+                        run.end,
+                        kind,
+                        metadata,
+                    )?;
                 }
             }
             for opcode in [SPRM_C_PROP_RMARK90, SPRM_C_PROP_RMARK_CURRENT] {
@@ -3359,7 +3371,8 @@ impl RevisionEditor {
                             SPRM_C_RSID_PROP,
                             &self.authors,
                         )?;
-                        self.push_fc_revision(
+                        Self::push_fc_revision(
+                            &mut pieces,
                             &mut output,
                             &story,
                             run.start,
@@ -3416,7 +3429,15 @@ impl RevisionEditor {
                         rsid.unwrap_or(0),
                         &self.authors,
                     )?;
-                    self.push_fc_revision(&mut output, &story, run.start, run.end, kind, metadata)?;
+                    Self::push_fc_revision(
+                        &mut pieces,
+                        &mut output,
+                        &story,
+                        run.start,
+                        run.end,
+                        kind,
+                        metadata,
+                    )?;
                 }
             }
         }
@@ -3860,7 +3881,7 @@ impl RevisionEditor {
     }
 
     fn push_fc_revision(
-        &self,
+        pieces: &mut pieces::Pieces<'_>,
         output: &mut Vec<Revision>,
         story: &std::ops::Range<u32>,
         fc_start: u32,
@@ -3868,7 +3889,9 @@ impl RevisionEditor {
         kind: RevisionKind,
         metadata: ParsedMetadata,
     ) -> Result<()> {
-        for piece in &self.pieces {
+        for piece in pieces.covering(fc_start, fc_end)? {
+            #[cfg(test)]
+            revision_visits::VISITS.with(|count| count.set(count.get() + 1));
             let width = if piece.unicode { 2 } else { 1 };
             let piece_fc_end = piece
                 .fc

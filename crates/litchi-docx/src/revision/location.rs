@@ -97,6 +97,20 @@ impl<'a> Locations<'a> {
 }
 
 impl Revision {
+    /// Whether the source marker is in a text box or wraps its run.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn touches_text_box(&self) -> bool {
+        self.inside_text_box || self.contains_text_box
+    }
+
+    /// Whether this marker wraps a text box whose text contributes to the marker.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn contains_text_box(&self) -> bool {
+        self.contains_text_box
+    }
+
     /// The marker's one-based XML path from the body, when addressable.
     ///
     /// Fragment reads, oversized paths and markers outside the body have

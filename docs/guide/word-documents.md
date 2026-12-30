@@ -202,20 +202,26 @@ supports.
 In RTF, a body run such as `/body/p[2]/r[1]` counts only text. A table
 cell, a field result and a line break do not take run numbers. You can
 change text or formatting, insert or remove a run, and move or swap runs
-within a paragraph. A move must preserve the run's formatting and stay
-within the same bookmark and comment ranges.
+within or between body paragraphs. The runs must stay within the same
+bookmark and comment ranges. Choose paragraphs with the same style so the
+run keeps its inherited formatting.
 
 ```sh
 litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
-litchi move report.rtf '/body/p[2]/r[2]' --index 0
+litchi move report.rtf '/body/p[2]/r[2]' --to '/body/p[1]' --index 0
 ```
 
-Setting paragraph text keeps inline objects at the start or end of the
-paragraph. If a field, picture or note sits between the words you want
-to replace, set the runs on each side separately. Body edits preserve
-the transport of compressed RTF documents. Cell, header and note text
-can span several character formatting groups. Replacement text takes
-the first group's formatting.
+When a picture, field, numbered note or bookmark lies between runs, setting
+paragraph text fills each visible run up to its original character count.
+The last visible run takes the rest. Replacing `EastWest` with `BlueGreen`
+keeps a picture after the fourth character, between `Blue` and `Green`.
+For a custom note mark, edit the runs on each side separately. When the
+run boundaries at a bookmark are unclear, the bookmark markers remain
+but the text they enclose can change.
+
+Body edits preserve the transport of compressed RTF documents.
+Cell, header and note text can span several character formatting groups.
+Replacement text takes the first group's formatting.
 
 Add an RTF `style` under `/styles` with a unique `name` and a `type` of
 `paragraph` (the default) or `character`. Use the same formatting keys
@@ -442,16 +448,35 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
-Litchi's acceptance removes picture and note references from the document
-body. The package can still contain their data. Before converting a DOCX
-to binary DOC, settle its deletions. That conversion can expose deleted
-text as ordinary text.
+Removing a body paragraph, run, table or row also removes pictures,
+charts and embedded files that lose their last reference. Content that
+holds a footnote or endnote reference cannot be removed this way. Remove
+the note first, or track the deletion and accept it. Setting `text` can
+keep these objects in their runs. To delete a picture while
+keeping its paragraph, remove the picture directly, for example with
+`litchi remove draft.docx '/body/p[3]/picture[1]'`.
+
+While a deletion is pending, the package keeps its pictures and notes so
+you can reject it. Accepting the deletion removes pictures and notes that
+lose their last reference. Converting a DOCX to binary DOC keeps pending
+deletions as tracked deletions. Deleted table rows are left out instead,
+with a warning.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews
 headers, footers, footnotes, endnotes and comments. A header or footer
 shared by several sections is reviewed once. Indexed and filtered paths
 still address the main story.
+
+Word can store a text box twice, once as a DrawingML shape and once as a
+VML fallback. Review updates both copies, including boxes in a group.
+Accepting an inserted box or rejecting a deleted box keeps the box.
+Rejecting an insertion or accepting a deletion removes the box.
+
+If the copies disagree, a bulk command or a filter matching several
+changes identifies the box in a warning and continues with the other
+matches. A command targeting just one conflicting change leaves the file
+unchanged and reports the reason.
 
 If a change cannot be reviewed safely, a bulk command leaves it in place
 and reports its original position and the reason in a warning. The same

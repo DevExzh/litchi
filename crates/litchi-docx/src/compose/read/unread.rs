@@ -57,6 +57,16 @@ impl Unread {
             },
             "ffData" => "form field settings",
             "permStart" => "editing permissions",
+            "ins" | "cellIns" if aspect == Aspect::Tables => {
+                return self.note(Aspect::TrackedChanges, "tracked table insertions kept");
+            },
+            "rPrChange" | "pPrChange" | "tblPrChange" | "tcPrChange" | "trPrChange"
+            | "sectPrChange" => {
+                return self.note(
+                    Aspect::TrackedChanges,
+                    "current formatting kept without revision history",
+                );
+            },
             _ => return,
         };
         self.note(aspect, name);

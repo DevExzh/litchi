@@ -4,10 +4,11 @@ use super::codec::{
     calculation_chain_removal, compose_part, compose_part_optional, removal_reference_part,
 };
 use super::{
-    ActiveTab, Arc, BTreeSet, Change, Commit, Edit, Error, GraphAction, GraphChange, HashSet,
-    OpcPackage, OrderPlan, PackURI, Part, PartChange, Patch, RemoveBlock, Result, TabAction,
-    TabEditBlock, Target, Visibility, Workbook, WorksheetKind, allocation, invalid, raw,
+    ActiveTab, Arc, BTreeSet, Change, Commit, Edit, Error, GraphAction, GraphChange, OpcPackage,
+    OrderPlan, PackURI, Part, PartChange, Patch, RemoveBlock, Result, TabAction, TabEditBlock,
+    Target, Visibility, Workbook, WorksheetKind, allocation, invalid, raw,
 };
+use litchi_opc::BrokenTarget;
 
 pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     if edit.has_non_removal() {
@@ -323,12 +324,18 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     }
     graph.extend(calculation_chain_removal(&base)?);
 
-    let detached_workbook_relationships = graph
-        .iter()
-        .filter(|change| change.source == base.inner.workbook_uri)
-        .map(|change| change.relationship.r_id())
-        .collect::<Vec<_>>();
-    scan_removal_dependencies(&base, &parts, &removed, &detached_workbook_relationships)?;
+    let mut package = base.inner.package.clone();
+    for change in &graph {
+        change.validate(&package)?;
+        change.apply(&mut package)?;
+    }
+    let previous = if graph.iter().any(|change| !change.part.rels().is_empty()) {
+        base.inner.package.reachable_parts(BrokenTarget::Skip)?
+    } else {
+        Default::default()
+    };
+    let (reachable, sheet_parts) = package.remove_detached_parts(previous, BrokenTarget::Report)?;
+    scan_removal_dependencies(&base, &mut parts, &removed, reachable)?;
 
     let mut strings = super::strings::SharedStrings::new(&base);
     for position in &removed {
@@ -339,15 +346,10 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         )?;
     }
     let (shared_reference_count, string_guard, appended) = strings.publish(&mut parts, &changes)?;
-    let mut package = base.inner.package.clone();
     for part in &parts {
         package
             .get_part_mut(&part.uri)?
             .set_blob_shared(Arc::clone(&part.after));
-    }
-    for change in &graph {
-        change.validate(&package)?;
-        change.apply(&mut package)?;
     }
     let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
     if let Some(appended) = appended {
@@ -370,6 +372,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             content_types: None,
             svg_parts: Box::new([]),
             graph: graph.into_boxed_slice(),
+            sheet_parts: Some(sheet_parts.into_boxed_slice()),
             web: None,
             style_guard: None,
             string_guard,
@@ -449,7 +452,7 @@ fn ensure_exclusive_sheet_incoming(
             expected_source,
             expected_id,
         ))
-        .matches(litchi_opc::BrokenTarget::Report)
+        .matches(BrokenTarget::Report)
         .next()
         .transpose()?
     {
@@ -460,9 +463,9 @@ fn ensure_exclusive_sheet_incoming(
 
 fn scan_removal_dependencies(
     workbook: &Workbook,
-    parts: &[PartChange],
+    parts: &mut Vec<PartChange>,
     removed: &BTreeSet<usize>,
-    removed_relationship_ids: &[&str],
+    live: std::collections::HashSet<PackURI>,
 ) -> Result<()> {
     let catalog = workbook
         .inner
@@ -485,7 +488,13 @@ fn scan_removal_dependencies(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let reachable = reachable_after_removal(workbook, removed_relationship_ids)?;
+    let positions = (0..catalog.len())
+        .map(|i| if removed.contains(&i) { usize::MAX } else { i })
+        .collect::<Vec<_>>();
+    let order = raw::reference_edit::SheetOrder::new(&catalog, &positions, None)
+        .map_err(Error::SheetNameDependency)?;
+    let mut reachable: Vec<_> = live.into_iter().collect();
+    reachable.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     for uri in &reachable {
         let part = workbook.inner.package.get_part(uri)?;
         if !removal_reference_part(part) {
@@ -495,7 +504,11 @@ fn scan_removal_dependencies(
             .iter()
             .find(|change| &change.uri == uri)
             .map_or(part.blob(), |change| change.after.as_slice());
-        let Some(hit) = raw::reference_scan::scan(content, &targets)? else {
+        let mut edits = raw::reference_scan::Rewrites::new(content, order.as_ref());
+        let Some(hit) = raw::reference_scan::scan(&mut edits, &targets)? else {
+            if let Some(after) = edits.finish() {
+                compose_part(parts, workbook, uri, |_| Ok(after))?;
+            }
             continue;
         };
         let sheet = targets
@@ -516,48 +529,6 @@ fn scan_removal_dependencies(
         });
     }
     Ok(())
-}
-
-fn reachable_after_removal(
-    workbook: &Workbook,
-    removed_relationship_ids: &[&str],
-) -> Result<Vec<PackURI>> {
-    let mut reachable = HashSet::<PackURI>::new();
-    reachable
-        .try_reserve(workbook.inner.package.part_count())
-        .map_err(|source| allocation("reachable package graph", source))?;
-    let mut pending = Vec::<PackURI>::new();
-    for relationship in workbook.inner.package.rels().iter() {
-        if !relationship.is_external() {
-            let target = relationship.target_partname()?;
-            let part = workbook.inner.package.get_part(&target)?;
-            pending.push(part.partname().clone());
-        }
-    }
-    while let Some(uri) = pending.pop() {
-        if !reachable.insert(uri.clone()) {
-            continue;
-        }
-        let part = workbook.inner.package.get_part(&uri)?;
-        for relationship in part.rels().iter() {
-            if uri == workbook.inner.workbook_uri
-                && removed_relationship_ids.contains(&relationship.r_id())
-            {
-                continue;
-            }
-            if relationship.is_external() {
-                continue;
-            }
-            let target = relationship.target_partname()?;
-            let target = workbook.inner.package.get_part(&target)?.partname().clone();
-            if !reachable.contains(&target) {
-                pending.push(target);
-            }
-        }
-    }
-    let mut reachable = reachable.into_iter().collect::<Vec<_>>();
-    reachable.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-    Ok(reachable)
 }
 
 pub(super) fn raw_visibility_matches(value: &raw::Visibility, action: TabAction) -> bool {
@@ -649,12 +620,12 @@ pub(super) fn ensure_reorder_supported(
 }
 
 pub(super) fn verify_defined_name_scopes(
-    source: &raw::Catalog,
+    source: &[raw::DefinedName],
     catalog: &raw::Catalog,
     base_len: usize,
     order: &[Target],
 ) -> Result<()> {
-    if catalog.defined_names.len() != source.defined_names.len() {
+    if catalog.defined_names.len() != source.len() {
         return Err(invalid(
             "workbook reorder changed the effective defined-name count",
         ));
@@ -679,7 +650,7 @@ pub(super) fn verify_defined_name_scopes(
     if old_to_new.contains(&usize::MAX) {
         return Err(invalid("defined-name scope map omits a sheet identity"));
     }
-    for (before, after) in source.defined_names.iter().zip(&catalog.defined_names) {
+    for (before, after) in source.iter().zip(&catalog.defined_names) {
         let expected_scope =
             match before.local_sheet_id {
                 None => None,

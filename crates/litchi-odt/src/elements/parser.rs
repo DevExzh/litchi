@@ -171,25 +171,30 @@ impl Parser {
             let (namespace, event) = reader.resolver().resolve_event(event);
             match event {
                 Event::Start(ref e) => {
-                    if let Some(anchors) = &mut anchors {
+                    // Display blocks omit review history even without image anchors.
+                    if flatten_nested_tables {
                         use super::xml::{DRAW_NAMESPACE, OFFICE_NAMESPACE, is_bound};
                         let name = e.local_name();
-                        if (name.as_ref() == b"tracked-changes"
-                            && is_bound(&namespace, TEXT_NAMESPACE))
-                            || (name.as_ref() == b"binary-data"
-                                && is_bound(&namespace, OFFICE_NAMESPACE))
-                            || (matches!(name.as_ref(), b"title" | b"desc")
-                                && is_bound(
-                                    &namespace,
-                                    litchi_odf_common::namespace::SVGNS.as_bytes(),
-                                ))
-                        {
+                        let skip = match name.as_ref() {
+                            b"tracked-changes" => is_bound(&namespace, TEXT_NAMESPACE),
+                            b"binary-data" if anchors.is_some() => {
+                                is_bound(&namespace, OFFICE_NAMESPACE)
+                            },
+                            b"title" | b"desc" if anchors.is_some() => {
+                                is_bound(&namespace, litchi_odf_common::namespace::SVGNS.as_bytes())
+                            },
+                            _ => false,
+                        };
+                        if skip {
                             reader
                                 .read_to_end(e.name())
                                 .map_err(|error| Error::InvalidFormat(error.to_string()))?;
                             continue;
                         }
-                        if name.as_ref() == b"image" && is_bound(&namespace, DRAW_NAMESPACE) {
+                        if let Some(anchors) = &mut anchors
+                            && name.as_ref() == b"image"
+                            && is_bound(&namespace, DRAW_NAMESPACE)
+                        {
                             let at = crate::core::private::XmlOffsets::new(xml_content)
                                 .position(reader.buffer_position())?;
                             // The innermost reserved output slot owns the image, even
