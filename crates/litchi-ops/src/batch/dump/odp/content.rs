@@ -13,6 +13,7 @@ pub(super) struct Content {
     pub(super) items: Vec<BatchItem<'static>>,
     pub(super) inherited: bool,
     pub(super) skip_inherited: bool,
+    pub(super) labels: Vec<BatchItem<'static>>,
     notes: Vec<BatchItem<'static>>,
     paragraphs: Vec<BatchItem<'static>>,
     runs: Vec<BatchItem<'static>>,
@@ -24,6 +25,34 @@ pub(super) struct Content {
 }
 
 impl Content {
+    pub(super) fn labels(
+        &mut self,
+        path: &str,
+        ordinal: usize,
+        object: &litchi_odp::scene::Object,
+    ) -> bool {
+        let mut props = Props::new();
+        let available = object.editable_labels();
+        for ((key, value), safe) in [
+            ("title", object.title()),
+            ("description", object.description()),
+        ]
+        .into_iter()
+        .zip(available)
+        {
+            if safe && let Some(text) = value {
+                put(&mut props, key, text.to_owned().into());
+            }
+        }
+        if !props.is_empty() {
+            let mut set = BatchItem::new("set");
+            set.path = Some(format!("{path}/shape[{ordinal}]").into());
+            set.props = Some(props);
+            self.labels.push(set);
+        }
+        available == [true; 2]
+    }
+
     pub(super) fn role(&mut self, path: &str, ordinal: usize, class: &str) -> bool {
         let Some(role) = placeholder(class) else {
             return false;
@@ -282,12 +311,15 @@ impl Content {
     // On a large projection, try both the drawings and the additions in
     // the same replay. A cut into the drawings invalidates the projection.
     pub(super) fn settle(
-        self,
+        mut self,
         out: &mut Out,
         weigh: trial::Weigh<'_>,
         header: usize,
         near: bool,
     ) -> bool {
+        // Label edits have the lowest priority. Leave the inherited
+        // drawing and speaker note budgets unchanged.
+        self.items.append(&mut self.labels);
         if self.items.is_empty() && !near {
             return true;
         }
@@ -299,7 +331,7 @@ impl Content {
         let limits = SemanticLimits::default();
         let near =
             near && drawings_only || super::replay::bound(&out.items) > limits.max_snapshot_bytes();
-        let mut lost = [false; 7];
+        let mut lost = [false; 8];
         trial::settle(
             out.format,
             &mut out.items,
@@ -328,6 +360,7 @@ impl Content {
                                 lost[match key.as_str() {
                                     "layout" => 2,
                                     "transition" => 3,
+                                    "title" | "description" => 7,
                                     _ => 4,
                                 }] = true;
                             }
@@ -386,6 +419,7 @@ impl Content {
             "placeholder roles",
             "speaker note links",
             "speaker note formatting",
+            "shape titles and descriptions",
         ]) {
             if skip {
                 warn(out, &format!("{name} beyond replay limits"), "/");
