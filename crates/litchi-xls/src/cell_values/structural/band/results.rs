@@ -133,6 +133,14 @@ impl Results {
         }
     }
 
+    pub(super) fn change_name(&mut self, definition: Option<u32>) {
+        // INDIRECT can resolve a new spelling even without a PtgName.
+        self.name_changed = true;
+        if let Some(index) = definition {
+            self.pending.push(Source::Name(index));
+        }
+    }
+
     pub(super) fn unknown(&mut self) {
         if let Some(owner) = self.owner {
             self.dynamic.push(owner);
@@ -247,9 +255,6 @@ impl Results {
             self.links.push((Source::AnyText, owner));
         }
         let moved = self.moved(owner, band);
-        if formula.dynamic && self.count_changed {
-            self.pending.push(owner);
-        }
         if formula.dynamic {
             self.dynamic.push(owner);
         }
@@ -299,6 +304,11 @@ impl Results {
             _ => owner,
         };
         let named = matches!(owner, Source::Name(_));
+        // An unqualified name is resolved on its caller's sheet. The
+        // globals substream containing the Lbl is never that sheet.
+        if named && !formula.same.is_empty() {
+            self.dynamic.push(owner);
+        }
         let value_class = |at: usize| {
             tokens[at] & 0x60 == 0x40
                 || formula.implicit(at)
@@ -392,6 +402,11 @@ impl Results {
                 // A reference spanning unedited sheets can still read
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
+                if named && (values[2] | values[3]) & 0xc000 != 0 {
+                    // In Lbl, relative coordinates are offsets from the caller.
+                    self.dynamic.push(owner);
+                    continue;
+                }
                 let how = usage(span, 3);
                 if self.renamed.contains(&(first as usize))
                     || self.renamed.contains(&(last as usize))
@@ -538,7 +553,7 @@ impl Results {
     }
 
     pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
-        if self.cells_moved || self.name_changed {
+        if self.cells_moved || self.name_changed || !self.tab_order.is_empty() {
             self.pending.append(&mut self.dynamic);
         }
         if self.cells_moved

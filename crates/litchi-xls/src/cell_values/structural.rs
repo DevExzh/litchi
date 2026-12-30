@@ -250,6 +250,7 @@ pub(super) fn update_shared_strings(
 }
 
 mod band;
+pub(crate) use band::axis::invalidate_results;
 pub(super) use band::axis::updates as result_updates;
 pub(super) use band::axis::{Caches, formula_observer};
 pub(crate) use band::{Band, shift_cells};

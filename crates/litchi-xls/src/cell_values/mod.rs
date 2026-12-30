@@ -32,7 +32,9 @@ pub(crate) use rename::LinkSpellings;
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
-pub(crate) use structural::{Band, references_name_from, shift_cells, write_run_strings};
+pub(crate) use structural::{
+    Band, invalidate_results, references_name_from, shift_cells, write_run_strings,
+};
 mod tabs;
 
 pub use format::FormatChange;
@@ -723,7 +725,7 @@ struct Inner {
     xf_records: Arc<Vec<Vec<u8>>>,
     normal_xf: StyleIndex,
     sheets: Vec<SheetData>,
-    observes_formulas: bool,
+    has_results: bool,
     source_policy: SourcePolicyFacts,
     /// Signed sources are read through the private, read-only probe.  The
     /// marker never authorizes changed publication; it only lets a final
@@ -994,9 +996,8 @@ impl Snapshot {
     ) -> Result<Self> {
         let source_version = fresh_snapshot_source_version();
 
-        let mut observes_formulas = false;
-        let (mut sheets, xf_records) =
-            parse_workbook_stream(&workbook_stream, &mut observes_formulas)?;
+        let mut has_results = false;
+        let (mut sheets, xf_records) = parse_workbook_stream(&workbook_stream, &mut has_results)?;
         // A full semantic open catches cross-stream and workbook-global
         // dependencies before the narrower source-offset inventory is kept.
         // The legacy reader intentionally skips some malformed optional sheet
@@ -1046,7 +1047,7 @@ impl Snapshot {
                 xf_records: Arc::new(xf_records),
                 normal_xf,
                 sheets,
-                observes_formulas,
+                has_results,
                 source_policy,
                 signed,
                 published: None,
@@ -1096,7 +1097,7 @@ impl Snapshot {
                 xf_records: Arc::clone(&source_snapshot.inner.xf_records),
                 normal_xf: source_snapshot.inner.normal_xf,
                 sheets,
-                observes_formulas: source_snapshot.inner.observes_formulas,
+                has_results: source_snapshot.inner.has_results,
                 source_policy,
                 signed: source_snapshot.inner.signed,
                 published: None,
@@ -1134,7 +1135,7 @@ impl Snapshot {
                 xf_records: Arc::clone(&inner.xf_records),
                 normal_xf: inner.normal_xf,
                 sheets: inner.sheets.clone(),
-                observes_formulas: inner.observes_formulas,
+                has_results: inner.has_results,
                 source_policy: inner.source_policy,
                 signed: inner.signed,
                 published: inner.published.clone(),
@@ -8837,7 +8838,7 @@ fn require_macro_free_container(publisher: &SourceBackedOverlayPublisher) -> Res
 
 fn parse_workbook_stream(
     source: &Arc<[u8]>,
-    observes_formulas: &mut bool,
+    has_results: &mut bool,
 ) -> Result<(Vec<SheetData>, Vec<Vec<u8>>)> {
     let mut records = Records::new(source, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("Workbook globals BOF"))??;
@@ -8851,9 +8852,6 @@ fn parse_workbook_stream(
     for record_result in records.by_ref() {
         let record = record_result?;
         match record.kind().get() {
-            0x0018 => {
-                *observes_formulas |= structural::formula_observer(record.payload()).is_some()
-            },
             CODE_PAGE if record.payload().len() == 2 => {
                 // The same Windows-1252 fallback the reader applies (and records
                 // in its tolerance report) for a page without an exact codec.
@@ -8932,7 +8930,7 @@ fn parse_workbook_stream(
             message: "BoundSheet8 points outside the Workbook stream".into(),
         })?;
         let mut default_styles = DefaultStyles::default();
-        let entries = parse_worksheet(data, start, &mut default_styles, observes_formulas)?;
+        let entries = parse_worksheet(data, start, &mut default_styles, has_results)?;
         let cell_index = CellIndex::from_entries(&entries)?;
         sheets
             .try_reserve(1)
@@ -8973,7 +8971,7 @@ fn parse_worksheet(
     data: &[u8],
     base_offset: usize,
     default_styles: &mut DefaultStyles,
-    observes_formulas: &mut bool,
+    has_results: &mut bool,
 ) -> Result<Vec<Entry>> {
     let mut records = Records::new(data, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("worksheet BOF"))??;
@@ -9054,7 +9052,7 @@ fn parse_worksheet(
             .checked_add(record.offset())
             .ok_or_else(|| Error::InvalidData("cell record offset overflow".into()))?;
         match kind {
-            0x0236 => *observes_formulas = true,
+            0x0236 => *has_results = true,
             0x0208 => {
                 // Row.fGhostDirty and ixfe ([MS-XLS] 2.4.221).
                 let data = record.payload();
@@ -9192,6 +9190,11 @@ fn parse_worksheet(
                 )?;
             },
             FORMULA => {
+                // A dump replay can add thousands of formulas before any
+                // result is saved. Those pending cells need no further work.
+                let p = record.payload();
+                *has_results |= p.get(6..14) != Some(&encode_formula_cache(&FormulaCache::Empty))
+                    || p.get(14).is_some_and(|flags| flags & 1 == 0);
                 // A recalculation placeholder followed by a String takes the
                 // String as its cached result, as the worksheet reader does
                 // (`formula_has_recalculation_placeholder`).

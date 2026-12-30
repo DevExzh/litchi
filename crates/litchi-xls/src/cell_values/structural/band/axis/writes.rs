@@ -64,14 +64,7 @@ impl Caches {
         tabs: Option<&TabChangeKind>,
     ) -> Result<Self> {
         let source = &edit.source;
-        if !source.inner.observes_formulas
-            && edit.restore_results.is_none()
-            && !edit.structural_changes.iter().any(|change| {
-                matches!(change, StructuralChange::Cell {
-                    before: Some((Storage::Formula, ..)), after, records, ..
-                } if records.is_some() || !matches!(after, Some((Storage::Formula, ..))))
-            })
-        {
+        if !source.inner.has_results && edit.restore_results.is_none() {
             return Ok(Self::default());
         }
         let mut seeds = Vec::new();
@@ -93,6 +86,11 @@ impl Caches {
                     after,
                     records,
                 } => {
+                    if matches!(before, None | Some((_, Value::Blank, _)))
+                        && matches!(after, None | Some((_, Value::Blank, _)))
+                    {
+                        continue;
+                    }
                     if let (Some(a), Some(b)) = (before, after)
                         && records.is_none()
                         && (a.0 == Storage::Formula && b.0 == Storage::Formula
@@ -224,4 +222,31 @@ impl Scan {
         }
         Ok(())
     }
+}
+
+// Feature edits carry exact stream images in their patch. Only a String
+// companion changes a sheet's length and needs the row-block editor.
+pub(crate) fn invalidate_results(
+    bytes: &mut Vec<u8>,
+    cells: &[(usize, Reference)],
+    name: Option<u32>,
+) -> Result<()> {
+    let records = raw_records(bytes)?;
+    if !records.iter().any(|r| r.kind == FORMULA) {
+        return Ok(());
+    }
+    let bounds = bound_sheets_in(bytes, &records)?;
+    let mut scan = Scan::for_writes(&bounds, Vec::new());
+    if cells.is_empty() {
+        scan.results.change_name(name);
+    }
+    for &(tab, reference) in cells {
+        scan.results.write(tab, reference, false, false);
+    }
+    scan.collect_writes(bytes, &records)?;
+    let strings = scan.results.invalidate(scan.band, bytes, &records);
+    if !strings.is_empty() {
+        rebuild_sheets(bytes, &bounds, &strings, 0, None, scan.band)?;
+    }
+    Ok(())
 }

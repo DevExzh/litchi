@@ -146,6 +146,7 @@ impl Edit {
         {
             return Err(unsupported("a cell references a missing shared string"));
         }
+        let mut updated_cells = Vec::new();
         let mut updates = Vec::new();
         let mut placed = 0;
         let mut phonetic = false;
@@ -254,6 +255,9 @@ impl Edit {
                 }
                 text.push_str(part);
             }
+            if source != &text {
+                updated_cells.push(targets[i]);
+            }
             if has_phonetic && (source != &text || targets.len() != 1) {
                 return Err(unsupported(
                     "phonetic text requires matching pronunciation mappings",
@@ -291,6 +295,9 @@ impl Edit {
                 styles.font_end,
                 &styles.new_fonts,
             )?;
+        }
+        if !updated_cells.is_empty() {
+            crate::cell_values::invalidate_results(&mut output, &updated_cells, None)?;
         }
         self.stream = output;
         self.operations = next;

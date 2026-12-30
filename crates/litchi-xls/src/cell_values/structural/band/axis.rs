@@ -7,6 +7,7 @@ use super::*;
 use crate::cell_values::{Snapshot, parse_reference, record_group};
 use litchi_core::patch::PatchOperation;
 pub(in crate::cell_values) use writes::formula_observer;
+pub(crate) use writes::invalidate_results;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(in crate::cell_values) struct Caches {
@@ -162,8 +163,11 @@ impl Scan {
             if matches!(rec.kind, ARRAY | SHARED_FORMULA) {
                 let at = if rec.kind == ARRAY { 14 } else { 10 };
                 let len = usize::from(binary::read_u16_le_at(p, at - 2)?);
-                if let Some(tokens) = p.get(at..at + len) {
-                    self.results.scan(tokens, xti, self.band);
+                if p.get(at..at + len)
+                    .and_then(|tokens| self.results.scan(tokens, xti, self.band))
+                    .is_none()
+                {
+                    self.results.unknown();
                 }
             }
         }

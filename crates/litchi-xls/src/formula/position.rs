@@ -162,7 +162,10 @@ impl ShiftFormula {
                 let axis = matches!(kind, Sensitivity::Position | Sensitivity::Length);
                 result.origin |= (axis && count == 0)
                     || matches!(kind, Sensitivity::Indirect | Sensitivity::Cell);
-                result.dynamic |= kind == Sensitivity::Indirect;
+                // OFFSET with a known base is already tracked on that sheet.
+                // The other volatile functions can change on any calculation.
+                result.dynamic |= kind == Sensitivity::Indirect
+                    || function.is_some_and(|f| f.volatile && kind != Sensitivity::Offset);
                 let arg = match kind {
                     Sensitivity::Offset => Some(first), // OFFSET's base, not the scalar offsets
                     Sensitivity::Cell if count == 2 => Some(first + 1),

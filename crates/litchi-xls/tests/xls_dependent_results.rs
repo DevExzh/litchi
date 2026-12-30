@@ -1,0 +1,179 @@
+//! Recalculation after edits to BIFF8 formula inputs.
+use litchi_xls::cell_values::{FormulaCache, Reference, Value};
+use litchi_xls::{Builder, Package};
+
+fn at(column: u32) -> Reference {
+    Reference::new(0, column).unwrap()
+}
+
+fn workbook() -> Package {
+    let mut builder = Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    builder.add_worksheet("Totals").unwrap();
+    builder.write_number(data, 0, 0, 3.).unwrap();
+    builder.write_number(data, 0, 1, 4.).unwrap();
+    let mut names = builder.build().unwrap().edit_sheet_features().unwrap();
+    names.add_defined_name("Rate", "Data!$A$1", None).unwrap();
+    let package = names.commit().unwrap().into_package();
+    let formulas = [
+        ("A1*2", FormulaCache::Number(6.)),
+        ("SUM(C1:C5)", FormulaCache::Number(6.)),
+        ("B1*2", FormulaCache::Number(8.)),
+        ("Rate+1", FormulaCache::Number(4.)),
+        ("F1&\"!\"", FormulaCache::String("4!".into())),
+        ("K1+1", FormulaCache::Number(1.)),
+        ("RAND()", FormulaCache::Number(0.25)),
+        ("I1+1", FormulaCache::Number(1.25)),
+    ];
+    let mut edit = package.edit().unwrap();
+    for (i, (formula, _)) in formulas.iter().enumerate() {
+        edit.insert_formula("Data", at(2 + i as u32), formula)
+            .unwrap();
+    }
+    edit.insert_formula("Totals", at(0), "Data!D1+1").unwrap();
+    let package = edit.commit().unwrap().into_package();
+    let mut refresh = package.edit().unwrap();
+    for (i, (_, result)) in formulas.into_iter().enumerate() {
+        refresh
+            .set_value("Data", at(2 + i as u32), Value::FormulaCache(result))
+            .unwrap();
+    }
+    refresh
+        .set_value(
+            "Totals",
+            at(0),
+            Value::FormulaCache(FormulaCache::Number(7.)),
+        )
+        .unwrap();
+    refresh.commit().unwrap().into_package()
+}
+
+fn cache(book: &Package, sheet: &str, column: u32) -> FormulaCache {
+    let cells = book.cell_values().unwrap();
+    let sheet = cells.worksheet(sheet.into()).unwrap().unwrap();
+    let Value::FormulaCache(value) = sheet.cell(at(column)).unwrap().unwrap().value() else {
+        panic!("expected a formula in column {column}");
+    };
+    value.clone()
+}
+
+#[test]
+fn input_changes_reach_ranges_names_and_other_sheets_and_undo_exactly() {
+    let source = workbook();
+    let original = source.to_bytes().unwrap();
+    for action in ["write", "clear", "remove"] {
+        let mut edit = source.edit().unwrap();
+        match action {
+            "write" => edit.set_value("Data", at(0), Value::Number(100.)),
+            "clear" => edit.set_value("Data", at(0), Value::Blank),
+            _ => edit.remove_cell("Data", at(0)),
+        }
+        .unwrap();
+        let (changed, patch) = edit.commit().unwrap().into_parts();
+        for column in [2, 3, 5, 6, 8, 9] {
+            assert_eq!(
+                cache(&changed, "Data", column),
+                FormulaCache::Empty,
+                "{action} {column}"
+            );
+        }
+        assert_eq!(cache(&changed, "Totals", 0), FormulaCache::Empty);
+        for column in [4, 7] {
+            assert_eq!(
+                cache(&changed, "Data", column),
+                cache(&source, "Data", column)
+            );
+        }
+        let undone = changed.apply_semantic(patch.inverse().semantic()).unwrap();
+        assert_eq!(undone.package().to_bytes().unwrap(), original);
+        assert_eq!(
+            changed
+                .apply(&patch.inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn added_input_and_equal_writes() {
+    let source = workbook();
+    let mut edit = source.edit().unwrap();
+    edit.set_value("Data", at(0), Value::Number(3.)).unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
+    let mut edit = source.edit().unwrap();
+    edit.insert_cell("Data", at(10), Value::Number(7.)).unwrap();
+    let (changed, _) = edit.commit().unwrap().into_parts();
+    assert_eq!(cache(&changed, "Data", 7), FormulaCache::Empty);
+    assert_eq!(
+        cache(&changed, "Data", 6),
+        FormulaCache::String("4!".into())
+    );
+}
+
+#[test]
+fn changing_a_name_expires_its_readers_including_string_results() {
+    let source = workbook();
+    let mut edit = source.edit_sheet_features().unwrap();
+    edit.set_defined_name(1, None, Some("Data!$B$1")).unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    for column in [5, 6] {
+        assert_eq!(cache(&changed, "Data", column), FormulaCache::Empty);
+    }
+    assert_eq!(cache(&changed, "Data", 2), FormulaCache::Number(6.));
+    assert_eq!(cache(&changed, "Totals", 0), FormulaCache::Number(7.));
+}
+
+#[test]
+fn shared_members_use_their_own_relative_inputs() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/spreadsheet/SharedFormulaTest.xls"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_value(0, Reference::new(4, 129).unwrap(), Value::Number(100.))
+        .unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    let sheet = changed.reader_ref().unwrap().xls_worksheet(0).unwrap();
+    for row in [3, 4, 5] {
+        let cell = sheet.get_cell(row, 128).unwrap();
+        assert_eq!(
+            cell.formula_metadata().unwrap().always_calculate(),
+            row == 4
+        );
+        assert!(cell.formula_metadata().unwrap().shared_formula());
+    }
+}
+
+#[test]
+fn changes_inside_a_sheet_span_affect_only_the_intersecting_range() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/ole/xls/FormulaSheetRange.xls"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_value(
+        "Sheet3",
+        Reference::new(10, 0).unwrap(),
+        Value::Number(100.),
+    )
+    .unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    let cells = changed.cell_values().unwrap();
+    let sheet = cells.worksheet("test".into()).unwrap().unwrap();
+    let result = |row| {
+        sheet
+            .cell(Reference::new(row, 3).unwrap())
+            .unwrap()
+            .unwrap()
+            .value()
+    };
+    assert_eq!(result(10), &Value::FormulaCache(FormulaCache::Empty));
+    assert_eq!(result(11), &Value::FormulaCache(FormulaCache::Number(60.)));
+}
