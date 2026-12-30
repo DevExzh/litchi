@@ -62,6 +62,7 @@ pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::regions::{FIELDS as REGION_FIELDS, RegionUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
+pub use edit::value::CellValue;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};

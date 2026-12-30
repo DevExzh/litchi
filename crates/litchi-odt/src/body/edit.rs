@@ -30,6 +30,7 @@ pub(super) mod regions;
 pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
+pub(super) mod value;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -273,6 +274,7 @@ struct NodeEdit {
     numbering: Option<Box<numbering::Label>>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
+    cell_value: Option<Box<value::CellValue>>,
     update_headers: bool,
     update_merges: bool,
     /// Raw replacement of the whole element (move source, swap).
@@ -535,6 +537,7 @@ impl BodyEdits {
         self.claim(body, id, target.range(), Claim::Whole)?;
         let edit = self.edit_mut(id);
         edit.text = Some(text);
+        edit.cell_value = None;
         edit.kept = kept;
         Ok(())
     }
@@ -1689,6 +1692,7 @@ struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
     lists: numbering::Lists,
     table_bytes: usize,
+    data_names: Option<Box<HashSet<String>>>,
     shared: bool,
     definitions: Vec<String>,
     counter: usize,
@@ -2351,8 +2355,8 @@ fn node_splices(
         .iter()
         .map(|(ns, local, value)| (*ns, *local, value.clone()))
         .collect();
-    if !edit.table.is_empty() {
-        table::format(target, &edit.table, styles, &mut changes, out)?;
+    if !edit.table.is_empty() || edit.cell_value.is_some() {
+        table::format(target, edit, styles, &mut changes, out)?;
     }
     let formatting = edit.text_properties.is_some() || edit.paragraph_properties.is_some();
     let new_style = if formatting {
@@ -2435,7 +2439,9 @@ fn node_splices(
         changes.retain(|(held_ns, held_local, _)| !(*held_ns == ns && *held_local == local));
         changes.push((ns, local, Some(style.clone())));
     }
-    if kind == Kind::Cell && edit.text.is_some() {
+    if let Some(value) = &edit.cell_value {
+        value.attributes(&mut changes);
+    } else if kind == Kind::Cell && edit.text.is_some() {
         changes.push((Ns::Office, "value-type", Some("string".to_owned())));
         for local in [
             "value",
@@ -2450,7 +2456,7 @@ fn node_splices(
         changes.push((Ns::Table, "formula", None));
     }
     let original = target.start_tag();
-    let tag = if let Some(update) = edit.comment.as_deref() {
+    let mut tag = if let Some(update) = edit.comment.as_deref() {
         if edit.text.is_none() {
             return comment::splices(target, update, out);
         }
@@ -2465,6 +2471,9 @@ fn node_splices(
     } else {
         rewrite_tag(original, prefixes, &changes)
     };
+    if let Some(value) = &edit.cell_value {
+        value.bind_formula(&mut tag);
+    }
     if edit.text.is_none() && expansion.is_none() {
         if !changes.is_empty() {
             let empty = target.is_empty_element();
