@@ -120,8 +120,12 @@ side defaults to one inch and the default position is the top left.
 Use `alt` for a description and `cropLeft=12.5` to crop 12.5 percent from
 the left. The other sides use `cropRight`, `cropTop` and `cropBottom`.
 Identical pictures share the image data. A dump emits the data once
-and can reuse it with `src=ppt:/slide[1]/picture[1]`. Replayed pictures
-come after the other drawings and may lose effects.
+and can reuse it with `src=ppt:/slide[1]/picture[1]`. Replay preserves
+rotation, horizontal and vertical flips, brightness, contrast and simple
+offset shadows. Picture commands follow the other drawings and use
+`zorder` to put pictures behind them when needed. A warning gives the
+slide and picture number of each frame that cannot be restored or would
+exceed the replay budget.
 
 Remove a whole picture, table or group by its slide path, such as
 `/slide[2]/picture[1]` or `/slide[5]/group[1]`. Removing a group removes

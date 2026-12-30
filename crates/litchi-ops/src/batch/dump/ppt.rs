@@ -127,12 +127,21 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         let mut has_drawings = false;
-        for shape in page.shapes()? {
+        let mut front = pictures.on_slide(replayed).then(Vec::new);
+        for (at, shape) in page.shapes()?.iter().enumerate() {
             if let ShapeEnum::Table(table) = shape {
-                tables.collect(replayed, table, &mut losses);
+                if tables.collect(replayed, table, &mut losses)
+                    && let Some(order) = &mut front
+                {
+                    order.push(Some(at));
+                }
             } else {
                 has_drawings |= drawings::supported(shape);
             }
+        }
+        // Tables are added after the other drawings, in source order.
+        if let Some(order) = &mut front {
+            order.reverse();
         }
         if has_drawings {
             let drawings = match &mut drawings {
@@ -148,7 +157,14 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 replayed,
                 &placeholders,
                 &mut losses,
+                front.as_mut(),
             )?;
+        } else if let Some(order) = &mut front {
+            let placeholders = drawings::placeholders(layout, added, &bodies);
+            order.extend(placeholders.iter().rev().map(|p| p.map(|p| p.source)));
+        }
+        if let Some(order) = front {
+            pictures.place(replayed, &order);
         }
         for (slot, body) in bodies.into_iter().enumerate() {
             let Some(mut body) = body else {
@@ -215,11 +231,15 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     for command in commands {
         keep(out, &mut history, &mut losses, command);
     }
-    if let Some(drawings) = drawings {
-        drawings.write(out, &mut history, &mut losses);
-    }
-    tables.write(out, &mut history, &mut losses);
-    pictures.write(reader, out, &mut history, &mut losses);
+    let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
+    let tables_complete = tables.write(out, &mut history, &mut losses);
+    pictures.write(
+        reader,
+        out,
+        &mut history,
+        &mut losses,
+        complete && tables_complete,
+    );
     losses.warn(out);
     file.check_source()
 }
@@ -280,7 +300,7 @@ fn bodies(
                     .or_insert_with(|| reader.drawing_defaults(page, frame.props()).ok());
                 defaults.as_ref().map(|d| (frame, d))
             });
-            pictures.collect((slide, index + 1), shape, style);
+            pictures.collect((slide, index + 1, source), shape, style);
             continue;
         }
         let ShapeEnum::Placeholder(p) = shape else {

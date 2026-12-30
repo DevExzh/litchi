@@ -105,7 +105,7 @@ impl History {
         slide: usize,
         frame: usize,
         bytes: usize,
-        flipped: bool,
+        extra_writes: usize,
     ) -> bool {
         if self.slides > 0 {
             self.close();
@@ -117,7 +117,7 @@ impl History {
         self.file += bytes
             + bytes.div_ceil(64)
             + 4096
-            + (2 + usize::from(flipped)) * self.sizes[slide - 1]
+            + (2 + extra_writes) * self.sizes[slide - 1]
             + 3 * self.list;
         self.past = self.past.saturating_add(2 * self.file);
         self.retained() <= SemanticLimits::default().max_snapshot_bytes()

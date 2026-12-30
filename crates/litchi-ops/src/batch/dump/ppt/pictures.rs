@@ -20,6 +20,8 @@ use litchi_ppt::{
 struct Frame {
     slide: usize,
     source_slide: usize,
+    source: usize,
+    below: Option<usize>,
     // Keep the original position even for an unreadable or unsupported picture.
     picture: Option<(PictureId, Props<'static>)>,
 }
@@ -30,15 +32,36 @@ pub(super) struct Pictures(Vec<Frame>);
 impl Pictures {
     pub(super) fn collect(
         &mut self,
-        (slide, source_slide): (usize, usize),
+        (slide, source_slide, source): (usize, usize, usize),
         shape: &ShapeEnum<'static>,
         native: Option<(&odraw::Shape<'_>, &DrawingDefaults)>,
     ) {
         self.0.push(Frame {
             slide,
             source_slide,
+            source,
+            below: None,
             picture: native.and_then(|(native, defaults)| frame(shape, native, defaults)),
         });
+    }
+
+    pub(super) fn on_slide(&self, slide: usize) -> bool {
+        self.0.last().is_some_and(|frame| frame.slide == slide)
+    }
+
+    /// Walk the planned stack from front to back once. Each subsequent
+    /// frame sits behind the last one. Synthetic placeholders stay behind
+    /// every picture because they have no original position.
+    pub(super) fn place(&mut self, slide: usize, front: &[Option<usize>]) {
+        let mut below = front;
+        for frame in self.0.iter_mut().rev().take_while(|f| f.slide == slide) {
+            while matches!(below.first(), Some(Some(at)) if *at > frame.source) {
+                below = &below[1..];
+            }
+            if below.len() < front.len() {
+                frame.below = Some(below.len());
+            }
+        }
     }
 
     pub(super) fn write(
@@ -47,6 +70,7 @@ impl Pictures {
         out: &mut Out,
         history: &mut History,
         losses: &mut Losses,
+        complete_stack: bool,
     ) {
         if self.0.is_empty() {
             return;
@@ -59,7 +83,9 @@ impl Pictures {
         for Frame {
             slide,
             source_slide,
+            below,
             picture,
+            ..
         } in self.0
         {
             if previous != slide {
@@ -90,6 +116,13 @@ impl Pictures {
                 omitted(out, Code::UnsupportedElement);
                 continue;
             };
+            if let Some(below) = below {
+                if !complete_stack {
+                    omitted(out, Code::LimitExceeded);
+                    continue;
+                }
+                push(&mut props, "zorder", (below + kept + 1).to_string().into());
+            }
             let id = usize::from(slot.get() - 1);
             let Some(path) = paths.get_mut(id) else {
                 omitted(out, Code::UnsupportedElement);
@@ -125,8 +158,11 @@ impl Pictures {
                 slide,
                 extra,
                 size,
-                props.get(crate::Key::wire("flipH")).is_some()
-                    || props.get(crate::Key::wire("flipV")).is_some(),
+                usize::from(below.is_some())
+                    + usize::from(
+                        props.get(crate::Key::wire("flipH")).is_some()
+                            || props.get(crate::Key::wire("flipV")).is_some(),
+                    ),
             ) {
                 full = true;
                 omitted(out, Code::LimitExceeded);
@@ -259,12 +295,12 @@ fn a_picture_on_the_first_rejected_slide_has_no_replay_command() {
         .find(|s| s.id() == picture.id())
         .unwrap();
     pictures.collect(
-        (required, required),
+        (required, required, 0),
         picture,
         Some((native, &DrawingDefaults::default())),
     );
     assert_eq!(pictures.0.len(), 1);
-    pictures.write(&reader, &mut out, &mut history, &mut losses);
+    pictures.write(&reader, &mut out, &mut history, &mut losses, true);
     assert_eq!(out.items.len(), required);
 }
 
@@ -295,13 +331,13 @@ fn pictures_stop_at_the_history_limit_without_trying_the_dump() {
     let mut losses = Losses::default();
     for _ in 0..3 {
         pictures.collect(
-            (1, 1),
+            (1, 1, 0),
             picture,
             Some((native.unwrap(), &DrawingDefaults::default())),
         );
     }
     trial::REPLAYS.set(0);
-    pictures.write(&reader, &mut out, &mut history, &mut losses);
+    pictures.write(&reader, &mut out, &mut history, &mut losses, true);
     losses.warn(&mut out);
     assert_eq!(trial::REPLAYS.get(), 0);
     assert_eq!(out.items.len(), 3);

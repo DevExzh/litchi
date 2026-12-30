@@ -454,3 +454,41 @@ fn an_unrepresentable_picture_does_not_hide_a_later_user_of_its_image() {
         },
     );
 }
+
+#[test]
+fn replay_keeps_a_picture_behind_a_shape() {
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/equations/x-squared.png"
+    );
+    let file = blank()
+        .add(SLIDE, NewNode::wire("picture").prop(Key::wire("src"), src))
+        .unwrap()
+        .file
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .with_props(Props::from_wire([("width", "1in"), ("height", "1in")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file
+        .add(SLIDE, NewNode::wire("picture").prop(Key::wire("src"), src))
+        .unwrap()
+        .file
+        .add(
+            SLIDE,
+            NewNode::wire("table").prop(Key::wire("data"), "One,Two"),
+        )
+        .unwrap()
+        .file;
+    batch(
+        &litchi_ops::create(FileFormat::Ppt).unwrap(),
+        file.dump().unwrap().items(),
+        |copy| {
+            assert_eq!(property(copy, FRAME, "zorder"), "1");
+            assert_eq!(property(copy, "/slide[1]/picture[2]", "zorder"), "3");
+            assert_eq!(property(copy, "/slide[1]/table[1]", "zorder"), "4");
+        },
+    );
+}
