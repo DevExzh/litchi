@@ -274,8 +274,20 @@ pub(super) fn plan_in(
     {
         planner.separate_runs(story, *paragraph, *run)?;
     }
-    if let [Change::RemoveParagraph { story, paragraph }] = changes {
-        planner.keep_restart(story, *paragraph)?;
+    if changes
+        .iter()
+        .any(|c| matches!(c, Change::RemoveParagraph { .. }))
+    {
+        let removed = planner
+            .edits
+            .iter()
+            .filter_map(|(r, f)| matches!(f, Fragment::Delete).then_some(r.start))
+            .collect();
+        for change in changes {
+            if let Change::RemoveParagraph { story, paragraph } = change {
+                planner.keep_restart(story, *paragraph, &removed)?;
+            }
+        }
     }
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;

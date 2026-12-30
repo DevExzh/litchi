@@ -69,34 +69,44 @@ impl<'a> Planner<'a> {
 
     // If a removed item started a numbered sequence, the next item in
     // that list inherits the restart unless it already has its own.
-    pub(super) fn keep_restart(&mut self, owner: &StoryRef, index: usize) -> Result<()> {
+    pub(super) fn keep_restart(
+        &mut self,
+        owner: &StoryRef,
+        index: usize,
+        removed: &std::collections::HashSet<usize>,
+    ) -> Result<()> {
         let p = self.paragraph(owner, index)?;
         if p.item.as_ref() != Some(&p.removal) {
             return Ok(());
         }
-        let Some(next) = self.story(owner)?.paragraphs.get(index + 1) else {
-            return Ok(());
-        };
         let Some((item, parents)) = p.wrappers.split_last() else {
             return Ok(());
         };
-        let Some((other, enclosing)) = next.wrappers.split_last() else {
+        let old = &self.xml[item.start_tag.clone()];
+        let Some((_, value)) = crate::scene::parts::raw_attributes(&old.as_bytes()[1..])
+            .find(|(k, _)| k.ends_with(b":start-value"))
+        else {
             return Ok(());
         };
-        if parents != enclosing || !other.item {
-            return Ok(());
-        }
-        let old = &self.xml[item.start_tag.clone()];
-        let new = &self.xml[other.start_tag.clone()];
-        if let Some((_, value)) = crate::scene::parts::raw_attributes(&old.as_bytes()[1..])
-            .find(|(k, _)| k.ends_with(b":start-value"))
-            && !new.contains(":start-value")
-        {
+        for next in &self.story(owner)?.paragraphs[index + 1..] {
+            let Some((other, enclosing)) = next.wrappers.split_last() else {
+                break;
+            };
+            if parents != enclosing
+                || !other.item
+                || self.xml[other.start_tag.clone()].contains(":start-value")
+            {
+                break;
+            }
+            if removed.contains(&next.removal.start) {
+                continue;
+            }
             self.tag(
                 &other.start_tag,
                 format!("{}:start-value", self.inline_prefix(&other.start_tag)?),
                 Some(crate::scene::parts::unescape(value)),
             );
+            break;
         }
         Ok(())
     }
@@ -296,7 +306,7 @@ impl<'a> Planner<'a> {
                 self.separate_runs(&from.story, p, from.index)?;
                 self.text_range(from)?.0
             } else {
-                self.keep_restart(&from.story, from.index)?;
+                self.keep_restart(&from.story, from.index, &Default::default())?;
                 self.paragraph(&from.story, from.index)?.removal.clone()
             };
             self.push(removal, Fragment::Delete);
