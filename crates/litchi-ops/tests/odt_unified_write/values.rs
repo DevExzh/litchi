@@ -715,3 +715,41 @@ fn writer_unsupported_resets_name_the_wire_key_and_preserve_other_assignments() 
         }
     }
 }
+
+#[test]
+fn writer_field_refresh_and_ruby_base_edits_invalidate_readers() {
+    let source = flat_xml(&linked());
+    for (old, markup) in [
+        ("field", "<text:title>10</text:title>"),
+        (
+            "ruby",
+            "<text:ruby><text:ruby-base>10</text:ruby-base><text:ruby-text>ten</text:ruby-text></text:ruby>",
+        ),
+    ] {
+        let xml = source.replacen(">10</text:p>", &format!(">{markup}</text:p>"), 1);
+        let file =
+            super::list_regressions::modify(&create(FileFormat::Odt).unwrap(), |name, source| {
+                Some(if name == "content.xml" {
+                    xml.replace("office:document", "office:document-content")
+                        .replace("<office:styles/>", "")
+                } else {
+                    source
+                })
+            });
+        let changed = if old == "ruby" {
+            file.set("/ruby[1]", cli([("base", "100")])).unwrap()
+        } else {
+            let file = file.set("/", cli([("title", "100")])).unwrap();
+            file.refresh(&litchi_ops::refresh::Options::new())
+                .unwrap()
+                .file()
+                .clone()
+        };
+        assert_eq!(prop(&changed, CELL, "value"), None);
+        assert_eq!(prop(&changed, "/body/tbl[1]/tr[2]/tc[2]", "value"), None);
+        assert_eq!(
+            prop(&changed, "/body/tbl[2]/tr[1]/tc[2]", "value").as_deref(),
+            Some("40")
+        );
+    }
+}

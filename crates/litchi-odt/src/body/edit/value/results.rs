@@ -71,6 +71,22 @@ fn owner(mut node: Node<'_>) -> Option<Node<'_>> {
 }
 
 impl BodyEdits {
+    // Fields and ruby bases are addressed by byte range. Resolve the
+    // enclosing indexed run at that range before staging its replacement.
+    pub(in crate::body::edit) fn changed_at(&mut self, body: Body<'_>, at: usize) {
+        let next = body
+            .tree()
+            .nodes
+            .partition_point(|n| (n.start as usize) <= at);
+        if let Some(index) = next.checked_sub(1)
+            && let Some(start) = body.node(NodeId(index as u32))
+            && let Some(parent) =
+                std::iter::successors(Some(start), |n| n.parent()).find(|n| n.range().contains(&at))
+        {
+            self.changed_input(parent);
+        }
+    }
+
     pub(in crate::body::edit) fn changed_input(&mut self, node: Node<'_>) {
         if let Some(cell) = owner(node) {
             self.sequence += 1;

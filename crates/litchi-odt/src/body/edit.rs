@@ -581,6 +581,7 @@ impl BodyEdits {
         let pseudo = NodeId(u32::MAX - u32::try_from(self.fields.len()).unwrap_or(0));
         self.claim(body, pseudo, range.clone(), Claim::Whole)?;
         let markup = super::fields::render(body, range.clone(), text);
+        self.changed_at(body, range.start);
         self.fields.push((range, markup));
         Ok(())
     }
