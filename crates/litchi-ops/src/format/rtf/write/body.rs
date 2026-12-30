@@ -165,9 +165,18 @@ pub(super) fn copy(
     ))
 }
 
-/// Keep the ordinary paragraph splice when its destination is unambiguous.
-/// At position zero it inserts before the next paragraph, elsewhere it
-/// inserts after the previous paragraph.
+// The native paragraph splice checks the paragraph sequence and grid
+// contents independently. A grid inside a paragraph can still end up on
+// the wrong side of the moved paragraph. Check the mixed sequence too.
+fn tables(file: &Rtf) -> impl Iterator<Item = (usize, usize)> {
+    Body::visible(file)
+        .enumerate()
+        .filter_map(|(at, block)| match block {
+            Block::Table(t, _) => Some((at, t)),
+            Block::Paragraph(..) => None,
+        })
+}
+
 pub(super) fn move_block(
     file: &Rtf,
     source: Node<'_>,
@@ -176,30 +185,62 @@ pub(super) fn move_block(
 ) -> Result<Commit> {
     let from = index(file, source)?;
     let dest = place(file, Some(at), Some(from))?;
-    if let Some(p) = source.paragraph_position()
-        && (from == dest.index
-            || (p.get() != dest.paragraph
-                && if dest.paragraph == 0 {
-                    dest.before_table.is_none()
-                } else {
-                    !dest.after_table
-                }))
-    {
+    let block = || {
+        publish(
+            file,
+            dest.index,
+            BodyChange::Move(Position::new(from)),
+            limits,
+        )
+    };
+    let Some(p) = source.paragraph_position() else {
+        return block();
+    };
+    let paragraph = || {
         let mut edit = native_edit(file, limits)?;
         edit.move_paragraph(p, Position::new(dest.paragraph))?;
-        match edit.commit() {
-            // Detaching the only paragraph between two tables may have
-            // joined their rows. The block splice separates them again.
-            Err(litchi_rtf::edit::Error::Refused(_)) if file.package().tables().len() >= 2 => {},
-            result => return publish_format(file, result?, limits),
+        let commit = publish_format(file, edit.commit()?, limits)?;
+        if !file.package().tables().is_empty()
+            && !tables(file)
+                .map(|(i, t)| {
+                    let detached = i - usize::from(from < i);
+                    (detached + usize::from(dest.index <= detached), t)
+                })
+                .eq(tables(&commit.after))
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "the paragraph would cross the wrong RTF table, separate the row from its surrounding text in Word",
+            ));
         }
+        Ok(commit)
+    };
+    // Preserve the original spelling when the paragraph splice lands
+    // correctly. Try the more likely splice first and never run either twice.
+    if file.package().tables().is_empty() || from == dest.index {
+        return paragraph();
     }
-    publish(
-        file,
-        dest.index,
-        BodyChange::Move(Position::new(from)),
-        limits,
-    )
+    let paragraph_first = p.get() != dest.paragraph
+        && if dest.paragraph == 0 {
+            dest.before_table.is_none()
+        } else {
+            !dest.after_table
+        };
+    let first = if paragraph_first {
+        paragraph()
+    } else {
+        block()
+    };
+    match first {
+        Err(error) if error.code() == Code::UnsupportedCapability => {
+            if paragraph_first {
+                block()
+            } else {
+                paragraph()
+            }
+        },
+        result => result,
+    }
 }
 
 pub(super) fn swap(

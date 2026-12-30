@@ -301,3 +301,50 @@ fn moving_a_bare_paragraph_past_a_floating_table_restores_body_state() {
         .unwrap();
     assert_eq!(moved.view(Mode::Text).unwrap(), "Start\nA\nBare\nEnd\n");
 }
+
+fn row_after_lead(lead: &str) -> File {
+    let src = format!(
+        r"{{\rtf1\ansi\pard Alpha\par\pard\qc Beta\par\pard {lead}\trowd\cellx2200\pard\intbl Cell\cell\row\pard Gamma\par\pard Delta\par}}"
+    );
+    open_bytes(src.into_bytes()).unwrap()
+}
+
+// Word can end a section inside a run and start the next one with a grid.
+const LEADS: [&str; 3] = [
+    r"SecA\sect\sectd ",
+    r"{SecA}{\rtlch\fcs1 \af31507 \ltrch\fcs0 \sect }\sectd \ltrsect\linex0 ",
+    r"{\b Lead}",
+];
+
+#[test]
+fn a_move_before_a_grid_never_lands_behind_it() {
+    for lead in LEADS {
+        let file = row_after_lead(lead);
+        let moved = file.move_to("/body/p[2]", Placement::before("/body/tbl[1]").unwrap());
+        match moved {
+            Ok(next) => {
+                let text = next.view(Mode::Text).unwrap();
+                assert!(
+                    text.find("Beta").unwrap() < text.find("Cell").unwrap(),
+                    "{text}"
+                );
+            },
+            Err(e) => assert_eq!(e.code(), litchi_ops::Code::UnsupportedCapability),
+        }
+    }
+}
+
+#[test]
+fn moving_to_the_far_side_of_a_grid_can_use_the_paragraph_splice() {
+    for lead in LEADS {
+        let file = row_after_lead(lead);
+        let last = format!("/body/p[{}]", file.query("p").unwrap().count());
+        let moved = file
+            .edit(|e| e.move_to("/body/p[2]", Placement::before(last.as_str())?))
+            .unwrap();
+        let text = moved.file().view(Mode::Text).unwrap();
+        assert!(text.ends_with("Beta\nDelta\n"), "{text}");
+        let undo = moved.patch().inverse().apply(moved.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}
