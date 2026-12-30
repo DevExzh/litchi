@@ -667,6 +667,12 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
             .with_suggestion("use text, annotated, outline, stats or issues")
     })?;
     let file = crate::limits::open(&args.file)?;
+    if matches!(mode, Mode::Text | Mode::Annotated)
+        && let File::Rtf(rtf) = &file
+        && let Some(warning) = rtf.equation_warning()
+    {
+        render::warnings(&[warning]);
+    }
     if json {
         let mut buffer = std::io::BufWriter::new(out);
         file.view_json(mode)?

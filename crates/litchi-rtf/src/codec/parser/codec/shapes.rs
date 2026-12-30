@@ -526,7 +526,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
                 Some(Token::OpenBrace) if self.is_story_math() => {
-                    self.parse_story_math(text.len())?
+                    self.parse_story_math(text.len(), "text box")?
                 },
                 Some(Token::OpenBrace) if self.is_root_drawing_group() => {
                     let order_start = drawing_order.len();

@@ -403,11 +403,8 @@ pub(super) fn properties(
     root: &super::Node<'_>,
     file: &crate::format::rtf::Rtf,
 ) -> crate::Result<()> {
-    if file.package().equation_count() != 0 {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            "dump omitted native RTF equations",
-        ));
+    if let Some(warning) = file.equation_warning() {
+        out.warnings.push(warning);
     }
     let mut props = out.props(root, ElementKind::Document, super::Command::Set, &[])?;
     let mut omitted = crate::format::rtf::write::metadata::filter_replay(file, &mut props);

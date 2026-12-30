@@ -463,8 +463,9 @@ pub struct MathStructure<'a> {
 }
 
 /// An occurrence in source order. Body zones live in the body model.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Equation {
+    pub(crate) place: Place,
     pub(crate) source: ZoneSource,
     pub(crate) has_deletion: bool,
     pub(crate) base_size: u16,
@@ -483,12 +484,61 @@ pub(crate) enum ZoneSource {
     Story(Box<MathZone<'static>>),
 }
 
+/// The enclosing story at the opening brace, also for opaque equations.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Place {
+    Body(usize),
+    Cell(crate::model::provenance::CellKey, bool),
+    Story(&'static str),
+}
+
+impl crate::raw::Tree<'_> {
+    /// The number of current equations and the first one's source location.
+    #[must_use]
+    pub fn equation_summary(&self) -> Option<(usize, String)> {
+        Some((
+            self.text_provenance().equations.len(),
+            self.equation_location(0)?,
+        ))
+    }
+
+    /// The indexed equation's path and enclosing story, in source order.
+    #[must_use]
+    pub fn equation_location(&self, index: usize) -> Option<String> {
+        let owner = match self.text_provenance().equations.get(index)?.place {
+            Place::Body(p) => format!("/body/p[{}]", p + 1),
+            Place::Cell((table, row, cell), nested) => {
+                let extra = if nested { " (nested table)" } else { "" };
+                format!(
+                    "/body/tbl[{}]/tr[{}]/tc[{}]{extra}",
+                    table + 1,
+                    row + 1,
+                    cell + 1
+                )
+            },
+            Place::Story(name) => name.to_owned(),
+        };
+        Some(format!("{owner} (/equation[{}])", index + 1))
+    }
+}
+
 impl crate::Package {
     /// Number of native math destinations in source order across all stories.
     /// Includes opaque equations and repeated header or footer definitions.
     #[must_use]
     pub fn equation_count(&self) -> usize {
         self.raw().text_provenance().equations.len()
+    }
+
+    /// Byte offset of an equation in the main paragraph text, excluding
+    /// table cells, field results, opaque equations and separate stories.
+    #[must_use]
+    pub fn equation_body_offset(&self, index: usize) -> Option<usize> {
+        let ZoneSource::Body(zone) = self.raw().text_provenance().equations.get(index)?.source
+        else {
+            return None;
+        };
+        Some(self.raw().math_zones().get(zone)?.position)
     }
 
     /// Decoded native math destination at a zero-based source index.

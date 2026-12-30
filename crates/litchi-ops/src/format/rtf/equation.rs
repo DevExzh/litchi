@@ -35,3 +35,20 @@ pub(super) fn get(file: &Package, index: usize, property: usize) -> Option<Value
         _ => None,
     }
 }
+
+impl super::Rtf {
+    /// Warn about equations excluded from a plain-text view or a dump.
+    #[must_use]
+    pub fn equation_warning(&self) -> Option<crate::Error> {
+        let (count, first) = self.document().equation_summary()?;
+        Some(omitted(count, first))
+    }
+}
+
+pub(crate) fn omitted(count: usize, first: String) -> crate::Error {
+    let suffix = if count == 1 { "" } else { "s" };
+    crate::Error::new(
+        crate::Code::UnsupportedElement,
+        format!("omitted {count} native RTF equation{suffix}, first at {first}"),
+    )
+}

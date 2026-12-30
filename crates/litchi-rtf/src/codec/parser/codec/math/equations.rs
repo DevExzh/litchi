@@ -1,6 +1,6 @@
 //! Math destinations embedded in the document and in separate text stories.
 use super::{ControlWord, Parser, Token, ceiling};
-use crate::math::{Equation, ZoneSource};
+use crate::math::{Equation, Place, ZoneSource};
 
 impl Parser<'_> {
     pub(super) fn is_math_comment_marker(&self) -> bool {
@@ -23,9 +23,13 @@ impl Parser<'_> {
 
     /// A story has its own text offsets. Keep its equations out of the
     /// writer's body event stream, including those in a shape's text.
-    pub(in super::super) fn parse_story_math(&mut self, offset: usize) -> crate::Result<()> {
+    pub(in super::super) fn parse_story_math(
+        &mut self,
+        offset: usize,
+        name: &'static str,
+    ) -> crate::Result<()> {
         self.pos += 1;
-        self.read_equation(Some(offset))
+        self.read_equation(Some((offset, name)))
     }
 
     pub(in super::super) fn field_math(
@@ -37,12 +41,15 @@ impl Parser<'_> {
         if deleted {
             self.current_state_mut()?.revision_type = Some(crate::RevisionType::Deletion);
         }
-        self.parse_story_math(offset)?;
+        self.parse_story_math(offset, "field result")?;
         self.current_state_mut()?.revision_type = saved;
         Ok(())
     }
 
-    pub(super) fn read_equation(&mut self, story: Option<usize>) -> crate::Result<()> {
+    pub(super) fn read_equation(
+        &mut self,
+        story: Option<(usize, &'static str)>,
+    ) -> crate::Result<()> {
         let start = self.pos;
         // A math group may contain destinations we intentionally skip,
         // including the fallback picture. Never hide protection in them.
@@ -69,7 +76,22 @@ impl Parser<'_> {
             }
             self.pos = start;
         }
-        let font = self.current_state()?.formatting.font_ref;
+        let state = self.current_state()?;
+        let place = if let Some((_, name)) = story {
+            Place::Story(name)
+        } else if state.in_table || state.table_nesting_level >= 2 {
+            Place::Cell(
+                (
+                    self.tables.len(),
+                    self.current_table.as_ref().map_or(0, |t| t.row_count()),
+                    self.current_row.as_ref().map_or(0, |r| r.cell_count()),
+                ),
+                state.table_nesting_level >= 2,
+            )
+        } else {
+            Place::Body(self.body_paragraph_breaks)
+        };
+        let font = state.formatting.font_ref;
         let base_size = self.current_state()?.formatting.font_size.get();
         let depth = self.states.len();
         let equations = &mut self.text_provenance.equations;
@@ -77,7 +99,10 @@ impl Parser<'_> {
             .check(equations.len() + self.text_provenance.deleted_equations + 1)?;
         equations.push(Equation {
             base_size,
-            ..Equation::default()
+            place,
+            source: ZoneSource::Opaque,
+            has_deletion: false,
+            runs: Vec::new(),
         });
         if matches!(
             self.tokens.get(start),
@@ -89,7 +114,7 @@ impl Parser<'_> {
             self.tokens.get(self.pos),
             Some(Token::Control(ControlWord::MathZoneDisplay))
         );
-        let zone = match self.decode_zone(display, story.unwrap_or(self.body_text_len)) {
+        let zone = match self.decode_zone(display, story.map_or(self.body_text_len, |(at, _)| at)) {
             Ok(zone) => zone,
             Err(
                 crate::Error::MalformedDocument(_)

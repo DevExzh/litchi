@@ -78,7 +78,7 @@ impl Parser<'_> {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
                     if self.is_story_math() {
-                        self.parse_story_math(text.len())?;
+                        self.parse_story_math(text.len(), "comment")?;
                         continue;
                     }
                     if self.is_root_drawing_group() {

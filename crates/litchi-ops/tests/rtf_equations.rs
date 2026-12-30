@@ -122,3 +122,46 @@ fn word_story_equations_are_in_source_order_without_the_text_box_preview() {
         assert!(property(&file, &path, "latex").contains(part), "{path}");
     }
 }
+
+#[test]
+fn equation_warnings_report_the_count_and_first_place() {
+    let file = open_bytes(br"{\rtf1 First\par A{\mmath{\mr x}}B{\mmath{\munknown y}}C}".as_slice())
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings().iter().any(|error| {
+            let warning = error.to_string();
+            warning.contains("2 native RTF equations") && warning.contains("/body/p[2]")
+        }),
+        "{:?}",
+        dump.warnings()
+    );
+}
+
+#[test]
+fn math_losses_name_the_enclosing_story_even_for_an_opaque_first_equation() {
+    for (owner, context) in [
+        (r"\header", "header"),
+        (r"\footer", "footer"),
+        (r"\footnote", "note"),
+        (r"\field{\*\fldinst REF mark}{\fldrslt", "field result"),
+    ] {
+        let extra = if owner.starts_with(r"\field") {
+            "}"
+        } else {
+            ""
+        };
+        let input = format!(
+            r"{{\rtf1 A{{{owner} B{{\mmath{{\unknown q}}}}C{extra}}}D{{\mmath{{\mr y}}}}E}}"
+        );
+        let file = open_bytes(input.as_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("2 native RTF equations")
+                    && w.to_string().contains(context)),
+            "{input}"
+        );
+    }
+}
