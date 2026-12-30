@@ -681,6 +681,7 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
     // ECMA-376 §17.3.2.26 gives theme references precedence over explicit
     // faces. Editing explicit names leaves theme bindings intact.
+    default_property("locale", RUN_PROPS[index_of(RUN_PROPS, "lang.latin")], Setter::RunLanguageLatin),
     default_property("docDefaults.font", RUN_PROPS[index_of(RUN_PROPS, "font.latin")], Setter::RunFontLatin),
     default_property("docDefaults.font.eastAsia", RUN_PROPS[index_of(RUN_PROPS, "font.ea")], Setter::RunFontEastAsia),
     default_property("docDefaults.font.hAnsi", RUN_PROPS[index_of(RUN_PROPS, "font.hAnsi")], Setter::RunFontHAnsi),
@@ -938,7 +939,7 @@ pub(crate) const RUN_PROPS: &[PropSpec] = super::effective::keys::RUN.split_at(R
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
 #[rustfmt::skip]
-pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 62, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
+pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 63, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
     writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
     writable("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty, true),
     writable("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty, true),
@@ -1001,6 +1002,7 @@ pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 62, { aliases::CH
     add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
     add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
     add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
+    crate::registry::Entry::read(PropSpec::new("dirty", ValueType::Bool)),
     ], aliases::CHARACTER, aliases::RUN);
 pub(super) const RUN_LOCAL: &[PropSpec] = &RUN_REGISTRY.readable();
 

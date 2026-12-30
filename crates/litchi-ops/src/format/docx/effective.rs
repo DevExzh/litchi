@@ -90,7 +90,7 @@ pub(super) fn read(node: &Node<'_>, local: &Props<'_>) -> Values {
             let Some(p) = context.paragraph.as_deref() else {
                 return Vec::new();
             };
-            (p, Some(r.as_ref()))
+            (p, Some(&r.0))
         },
         _ => return Vec::new(),
     };

@@ -934,7 +934,7 @@ fn prepare_run_entry(
     if matches!(entry.access, Access::Add(Setter::Insertion(_))) {
         return Err(Error::new(
             Code::UnsupportedProperty,
-            "tracked additions require a paragraph in /body or a run in a direct body paragraph without hyperlinks",
+            "tracked additions require a paragraph in /body or a run in a direct body paragraph outside hyperlinks and smart tags",
         ));
     }
     let value = super::setters::text_effects::for_new_entry(entry.access, value).unwrap_or(value);
