@@ -410,6 +410,23 @@ the selected cells. An ordinary `formula` or `value` replaces the group
 with individual cells. The same rule applies to the output of a what-if
 table. Each batch command and each import must cover the whole output.
 
+To change a what-if table’s inputs, set `formula` on its exact output
+range. For example, set `formula=TABLE(,H5)` on `/Sheet1/J4:J7` for a
+column input, or `formula=TABLE(H5,H4)` on `/Sheet1/M4:P7` for a row input
+and a column input. Keep the existing orientation and use cells on the same
+sheet outside the table and its headings. The stored results are blank
+until Excel recalculates. This changes an existing table only.
+
+Inserting, moving or removing rows or columns can split a shared formula
+into individual formulas. Keep an array together and keep a what-if table
+with its headings. Change the table’s inputs before deleting their cells.
+If a row contains an unrecognized cell record, you can still remove cells
+in other rows when shared strings do not need to be renumbered.
+
+Removing a defined name or clearing a print area updates references in
+calculated columns and totals. If a formula could refer to a name whose
+index changes and its references cannot be read, make the edit in Excel.
+
 Changing formulas or removing a group discards Excel’s optional calculation
 chain. Excel recalculates on opening the workbook. Removing a plain value
 keeps the chain. Adding, moving, swapping or removing a sheet discards it.
