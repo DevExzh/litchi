@@ -405,3 +405,100 @@ pub(super) fn restore_title(
     })?;
     Ok(())
 }
+
+impl super::Transaction {
+    /// A copy's text shorthand addresses the first body slot, even when
+    /// another placeholder comes first in drawing order.
+    pub(in crate::slide_order) fn set_copy_body(
+        &mut self,
+        position: super::Position,
+        value: &str,
+    ) -> Result<()> {
+        use crate::slide_order::{order, persisted_record};
+        let missing = || unsupported("text");
+        let persist = self.document.slides()?[position.get()].persist_id();
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == persist)
+            .ok_or_else(missing)?;
+        let reader = self.working_presentation()?;
+        let slide = reader.slide_at(index)?.ok_or_else(missing)?;
+        let layout = slide.layout().ok_or_else(missing)?;
+        let geometry = layout.geometry;
+        let at = if matches!(geometry, Geometry::TwoRowsColumn | Geometry::TwoColumnsRow) {
+            3
+        } else {
+            1
+        };
+        let mut target = None;
+        drawing(
+            &persisted_record(&self.working, persist)?,
+            PlaceholderContext::PresentationSlide,
+            self.working.limits,
+            &mut |shape| {
+                let Some(ph) = shape.placeholder else {
+                    return Ok(());
+                };
+                if matches!(ph.kind, P::Body | P::VerticalBody | P::SubTitle)
+                    && (ph.position == at || ph.position == -1)
+                {
+                    order::placeholder(shape.bytes)?;
+                    if shape.depth != 2 || target.replace(shape.id).is_some() {
+                        return Err(missing());
+                    }
+                    if let Some(reference) =
+                        blank::find_nested(shape.bytes, &[0xf00d, T::OutlineTextRefAtom.as_u16()])?
+                        && read_payload_u32(reference, 8)? != 1
+                    {
+                        return Err(missing());
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        if let Some(id) = target {
+            let index = slide
+                .shape_by_id(id)?
+                .and_then(|s| s.source_index())
+                .ok_or_else(missing)?;
+            let target = crate::text_edit::Target::new(position, super::Position::new(index));
+            return self.set_shape_text(target, breaks(value, '\r').into_owned());
+        }
+        // A title-only or blank source has no body outline. Use the same
+        // unpositioned body that a new title-only slide would receive.
+        if slide.outline_text_bodies().len() > 1 || geometry == Geometry::BigObject {
+            return Err(missing());
+        }
+        let id = layout.master_id;
+        let (master, context) = master_record(&self.working, id, geometry == Geometry::TitleSlide)?;
+        let template = Template::from_master(&self.working, id, &master, context)?;
+        let slot = template.slots[1].ok_or_else(missing)?;
+        let (kind, role) = match geometry {
+            Geometry::TitleSlide => (P::SubTitle, TextType::CenterBody),
+            Geometry::VerticalTitleBody | Geometry::VerticalTwoRows => {
+                (P::VerticalBody, TextType::Body)
+            },
+            _ => (P::Body, TextType::Body),
+        };
+        let mut ph = PlaceholderAtom {
+            position: at,
+            kind,
+            size: AtomPlaceholderSize::Full,
+            unused: [0; 2],
+        };
+        let bounds = placement::place(&template.slots, geometry, &mut ph, template.centered)?;
+        ph.position = -1;
+        self.append_to_drawing(position, 1, true, &|next| {
+            slot.shape(
+                next,
+                ph,
+                bounds,
+                inline_text(role, &text_atom(value, "text")?)?,
+            )
+        })?;
+        Ok(())
+    }
+}

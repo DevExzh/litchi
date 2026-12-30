@@ -264,9 +264,6 @@ fn ppt(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("set", "title-placeholder") => change(&deck, s, &["title=New", "hidden=true"]),
         ("add", "notes-page") => insert(&deck, s, element, &["text=Notes"]),
         ("set", "layout-inheritance") => change(&other(), "/slide[2]", &["layout=Blank"]),
-        ("add", "layout-placeholders") => {
-            insert(&deck, "/", element, &["duplicateFrom=1", "title=New"])
-        },
         ("set", "shared-text-ruler") => {
             let a = add(
                 &deck,

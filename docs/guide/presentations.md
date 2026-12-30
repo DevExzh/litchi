@@ -105,8 +105,15 @@ a name, type or binary layout number. For example, `Title Slide`,
 on its own to change an existing slide's title. Litchi restores a missing
 title placeholder from the slide master when the title slot is unambiguous.
 Outer spaces are preserved. In a title edit, a newline becomes a PowerPoint
-manual line break (a vertical tab). PPT dumps
-restore the slide size, slide names, layouts and backgrounds, and the first
+manual line break (a vertical tab).
+
+Use `duplicateFrom=1` to copy the first slide. You can also supply `layout`,
+`title` and `text` to change the copy’s layout, title and first body or
+subtitle. The source keeps its content. Choose a self-contained slide
+without notes, pictures or embedded objects. Set the name, timing, visibility
+or background separately on the copy.
+
+PPT dumps restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
 directly on a slide keep their place in the stacking order, and connectors

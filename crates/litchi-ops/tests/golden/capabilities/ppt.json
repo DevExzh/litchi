@@ -4856,15 +4856,6 @@
       "reason": "The new layout cannot drop positioned placeholders, so choose a layout that accommodates them."
     },
     {
-      "subject": "operation",
-      "verb": "add",
-      "element": "slide",
-      "context": "layout-placeholders",
-      "code": "invalid_value",
-      "followUp": "Use a binary layout name, type or number with matching master placeholders",
-      "reason": "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards."
-    },
-    {
       "code": "unsupported_property",
       "context": "shared-text-ruler",
       "element": "paragraph",

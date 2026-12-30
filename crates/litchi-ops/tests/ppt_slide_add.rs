@@ -11,6 +11,8 @@ use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, OpenOptions, Placeme
 mod bulk;
 #[path = "ppt_slide_add/drawings.rs"]
 mod drawings;
+#[path = "ppt_slide_add/duplicate.rs"]
+mod duplicate;
 #[path = "ppt_slide_add/dump.rs"]
 mod dump;
 #[path = "ppt_slide_add/hidden.rs"]

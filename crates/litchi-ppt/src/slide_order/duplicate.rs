@@ -15,6 +15,17 @@ fn unsupported() -> Error {
 
 impl Transaction {
     pub(crate) fn duplicate_slide(&mut self, from: Position, destination: Position) -> Result<()> {
+        self.duplicate_slide_with(from, destination, None, None, None)
+    }
+
+    pub(crate) fn duplicate_slide_with(
+        &mut self,
+        from: Position,
+        destination: Position,
+        layout: Option<crate::writer::spec::SlideLayoutType>,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<()> {
         self.require_change_allowed()?;
         self.require_position(from)?;
         if destination.get() > self.slide_count() {
@@ -22,6 +33,33 @@ impl Transaction {
                 position: destination,
             }));
         }
+        // Resolve the text against its original drawing and outline. Only the
+        // finished slide payload gets new IDs and enters the destination edit.
+        let payload = if layout.is_none() && title.is_none() && body.is_none() {
+            self.copy_payload(from)?
+        } else {
+            let mut draft = self.clone();
+            if let Some(geometry) = layout {
+                draft
+                    .set_slide_layout(from, Some(geometry), None)
+                    .map_err(|e| field(e, "layout"))?;
+            }
+            if let Some(title) = title {
+                draft
+                    .set_slide_title(from, title)
+                    .map_err(|e| field(e, "title"))?;
+            }
+            if let Some(text) = body {
+                draft
+                    .set_copy_body(from, text)
+                    .map_err(|e| field(e, "text"))?;
+            }
+            draft.copy_payload(from)?
+        };
+        self.insert_payloads(destination, vec![payload])
+    }
+
+    fn copy_payload(&self, from: Position) -> Result<super::SlidePayload> {
         let selected = self.document.slides()?[from.get()];
         let pid = selected.persist_id();
         let index = self
@@ -142,14 +180,26 @@ impl Transaction {
         let record = blank::replace_nested(&source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
         let record = super::grids::without_grid_spacing(record)?;
         let group = self.working.document.edit().slide_group(index)?;
-        self.insert_payloads(
-            destination,
-            vec![super::SlidePayload {
-                record,
-                group,
-                master_id,
-                pictures: Vec::new(),
-            }],
-        )
+        Ok(super::SlidePayload {
+            record,
+            group,
+            master_id,
+            pictures: Vec::new(),
+        })
+    }
+}
+
+fn field(error: Error, element: &'static str) -> Error {
+    match error {
+        Error::Refused(Refusal::UnsupportedElement { reason, .. }) => {
+            Error::Refused(Refusal::UnsupportedElement { element, reason })
+        },
+        Error::Text(ref cause) if matches!(cause.as_ref(), crate::text_edit::Error::Refused(_)) => {
+            Error::Refused(Refusal::UnsupportedElement {
+                element,
+                reason: "the placeholder has dependent text records. Edit the copy separately in PowerPoint",
+            })
+        },
+        other => other,
     }
 }

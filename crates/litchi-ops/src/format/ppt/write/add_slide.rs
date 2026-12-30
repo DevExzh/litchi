@@ -43,11 +43,6 @@ impl Slide {
                 .prepare(Operation::Add, value, |setter, value| {
                     match (setter, value) {
                         (SlideSetter::DuplicateFrom, Some(Scalar::Int(n))) => {
-                            if props.len() != 1 {
-                                return Err(invalid_geometry(
-                                    "use duplicateFrom alone, without a slide name, layout or text",
-                                ));
-                            }
                             slide.duplicate = Some(Position::new((n - 1) as usize));
                         },
                         (SlideSetter::Hidden, Some(Scalar::Bool(hidden))) => slide.hidden = hidden,
@@ -111,6 +106,20 @@ impl Slide {
                 })
                 .map_err(annotate)?;
         }
+        if slide.duplicate.is_some()
+            && let Some((key, _)) = props.iter().find(|(key, _)| {
+                !["duplicateFrom", "title", "text", "layout"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            })
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "set the slide name, timing, visibility or background after duplicating the slide",
+            )
+            .with_format(FileFormat::Ppt)
+            .with_property_wire(key.as_str()));
+        }
         if click.is_some() || delay.is_some() {
             slide.advance = Some(
                 edit::SlideAdvance::new(click.unwrap_or(true), delay.is_some(), delay.unwrap_or(0))
@@ -120,13 +129,30 @@ impl Slide {
         Ok(slide)
     }
 
+    pub(super) fn add_error(&self, mut error: Error, props: &Props<'_>) -> Error {
+        if self.duplicate.is_some()
+            && props.len() > 1
+            && error.property_wire().is_none()
+            && error.code() == Code::UnsupportedCapability
+        {
+            error = super::presentation::named_error(error, "duplicateFrom");
+        }
+        super::text::authored_key(error, props)
+    }
+
     pub(super) fn insert(
         &self,
         edit: &mut edit::Edit,
         position: Position,
     ) -> std::result::Result<(), edit::Error> {
         match self.duplicate {
-            Some(source) => edit.duplicate_slide(source, position),
+            Some(source) => edit.duplicate_slide_with(
+                source,
+                position,
+                self.layout,
+                self.title.as_deref(),
+                self.body.as_deref(),
+            ),
             None => edit.insert_slides_with_settings(position, std::iter::once(self.native())),
         }
     }

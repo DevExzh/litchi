@@ -221,16 +221,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "add",
-            element: "slide",
-            context: "layout-placeholders",
-        },
-        code: Code::InvalidValue,
-        follow_up: "Use a binary layout name, type or number with matching master placeholders",
-        reason: "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
             verb: "set",
             element: "paragraph",
             context: "shared-text-ruler",

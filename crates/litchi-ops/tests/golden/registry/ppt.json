@@ -5261,15 +5261,6 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "slide",
-      "context": "layout-placeholders",
-      "code": "invalid_value",
-      "followUp": "Use a binary layout name, type or number with matching master placeholders",
-      "reason": "A slide copy cannot also specify a layout or text, so use duplicateFrom alone and edit the copy afterwards."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "paragraph",
       "context": "shared-text-ruler",
