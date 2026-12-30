@@ -60,6 +60,7 @@ use crate::{Error, Result};
 mod layout;
 pub use layout::Layouts;
 mod names;
+mod points;
 mod read;
 mod workbook;
 
@@ -514,6 +515,7 @@ pub struct Spec {
     series_kinds: Vec<Kind>,
     pub(super) extended: Option<Box<super::chartex::Settings>>,
     formats: Vec<crate::chart::edit::SeriesFormat>,
+    point_fills: Option<Box<crate::chart::edit::formatting::Formatting>>,
     secondary: Vec<usize>,
     sizes: Vec<(usize, Vec<f64>, Option<String>)>,
     labels: Vec<(usize, Vec<String>, Option<String>)>,
@@ -583,6 +585,7 @@ impl Spec {
             series_kinds: Vec::new(),
             extended: None,
             formats: Vec::new(),
+            point_fills: None,
             secondary: Vec::new(),
             sizes: Vec::new(),
             labels: Vec::new(),
@@ -1912,14 +1915,22 @@ impl Spec {
         crate::chart::writer::write_with_rels(&mut xml, &chart, &limits, external_data, None)?;
         self.name_cells
             .bind(&mut xml, &self.series, limits.max_output_bytes)?;
-        for &change in &self.formats {
-            xml = crate::chart::edit::codec::series::apply(&xml, None, change)?;
-            if xml.len() > limits.max_output_bytes {
-                return Err(Error::limit(
-                    crate::LimitKind::XmlBytes,
-                    xml.len(),
-                    limits.max_output_bytes,
-                ));
+        for points in [false, true] {
+            if points && let Some(style) = &self.point_fills {
+                xml = style.apply(&xml)?;
+            }
+            for &change in &self.formats {
+                if change.is_point() != points {
+                    continue;
+                }
+                xml = crate::chart::edit::codec::series::apply(&xml, None, change)?;
+                if xml.len() > limits.max_output_bytes {
+                    return Err(Error::limit(
+                        crate::LimitKind::XmlBytes,
+                        xml.len(),
+                        limits.max_output_bytes,
+                    ));
+                }
             }
         }
         Ok(xml)

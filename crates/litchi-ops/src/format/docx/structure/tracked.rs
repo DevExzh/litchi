@@ -23,6 +23,7 @@ use litchi_docx::{
 use litchi_ooxml_common::properties::time::DateTime;
 use std::collections::HashSet;
 
+pub(in crate::format::docx) mod change;
 mod deletion;
 mod mark;
 
@@ -32,7 +33,7 @@ pub(in crate::format::docx) struct Insertion<'a> {
 }
 
 pub(in crate::format::docx) struct Metadata {
-    key: String,
+    pub(in crate::format::docx) key: String,
     author: String,
     date: Option<String>,
     id: Option<(i64, String)>,
@@ -42,16 +43,26 @@ fn unsupported(name: &str, reason: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, reason).with_property_wire(name)
 }
 
+pub(in crate::format::docx) enum Action {
+    Add,
+    Remove,
+    Set,
+}
+
+pub(in crate::format::docx) fn revision(key: &str) -> bool {
+    key.get(..9)
+        .is_some_and(|s| s.eq_ignore_ascii_case("revision."))
+}
+
 impl<'a> Insertion<'a> {
     pub(in crate::format::docx) fn parse(props: &'a Props<'_>) -> Result<Option<Self>> {
-        Self::parse_for(props, false)
+        Self::parse_for(props, Action::Add)
     }
 
-    fn parse_for(props: &'a Props<'_>, deleting: bool) -> Result<Option<Self>> {
-        let revision = |key: &str| {
-            key.get(..9)
-                .is_some_and(|s| s.eq_ignore_ascii_case("revision."))
-        };
+    pub(in crate::format::docx) fn parse_for(
+        props: &'a Props<'_>,
+        action: Action,
+    ) -> Result<Option<Self>> {
         if !props.iter().any(|(k, _)| revision(k.as_str())) {
             return Ok(None);
         }
@@ -68,7 +79,7 @@ impl<'a> Insertion<'a> {
             let name = key.as_str();
             let Some((entry, field)) =
                 RUN_REGISTRY.lookup(name).and_then(|(_, e)| match e.access {
-                    Access::Add(Setter::Insertion(field)) => Some((e, field)),
+                    Access::SetAndAdd(Setter::Insertion(field)) => Some((e, field)),
                     _ => None,
                 })
             else {
@@ -89,19 +100,21 @@ impl<'a> Insertion<'a> {
             if field == 3
                 && let Some(text) = value.as_text()
             {
-                if deleting && text.eq_ignore_ascii_case("del") {
+                let (kind, reason) = match action {
+                    Action::Add => ("ins", "add supports only revision.type=ins"),
+                    Action::Remove => ("del", "remove supports only revision.type=del"),
+                    Action::Set => (
+                        "format",
+                        "set supports revision.type=format for formatting. Omit the type for text replacements",
+                    ),
+                };
+                if text.eq_ignore_ascii_case(kind) {
                     continue;
                 }
-                if ["del", "format", "moveFrom", "moveTo"]
+                if ["ins", "del", "format", "moveFrom", "moveTo"]
                     .iter()
                     .any(|kind| kind.eq_ignore_ascii_case(text))
-                    || deleting && text.eq_ignore_ascii_case("ins")
                 {
-                    let reason = if deleting {
-                        "remove supports only revision.type=del"
-                    } else {
-                        "add supports only revision.type=ins"
-                    };
                     refused = Some(unsupported(name, reason));
                     continue;
                 }
@@ -128,7 +141,6 @@ impl<'a> Insertion<'a> {
                             result.date = Some(date.into());
                         },
                         (2, Some(Scalar::Int(id))) => result.id = Some((id, name.to_owned())),
-                        (3, Some(Scalar::Token("ins"))) if !deleting => {},
                         _ => {
                             return Err(Error::new(
                                 Code::InvalidValue,
@@ -195,7 +207,7 @@ impl Metadata {
         attributes
     }
 
-    fn refusal(&self, error: Error) -> Error {
+    pub(in crate::format::docx) fn refusal(&self, error: Error) -> Error {
         if error.code() == Code::UnsupportedCapability {
             Error::new(Code::UnsupportedProperty, error.message().to_owned())
                 .with_property_wire(self.key.as_str())
