@@ -127,6 +127,17 @@ offset shadows. Picture commands follow the other drawings and use
 slide and picture number of each frame that cannot be restored or would
 exceed the replay budget.
 
+To group drawings directly on a PPT slide, give `shapes` at least two
+distinct paths or numbers. Numbers start at one at the back of the slide
+and skip placeholders. The group takes the place of the frontmost member.
+Set `ungroup=true` on the group alone to put the members back on the slide
+with the group's scale, rotation and reflections applied.
+
+```sh
+litchi add deck.ppt '/slide[1]' --type group --prop 'shapes=1,/slide[1]/picture[1]' --prop name=Logo
+litchi set deck.ppt '/slide[1]/group[1]' --prop ungroup=true
+```
+
 Remove a whole picture, table or group by its slide path, such as
 `/slide[2]/picture[1]` or `/slide[5]/group[1]`. Removing a group removes
 all its members. Other frames that share an image keep their copy.

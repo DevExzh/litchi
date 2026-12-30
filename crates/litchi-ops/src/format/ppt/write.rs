@@ -24,6 +24,7 @@ pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
+mod group;
 mod notes;
 mod paragraph;
 pub(crate) mod picture;
@@ -318,6 +319,9 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     }
     let mut nodes = resolve_nodes(file, &target, limits, pending)?;
     let authored = authored_charge(&props, nodes.len(), limits)?;
+    if props.get(crate::Key::wire("ungroup")).is_some() {
+        return group::ungroup(file, &nodes, &props, limits, snapshot_budget);
+    }
     if nodes.iter().any(|node| node.element() == Kind::Chart) && chart::requested(&props) {
         return chart::set(file, &nodes, &props, limits, snapshot_budget);
     }
@@ -652,6 +656,7 @@ pub(crate) fn add_with_limits(
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
+        Some(Kind::Group) => return group::add(file, &parent, &node, limits),
         Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
         Some(Kind::Run | Kind::LineBreak) => {
             return elements::add_run(file, &parent, &node, limits);

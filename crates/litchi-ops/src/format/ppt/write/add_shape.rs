@@ -311,7 +311,7 @@ fn donor(
 
 type Path = crate::path::Path<'static>;
 
-fn path(slide: Position, element: Kind, ordinal: usize) -> Path {
+pub(super) fn path(slide: Position, element: Kind, ordinal: usize) -> Path {
     crate::path::Path::from_steps([
         crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
         crate::path::Step::new(element.name())

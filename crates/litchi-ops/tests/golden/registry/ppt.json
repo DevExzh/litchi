@@ -2789,7 +2789,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2859,7 +2859,7 @@
         },
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2954,6 +2954,18 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "shapes": {
+          "type": "list",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "ungroup": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

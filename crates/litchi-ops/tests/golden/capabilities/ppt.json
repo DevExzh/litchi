@@ -2551,7 +2551,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2656,7 +2656,7 @@
           "type": "string"
         },
         "name": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
@@ -2667,11 +2667,23 @@
           "set": true,
           "type": "number"
         },
+        "shapes": {
+          "type": "list",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "tooltip": {
           "add": false,
           "get": true,
           "set": false,
           "type": "string"
+        },
+        "ungroup": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         },
         "width": {
           "type": "length",
