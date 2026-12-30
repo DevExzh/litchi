@@ -224,3 +224,71 @@ fn markdown_keeps_inline_and_display_math_in_body_order() {
     );
     assert!(out.text.contains(r"\frac") && out.text.contains(r"\sqrt"));
 }
+
+#[test]
+fn text_replacement_and_run_moves_leave_equations_between_slots() {
+    use litchi_ops::{Placement, wire_props};
+    for eq in [
+        r"{\mmath{\mr x}}",
+        r"{\moMath{\mr x}}",
+        r"{\*\moMathPara{\mr x}}",
+        r"{\mmath{\*\moMath{\mr x}}{\mmathPict{\pict\pngblip 00}}}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\pard Left{eq}Right\par {{\b One}}{eq}Two\par}}");
+        let source = open_bytes(input.as_bytes()).unwrap();
+        let changed = source
+            .set("/body/p[1]", wire_props! {"text"=>"abcdEF"})
+            .unwrap();
+        let xml = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+        assert_eq!(xml.matches(eq).count(), 2, "{xml}");
+        let native = litchi_rtf::Package::from_bytes(xml.as_bytes()).unwrap();
+        assert_eq!(native.equation(0).unwrap().position, 4);
+        assert!(native.text().starts_with("abcdEF"));
+
+        let first = "/body/p[2]/r[1]";
+        let moved = source
+            .move_to(first, Placement::after("/body/p[1]/r[1]").unwrap())
+            .unwrap();
+        let xml = String::from_utf8(moved.to_bytes().unwrap()).unwrap();
+        assert_eq!(xml.matches(eq).count(), 2);
+        assert!(xml.split_once(eq).unwrap().0.contains("One"), "{xml}");
+        let swapped = source.swap(first, "/body/p[1]/r[2]").unwrap();
+        let xml = String::from_utf8(swapped.to_bytes().unwrap()).unwrap();
+        assert!(
+            xml.split_once(eq)
+                .unwrap()
+                .1
+                .split_once(eq)
+                .unwrap()
+                .0
+                .contains("One"),
+            "{xml}"
+        );
+    }
+}
+
+#[test]
+fn paragraph_move_carries_math_and_undo_restores_the_source() {
+    let source = br"{\rtf1\ansi\pard Left{\mmath{\mr q}}Right\par\pard Next\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let edit = file
+        .edit(|e| e.move_to("/body/p[1]", litchi_ops::Placement::End))
+        .unwrap();
+    let raw = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+    assert!(
+        raw.split_once(r"{\mmath{\mr q}}")
+            .unwrap()
+            .0
+            .contains("Next"),
+        "{raw}"
+    );
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+}

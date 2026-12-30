@@ -8313,6 +8313,8 @@ fn ordinary_run_group_is_destination(
                 | crate::lexer::ControlWord::Footnote
                 | crate::lexer::ControlWord::Endnote
                 | crate::lexer::ControlWord::Annotation
+                | crate::lexer::ControlWord::MathZoneInline
+                | crate::lexer::ControlWord::MathZoneDisplay
                 | crate::lexer::ControlWord::Field
                 | crate::lexer::ControlWord::FieldInstruction
                 | crate::lexer::ControlWord::FieldResult
