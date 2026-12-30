@@ -372,3 +372,23 @@ fn inline_space_collapses_across_runs_and_survives_replay() {
         }
     }
 }
+
+#[test]
+fn a_title_of_white_space_does_not_stop_the_replay() {
+    let file = litchi_ops::open_bytes(
+        br#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><dc:title>  </dc:title><dc:subject>Kept</dc:subject></office:meta><office:body><office:text><text:p>Text</text:p></office:text></office:body></office:document>"#
+            .to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.message().contains("white space"))
+    );
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(prop(replay.file(), "/", "subject").as_deref(), Some("Kept"));
+}

@@ -459,7 +459,7 @@ fn unusual_documents_keep_original_commands_and_errors() {
         (add(P, "comment", &[("text", "first\u{b}second")]), controls),
         (
             add("/body", "toc", &[("title", "X")]),
-            "this ODT element cannot be added",
+            "this ODT document gives namespace prefixes a second meaning",
         ),
         (remove("/toc[1]"), "requested toc was not found at byte 1"),
         (

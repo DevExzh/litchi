@@ -10,7 +10,13 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
+    pub(in crate::batch::dump) contents: Option<Box<super::toc::Plan>>,
+    pub(in crate::batch::dump) cache: super::toc::Cache,
+    /// How to dump the document again, because the outline has no room.
+    pub(in crate::batch::dump) retry: Option<super::toc::Cache>,
     pub(super) emitted: bool,
+    /// Without shared publications, best effort cannot replay the text alone.
+    pub(super) atomic_only: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
     comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
@@ -237,11 +243,25 @@ pub(in crate::batch::dump) fn defer_break(
     });
 }
 
+impl Marks {
+    /// The comments and breaks still to be added at the end.
+    pub(super) fn waiting(&self) -> usize {
+        self.comments.len() + self.breaks.len()
+    }
+
+    /// Whether text joins its paragraph, and the finished dump is measured as
+    /// a whole, so that no part of it needs a check or a trial of its own.
+    pub(in crate::batch::dump) fn packs(&self) -> bool {
+        self.contents.is_some() && !matches!(self.cache, super::toc::Cache::Main { .. })
+    }
+}
+
 /// Append comments and breaks after all commands that reconstruct the document.
 /// Every reply depends only on an earlier comment, so any prefix is valid.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
-        return;
+        super::compact(out);
+        return super::toc::finish(out);
     }
     // A flattened native list inserts paragraphs in the replay. Shift
     // absolute range endpoints past all list paragraphs preceding them.
@@ -291,6 +311,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
             "dump skipped ODT comments to stay within the replay limits",
         );
     }
+    super::toc::finish(out);
 }
 
 #[inline(never)]

@@ -6,6 +6,9 @@
 //! scans exact byte spans, clones only the referenced `font` and `xf` records,
 //! and changes the requested cell-format properties plus collection counts.
 
+pub(crate) mod borders;
+mod fill_extensions;
+
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -1112,6 +1115,7 @@ struct FillProperties {
     background_insert_at: Option<usize>,
     gradient: Option<GradientProjection>,
     pattern_opaque: bool,
+    color_extensions: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1136,12 +1140,14 @@ struct GradientProjection {
     bottom: f64,
     stops: Vec<GradientStopProjection>,
     opaque: bool,
+    stop_extensions: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct GradientStopProjection {
     position: f64,
     color: FillColor,
+    color_element: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2207,7 +2213,27 @@ fn index_fill_replacement_metadata(
             .get_mut(fill)
             .ok_or_else(|| invalid("styles fill index is out of range"))?;
         if let Some(pattern) = slot.pattern_fill {
-            slot.pattern_opaque = pattern_has_opaque_markup(input, elements, pattern, &children);
+            slot.pattern_opaque = element_has_opaque_markup(
+                input,
+                elements,
+                pattern,
+                &children,
+                &[b"patternType"],
+                &[b"fgColor", b"bgColor"],
+            );
+            slot.color_extensions = [slot.foreground, slot.background]
+                .into_iter()
+                .flatten()
+                .any(|index| {
+                    element_has_opaque_markup(
+                        input,
+                        elements,
+                        index,
+                        &children,
+                        &[b"rgb", b"theme", b"indexed", b"auto", b"tint"],
+                        &[],
+                    )
+                });
         }
         if let Some(gradient) = slot.gradient_fill {
             let (gradient, gradient_bytes) = parse_gradient_projection(
@@ -2258,35 +2284,6 @@ fn direct_children_index(
         children.push(index);
     }
     Ok(result)
-}
-
-fn pattern_has_opaque_markup(
-    input: &[u8],
-    elements: &[Element],
-    pattern: usize,
-    children: &HashMap<usize, Vec<usize>>,
-) -> bool {
-    if element_has_opaque_markup(
-        input,
-        elements,
-        pattern,
-        children,
-        &[b"patternType"],
-        &[b"fgColor", b"bgColor"],
-    ) {
-        return true;
-    }
-    children.get(&pattern).into_iter().flatten().any(|&index| {
-        matches!(elements[index].local.as_ref(), b"fgColor" | b"bgColor")
-            && element_has_opaque_markup(
-                input,
-                elements,
-                index,
-                children,
-                &[b"rgb", b"theme", b"indexed", b"auto", b"tint"],
-                &[],
-            )
-    })
 }
 
 fn element_has_opaque_markup(
@@ -2343,6 +2340,7 @@ fn parse_gradient_projection(
     let mut top = 0.0;
     let mut bottom = 0.0;
     let mut opaque = false;
+    let mut stop_extensions = false;
     for attribute in &element.attributes {
         let target = match attribute.name.as_ref() {
             b"type" => {
@@ -2428,7 +2426,7 @@ fn parse_gradient_projection(
             continue;
         }
         let (stop, stop_opaque) = parse_gradient_stop_projection(input, elements, index, children)?;
-        opaque |= stop_opaque;
+        stop_extensions |= stop_opaque;
         stops.push(stop);
         cursor = child.end;
     }
@@ -2446,6 +2444,7 @@ fn parse_gradient_projection(
             bottom,
             stops,
             opaque,
+            stop_extensions,
         },
         projected_bytes,
     ))
@@ -2481,7 +2480,7 @@ fn parse_gradient_stop_projection(
         if !child.spreadsheetml || child.local.as_ref() != b"color" || color.is_some() {
             opaque = true;
         } else {
-            color = Some(fill_color_value_in_elements(elements, index)?);
+            color = Some((fill_color_value_in_elements(elements, index)?, index));
             opaque |= element_has_opaque_markup(
                 input,
                 elements,
@@ -2497,8 +2496,16 @@ fn parse_gradient_stop_projection(
     if !is_xml_whitespace(&input[cursor..end]) {
         opaque = true;
     }
-    let color = color.ok_or_else(|| invalid("styles gradient stop is missing color"))?;
-    Ok((GradientStopProjection { position, color }, opaque))
+    let (color, color_element) =
+        color.ok_or_else(|| invalid("styles gradient stop is missing color"))?;
+    Ok((
+        GradientStopProjection {
+            position,
+            color,
+            color_element,
+        },
+        opaque,
+    ))
 }
 
 fn attributes(
@@ -3125,16 +3132,8 @@ fn border_state(document: &Document, border: usize) -> Result<BorderState> {
 fn border_side_change_effective(
     state: BorderSideState,
     change: &crate::style::BorderSideChange,
-) -> Result<bool> {
-    let (requested_line, requested_color) = border_side_requested(change);
-    if requested_color.is_some_and(|value| value.is_some()) {
-        let requested_line_value = requested_line.flatten().or(state.line);
-        if !state.present && requested_line_value.is_none() {
-            return Err(Error::Unsupported {
-                feature: "border color edits require an existing typed side",
-            });
-        }
-    }
+) -> bool {
+    let (requested_line, requested_color) = border_side_requested(change, state);
     let wants_present = match change.whole_change() {
         Some(Some(_)) => true,
         Some(None) => {
@@ -3148,17 +3147,18 @@ fn border_side_change_effective(
         },
     };
     if wants_present != state.present {
-        return Ok(true);
+        return true;
     }
     if !wants_present {
-        return Ok(false);
+        return false;
     }
-    Ok(requested_line.is_some_and(|value| value != state.line)
-        || requested_color.is_some_and(|value| value != state.color))
+    requested_line.is_some_and(|value| value != state.line)
+        || requested_color.is_some_and(|value| value != state.color)
 }
 
 fn border_side_requested(
     change: &crate::style::BorderSideChange,
+    state: BorderSideState,
 ) -> (Option<Option<Line>>, Option<Option<BorderColor>>) {
     let mut line = change
         .whole_change()
@@ -3172,6 +3172,11 @@ fn border_side_requested(
     if let Some(value) = change.color_change() {
         color = Some(value);
     }
+    // Excel drops colors on line-less edges when saving. The default only
+    // applies to color assignments that did not also specify a line.
+    if line.is_none() && state.line.is_none() && color.flatten().is_some() {
+        line = Some(Some(Line::Thin));
+    }
     (line, color)
 }
 
@@ -3181,45 +3186,16 @@ fn border_changes_effective(document: &Document, xf: usize, change: &BorderChang
     }
     let apply_disabled = attribute_bool(&document.elements[xf], b"applyBorder")? == Some(false);
     let border = direct_border(document, xf)?;
-    let strict = if border == VIRTUAL_NONE_BORDER {
-        document
-            .cell_xfs
-            .and_then(|cell_xfs| document.elements.get(cell_xfs))
-            .is_some_and(|element| element.strict_spreadsheetml)
-    } else {
-        document.elements[border].strict_spreadsheetml
-    };
-    if strict
-        && (change.side_change(BorderEdge::Left).is_some()
-            || change.side_change(BorderEdge::Right).is_some())
-    {
-        return Err(Error::Unsupported {
-            feature: "physical left/right borders require Transitional SpreadsheetML",
-        });
-    }
-    if !strict
-        && (change.side_change(BorderEdge::Start).is_some()
-            || change.side_change(BorderEdge::End).is_some())
-    {
-        return Err(Error::Unsupported {
-            feature: "logical start/end borders require Strict SpreadsheetML",
-        });
-    }
     let state = border_state(document, border)?;
     let mut property_change = false;
-    for (edge, index) in [
-        (BorderEdge::Start, 0usize),
-        (BorderEdge::End, 1),
-        (BorderEdge::Left, 2),
-        (BorderEdge::Right, 3),
-        (BorderEdge::Top, 4),
-        (BorderEdge::Bottom, 5),
-        (BorderEdge::Diagonal, 6),
-        (BorderEdge::Vertical, 7),
-        (BorderEdge::Horizontal, 8),
-    ] {
-        if let Some(side) = change.side_change(edge) {
-            property_change |= border_side_change_effective(state.sides[index], side)?;
+    let mut activates_side = false;
+    for (index, (_, side)) in borders::sides(document, &state, change)?
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(side) = side {
+            property_change |= border_side_change_effective(state.sides[index], side);
+            activates_side |= border_side_activates(state.sides[index], side);
         }
     }
     property_change |= change
@@ -3243,28 +3219,12 @@ fn border_changes_effective(document: &Document, xf: usize, change: &BorderChang
         || change
             .outline_change()
             .is_some_and(|value| value.is_some() && value == state.outline)
-        || [
-            (BorderEdge::Start, 0usize),
-            (BorderEdge::End, 1),
-            (BorderEdge::Left, 2),
-            (BorderEdge::Right, 3),
-            (BorderEdge::Top, 4),
-            (BorderEdge::Bottom, 5),
-            (BorderEdge::Diagonal, 6),
-            (BorderEdge::Vertical, 7),
-            (BorderEdge::Horizontal, 8),
-        ]
-        .into_iter()
-        .any(|(edge, index)| {
-            change
-                .side_change(edge)
-                .is_some_and(|side| border_side_activates(state.sides[index], side))
-        });
+        || activates_side;
     Ok(apply_disabled && activates)
 }
 
 fn border_side_activates(state: BorderSideState, change: &crate::style::BorderSideChange) -> bool {
-    let (line, color) = border_side_requested(change);
+    let (line, color) = border_side_requested(change, state);
     let concrete = change.whole_change().is_some_and(|value| value.is_some())
         || line.is_some_and(|value| value.is_some())
         || color.is_some_and(|value| value.is_some());
@@ -4305,26 +4265,26 @@ fn apply_color_change(
     let child = direct_property(document, font, b"color")?;
     if let Some(child) = child {
         let element = &document.elements[child];
-        match requested {
-            None => edits.push(ByteEdit {
+        if requested.is_none() && !color_has_extensions(input, document, child) {
+            edits.push(ByteEdit {
                 start: element.start,
                 end: element.end,
                 replacement: Vec::new(),
-            }),
-            Some(value) => {
-                if color_value(document, font)? == Some(color_state(value)) {
-                    return Ok(());
-                }
+            });
+        } else {
+            let state =
+                requested.map_or_else(|| color_state(&FontColor::default_base()), color_state);
+            if color_value(document, font)? != Some(state) {
                 edits.push(ByteEdit {
                     start: element.start,
                     end: element.open_end,
                     replacement: rewrite_color_opening(
                         &input[element.start..element.open_end],
-                        color_state(value),
+                        state,
                         max_output,
                     )?,
                 });
-            },
+            }
         }
         return Ok(());
     }
@@ -5229,24 +5189,10 @@ fn rewrite_border_side(
                 .and_then(|properties| properties.sides[edge].color)
             {
                 let color_element_ref = &document.elements[color_element];
-                // Reset the line's color attributes without removing an
-                // extension-bearing element from the cloned side.
-                let requested = if requested.is_none()
-                    && color_has_extensions(input, document, color_element)
-                {
-                    if line != Some(None) {
-                        return Err(Error::Unsupported {
-                            feature: "border color clear would discard opaque markup",
-                        });
-                    }
-                    Some(BorderColor::default_base())
-                } else {
-                    requested
-                };
-                if let Some(value) = requested {
+                if requested.is_some() || color_has_extensions(input, document, color_element) {
                     let replacement = rewrite_border_color_opening(
                         &input[color_element_ref.start..color_element_ref.open_end],
-                        value,
+                        requested.unwrap_or_else(BorderColor::default_base),
                         max_output,
                     )?;
                     edits.push(ByteEdit {
@@ -5293,28 +5239,20 @@ fn changed_border(
     change: &BorderChange,
     max_output: usize,
 ) -> Result<Vec<u8>> {
+    let state = border_state(document, border)?;
+    let diagonal_down = borders::diagonal_down(&state, change);
+    let edits_by_side = borders::sides(document, &state, change)?;
     if border == VIRTUAL_NONE_BORDER {
         let prefix = border_prefix(document);
-        let side_edges = [
-            BorderEdge::Start,
-            BorderEdge::End,
-            BorderEdge::Left,
-            BorderEdge::Right,
-            BorderEdge::Top,
-            BorderEdge::Bottom,
-            BorderEdge::Diagonal,
-            BorderEdge::Vertical,
-            BorderEdge::Horizontal,
-        ];
         let mut sides = Vec::new();
         sides
             .try_reserve_exact(9)
             .map_err(|source| allocation("styles generated border sides", source))?;
-        for edge in side_edges {
-            let Some(side_change) = change.side_change(edge) else {
+        for (edge, side_change) in edits_by_side {
+            let Some(side_change) = side_change else {
                 continue;
             };
-            let (line, color) = border_side_requested(side_change);
+            let (line, color) = border_side_requested(side_change, BorderSideState::default());
             let line = line.flatten();
             let color = color.flatten();
             if let Some(line) = line {
@@ -5333,7 +5271,7 @@ fn changed_border(
         }
         let flags_len = [
             (b"diagonalUp".as_slice(), change.diagonal_up_change()),
-            (b"diagonalDown", change.diagonal_down_change()),
+            (b"diagonalDown", diagonal_down),
             (b"outline", change.outline_change()),
         ]
         .into_iter()
@@ -5372,7 +5310,7 @@ fn changed_border(
         output.extend_from_slice(b"border");
         for (name, value) in [
             (b"diagonalUp".as_slice(), change.diagonal_up_change()),
-            (b"diagonalDown", change.diagonal_down_change()),
+            (b"diagonalDown", diagonal_down),
             (b"outline", change.outline_change()),
         ] {
             if let Some(Some(value)) = value {
@@ -5403,7 +5341,6 @@ fn changed_border(
         return Ok(output);
     }
     let element = &document.elements[border];
-    let state = border_state(document, border)?;
     let mut opening = copy_bytes(
         &input[element.start..element.open_end],
         "styles border opening",
@@ -5414,11 +5351,7 @@ fn changed_border(
             change.diagonal_up_change(),
             state.diagonal_up,
         ),
-        (
-            b"diagonalDown",
-            change.diagonal_down_change(),
-            state.diagonal_down,
-        ),
+        (b"diagonalDown", diagonal_down, state.diagonal_down),
         (b"outline", change.outline_change(), state.outline),
     ] {
         if let Some(requested) = requested {
@@ -5438,18 +5371,8 @@ fn changed_border(
     }
     let mut edits = Vec::new();
     let mut empty_children = Vec::new();
-    for (edge, index) in [
-        (BorderEdge::Start, 0usize),
-        (BorderEdge::End, 1),
-        (BorderEdge::Left, 2),
-        (BorderEdge::Right, 3),
-        (BorderEdge::Top, 4),
-        (BorderEdge::Bottom, 5),
-        (BorderEdge::Diagonal, 6),
-        (BorderEdge::Vertical, 7),
-        (BorderEdge::Horizontal, 8),
-    ] {
-        let Some(side_change) = change.side_change(edge) else {
+    for (index, (edge, side_change)) in edits_by_side.into_iter().enumerate() {
+        let Some(side_change) = side_change else {
             continue;
         };
         let properties = document
@@ -5458,7 +5381,7 @@ fn changed_border(
             .ok_or_else(|| invalid("styles border property index is out of range"))?
             .sides[index];
         let state = state.sides[index];
-        let (line_change, color_change) = border_side_requested(side_change);
+        let (line_change, color_change) = border_side_requested(side_change, state);
         let wants_present = match side_change.whole_change() {
             Some(Some(_)) => true,
             Some(None) => {
@@ -5471,13 +5394,12 @@ fn changed_border(
                     || color_change.is_some_and(|value| value.is_some())
             },
         };
-        if !wants_present {
+        if !wants_present
+            && !properties
+                .side
+                .is_some_and(|side| border_side_opaque(input, document, side))
+        {
             if let Some(side) = properties.side {
-                if border_side_opaque(input, document, side) {
-                    return Err(Error::Unsupported {
-                        feature: "border side clear would discard opaque markup",
-                    });
-                }
                 edits.push(ByteEdit {
                     start: document.elements[side].start - element.start,
                     end: document.elements[side].end - element.start,
@@ -5649,6 +5571,16 @@ fn changed_fill(
     if change.replacement().is_some() {
         return changed_fill_replacement(input, document, fill, change, max_output, max_staged);
     }
+    change_pattern_fill(input, document, fill, change, max_output)
+}
+
+fn change_pattern_fill(
+    input: &[u8],
+    document: &Document,
+    fill: usize,
+    change: &FillChange,
+    max_output: usize,
+) -> Result<Vec<u8>> {
     if document.virtual_fills {
         return changed_virtual_fill(document, fill, change, max_output);
     }
@@ -5821,19 +5753,33 @@ fn changed_fill_replacement(
             .fill_properties
             .get(fill)
             .ok_or_else(|| invalid("styles fill index is out of range"))?;
-        let opaque = properties
-            .gradient
-            .as_ref()
-            .is_some_and(|gradient| gradient.opaque)
-            || (properties.gradient_fill.is_none() && properties.pattern_opaque);
-        if opaque {
-            return Err(Error::Unsupported {
-                feature: "whole fill replacement would discard opaque child markup",
-            });
-        }
         (Some(element), Some(properties))
     };
 
+    if properties.is_some_and(|p| p.color_extensions) {
+        let Fill::Pattern(pattern) = replacement else {
+            return Err(fill_extensions::removed_color());
+        };
+        let update = FillChange::new()
+            .pattern(change.pattern_change().unwrap_or(pattern.pattern()))
+            .foreground(change.foreground_change().unwrap_or(pattern.foreground()))
+            .background(change.background_change().unwrap_or(pattern.background()));
+        return change_pattern_fill(input, document, fill, &update, max_output);
+    }
+    let retained_stops = state
+        .gradient
+        .filter(|gradient| gradient.stop_extensions)
+        .map(|gradient| {
+            fill_extensions::stops(
+                input,
+                document,
+                existing_child,
+                gradient,
+                replacement,
+                max_output.min(max_staged),
+            )
+        })
+        .transpose()?;
     let replacement_markup = match replacement {
         Fill::Pattern(pattern_fill) => {
             let pattern = change.pattern_change().unwrap_or(pattern_fill.pattern());
@@ -5869,6 +5815,24 @@ fn changed_fill_replacement(
     let properties = properties.ok_or_else(|| invalid("styles fill index is out of range"))?;
     let child = properties.pattern_fill.or(properties.gradient_fill);
     if let Some(child) = child {
+        let replacement_markup = if retained_stops.is_some()
+            || properties.pattern_opaque
+            || properties
+                .gradient
+                .as_ref()
+                .is_some_and(|gradient| gradient.opaque)
+        {
+            fill_extensions::preserve(
+                input,
+                document,
+                child,
+                replacement_markup,
+                retained_stops,
+                max_output.min(max_staged),
+            )?
+        } else {
+            replacement_markup
+        };
         return replace_pattern_in_fill(
             &input[element.start..element.end],
             element.start,
@@ -5961,6 +5925,7 @@ fn apply_fill_color_change(
     };
     if let Some(child) = child {
         let element = &document.elements[child];
+        // A color with extension data keeps its element.
         let change = change
             .or_else(|| color_has_extensions(input, document, child).then(FillColor::default_base));
         match change {
@@ -8371,7 +8336,7 @@ mod tests {
         .unwrap();
         let output = String::from_utf8(result.bytes).unwrap();
         assert_eq!(output.matches(r#"patternType='solid'"#).count(), 1);
-        assert_eq!(output.matches(r#"rgb='FFFF0000'"#).count(), 1);
+        assert_eq!(output.matches("rgb='FFFF0000'").count(), 1);
         assert_eq!(output.matches(r#"f:keep="fg""#).count(), 2);
         assert_eq!(output.matches(r#"<x:bgColor"#).count(), 1);
         assert!(output.contains(
@@ -8479,18 +8444,20 @@ mod tests {
     }
 
     #[test]
-    fn whole_gradient_change_refuses_opaque_source_before_generation() {
+    fn whole_gradient_change_copies_extension_attributes() {
         let source = format!(
             r#"<x:styleSheet xmlns:x="{NS}" xmlns:f="urn:future"><x:fonts count="1"><x:font/></x:fonts><x:fills count="2"><x:fill><x:patternFill patternType="none"/></x:fill><x:fill><x:gradientFill type="linear" f:future="yes"><x:stop position="0"><x:color rgb="FFFF0000"/></x:stop></x:gradientFill></x:fill></x:fills><x:cellXfs count="1"><x:xf fontId="0" fillId="1"/></x:cellXfs></x:styleSheet>"#
         );
-        let error = rewrite(
+        let changed = rewrite(
             source.as_bytes(),
             &[fill_request(FillChange::replace(Fill::Gradient(
                 linear_gradient(),
             )))],
         )
-        .unwrap_err();
-        assert!(matches!(error, crate::Error::Unsupported { .. }), "{error}");
+        .unwrap();
+        let xml = String::from_utf8(changed.bytes).unwrap();
+        assert_eq!(xml.matches(r#"f:future="yes""#).count(), 2);
+        assert!(xml.contains(r#"degree="45" f:future="yes""#));
     }
 
     #[test]
@@ -9224,14 +9191,15 @@ mod tests {
     }
 
     #[test]
-    fn color_clear_removes_only_the_cloned_color_and_default_or_auto_are_typed() {
+    fn color_clear_retains_extensions_and_default_or_auto_are_typed() {
         let source = format!(
             r#"<x:styleSheet xmlns:x="{NS}"><x:fonts count="1"><x:font><x:color f:opaque="yes" rgb="FF112233" tint="0.5" xmlns:f="urn:opaque"/></x:font></x:fonts><x:cellXfs count="1"><x:xf fontId="0"/></x:cellXfs></x:styleSheet>"#
         );
         let cleared =
             rewrite(source.as_bytes(), &[request(FontChange::new().color(None))]).unwrap();
         let output = String::from_utf8(cleared.bytes).unwrap();
-        assert_eq!(output.matches(r#"<x:color f:opaque="yes""#).count(), 1);
+        assert_eq!(output.matches(r#"<x:color f:opaque="yes""#).count(), 2);
+        assert!(output.contains(r#"<x:color f:opaque="yes" xmlns:f="urn:opaque"/>"#));
         assert_eq!(cleared.styles, vec![1]);
 
         let default_color = FontColor::default_base();
@@ -10183,7 +10151,7 @@ mod tests {
     }
 
     #[test]
-    fn border_semantic_noop_keeps_source_bytes_and_color_only_without_side_refuses() {
+    fn border_semantic_noop_keeps_source_bytes_and_color_creates_missing_side() {
         let source = format!(
             r#"<x:styleSheet xmlns:x="{NS}"><x:fonts count="1"><x:font/></x:fonts><x:borders count="1"><x:border><x:left style='thin'><x:color rgb='FF112233'/></x:left></x:border></x:borders><x:cellXfs count="1"><x:xf fontId="0" borderId="0" applyBorder="1"/></x:cellXfs></x:styleSheet>"#
         );
@@ -10195,14 +10163,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(noop.bytes, source.as_bytes());
-        let error = rewrite(
+        let colored = rewrite(
             source.as_bytes(),
             &[border_request(
                 BorderChange::new().right_color(Some(BorderColor::rgb(1, 2, 3))),
             )],
         )
-        .unwrap_err();
-        assert!(matches!(error, crate::Error::Unsupported { .. }));
+        .unwrap();
+        assert!(
+            String::from_utf8_lossy(&colored.bytes)
+                .contains(r#"<x:right style="thin"><x:color rgb="FF010203"/>"#)
+        );
 
         let layered = rewrite(
             source.as_bytes(),
@@ -10301,7 +10272,7 @@ mod tests {
     }
 
     #[test]
-    fn border_color_removal_preserves_line_and_refuses_opaque_child_content() {
+    fn border_color_removal_preserves_line_and_opaque_child_content() {
         for extra in [r#" f:keep="yes""#, ""] {
             let source = format!(
                 r#"<x:styleSheet xmlns:x="{NS}" xmlns:f="urn:future"><x:fonts count="1"><x:font/></x:fonts><x:borders count="1"><x:border><x:left style='thin'><x:color rgb='FF112233'{extra}/></x:left></x:border></x:borders><x:cellXfs count="1"><x:xf fontId="0" borderId="0"/></x:cellXfs></x:styleSheet>"#
@@ -10323,7 +10294,11 @@ mod tests {
                 .unwrap();
                 assert_eq!(format.border().unwrap().left, Some(Side::new(Line::Thin)));
             } else {
-                assert!(matches!(result, Err(crate::Error::Unsupported { .. })));
+                let result = result.unwrap();
+                assert!(
+                    String::from_utf8_lossy(&result.bytes)
+                        .contains(r#"<x:left style='thin'><x:color f:keep="yes"/></x:left>"#)
+                );
             }
         }
     }
@@ -10345,13 +10320,12 @@ mod tests {
         let text = String::from_utf8_lossy(&result.bytes);
         assert!(text.contains(r#"<x:left style="thin"><x:color theme="4"/><f:future/></x:left><x:top style="thin"></x:top><f:future/></x:border><x:extLst>"#));
         FormatTable::parse(&result.bytes).unwrap();
-        assert!(matches!(
-            rewrite(
-                source.as_bytes(),
-                &[border_request(BorderChange::new().left(None))]
-            ),
-            Err(crate::Error::Unsupported { .. })
-        ));
+        let cleared = rewrite(
+            source.as_bytes(),
+            &[border_request(BorderChange::new().left(None))],
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&cleared.bytes).contains("<x:left><f:future/></x:left>"));
     }
 
     #[test]
@@ -10359,25 +10333,13 @@ mod tests {
         let source = format!(
             r#"<x:styleSheet xmlns:x="{NS}"><x:fonts count="1"><x:font/></x:fonts><x:borders count="1"><x:border/></x:borders><x:cellXfs count="1"><x:xf fontId="0" borderId="0"/></x:cellXfs></x:styleSheet>"#
         );
-        assert!(
-            rewrite(
-                source.as_bytes(),
-                &[border_request(
-                    BorderChange::new().start_line(Some(Line::Thin))
-                )]
-            )
-            .is_err()
-        );
         let strict = source.replace(NS, "http://purl.oclc.org/ooxml/spreadsheetml/main");
-        assert!(
-            rewrite(
-                strict.as_bytes(),
-                &[border_request(
-                    BorderChange::new().left_line(Some(Line::Thin))
-                )]
-            )
-            .is_err()
-        );
+        for xml in [&source, &strict] {
+            let both = BorderChange::new()
+                .start_line(Some(Line::Thin))
+                .left_line(Some(Line::Double));
+            assert!(rewrite(xml.as_bytes(), &[border_request(both)]).is_err());
+        }
         let result = rewrite(
             strict.as_bytes(),
             &[border_request(
