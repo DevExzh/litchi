@@ -246,12 +246,14 @@ pub(super) fn update_shared_strings(
         inserted,
         None,
         None,
+        &mut [],
     )
 }
 
 mod anchors;
 mod band;
 pub(crate) use band::axis::InputChange;
+pub(super) mod discard;
 pub(super) use band::axis::updates as result_updates;
 pub(super) use band::axis::{Caches, certify_cleared, formula_observer};
 pub(crate) use band::{Band, shift_cells};
@@ -270,10 +272,11 @@ pub(crate) use runs::write_run_strings;
 fn publish_strings(
     workbook: &mut Vec<u8>,
     source_count: usize,
-    retained: usize,
+    mut retained: usize,
     inserted: Vec<&super::ResourceChange>,
     mut private: Option<(usize, usize)>,
     extension: Option<&[u8]>,
+    retiring: &mut [bool],
 ) -> Result<()> {
     let globals = workbook_globals(workbook)?;
     let sst = globals.iter().find(|record| record.kind == super::SST);
@@ -343,6 +346,9 @@ fn publish_strings(
                 message: format!("LabelSst index {index} is outside the effective SST"),
             });
         }
+        if let Some(slot) = retiring.get_mut(index) {
+            *slot = false;
+        }
         if index >= retained {
             used[index - retained] = true;
         }
@@ -385,7 +391,13 @@ fn publish_strings(
         locations: Vec::new(),
     };
     let mut length = 0usize;
-    if frames.is_empty() {
+    let mut appended = 0usize;
+    let mut remap = Vec::new();
+    if retiring.contains(&true) {
+        remap = discard::compact(&frames, &scan, retiring, &mut encoded)?;
+        retained = 0;
+        appended = encoded.locations.len();
+    } else if frames.is_empty() {
         encoded
             .records
             .push(vec![0xfc, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -420,8 +432,6 @@ fn publish_strings(
             }
         }
     }
-    let mut appended = 0usize;
-    let mut remap = Vec::new();
     for (change, used) in inserted.into_iter().zip(&used) {
         remap.push(retained + appended);
         if !used {
@@ -470,7 +480,7 @@ fn publish_strings(
             encoded.records.push(record);
         }
         appended = 0;
-    } else if appended < used.len() {
+    } else if appended < remap.len() {
         for record in records.iter().filter(|record| record.kind == LABEL_SST) {
             let offset = record.start + 10;
             let index = binary::read_u32_le_at(workbook, offset)? as usize;
@@ -2009,7 +2019,7 @@ fn rename_sheet(
         workbook,
         &source.raw_record_limits()?,
         before,
-        Some(after),
+        after,
         links,
     )
 }
@@ -6986,7 +6996,7 @@ mod tests {
     }
 }
 
-mod name_refs;
+pub(super) mod name_refs;
 pub(crate) use name_refs::references_name_from;
 pub(crate) mod gutters;
 mod rules;

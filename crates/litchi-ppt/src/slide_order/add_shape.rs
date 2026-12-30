@@ -13,7 +13,7 @@ use litchi_core::unit::ppt_master_i64_to_emu_i32 as emu;
 pub(super) fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "drawing",
-        reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before adding a shape",
+        reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before editing this slide",
     })
 }
 
@@ -27,7 +27,7 @@ fn reserve(document: &[u8], drawing: u32, count: u32) -> Result<(Vec<u8>, u32)> 
         match error {
             Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
                 element: "drawing",
-                reason: "the selected slide has no available shape ID range. Convert to PPTX before adding a shape",
+                reason: "the selected slide has no available shape ID range. Convert to PPTX before editing this slide",
             }),
             other => other,
         }
@@ -92,13 +92,31 @@ impl<'a> Host<'a> {
         count: u32,
         last: u32,
     ) -> Result<Vec<u8>> {
+        self.insert(source, added, count, last, &self.owners)
+    }
+
+    pub(super) fn append_background(&self, id: u32) -> Result<Vec<u8>> {
+        let mut added = Vec::new();
+        escher::append_background(&mut added, id, None).map_err(|_| unsupported())?;
+        // Insert before the solver, without growing the group itself.
+        self.insert(self.owners[0], &added, 1, id, &self.owners[..3])
+    }
+
+    fn insert(
+        &self,
+        source: &[u8],
+        added: &[u8],
+        count: u32,
+        last: u32,
+        parents: &[&[u8]],
+    ) -> Result<Vec<u8>> {
         let offset = |r: &[u8]| r.as_ptr() as usize - source.as_ptr() as usize;
         let end = offset(self.group()) + self.group().len();
         let mut bytes = Vec::with_capacity(source.len() + added.len());
         bytes.extend_from_slice(&source[..end]);
         bytes.extend_from_slice(added);
         bytes.extend_from_slice(&source[end..]);
-        for owner in self.owners {
+        for owner in parents {
             let at = offset(owner) + 4;
             let len = u32::try_from(owner.len() - wire::HEADER_LEN + added.len())
                 .map_err(|_| unsupported())?;

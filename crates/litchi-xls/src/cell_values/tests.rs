@@ -3307,7 +3307,7 @@ fn source_backed_numeric_target_verification_agrees_with_an_independent_parse() 
 /// Renders `workbook_stream` into `source` the way the generic commit did
 /// before it adopted the validated rendering: publish the stream through a
 /// fresh package editor, then finish (render) the editor a second time.
-fn rerendered_artifact(source: &Snapshot, workbook_stream: &[u8]) -> Vec<u8> {
+pub(super) fn rerendered_artifact(source: &Snapshot, workbook_stream: &[u8]) -> Vec<u8> {
     let mut package = ObjectPackage::open_with_options(
         source.bytes().to_vec(),
         OpenOptions::new()

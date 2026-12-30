@@ -52,33 +52,6 @@ pub(in crate::cell_values) fn certify_cleared(
     Ok(start + 19)
 }
 
-// Reordering changes the inputs of SHEET and of ranges over multiple
-// tabs. Ordinary single-sheet references follow their tabs by identity.
-// Check only the globals before walking the worksheet substreams.
-fn independent_reorder(bytes: &[u8]) -> Result<bool> {
-    for item in Records::new(bytes, litchi_biff::Limits::default())? {
-        let record = item?;
-        let p = record.payload();
-        match record.kind().get() {
-            EOF => return Ok(true),
-            LBL if p.get(3) == Some(&11)
-                && crate::sheet_features::edit::defined_name(p)
-                    .is_some_and(|n| n.eq_ignore_ascii_case("_xlfn.SHEET")) =>
-            {
-                return Ok(false);
-            },
-            EXTERN_SHEET
-                if p.get(2..)
-                    .is_none_or(|entries| entries.chunks_exact(6).any(|e| e[2..4] != e[4..])) =>
-            {
-                return Ok(false);
-            },
-            _ => {},
-        }
-    }
-    Ok(false)
-}
-
 impl Caches {
     pub(in crate::cell_values) fn cleared(&self, sheet: usize, at: Reference) -> bool {
         self.entries.contains_key(&(sheet, at))
@@ -212,9 +185,9 @@ impl Caches {
         if !source.inner.has_results && edit.restore_results.is_none() {
             return Ok(Self::default());
         }
-        if matches!(tabs, Some(TabChangeKind::Reorder { .. }))
+        if let Some(kind @ TabChangeKind::Reorder { .. }) = tabs
             && edit.restore_results.is_none()
-            && independent_reorder(&source.inner.workbook_stream)?
+            && !kind.affects_inputs(&source.inner.workbook_stream)?
         {
             return Ok(Self::default());
         }
@@ -313,6 +286,7 @@ impl Caches {
         }
         let records = raw_records(bytes)?;
         let bounds = bound_sheets_in(bytes, &records)?;
+        let xti = extern_sheets(bytes, &records)?;
         let mut scan = Scan::for_writes(&bounds, renamed);
         scan.shifts = shifts;
         for (tab, _) in &mut visibility {
@@ -325,7 +299,7 @@ impl Caches {
         if let Some(kind) = tabs {
             let mut order: Vec<_> = (0..bounds.len()).collect();
             match kind {
-                TabChangeKind::Reorder { order: moved } => {
+                TabChangeKind::Reorder { order: moved, .. } => {
                     for (to, &from) in moved.iter().enumerate() {
                         order[from] = to;
                     }
@@ -342,6 +316,17 @@ impl Caches {
                     order[*position] = usize::MAX;
                 },
             }
+            if !kind.legacy_reorder() {
+                for (i, &(book, first, last)) in xti.entries.iter().enumerate() {
+                    let changed = Some(book) == xti.self_book
+                        && first >= 0
+                        && last >= first
+                        && order
+                            .get(first as usize..=last as usize)
+                            .is_some_and(|slots| kind.changes_span(i, slots));
+                    scan.results.changed_spans.push(changed);
+                }
+            }
             scan.results.tab_order = order;
             scan.results.count_changed = !matches!(kind, TabChangeKind::Reorder { .. });
         }
@@ -349,7 +334,7 @@ impl Caches {
             let tab = source.inner.sheets[sheet].workbook_index;
             scan.results.write(tab, cell, formula, presence);
         }
-        scan.collect_writes(bytes, &records)?;
+        scan.collect_writes(bytes, &records, &xti)?;
         Self::prepare(
             source,
             scan,
@@ -377,13 +362,17 @@ impl Scan {
         }
     }
 
-    fn collect_writes(&mut self, bytes: &[u8], records: &[RawRecord]) -> Result<()> {
+    fn collect_writes(
+        &mut self,
+        bytes: &[u8],
+        records: &[RawRecord],
+        xti: &ExternSheets,
+    ) -> Result<()> {
         #[cfg(test)]
         FULL_SCANS.set(FULL_SCANS.get() + 1);
-        let xti = extern_sheets(bytes, records)?;
         for (i, rec) in records.iter().enumerate() {
             let p = &bytes[rec.start + 4..rec.end];
-            self.begin(i, rec, p, &xti)?;
+            self.begin(i, rec, p, xti)?;
             if self.depth != 1 {
                 continue;
             }
@@ -400,7 +389,7 @@ impl Scan {
             };
             if let Some((row, col)) = formula_anchor(tokens) {
                 self.anchor(row, col);
-            } else if !tokens.is_empty() && self.results.scan(tokens, &xti, self.band).is_none() {
+            } else if !tokens.is_empty() && self.results.scan(tokens, xti, self.band).is_none() {
                 self.results.unknown();
             }
         }
@@ -426,6 +415,7 @@ impl InputChange<'_> {
             return Ok(());
         }
         let bounds = bound_sheets_in(bytes, &records)?;
+        let xti = extern_sheets(bytes, &records)?;
         let mut scan = Scan::for_writes(&bounds, Vec::new());
         match self {
             Self::DateSystem => scan.results.date_changed = true,
@@ -439,7 +429,7 @@ impl InputChange<'_> {
                 }
             },
         }
-        scan.collect_writes(bytes, &records)?;
+        scan.collect_writes(bytes, &records, &xti)?;
         let strings = scan.results.invalidate(scan.band, bytes, &records);
         if !strings.is_empty() {
             rebuild_sheets(bytes, &bounds, &strings, 0, None, scan.band)?;

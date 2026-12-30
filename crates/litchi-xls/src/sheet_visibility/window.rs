@@ -32,7 +32,7 @@ fn word(fields: &mut Vec<Field>, bytes: &[u8], offset: usize, after: u16) -> Res
 /// The ordinary windows of one BIFF substream. Embedded charts and custom
 /// views have their own settings. [MS-XLS] 2.4.345 associates Window2 with
 /// Window1 by ordinal within the substream.
-fn windows(bytes: &[u8], start: usize, kind: u16) -> Result<Vec<usize>> {
+pub(crate) fn windows(bytes: &[u8], start: usize, kind: u16) -> Result<Vec<usize>> {
     let mut offsets = Vec::new();
     let mut depth = 0usize;
     let mut custom = false;

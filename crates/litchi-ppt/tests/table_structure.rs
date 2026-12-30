@@ -91,11 +91,20 @@ fn merge_requires_empty_covered_cells_and_repeats_exactly() {
     assert_eq!(table.cell_shape_id(2, 2), None);
     let mut edit = merged.edit().unwrap();
     edit.change_table(target, merge(1)).unwrap();
-    assert!(
-        edit.change_table(target, RemoveRow(Position::new(1)))
-            .is_err()
-    );
     assert!(edit.commit().unwrap().patch().is_noop());
+    for (change, span) in [
+        (InsertRow(Position::new(2)), (2, 3)),
+        (InsertColumn(Position::new(2)), (3, 2)),
+        (RemoveRow(Position::new(1)), (2, 1)),
+        (RemoveColumn(Position::new(1)), (1, 2)),
+    ] {
+        let changed = apply(&merged, change);
+        let view = changed.presentation().unwrap();
+        let page = view.slide_at(0).unwrap().unwrap();
+        let updated = page.shapes().unwrap()[1].as_table().unwrap();
+        assert_eq!(updated.cell_span(1, 1), Some(span));
+        assert_eq!(updated.cell_shape_id(1, 1), table.cell_shape_id(1, 1));
+    }
 }
 
 #[test]
@@ -197,3 +206,44 @@ fn added_table_cells_explicitly_disable_fill_without_changing_builder_defaults()
         }
     }
 }
+
+#[test]
+fn crossing_a_merge_preserves_formatted_paragraphs() {
+    use litchi_ppt::writer::{Paragraph, TextRun};
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 0, 0, 120, 40, "Title").unwrap();
+    let mut table = Table::new(3, 3).unwrap();
+    table.merge_cells(0, 0, 2, 2).unwrap();
+    table
+        .set_cell_paragraphs(
+            0,
+            0,
+            vec![
+                Paragraph::with_runs(vec![TextRun::new("Bold").bold(), TextRun::new(" rest")]),
+                Paragraph::new("Next"),
+            ],
+        )
+        .unwrap();
+    writer.add_table(slide, 72, 120, table).unwrap();
+    let source = writer.build().unwrap();
+    let body = |file: &Package| {
+        let view = file.presentation().unwrap();
+        let slide = view.slide_at(0).unwrap().unwrap();
+        let table = slide.shapes().unwrap()[1].as_table().unwrap();
+        slide
+            .shape_text_runs(table.cell_shape_id(0, 0).unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    let before = body(&source);
+    assert!(before.runs().len() >= 2);
+    assert_eq!(before.text(), "Bold rest\rNext");
+    for change in [InsertRow, InsertColumn, RemoveRow, RemoveColumn] {
+        let published = apply(&source, change(Position::new(1)));
+        assert_eq!(body(&published), before);
+    }
+}
+
+#[path = "table_structure/merged_bands.rs"]
+mod merged_bands;

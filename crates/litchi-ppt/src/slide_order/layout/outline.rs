@@ -405,3 +405,160 @@ pub(super) fn restore_title(
     })?;
     Ok(())
 }
+
+impl super::Transaction {
+    /// A copy's text shorthand addresses the first body slot, even when
+    /// another placeholder comes first in drawing order.
+    pub(in crate::slide_order) fn set_copy_body(
+        &mut self,
+        position: super::Position,
+        value: &str,
+    ) -> Result<()> {
+        use crate::slide_order::{order, persisted_record};
+        let missing = || unsupported("text");
+        let persist = self.document.slides()?[position.get()].persist_id();
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == persist)
+            .ok_or_else(missing)?;
+        let reader = self.working_presentation()?;
+        let slide = reader.slide_at(index)?.ok_or_else(missing)?;
+        let layout = slide.layout().ok_or_else(missing)?;
+        let geometry = layout.geometry;
+        let body_slot = layout.placeholders.iter().position(|&hint| {
+            matches!(
+                P::try_from(hint),
+                Ok(P::Body | P::VerticalBody | P::SubTitle)
+            )
+        });
+        let mut target = None;
+        let mut text_boxes = Vec::new();
+        let slots = drawing(
+            &persisted_record(&self.working, persist)?,
+            PlaceholderContext::PresentationSlide,
+            self.working.limits,
+            &mut |shape| {
+                if shape.depth == 2
+                    && blank::find_nested(shape.bytes, &[0xf00d])?.is_some()
+                    && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
+                {
+                    text_boxes.push(Anchor::parse(
+                        anchor,
+                        &crate::client_anchor::Limits::default(),
+                    )?);
+                }
+                let Some(ph) = shape.placeholder else {
+                    return Ok(());
+                };
+                if matches!(ph.kind, P::Body | P::VerticalBody | P::SubTitle)
+                    && (ph.position == -1 || usize::try_from(ph.position).ok() == body_slot)
+                {
+                    order::placeholder(shape.bytes)?;
+                    if shape.depth != 2 || target.replace(shape.id).is_some() {
+                        return Err(missing());
+                    }
+                    // Outline indices count text headers, independently of
+                    // the layout slots occupied by non-text objects.
+                    let textbox =
+                        blank::find_nested(shape.bytes, &[0xf00d])?.ok_or_else(missing)?;
+                    let payload = wire::payload(textbox)?;
+                    order::text(payload)?;
+                    let role = match crate::odraw::textbox_text_records(
+                        payload,
+                        slide.outline_text_bodies(),
+                        crate::odraw::limits_for_source(self.working.limits).max_records,
+                    )? {
+                        crate::odraw::TextRecords::Outline { body, .. } => body.text_type(),
+                        crate::odraw::TextRecords::Inline(bytes) => {
+                            TextType::parse(read_payload_u32(wire::payload(bytes)?, 0)?)
+                                .map_err(|_| missing())?
+                        },
+                        crate::odraw::TextRecords::Unresolved(_) => return Err(missing()),
+                    };
+                    if !matches!(
+                        (ph.kind, role),
+                        (P::SubTitle, TextType::CenterBody)
+                            | (
+                                P::Body | P::VerticalBody,
+                                TextType::Body | TextType::HalfBody | TextType::QuarterBody
+                            )
+                    ) {
+                        return Err(missing());
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        if let Some(id) = target {
+            let index = slide
+                .shape_by_id(id)?
+                .and_then(|s| s.source_index())
+                .ok_or_else(missing)?;
+            let target = crate::text_edit::Target::new(position, super::Position::new(index));
+            return self.set_shape_text(target, breaks(value, '\r').into_owned());
+        }
+        if geometry == Geometry::BigObject {
+            return Err(missing());
+        }
+        let id = layout.master_id;
+        let (master, context) = master_record(&self.working, id, geometry == Geometry::TitleSlide)?;
+        let template = Template::from_master(&self.working, id, &master, context)?;
+        let slot = template.slots[1].ok_or_else(missing)?;
+        let (kind, role) = match geometry {
+            Geometry::TitleSlide => (P::SubTitle, TextType::CenterBody),
+            Geometry::VerticalTitleBody | Geometry::VerticalTwoRows => {
+                (P::VerticalBody, TextType::Body)
+            },
+            _ => (P::Body, TextType::Body),
+        };
+        let mut ph = PlaceholderAtom {
+            position: body_slot.unwrap_or(1) as i32,
+            kind,
+            size: AtomPlaceholderSize::Full,
+            unused: [0; 2],
+        };
+        let bounds = placement::place(&template.slots, geometry, &mut ph, template.centered)?;
+        // A deleted subtitle can leave a vacant header and proofing data.
+        // Restore its reference rather than creating a second body.
+        let mut bodies = slide
+            .outline_text_bodies()
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| {
+                !matches!(body.text_type(), TextType::Title | TextType::CenterTitle)
+            });
+        if let Some((index, body)) = bodies.next() {
+            if bodies.next().is_some()
+                || body.text_type() != role
+                || !super::title::vacant(body)?
+                || body_slot.is_none_or(|at| slots.occupied[at] != 0)
+            {
+                return Err(missing());
+            }
+            let target = self.append_to_drawing(position, 1, false, &|next| {
+                let textbox = wire::encode(
+                    T::OutlineTextRefAtom.as_u16(),
+                    0,
+                    0,
+                    &(index as u32).to_le_bytes(),
+                )?;
+                slot.shape(next, ph, bounds, textbox)
+            })?;
+            return self.set_shape_text(target, breaks(value, '\r').into_owned());
+        }
+        ph.position = -1;
+        let bounds = placement::below_text(bounds, &mut text_boxes)?;
+        self.append_to_drawing(position, 1, true, &|next| {
+            slot.shape(
+                next,
+                ph,
+                bounds,
+                inline_text(role, &text_atom(value, "text")?)?,
+            )
+        })?;
+        Ok(())
+    }
+}

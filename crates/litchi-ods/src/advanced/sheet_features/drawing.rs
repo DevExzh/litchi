@@ -12,6 +12,8 @@ pub(crate) fn unsupported_prefixes() -> litchi_core::Error {
     litchi_core::Error::Unsupported(UNUSUAL_PREFIXES.into())
 }
 mod references;
+mod removal;
+pub use removal::visit_line_drawings;
 
 /// Width of an unstyled column and height of an unstyled row when
 /// Excel imports an ODS drawing. Both lengths are in centimetres.

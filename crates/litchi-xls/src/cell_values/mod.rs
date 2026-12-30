@@ -4237,9 +4237,32 @@ impl Edit {
     /// # Errors
     ///
     /// Returns a typed selector, ambiguity, protection, dependency-closure
-    /// (for example a 3-D reference range made noncontiguous), exclusivity or
+    /// (such as a continued sheet directory), exclusivity or
     /// allocation refusal without staging.
     pub(crate) fn reorder_sheets(&mut self, order: &[Selector<'_>]) -> Result<()> {
+        self.reorder(order, tabs::Movement::default())
+    }
+
+    pub(crate) fn move_sheet(&mut self, source: usize, destination: usize) -> Result<()> {
+        self.require_tab_edit(false)?;
+        let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
+        if source >= catalog.len() || destination >= catalog.len() {
+            return Err(Error::WorksheetNotFound("sheet move position".into()));
+        }
+        if source == destination {
+            return Ok(());
+        }
+        let mut order: Vec<_> = (0..catalog.len()).collect();
+        order.remove(source);
+        order.insert(destination, source);
+        let kind = tabs::TabChangeKind::Reorder {
+            order,
+            movement: tabs::Movement::new(source),
+        };
+        self.stage_tab_change(&catalog, kind, None)
+    }
+
+    fn reorder(&mut self, order: &[Selector<'_>], movement: tabs::Movement) -> Result<()> {
         self.require_tab_edit(false)?;
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         if order.len() != catalog.len() {
@@ -4259,7 +4282,10 @@ impl Edit {
         if positions.iter().enumerate().all(|(new, old)| new == *old) {
             return Ok(());
         }
-        let kind = tabs::TabChangeKind::Reorder { order: positions };
+        let kind = tabs::TabChangeKind::Reorder {
+            order: positions,
+            movement,
+        };
         self.stage_tab_change(&catalog, kind, None)
     }
 
@@ -4268,7 +4294,7 @@ impl Edit {
     /// `position` may equal the tab count to append. The name must satisfy
     /// the BIFF8 sheet-name rule and must not equal another tab's name under
     /// Unicode caseless comparison. The inserted worksheet is visible and is
-    /// not selected; 3-D reference ranges that would gain it are refused.
+    /// not selected. Insertion between the endpoints of a span expands it.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -4315,13 +4341,11 @@ impl Edit {
         self.stage_tab_change(&catalog, kind, Some(&template))
     }
 
-    /// Removes one ordinary worksheet tab and its complete substream.
+    /// Removes a worksheet or chart tab and its complete substream.
     ///
-    /// Removal is refused while any workbook dependency still addresses the
-    /// tab: an internal 3-D reference range, a sheet-scoped defined name, a
-    /// pivot data connection, or a drawing/pivot owner on the worksheet. The
-    /// workbook must retain a visible tab. When the active tab is removed the
-    /// first remaining visible tab becomes active and selected.
+    /// Internal sheet references become #REF! and hyperlinks keep their
+    /// destinations. When the active tab is removed the
+    /// next visible tab to the right becomes active, or the previous one if none follows.
     ///
     /// ```
     /// use litchi_xls::cell_values::{Selector};
@@ -4347,8 +4371,10 @@ impl Edit {
         let catalog = tabs::catalog(&self.source.inner.workbook_stream)?;
         let position = resolve_tab(&catalog, selector)?;
         let tab = &catalog[position];
-        tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
+        tabs::require_untracked(&self.source)?;
+        let drawings = tabs::certify_removal(&self.source.inner.workbook_stream, &catalog, tab)?;
         let kind = tabs::TabChangeKind::Remove {
+            drawings,
             position,
             name: tab.name.clone(),
             fingerprint: tabs::fingerprint(&self.source.inner.workbook_stream, tab),
@@ -4405,7 +4431,7 @@ impl Edit {
     fn stage_tab_change(
         &mut self,
         catalog: &[tabs::Tab],
-        kind: tabs::TabChangeKind,
+        mut kind: tabs::TabChangeKind,
         template: Option<&tabs::Template>,
     ) -> Result<()> {
         let caches = structural::Caches::for_writes(self, Some(&kind))?;
@@ -4424,15 +4450,9 @@ impl Edit {
             )?;
             stream = &cleared;
         }
-        let mut workbook = tabs::rewrite(stream, &kind, template)?;
-        if let tabs::TabChangeKind::Remove { name, .. } = &kind {
-            crate::sheet_features::edit::sheet_links(
-                &mut workbook,
-                &self.source.raw_record_limits()?,
-                name,
-                None,
-                &mut LinkSpellings::default(),
-            )?;
+        let mut workbook = tabs::rewrite(stream, &mut kind, template)?;
+        if let tabs::TabChangeKind::Remove { position, .. } = &kind {
+            structural::discard::strings(&self.source, *position, &mut workbook)?;
         }
         let source_names = catalog.iter().map(|tab| tab.name.clone()).collect();
         let target_names = tabs::catalog(&workbook)?
@@ -6172,27 +6192,29 @@ impl SemanticPatch {
             map
         };
         let (forward, inverse) = match &change.kind {
-            tabs::TabChangeKind::Reorder { order } => {
+            tabs::TabChangeKind::Reorder { order, movement } => {
                 let mut inverse_order = vec![0_usize; order.len()];
                 for (new, old) in order.iter().enumerate() {
                     inverse_order[*old] = new;
                 }
-                (
-                    PatchOperation::new(
-                        limits,
-                        "sheet.reorder",
-                        tabs::SEMANTIC_TARGET.to_string(),
-                        preconditions(names(&change.source_names)),
-                        serde_json::json!(order),
-                    ),
-                    PatchOperation::new(
-                        limits,
-                        "sheet.reorder",
-                        tabs::SEMANTIC_TARGET.to_string(),
-                        preconditions(names(&change.target_names)),
-                        serde_json::json!(inverse_order),
-                    ),
+                let mut forward = PatchOperation::new(
+                    limits,
+                    "sheet.reorder",
+                    tabs::SEMANTIC_TARGET.to_string(),
+                    preconditions(names(&change.source_names)),
+                    serde_json::json!(order),
                 )
+                .map_err(patch_error)?;
+                let mut inverse = PatchOperation::new(
+                    limits,
+                    "sheet.reorder",
+                    tabs::SEMANTIC_TARGET.to_string(),
+                    preconditions(names(&change.target_names)),
+                    serde_json::json!(inverse_order),
+                )
+                .map_err(patch_error)?;
+                movement.write(&mut forward, &mut inverse, &inverse_order);
+                (Ok(forward), Ok(inverse))
             },
             tabs::TabChangeKind::Insert { position, name } => {
                 let target = tabs::semantic_tab_target(*position);
@@ -6219,6 +6241,7 @@ impl SemanticPatch {
                 position,
                 name,
                 fingerprint,
+                ..
             } => {
                 let target = tabs::semantic_tab_target(*position);
                 let mut forward_preconditions = preconditions(names(&change.source_names));
@@ -7402,11 +7425,12 @@ fn apply_tab_semantic(
                     value
                         .as_u64()
                         .and_then(|value| usize::try_from(value).ok())
-                        .map(Selector::from)
                         .ok_or_else(|| Error::InvalidData("tab reorder position is invalid".into()))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            transaction.reorder_sheets(&order)
+            let movement = tabs::Movement::read(operation, &order)?;
+            let order: Vec<_> = order.into_iter().map(Selector::from).collect();
+            transaction.reorder(&order, movement)
         },
         "sheet.insert" => {
             let position = tabs::parse_semantic_tab_target(&operation.target)?;
