@@ -343,6 +343,7 @@ impl Scan {
 }
 
 pub(crate) enum InputChange<'a> {
+    DateSystem,
     Text(&'a [(usize, Reference)]),
     Name {
         definition: Option<u32>,
@@ -361,6 +362,7 @@ impl InputChange<'_> {
         let bounds = bound_sheets_in(bytes, &records)?;
         let mut scan = Scan::for_writes(&bounds, Vec::new());
         match self {
+            Self::DateSystem => scan.results.date_changed = true,
             Self::Name {
                 definition,
                 renamed,

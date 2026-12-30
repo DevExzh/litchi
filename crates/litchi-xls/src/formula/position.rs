@@ -17,6 +17,7 @@ pub(crate) struct ShiftFormula {
     pub three: Vec<Formula3dSpan>,
     pub origin: bool,
     pub dynamic: bool,
+    pub date_sensitive: bool,
     // OFFSET and implied ranges have a local base or an EXTERNSHEET index.
     pub offset_bases: Vec<(Option<u16>, Option<usize>)>,
     pub names: Vec<(usize, Option<u16>, u32)>,
@@ -93,6 +94,9 @@ impl ShiftFormula {
                 if id == 64 {
                     matches.push(args[0]..decoder.pos);
                 }
+                // Calendar functions interpret or return serial dates. An
+                // add-in such as EOMONTH can use the date system as well.
+                result.date_sensitive |= matches!(id, 33 | 48 | 65 | 67..=70 | 74 | 140 | 220 | 221 | 255 | 351 | 429..=442 | 449..=472);
                 let function = biff8_by_index(id);
                 let kind = function.map_or(Sensitivity::General, |f| sensitivity(f.name, vertical));
                 match (id, args) {

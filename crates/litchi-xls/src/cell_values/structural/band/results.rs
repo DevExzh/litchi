@@ -76,6 +76,7 @@ struct Template(Option<usize>, [u16; 4], Usage);
 #[derive(Default)]
 pub(super) struct Results {
     pub(super) track_text: bool,
+    pub(super) date_changed: bool,
     pub(super) renamed: Vec<usize>,
     pub(super) tab_order: Vec<usize>,
     pub(super) count_changed: bool,
@@ -265,6 +266,9 @@ impl Results {
         let Some(owner) = self.owner else {
             return Some(formula);
         };
+        if self.date_changed && formula.date_sensitive {
+            self.pending.push(owner);
+        }
         if formula.computed_text {
             self.links.push((Source::AnyText, owner));
         }
