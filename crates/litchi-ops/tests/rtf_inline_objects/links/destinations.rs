@@ -377,24 +377,19 @@ fn equal_format_on_nested_results_is_a_noop() {
 }
 
 #[test]
-fn dump_excludes_deleted_text_without_changing_reads() {
-    for (result, read, shown) in [
-        (
-            r"La{\deleted\revauth1 Old}{\revised\revauth1 New}",
-            "LaOldNew",
-            "LaNew",
-        ),
+fn reads_and_replay_both_exclude_deleted_link_text() {
+    for (result, shown) in [
+        (r"La{\deleted\revauth1 Old}{\revised\revauth1 New}", "LaNew"),
         (
             r"{\deleted {\b \u945 ?}{\plain x}\deleted0 L}{\revised ab}el",
-            "αxLabel",
             "Label",
         ),
-        (r"A{\deleted x{\deleted0 y}z}\revised B", "AxyzB", "AyB"),
-        (r"{\b\deleted Gone}\revised", "Gone", ""),
+        (r"A{\deleted x{\deleted0 y}z}\revised B", "AyB"),
+        (r"{\b\deleted Gone}\revised", ""),
     ] {
         let raw = source(result).replace(" tail\\par}", "\\par}");
         let file = open_bytes(raw.as_bytes()).unwrap();
-        assert_eq!(label(&file), read);
+        assert_eq!(label(&file), shown);
         let dump = file.dump().unwrap();
         for control in [r"\deleted", r"\revised"] {
             assert!(
@@ -501,11 +496,7 @@ fn cached_label_and_visible_edits_have_separate_ranges() {
         (r"A{\v B}C", "ABC", "AC"),
         (r"{\v B}A{\v C}D", "BACD", "AD"),
         (r"{\v H{\v0 A}I}Z", "HAIZ", "AZ"),
-        (
-            r"A{\v \u945?}{\deleted Old}{\revised New}",
-            "AαOldNew",
-            "AOldNew",
-        ),
+        (r"A{\v \u945?}{\deleted Old}{\revised New}", "AαNew", "ANew"),
         (r"A{\cs2 B}C", "ABC", "AC"),
         (r"A{\cs3 B}{\cs3\v0 C}", "ABC", "AC"),
     ] {
@@ -608,8 +599,8 @@ fn rtf_facade_and_markdown_keep_cached_labels_separate_from_body_runs() {
         ),
         (
             r"A{\v Hidden}{\deleted Old}{\revised New}",
-            "AHiddenOldNew",
-            "AHiddenOldNew",
+            "AHiddenNew",
+            "AHiddenNew",
         ),
         (
             r"A{\v Hidden}{\field{\*\fldinst MERGEFIELD Name}{\fldrslt B}}",
@@ -637,5 +628,38 @@ fn rtf_facade_and_markdown_keep_cached_labels_separate_from_body_runs() {
             .set("/", wire_props! {"find"=>"Hidden","replace"=>"New"})
             .unwrap();
         assert_eq!(replaced.to_bytes().unwrap(), raw.as_bytes());
+    }
+}
+
+#[test]
+fn editing_visible_text_never_splices_a_deleted_label_run() {
+    let deletion = r"{\deleted\revauthdel1\revdttmdel132500111 Old{\b \u945?}}";
+    let raw = source(&format!("A{deletion}B"));
+    let file = open_bytes(raw.as_bytes()).unwrap();
+    assert_eq!(label(&file), "AB");
+    assert_eq!(
+        file.apply(set(&[("text", "AB")]))
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap(),
+        raw.as_bytes()
+    );
+    for props in [
+        [("bold", "true"), ("text", "New")],
+        [("text", "New"), ("bold", "true")],
+    ] {
+        let edit = file.apply(set(&props)).unwrap();
+        assert_eq!(label(edit.file()), "New");
+        assert!(String::from_utf8_lossy(&edit.file().to_bytes().unwrap()).contains(deletion));
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            raw.as_bytes()
+        );
     }
 }

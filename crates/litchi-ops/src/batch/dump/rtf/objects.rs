@@ -88,6 +88,12 @@ fn objects(file: &Rtf) -> Vec<(usize, Object)> {
 pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     let package = file.package();
     let raw = package.raw();
+    if package.has_story_deletions() || !package.revisions().is_empty() {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "RTF dump uses current text and omits tracked changes",
+        ));
+    }
     if package.fields().is_empty()
         && package.pictures().is_empty()
         && raw.bookmarks().bookmarks().is_empty()
