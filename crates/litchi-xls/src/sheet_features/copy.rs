@@ -38,14 +38,34 @@ pub(crate) fn copy_drawings(book: &mut Vec<u8>, sheet: Range<usize>) -> Result<(
     let mut drawings = Vec::<Vec<Range<usize>>>::new();
     let mut stack = Vec::new();
     let mut fragment = false;
+    let mut text = 0usize;
+    let mut runs = 0usize;
     let mut notes = Vec::new();
     for r in litchi_biff::Records::new(&book[sheet.clone()], litchi_biff::Limits::default())? {
         let r = r?;
         let at = sheet.start + r.offset() + 4;
         let p = r.payload();
         let k = r.kind().get();
+        // Excel can resume an interrupted drawing with Continue after
+        // Obj or TxO. Consume only the text and runs declared by TxO.
+        if k == CONTINUE && text != 0 {
+            let (flag, chars) = p.split_first().ok_or_else(unsupported)?;
+            text = text.saturating_sub(chars.len() >> (flag & 1));
+            continue;
+        }
+        if k == CONTINUE && runs != 0 {
+            runs = runs.saturating_sub(p.len());
+            continue;
+        }
+        text = 0;
+        runs = 0;
         fragment = k == MSO_DRAWING || (fragment && k == CONTINUE);
         match k {
+            super::stream::TXO if p.len() >= 14 => {
+                text = usize::from(u16_at(p, 10));
+                runs = usize::from(u16_at(p, 12));
+                fragment = true;
+            },
             BOF => {
                 stack.push(drawings.len());
                 drawings.push(Vec::new());
@@ -54,6 +74,7 @@ pub(crate) fn copy_drawings(book: &mut Vec<u8>, sheet: Range<usize>) -> Result<(
                 stack.pop().ok_or_else(unsupported)?;
             },
             OBJ => {
+                fragment = p.ends_with(&[0; 4]);
                 if p.len() < 22 || u16_at(p, 0) != 0x15 {
                     return Err(unsupported());
                 }

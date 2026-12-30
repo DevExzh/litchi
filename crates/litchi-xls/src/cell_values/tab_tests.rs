@@ -861,6 +861,7 @@ fn copied_sheet_patches_replay_with_the_same_tab_kind_and_references() {
     for (file, index) in [
         ("FormulaSheetRange.xls", 0),
         ("SimpleWithComments.xls", 0),
+        ("../../poi/test-data/spreadsheet/DrawingAndComments.xls", 0),
         ("WithChart.xls", 1),
         (
             "../../microsoft-office/excel/excel-values-formulas-chart.xls",
