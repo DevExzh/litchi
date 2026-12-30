@@ -248,12 +248,12 @@ pub(super) static SHOW: &[(ShowAttribute, PropSpec)] = &[
 
 pub(super) static ROOT: &[PropSpec] = &[
     PropSpec::new("slideCount", ValueType::Int),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("author", ValueType::Text),
-    PropSpec::new("subject", ValueType::Text),
-    PropSpec::new("keywords", ValueType::List),
-    PropSpec::new("description", ValueType::Text),
-    PropSpec::new("lastModifiedBy", ValueType::Text),
+    PropSpec::new("title", ValueType::Text).clearable(),
+    PropSpec::new("author", ValueType::Text).clearable(),
+    PropSpec::new("subject", ValueType::Text).clearable(),
+    PropSpec::new("keywords", ValueType::List).clearable(),
+    PropSpec::new("description", ValueType::Text).clearable(),
+    PropSpec::new("lastModifiedBy", ValueType::Text).clearable(),
 ];
 
 pub(super) static PRESENTATION_PROPS: &[PropSpec] = &{
