@@ -80,6 +80,21 @@ fn removable(cell: &[u8], merge: bool) -> Result<()> {
     Ok(())
 }
 
+// A rectangular merge has no separate shape under its anchor. When
+// PowerPoint deletes the band containing that anchor, it leaves an empty
+// rectangle with the remaining span. Keep its ID, cell options and ruler.
+fn empty_anchor(cell: &[u8]) -> Result<Vec<u8>> {
+    removable(cell, false)?;
+    let body = unique(cell, &[TEXT])?;
+    let kind = word(unique(body, &[RecordType::TextHeaderAtom as u16])?, 8)?;
+    let mut empty =
+        crate::writer::escher::build_client_textbox("", kind).map_err(|_| unsupported())?;
+    if let Some(ruler) = blank::find_nested(body, &[RecordType::TextRulerAtom as u16])? {
+        empty.extend_from_slice(ruler);
+    }
+    blank::replace_nested(cell, &[TEXT], &empty[wire::HEADER_LEN..])
+}
+
 pub(super) fn rewrite(
     slide: &[u8],
     document: &[u8],
@@ -137,9 +152,21 @@ pub(super) fn rewrite(
             };
 
             let at = pos.get();
+            let crossing = insert
+                && size.is_none()
+                && table.merged_cells().any(|(r, c, w, h)| {
+                    if row {
+                        r < at && at < r + h
+                    } else {
+                        c < at && at < c + w
+                    }
+                });
             // If the default would overflow the short slide anchor,
             // keep the native neighboring size for blank insertions.
             let size = size.or_else(|| {
+                if crossing {
+                    return None;
+                }
                 let seeds = texts?;
                 let (default, edge) = if row {
                     (sizes[0], table.top() + table.height())
@@ -153,6 +180,11 @@ pub(super) fn rewrite(
                     .then_some(default)
             });
             band(sizes, pos, insert, size)?;
+            // Rows grow by the following height. PowerPoint fits a new
+            // column and its neighbors into the existing table width.
+            if crossing && !row {
+                *sizes = crate::shapes::shape_enum::extents(&edges(0, sizes)?, table.width());
+            }
             if insert {
                 inserted = Some((row, at));
                 templates.resize(if row { table.columns() } else { table.rows() }, &[][..]);
@@ -165,7 +197,7 @@ pub(super) fn rewrite(
     if rows * cols > MAX_SLOTS {
         return Err(unsupported());
     }
-    let added = templates.len();
+    let mut added = templates.len();
     // All records below are slices of the original slide. Build the
     // replacement once and patch the lengths of its enclosing containers.
     let offset = |record: &[u8]| record.as_ptr() as usize - slide.as_ptr() as usize;
@@ -214,10 +246,10 @@ pub(super) fn rewrite(
             } => {
                 let (r, c) = (row.get(), column.get());
                 let [x, y, right, bottom] = part.rect;
-                if right != x + 1 || bottom != y + 1 {
-                    return Err(unsupported());
-                }
-                if (r..r + rows).contains(&y) && (c..c + columns).contains(&x) {
+                if x < c + columns && right > c && y < r + rows && bottom > r {
+                    if right != x + 1 || bottom != y + 1 {
+                        return Err(unsupported());
+                    }
                     if (x, y) != (c, r) {
                         removable(part.shape, true)?;
                         removed.push(word(part.shape, 16)?);
@@ -235,11 +267,15 @@ pub(super) fn rewrite(
                 let line = part.line();
                 let (lo, hi) = (part.rect[axis], part.rect[axis + 2]);
                 if insert {
-                    if !line && lo < at && at < hi {
-                        return Err(split_merge());
-                    }
                     if !line && (lo..hi).contains(&at.min(end - 1)) {
-                        templates[part.rect[1 - axis]..part.rect[3 - axis]].fill(part.shape);
+                        let covered = &mut templates[part.rect[1 - axis]..part.rect[3 - axis]];
+                        if lo < at && at < hi {
+                            // Moving only the far edge extends this cell.
+                            // No new shape or ID belongs under the span.
+                            added -= covered.len();
+                        } else {
+                            covered.fill(part.shape);
+                        }
                     }
                     // A cell-side line must still end at the corner of
                     // that cell. Give the new band its own segment.
@@ -252,16 +288,25 @@ pub(super) fn rewrite(
                     part.rect[axis] += usize::from(lo >= at);
                     part.rect[axis + 2] += usize::from(hi > at || lo == at);
                 } else {
-                    if !line
-                        && lo <= at
-                        && at < hi
-                        && hi - lo > 1
-                        && part.rect[3 - axis] - part.rect[1 - axis] > 1
-                    {
-                        return Err(split_merge());
-                    }
                     part.rect[axis] -= usize::from(lo > at);
                     part.rect[axis + 2] -= usize::from(hi > at);
+                    if !line
+                        && lo == at
+                        && hi > at + 1
+                        && part.rect[3 - axis] - part.rect[1 - axis] > 1
+                        && table
+                            .cell(part.rect[1], part.rect[0])
+                            .is_some_and(|s| !s.is_empty())
+                    {
+                        emit(
+                            Part {
+                                shape: &empty_anchor(part.shape)?,
+                                ..part
+                            },
+                            false,
+                        );
+                        continue;
+                    }
                     // Collapse only identical dividers at the join. Distinct
                     // line styles keep their original stacking order.
                     if (lo == at && hi == at + 1)
@@ -310,7 +355,7 @@ pub(super) fn rewrite(
     if let Some((row, at)) = inserted {
         let new_cells = payload.len();
         let texts = texts.unwrap_or_default();
-        if texts.len() > added {
+        if texts.len() > templates.len() {
             return Err(invalid());
         }
         let mut style = Vec::new();
@@ -320,6 +365,15 @@ pub(super) fn rewrite(
                 .get(if row { i } else { 0 })
                 .copied()
                 .unwrap_or_default();
+            if template.is_empty() {
+                if !text.is_empty() {
+                    return Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: "table cell",
+                        reason: "a merged cell covers this insertion. Omit the seed text or edit the first cell",
+                    }));
+                }
+                continue;
+            }
             if text.contains('\0') {
                 return Err(invalid());
             }

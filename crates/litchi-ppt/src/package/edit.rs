@@ -1056,11 +1056,12 @@ impl Edit {
     }
 
     /// Insert a row before a zero-based position, optionally seeding its cells.
-    /// Height is in PPT master units and defaults to the first row's height.
+    /// Height is in PPT master units. The default is the first row's height,
+    /// or the following row's height inside a merge.
     ///
     /// # Errors
     ///
-    /// Refuses a split merge, unsupported table, invalid size, position or text.
+    /// Refuses nonempty text under a merge, unsupported tables and invalid sizes, positions or text.
     pub fn insert_table_row(
         &mut self,
         target: Target,
@@ -1079,11 +1080,12 @@ impl Edit {
     }
 
     /// Insert a column before a zero-based position with the same text in each cell.
-    /// Width is in PPT master units and defaults to the average column width.
+    /// Width is in PPT master units. The default is the average column width.
+    /// Inside a merge the default fits a copy of the following column into the frame.
     ///
     /// # Errors
     ///
-    /// Refuses a split merge, unsupported table, invalid size, position or text.
+    /// Refuses nonempty text under a merge, unsupported tables and invalid sizes, positions or text.
     pub fn insert_table_column(
         &mut self,
         target: Target,

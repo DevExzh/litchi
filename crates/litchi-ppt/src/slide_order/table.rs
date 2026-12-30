@@ -13,7 +13,10 @@ use rewrite::rewrite;
 
 /// A structural change to one native table. Coordinates are zero-based.
 /// New rows and columns contain empty cells and use the size of the
-/// following band, or of the last band when appending.
+/// following band, or of the last band when appending. Inserting inside
+/// a merge extends it. In that case the columns share the original width.
+/// Deleting the first row or column of a merge spanning both axes also
+/// deletes its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableChange {
     /// Insert a row before this position. The row count appends.
