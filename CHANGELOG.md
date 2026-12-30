@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
 - RTF users can edit and reorder runs beside tables, fields and pictures, including in compressed documents. Oversized document properties are skipped with a warning.
+- Batches can run `get`, `query`, `view`, `raw`, `validate` and `dump` between edits. Each read sees earlier edits and returns the standalone JSON value in the indexed item’s `output` field.
 - PPT slides accept new tables with cell text, column widths and row heights. Dumps replay plain table grids and warn about skipped content.
 - XLSX worksheets support listing, extracting, adding, replacing, positioning, removing and replaying embedded OLE objects.
 - PPTX slides accept new text boxes, shapes, pictures, tables, charts and connectors at a drawing index or immediately before or after another drawing.
