@@ -70,6 +70,7 @@ fn ungroup_converts_explicit_and_implicit_handles() {
 #[test]
 fn uncertain_adjustments_name_the_affected_drawing() {
     let src = stretched(203, vec![4500]);
+    let before = src.to_bytes().unwrap();
     let dump = src.dump().unwrap();
     assert!(
         dump.warnings()
@@ -90,6 +91,7 @@ fn uncertain_adjustments_name_the_affected_drawing() {
         .unwrap_err();
     assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("UnGroup"));
+    assert_eq!(before, src.to_bytes().unwrap());
     assert!(
         err.message().contains("203") && err.message().contains("adjustment"),
         "{err}"

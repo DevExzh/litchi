@@ -65,9 +65,7 @@ pub(super) fn supported(shape: &ShapeEnum<'_>) -> bool {
         )
     };
     match shape {
-        ShapeEnum::Group(group) => {
-            group.children().len() >= 2 && group.children().iter().all(simple)
-        },
+        ShapeEnum::Group(group) => group.children().iter().all(simple),
         _ => simple(shape),
     }
 }
@@ -134,11 +132,36 @@ impl Drawings {
                         .filter(|s| s.id() == shape.id())
                         .or_else(|| records.iter().find(|s| s.id() == shape.id()))
                 });
-                if shape.as_group().is_some() {
+                if let Some(group) = shape.as_group() {
                     let Some(native) = native else {
                         losses.add(Loss::Shapes);
                         continue;
                     };
+                    // Unknown OfficeArt primitives have no typed child.
+                    // Never silently regroup just the projected siblings.
+                    if native.children().len() != group.children().len()
+                        || group.children().len() < 2
+                    {
+                        if let Some(m) = native
+                            .children()
+                            .iter()
+                            .find(|s| s.kind() == odraw::Kind::Unknown)
+                        {
+                            super::losses::warning(
+                                out,
+                                crate::Code::UnsupportedElement,
+                                format!(
+                                    "PPT dump skips group {} because the adjustments of drawing {} (OfficeArt type {}) cannot be restored",
+                                    group.id(),
+                                    m.id(),
+                                    m.native_kind().raw()
+                                ),
+                            );
+                        } else {
+                            losses.add(Loss::Shapes);
+                        }
+                        continue;
+                    }
                     if let Some(client) = native.client_data() {
                         losses.client(client.data(), false);
                     }
