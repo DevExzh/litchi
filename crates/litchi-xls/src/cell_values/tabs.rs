@@ -20,6 +20,7 @@
 mod copy;
 mod history;
 mod names;
+pub(super) mod patch;
 pub(super) use history::require_untracked;
 mod ranges;
 pub(super) use ranges::Movement;
