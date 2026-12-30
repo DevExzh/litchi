@@ -567,3 +567,35 @@ fn removing_or_moving_the_whole_inner_control_cannot_empty_the_outer_one() {
     assert!(document_xml(&moved).contains(&expected));
     assert!(document_xml(&moved).contains(&inner));
 }
+
+#[test]
+fn editing_earlier_blocks_leaves_an_existing_table_ending_alone() {
+    let first = paragraph("First");
+    let inner = table(&paragraph("Inside"));
+    let second = paragraph("Second");
+    for start in [
+        format!("{first}{second}"),
+        custom(&format!("{first}{second}")),
+        custom(&first),
+    ] {
+        let file = open(
+            false,
+            document(&format!(
+                "{}{}",
+                paragraph("Outside"),
+                table(&format!("{start}{inner}"))
+            )),
+        );
+        let target = format!("{CELL}/p[1]");
+        let removed = file.remove(target.as_str()).unwrap();
+        assert_eq!(
+            document_xml(&removed),
+            document_xml(&file).replace(&first, "")
+        );
+        let moved = file
+            .move_to(target.as_str(), Placement::after("/body/p[1]").unwrap())
+            .unwrap();
+        assert!(document_xml(&moved).contains(&format!("{inner}</w:tc>")));
+        assert_eq!(text(&moved, "/body/p[2]"), "First");
+    }
+}

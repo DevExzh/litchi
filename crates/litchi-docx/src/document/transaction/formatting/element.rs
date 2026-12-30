@@ -2590,7 +2590,11 @@ impl Edit {
         if let Some(cell) = cell_end::cell(container) {
             let mut candidate = self.try_clone()?;
             candidate.insert_element(container, Position::new(child), &Arc::new(xml))?;
-            candidate.finish_cell(&cell, None, Some(ElementStep::Table(position)))?;
+            if local == b"tc" && child == children.children.len() {
+                candidate.insert_paragraph_at(&cell, ElementAnchor::End, &NewParagraph::new())?;
+            } else {
+                candidate.finish_cell(&cell, None, Some(ElementStep::Table(position)))?;
+            }
             *self = candidate;
         } else {
             self.insert_element(container, Position::new(child), &Arc::new(xml))?;
@@ -2714,10 +2718,12 @@ impl Edit {
         if last_required {
             return Err(refusal(Refusal::ComplexContent));
         }
-        if let Some(cell) = cell_end::cell(&parent) {
+        if let Some(cell) = cell_end::cell(&parent)
+            && !children.has_later_block(child)
+        {
             let mut candidate = self.try_clone()?;
             candidate.remove_element(&parent, Position::new(child), &xml)?;
-            candidate.finish_cell(&cell, Some(&parent), None)?;
+            candidate.finish_cell(&cell, Some((self, &parent)), None)?;
             *self = candidate;
             Ok(self)
         } else {
@@ -2797,12 +2803,13 @@ impl Edit {
         }
         let mut candidate = self.try_clone()?;
         candidate.remove_element(&parent, Position::new(source_child), &xml)?;
-        let source_cell = cell_end::cell(&parent);
+        let source_cell =
+            cell_end::cell(&parent).filter(|_| !source_children.has_later_block(source_child));
         let within_cell = source_cell.is_some() && source_cell == cell_end::cell(container);
         if let Some(cell) = source_cell
             && !within_cell
         {
-            candidate.finish_cell(&cell, Some(&parent), None)?;
+            candidate.finish_cell(&cell, Some((self, &parent)), None)?;
         }
         // The destination path's own positions may shift when the source
         // preceded one of its steps in the same container; re-derive it.
@@ -2832,8 +2839,10 @@ impl Edit {
             xml
         };
         candidate.insert_element(&destination, Position::new(target_child), &xml)?;
-        if let Some(cell) = cell_end::cell(&destination) {
-            candidate.finish_cell(&cell, within_cell.then_some(&parent), Some(step))?;
+        if let Some(cell) = cell_end::cell(&destination)
+            && (within_cell || !matches!(step, ElementStep::Paragraph(_)))
+        {
+            candidate.finish_cell(&cell, within_cell.then_some((self, &parent)), Some(step))?;
         }
         *self = candidate;
         Ok(destination.child(step.with_position(Position::new(position))))

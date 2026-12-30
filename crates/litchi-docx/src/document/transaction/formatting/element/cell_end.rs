@@ -46,13 +46,18 @@ fn tail(blocks: &Blocks) -> Result<Option<IndexedBlock>> {
     Ok(None)
 }
 
+impl super::Children {
+    // A later paragraph or table survives the removal. In particular, an
+    // existing bad ending elsewhere in the cell is not a reason to fail it.
+    pub(super) fn has_later_block(&self, child: usize) -> bool {
+        self.children[child + 1..]
+            .iter()
+            .any(|entry| matches!(entry.2.as_deref(), Some(b"p" | b"tbl")))
+    }
+}
+
 impl Edit {
-    pub(super) fn finish_cell(
-        &mut self,
-        cell: &ElementPath,
-        removed_from: Option<&ElementPath>,
-        inserted: Option<ElementStep>,
-    ) -> Result<()> {
+    fn cell_tail(&self, cell: &ElementPath) -> Result<IndexedBlock> {
         let range = locate_path(&self.projected, cell.steps(), true)?;
         let blocks = Blocks::index(
             self.projected.shared_xml()?,
@@ -62,19 +67,28 @@ impl Edit {
             ContainerRoot::CELL,
             RawPositions::Preserved,
         )?;
+        tail(&blocks)?.ok_or_else(|| super::refusal(super::Refusal::ComplexContent))
+    }
+
+    pub(super) fn finish_cell(
+        &mut self,
+        cell: &ElementPath,
+        removed_from: Option<(&Self, &ElementPath)>,
+        inserted: Option<ElementStep>,
+    ) -> Result<()> {
+        let last = self.cell_tail(cell)?;
         let can_append = matches!(
             inserted,
             Some(
                 ElementStep::Table(_) | ElementStep::ContentControl(_) | ElementStep::CustomXml(_)
             )
         );
-        let last = tail(&blocks)?.ok_or_else(|| super::refusal(super::Refusal::ComplexContent))?;
         let owner = match last.kind() {
             BlockKind::ContentControl => {
                 // Both slices borrow the projected part. Only fill the exact
                 // control we emptied. If the edit exposed an existing empty
                 // control, keep its bytes and append outside it.
-                if let Some(parent) = removed_from
+                if let Some((_, parent)) = removed_from
                     && matches!(parent.steps().last(), Some(ElementStep::ContentControl(_)))
                     && std::ptr::eq(last.xml_bytes(), self.element_xml(parent)?)
                 {
@@ -84,11 +98,20 @@ impl Edit {
                 }
             },
             BlockKind::Table if can_append => cell,
-            BlockKind::Table => return Err(crate::Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit cell contents",
-                "a table cell must end with a paragraph. Add a paragraph at the end of the cell first",
-            ).into()),
+            BlockKind::Table => {
+                // Across a wrapper boundary the direct children cannot
+                // prove that the same table was already last.
+                if let Some((before, _)) = removed_from
+                    && before.cell_tail(cell)?.xml_bytes() == last.xml_bytes()
+                {
+                    return Ok(());
+                }
+                return Err(crate::Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "edit cell contents",
+                    "a table cell must end with a paragraph. Add a paragraph at the end of the cell first",
+                ).into());
+            },
             _ => return Ok(()),
         };
         self.insert_paragraph_at(owner, ElementAnchor::End, &NewParagraph::new())?;
