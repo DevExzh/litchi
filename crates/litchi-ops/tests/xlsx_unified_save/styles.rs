@@ -285,3 +285,30 @@ fn logical_edges_take_precedence_for_both_lines_and_colors() {
         );
     }
 }
+
+#[test]
+fn clearing_a_font_color_keeps_its_extension_bytes() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(CELL, Props::from_wire([("font.color", "#123456")]))
+        .unwrap();
+    let extra = r#" xmlns:f="urn:future" f:tag='a>b'><f:extra a="1"/></color>"#;
+    let bytes = settings::modify(&book.to_bytes().unwrap(), |parts| {
+        let xml = parts.get_mut(STYLES).unwrap();
+        *xml = xml.replace(
+            r#"<color rgb="FF123456"/>"#,
+            &format!(r#"<color rgb="FF123456" tint="0.25"{extra}"#),
+        );
+    });
+    let book = open_bytes_owner(bytes, false);
+    for key in ["font.color", "color"] {
+        let cleared = edit_and_undo(
+            &book,
+            Props::new().with(litchi_ops::Key::wire(key), litchi_ops::PropValue::Null),
+        );
+        assert_eq!(property(&cleared, "font.color"), None);
+        let xml = String::from_utf8(member(&cleared.to_bytes().unwrap(), STYLES)).unwrap();
+        assert!(xml.contains(&format!("<color{extra}")));
+        assert_eq!(xml.matches(extra).count(), 2);
+    }
+}

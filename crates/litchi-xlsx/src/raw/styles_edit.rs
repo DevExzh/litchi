@@ -4265,26 +4265,26 @@ fn apply_color_change(
     let child = direct_property(document, font, b"color")?;
     if let Some(child) = child {
         let element = &document.elements[child];
-        match requested {
-            None => edits.push(ByteEdit {
+        if requested.is_none() && !color_has_extensions(input, document, child) {
+            edits.push(ByteEdit {
                 start: element.start,
                 end: element.end,
                 replacement: Vec::new(),
-            }),
-            Some(value) => {
-                if color_value(document, font)? == Some(color_state(value)) {
-                    return Ok(());
-                }
+            });
+        } else {
+            let state =
+                requested.map_or_else(|| color_state(&FontColor::default_base()), color_state);
+            if color_value(document, font)? != Some(state) {
                 edits.push(ByteEdit {
                     start: element.start,
                     end: element.open_end,
                     replacement: rewrite_color_opening(
                         &input[element.start..element.open_end],
-                        color_state(value),
+                        state,
                         max_output,
                     )?,
                 });
-            },
+            }
         }
         return Ok(());
     }
@@ -9196,14 +9196,15 @@ mod tests {
     }
 
     #[test]
-    fn color_clear_removes_only_the_cloned_color_and_default_or_auto_are_typed() {
+    fn color_clear_retains_extensions_and_default_or_auto_are_typed() {
         let source = format!(
             r#"<x:styleSheet xmlns:x="{NS}"><x:fonts count="1"><x:font><x:color f:opaque="yes" rgb="FF112233" tint="0.5" xmlns:f="urn:opaque"/></x:font></x:fonts><x:cellXfs count="1"><x:xf fontId="0"/></x:cellXfs></x:styleSheet>"#
         );
         let cleared =
             rewrite(source.as_bytes(), &[request(FontChange::new().color(None))]).unwrap();
         let output = String::from_utf8(cleared.bytes).unwrap();
-        assert_eq!(output.matches(r#"<x:color f:opaque="yes""#).count(), 1);
+        assert_eq!(output.matches(r#"<x:color f:opaque="yes""#).count(), 2);
+        assert!(output.contains(r#"<x:color f:opaque="yes" xmlns:f="urn:opaque"/>"#));
         assert_eq!(cleared.styles, vec![1]);
 
         let default_color = FontColor::default_base();
