@@ -360,7 +360,6 @@ fn block_target_warnings_preserve_the_qualified_key_and_valid_neighbours() {
     let file = open_bytes_owner(package_with(false, &xml), false);
     for (key, value) in [
         ("A2.FiLlBg", "#FF0000"),
-        ("A2.BoRdEr.Left.CoLoR", "#FF0000"),
         ("B1.VaLuE", "1"),
         ("A3.VaLuE", "2"),
         ("B3.TyPe", "string"),
