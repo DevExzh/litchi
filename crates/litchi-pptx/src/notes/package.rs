@@ -1386,9 +1386,7 @@ fn apply_notes_removals(
     for removal in removals {
         package.remove_part(&removal.notes_part_name);
     }
-    for descendant in descendants {
-        package.remove_part(descendant);
-    }
+    package.remove_parts(descendants);
     settle_unsigned_change(package)?;
     Ok(removals.len())
 }
