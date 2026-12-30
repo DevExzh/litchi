@@ -195,6 +195,15 @@ fn jumps_in_design_parts_and_notes_are_redirected() {
                 .any(|w| w.message().contains(label))
         );
         let empty = removed.remove("/slide[2]").unwrap();
+        if label == "notes" {
+            for current in [&source, &removed, &empty] {
+                let node = current.get("/slide[1]/notes").unwrap();
+                assert_eq!(
+                    node.view().text().unwrap().as_deref(),
+                    Some("Keep this note")
+                );
+            }
+        }
         let saved = package(&empty);
         assert!(saved.get_part(&uri).unwrap().rels().get(&rid).is_none());
     }

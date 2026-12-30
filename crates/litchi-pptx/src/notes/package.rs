@@ -724,40 +724,7 @@ fn load_index_with_slide_root_proofs_and_limits<'a>(
             return Err(invalid("multiple slides reference the same notes slide"));
         }
         require_content_type(notes_part, ct::PML_NOTES_SLIDE, "notes slide")?;
-        let scan = scan_xml_with_limits(
-            notes_part.blob(),
-            MAX_NOTES_XML,
-            conformance,
-            "notes",
-            limits,
-        )?;
-        if scan.jump_attributes != scan.relationship_attributes.len() {
-            return Err(invalid(
-                "notes slide contains unsupported outbound relationship references",
-            ));
-        }
-        // Explicit DrawingML jumps are independent of the implicit backlink.
-        // An inactive action has an empty relationship ID.
-        let mut jumps = HashSet::new();
-        for id in scan
-            .relationship_attributes
-            .iter()
-            .filter(|id| !id.is_empty())
-        {
-            let edge = notes_part
-                .rels()
-                .get(id)
-                .ok_or_else(|| invalid("missing notes jump relationship"))?;
-            if edge.reltype() != conformance.slide_rel()
-                || edge.is_external()
-                || package.get_part(&edge.target_partname()?)?.content_type() != SLIDE_CT
-            {
-                return Err(invalid(
-                    "notes slide contains unsupported outbound relationship references",
-                ));
-            }
-            jumps.insert(id.as_str());
-        }
+        let jumps = super::jump_ids(notes_part, conformance, limits)?;
         let mut backlink = None;
         let mut notes_master = None;
         for child in notes_part.rels().iter() {
@@ -767,6 +734,11 @@ fn load_index_with_slide_root_proofs_and_limits<'a>(
             }
             if child.reltype() == conformance.slide_rel() {
                 if jumps.contains(child.r_id()) {
+                    require_content_type(
+                        package.get_part(&child.target_partname()?)?,
+                        SLIDE_CT,
+                        "notes jump target",
+                    )?;
                     continue;
                 }
                 if backlink.replace(child).is_some() {
