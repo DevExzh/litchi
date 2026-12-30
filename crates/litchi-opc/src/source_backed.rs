@@ -198,6 +198,8 @@ struct PendingOverlay {
 /// member placement. Building a plan never reads or mutates a source package.
 #[derive(Debug, Default)]
 pub struct SourceTopologyPlan {
+    // Match the owning writer when rebuilding changed relationship members.
+    canonical_removals: bool,
     replacements: Vec<TopologyReplacement>,
     additions: Vec<TopologyPartAddition>,
     removals: Vec<PackURI>,
@@ -3176,8 +3178,9 @@ struct PreparedTopologyTotals {
 }
 
 struct PreparedTopologyRetention {
-    // Only typed deletions can be reconstructed by comparing the catalogs.
-    removals_only: bool,
+    // Compare catalogs to replay typed deletions. XML replacements carry
+    // their own proofs and can accompany the deletions.
+    can_replay_removals: bool,
     _metadata_reservation: Option<Arc<Reservation>>,
     omitted_members: Vec<String>,
     appended: Vec<Arc<soapberry_zip::RegeneratedEntry>>,
@@ -9591,7 +9594,7 @@ impl SourceBackedPackage {
                 no_op: true,
             });
         }
-        let removals_only = plan.additions.is_empty()
+        let can_replay_removals = plan.additions.is_empty()
             && plan.raw_relationships.is_empty()
             && plan.raw_content_types.is_none()
             && plan.relationships.iter().all(|change| {
@@ -9606,6 +9609,7 @@ impl SourceBackedPackage {
         }
 
         let SourceTopologyPlan {
+            canonical_removals,
             mut replacements,
             mut additions,
             mut removals,
@@ -10499,7 +10503,7 @@ impl SourceBackedPackage {
                     )?;
                     canonical_relationship_source_matches(&original, source_relationships)?
                 };
-                if original_is_canonical {
+                if original_is_canonical || canonical_removals {
                     let canonical_len = canonical_relationship_xml_len(owner_relationships)?;
                     let canonical_len_u64 = u64::try_from(canonical_len).map_err(|_| {
                         overlay_unavailable("canonical relationship XML length exceeds u64")
@@ -11973,7 +11977,7 @@ impl SourceBackedPackage {
         Ok(PreparedTopologyState {
             changed,
             retained: Some(Arc::new(PreparedTopologyRetention {
-                removals_only,
+                can_replay_removals,
                 _metadata_reservation: retention_reservation,
                 omitted_members,
                 appended,

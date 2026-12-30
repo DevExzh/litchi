@@ -493,6 +493,7 @@ fn surrounding_content_releases_only_discarded_objects_in_both_batch_modes() {
         assert_eq!(names(text_only.file()), names(&source));
         let commit = source.batch(&items, mode).unwrap();
         let after = commit.file();
+        assert!(matches!(after, File::Docx(doc) if doc.is_source_backed()));
         assert!(after.text().unwrap().contains("changed"));
         assert!(part(after, "word/footnotes.xml").contains("Private note"));
         assert!(
@@ -650,6 +651,15 @@ fn source_removal_preserves_the_other_drawing_and_chart() {
         value(&file, "/body/p[9]/chart[1]", "chartType").as_deref(),
         Some("doughnut")
     );
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("remaining.png");
+    file.extract(
+        "/body/p[4]/picture[1]",
+        &output,
+        litchi_ops::Overwrite::Refuse,
+    )
+    .unwrap();
+    assert!(std::fs::read(output).unwrap().starts_with(b"\x89PNG"));
     let members = names(&file);
     assert!(!members.contains(&"word/media/image1.jpg".into()));
     assert!(members.contains(&"word/media/image2.png".into()));

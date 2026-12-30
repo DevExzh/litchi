@@ -19,7 +19,7 @@ struct References {
     endnotes: HashSet<u32>,
 }
 
-fn references(xml: &[u8], strict: bool) -> Result<References> {
+fn references(xml: &[u8], strict: bool, protect: Option<&BTreeSet<String>>) -> Result<References> {
     let word = ResolveResult::Bound(Namespace(stories::word_namespace(strict).as_bytes()));
     let rels = ResolveResult::Bound(Namespace(
         stories::relationships_namespace(strict).as_bytes(),
@@ -40,7 +40,13 @@ fn references(xml: &[u8], strict: bool) -> Result<References> {
                 attr.decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
                     .map_err(|_| xml_error())
             };
-            if namespace == rels {
+            // As in the owning editor, a surviving attribute naming a
+            // relationship also protects it in legacy or extension markup.
+            if namespace == rels
+                || protect.is_some_and(|ids| {
+                    std::str::from_utf8(attr.value.as_ref()).is_ok_and(|s| ids.contains(s))
+                })
+            {
                 refs.links.insert(value()?.into_owned());
             } else if ns == word && namespace == word && name.as_ref() == b"id" {
                 let notes = match local.as_ref() {
@@ -75,12 +81,12 @@ impl Edit<Package> {
 
     fn release_reviewed_content(&mut self, part: Option<&str>, before: &[u8]) -> Result<()> {
         let strict = self.is_strict()?;
-        let mut old = references(before, strict)?;
+        let mut old = references(before, strict, None)?;
         if let Some(name) = part {
             let owner = self.owner(Some(super::super::StoryTarget::Part(name)))?;
             return self.drop_released(&owner, &old.links);
         }
-        let current = references(self.inner_mut()?.main_xml(), strict)?;
+        let current = references(self.inner_mut()?.main_xml(), strict, None)?;
         old.links.retain(|id| !current.links.contains(id));
         if !old.links.is_empty() {
             self.drop_released_relationships(&old.links)?;
@@ -108,8 +114,8 @@ impl crate::document::Snapshot {
     ) -> Option<litchi_opc::PreparedTopology> {
         let strict = self.word_namespace() == stories::word_namespace(true);
         let main = graph.main_document_part().ok()?;
-        let mut old = references(self.xml_bytes(), strict).ok()?;
-        let current = references(main.data().ok()?.as_bytes(), strict).ok()?;
+        let mut old = references(self.xml_bytes(), strict, None).ok()?;
+        let current = references(main.data().ok()?.as_bytes(), strict, Some(&old.links)).ok()?;
         if !old.footnotes.is_subset(&current.footnotes)
             || !old.endnotes.is_subset(&current.endnotes)
         {

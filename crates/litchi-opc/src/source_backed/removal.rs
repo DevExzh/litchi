@@ -13,7 +13,7 @@ impl PreparedTopology {
         owner: &PackURI,
         ids: &BTreeSet<String>,
     ) -> Option<Self> {
-        if self.is_noop() || self.is_managed() || !self.state.retained().removals_only {
+        if self.is_noop() || self.is_managed() || !self.state.retained().can_replay_removals {
             return None;
         }
         if self.state.effective_data().package_relationships.is_some() {
@@ -22,11 +22,12 @@ impl PreparedTopology {
         let source = &self.package;
         let parts = &source.catalog.parts;
         let mut plan = SourceTopologyPlan::new();
+        plan.canonical_removals = true;
         // Rebuild the flat plan against the same physical source, including
         // the effects of earlier items. Never rebase onto an output ZIP.
         let mut present = vec![false; parts.len()];
-        let mut candidates = vec![false; parts.len()];
-        let mut kept = Vec::new();
+        let mut edges = vec![Vec::new(); parts.len()];
+        let mut pending = Vec::new();
         for part in &self.state.effective_data().parts {
             let index = part.source_index?;
             present[index] = true;
@@ -43,32 +44,50 @@ impl PreparedTopology {
             let current = part.relationships(source);
             for link in parts[index].relationships.iter() {
                 let id = link.r_id();
-                if current.get(id).is_none() || (name == owner && ids.contains(id)) {
+                let removed = current.get(id).is_none() || (name == owner && ids.contains(id));
+                if removed {
                     plan.try_remove_relationship(name.clone(), id).ok()?;
-                    if !link.is_external() {
-                        candidates[source.part_index(&link.target_partname().ok()?)?] = true;
+                }
+                if !link.is_external() {
+                    let target = source.part_index(&link.target_partname().ok()?)?;
+                    if removed {
+                        pending.push(target);
+                    } else {
+                        edges[index].push(target);
                     }
-                } else if !link.is_external() {
-                    kept.push(source.part_index(&link.target_partname().ok()?)?);
                 }
             }
         }
-        // Every other owner counts, even an unlinked header or custom part.
+
+        // First mark the entire released subgraph. Then protect everything
+        // still reachable from the package or any owner outside that subgraph,
+        // including previously unlinked headers. Cycles are visited once.
+        let mut detached = vec![false; parts.len()];
+        visit(&edges, &mut pending, &mut detached, true);
+        pending.push(source.part_index(owner)?);
         for link in self.rels().iter().filter(|link| !link.is_external()) {
-            kept.push(source.part_index(&link.target_partname().ok()?)?);
+            pending.push(source.part_index(&link.target_partname().ok()?)?);
         }
-        for index in kept {
-            candidates[index] = false;
-        }
-        for (index, part) in parts.iter().enumerate() {
-            // Let the full graph editor handle dependent subgraphs.
-            if candidates[index] && !part.relationships.is_empty() {
-                return None;
+        for (index, targets) in edges.iter().enumerate() {
+            if !detached[index] {
+                pending.extend_from_slice(targets);
             }
-            if !present[index] || candidates[index] {
+        }
+        visit(&edges, &mut pending, &mut detached, false);
+        for (index, part) in parts.iter().enumerate() {
+            if !present[index] || detached[index] {
                 plan.try_remove_part(part.partname.clone()).ok()?;
             }
         }
         source.clone().prepare_topology(plan).ok()
+    }
+}
+
+fn visit(edges: &[Vec<usize>], pending: &mut Vec<usize>, marked: &mut [bool], value: bool) {
+    while let Some(index) = pending.pop() {
+        if marked[index] != value {
+            marked[index] = value;
+            pending.extend_from_slice(&edges[index]);
+        }
     }
 }

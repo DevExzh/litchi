@@ -1282,7 +1282,10 @@ impl Package {
     ) -> Result<Option<Arc<Vec<u8>>>> {
         let source = match source_part {
             Some(name) => PackURI::new(name.to_owned()).map_err(Error::Uri)?,
-            None => self.main_part_name()?,
+            None => match &self.effective {
+                Some(graph) => graph.main_document_part()?.partname().clone(),
+                None => self.main_part_name()?,
+            },
         };
         let target = {
             let read = |relationships: &litchi_opc::Relationships| -> Option<PackURI> {
