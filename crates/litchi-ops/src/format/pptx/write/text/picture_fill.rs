@@ -109,7 +109,7 @@ impl Assignments {
                 {
                     return Err(error(
                         Code::InvalidValue,
-                        "the picture is not in a known image format",
+                        "use a recognized image or well-formed SVG without a DTD",
                     ));
                 }
                 Image::Set(bytes.into())

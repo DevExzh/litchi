@@ -3,7 +3,7 @@
 
 mod effects;
 mod media;
-pub use media::{replace_source, replace_source_by_id};
+pub use media::{add_preview, replace_source, replace_source_by_id};
 pub(super) mod source;
 pub use effects::{Effects, Gradient};
 

@@ -463,7 +463,10 @@ impl Docx {
             if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none()
                 && !NewPicture::is_svg(&data)
             {
-                return Err(not_an_image("src"));
+                return Err(error(
+                    Code::InvalidValue,
+                    "the picture source is neither a recognized image nor well-formed SVG without a DTD",
+                ));
             }
             change = change.with_image(data);
         }

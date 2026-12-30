@@ -1408,22 +1408,7 @@ impl std::io::Read for Base64Input<'_> {
     }
 }
 
-/// The image content type and file extension of `data`, by signature.
-pub(super) fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if data.starts_with(b"BM") {
-        Some(("image/bmp", "bmp"))
-    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
-        Some(("image/tiff", "tiff"))
-    } else {
-        None
-    }
-}
+pub(super) use crate::format::ooxml_picture::raster_type as classify;
 
 /// A geometry value: a count of cells, or a length.
 #[derive(Clone, Copy)]

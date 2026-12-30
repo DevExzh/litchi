@@ -129,16 +129,7 @@ impl Edit {
         self.staged.touch(&drawing);
         let preview = if spec.content_type == litchi_ooxml_common::picture::SVG {
             let name = self.staged.free_name("/xl/media/image", ".png")?;
-            let opc = self.staged.opc_mut()?;
-            opc.add_part(Box::new(BlobPart::new(
-                name.clone(),
-                "image/png".into(),
-                litchi_ooxml_common::picture::TRANSPARENT_PNG.to_vec(),
-            )));
-            let id = opc.get_part_mut(&drawing)?.relate_to(
-                &name.relative_ref(drawing.base_uri()),
-                if strict { rt::STRICT_IMAGE } else { rt::IMAGE },
-            );
+            let id = objects::add_preview(self.staged.opc_mut()?, &drawing, &name, strict)?;
             self.staged.touch(&name);
             Some(id)
         } else {

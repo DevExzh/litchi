@@ -50,7 +50,13 @@ fn parse(
                 PictureStyle::Stretch,
             ));
         }
-        let format = litchi_pptx::ImageFormat::detect_from_bytes(&bytes).ok_or_else(invalid)?;
+        let format = litchi_pptx::ImageFormat::detect_from_bytes(&bytes).ok_or_else(|| {
+            Error::new(
+                Code::InvalidValue,
+                "use a recognized image or well-formed SVG without a DTD",
+            )
+            .with_property_wire("background")
+        })?;
         return Ok(SlideBackground::picture(
             bytes,
             format,

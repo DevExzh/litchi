@@ -4,8 +4,8 @@ use litchi_xlsx::drawing::edit::PictureSpec;
 
 use super::{
     Arg, Code, Commit, Geometry, Kind, Operation, Parent, Path, PictureFormat, PictureKey, Props,
-    Result, SemanticLimits, Xlsx, classify, error, feature_path, features, flip_value, invalid,
-    measure, part_edit_options, read_source,
+    Result, SemanticLimits, Xlsx, error, feature_path, features, flip_value, invalid, measure,
+    part_edit_options, read_source,
 };
 
 pub(super) use crate::format::workbook::drawing::effects::without_unchanged_link;
@@ -95,15 +95,8 @@ impl Xlsx {
             error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
         })?;
         let image = read_source(&src, limits.max_staged_bytes())?;
-        let (content_type, extension) = classify(&image)
-            .or_else(|| litchi_ooxml_common::picture::svg_type(&image))
-            .ok_or_else(|| {
-                error(
-                    Code::UnsupportedCapability,
-                    "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
-                )
-                .with_property_wire("src")
-            })?;
+        let (content_type, extension) =
+            crate::format::ooxml_picture::image_type(&image, litchi_core::FileFormat::Xlsx, "src")?;
         let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
             geometry.mode = Some("twocell".to_owned());
             geometry.placement(None, [0, 0, 5, 5])?

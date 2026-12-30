@@ -1,5 +1,5 @@
 //! All picture sources use the same bounded XML check.
-use super::{Key, image, props, sample, src};
+use super::{FileFormat, Key, PNG, SVG, image, props, sample, src};
 
 #[test]
 fn long_path_and_data_attributes_are_regular_svg_sources() {
@@ -36,5 +36,45 @@ fn long_path_and_data_attributes_are_regular_svg_sources() {
             let reopened = super::open_bytes(changed.to_bytes().unwrap()).unwrap();
             assert!(image(&reopened, path) == svg.as_bytes(), "{sample_name}");
         }
+    }
+}
+
+#[test]
+fn a_doctype_is_named_when_refusing_a_source() {
+    let data = src(&[b"<!DOCTYPE svg>".as_slice(), SVG].concat());
+    for (format, parent) in [
+        (FileFormat::Xlsx, "/sheet[1]"),
+        (FileFormat::Xlsb, "/sheet[1]"),
+        (FileFormat::Pptx, "/slide[1]"),
+        (FileFormat::Docx, "/body/p[1]"),
+    ] {
+        let blank = super::create(format).unwrap();
+        let file = match format {
+            FileFormat::Pptx => blank
+                .add("/", super::NewNode::wire("slide"))
+                .unwrap()
+                .into_file(),
+            FileFormat::Docx => blank
+                .add(
+                    "/body",
+                    super::NewNode::wire("paragraph").prop(Key::wire("text"), "Example"),
+                )
+                .unwrap()
+                .into_file(),
+            _ => blank,
+        };
+        let picture = |source: &str| {
+            super::NewNode::wire("picture").prop(Key::wire("src"), source.to_owned())
+        };
+        let err = file.add(parent, picture(&data)).unwrap_err();
+        assert!(err.message().contains("DTD"), "{format:?} {err}");
+        let added = file.add(parent, picture(&src(PNG))).unwrap().into_file();
+        let err = added
+            .set(
+                &format!("{parent}/picture[1]"),
+                props! {Key::wire("src")=>data.clone()},
+            )
+            .unwrap_err();
+        assert!(err.message().contains("DTD"), "{format:?} {err}");
     }
 }

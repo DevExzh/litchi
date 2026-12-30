@@ -15,6 +15,29 @@ fn ambiguous() -> Error {
     )
 }
 
+/// Stage the transparent raster for a new vector picture. The workbook
+/// reserves its part name and records the change in its own undo history.
+///
+/// # Errors
+/// Returns an error when the drawing part is missing.
+pub fn add_preview(
+    package: &mut OpcPackage,
+    drawing: &PackURI,
+    name: &PackURI,
+    strict: bool,
+) -> Result<String> {
+    let id = package.get_part_mut(drawing)?.relate_to(
+        &name.relative_ref(drawing.base_uri()),
+        if strict { rt::STRICT_IMAGE } else { rt::IMAGE },
+    );
+    package.add_part(Box::new(BlobPart::new(
+        name.clone(),
+        "image/png".into(),
+        TRANSPARENT_PNG.to_vec(),
+    )));
+    Ok(id)
+}
+
 /// Replace the image of a worksheet picture at its current ordinal. Return
 /// every touched part, or an empty list for a byte-identical assignment.
 pub fn replace_source(

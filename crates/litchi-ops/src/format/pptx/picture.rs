@@ -24,22 +24,7 @@ use std::sync::Arc;
 /// Default picture extent when the caller supplies none: 2in × 1.5in.
 const DEFAULT_EXTENT: (i64, i64) = (1_828_800, 1_371_600);
 
-/// The image content type and file extension of `data`, by signature.
-pub(super) fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if data.starts_with(b"BM") {
-        Some(("image/bmp", "bmp"))
-    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
-        Some(("image/tiff", "tiff"))
-    } else {
-        None
-    }
-}
+pub(super) use crate::format::ooxml_picture::raster_type as classify;
 
 /// Read a picture source: a base64 `data:` URI or a local file path.
 pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
@@ -135,15 +120,11 @@ impl Pptx {
         let resource = if shared.is_none() {
             let data = read_source(&src, balance.max_staged_bytes())
                 .map_err(|e| e.with_property_wire(spelling.to_owned()))?;
-            let (content_type, extension) = classify(&data)
-                .or_else(|| litchi_ooxml_common::picture::svg_type(&data))
-                .ok_or_else(|| {
-                    error(
-                        Code::UnsupportedCapability,
-                        "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
-                    )
-                    .with_property_wire(spelling.to_owned())
-                })?;
+            let (content_type, extension) = crate::format::ooxml_picture::image_type(
+                &data,
+                litchi_core::FileFormat::Pptx,
+                spelling,
+            )?;
             Some(litchi_pptx::media_parts::Resource::new(
                 format!("/ppt/media/image1.{extension}"),
                 content_type,
@@ -329,15 +310,11 @@ impl Pptx {
             Some((key, src)) => {
                 let data =
                     read_source(src, payload_limit).map_err(|e| e.with_property_wire(*key))?;
-                let (content_type, extension) = classify(&data)
-                    .or_else(|| litchi_ooxml_common::picture::svg_type(&data))
-                    .ok_or_else(|| {
-                        error(
-                            Code::UnsupportedCapability,
-                            "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
-                        )
-                        .with_property_wire(*key)
-                    })?;
+                let (content_type, extension) = crate::format::ooxml_picture::image_type(
+                    &data,
+                    litchi_core::FileFormat::Pptx,
+                    *key,
+                )?;
                 Some(litchi_pptx::media_parts::Resource::new(
                     format!("/ppt/media/image1.{extension}"),
                     content_type,

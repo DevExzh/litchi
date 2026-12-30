@@ -3,8 +3,8 @@ use super::{
     Align, Arg, Change, Code, ColorContext, Commit, Data, ElementKind, Feature, FileFormat, Fill,
     Font, Geometry, Kind, Line, Marker, Operation, Parent, Path, PictureFormat, PictureKey,
     Placement, Props, Result, SemanticLimits, ShapeKey, ShapeSpec, VerticalAlign, Xlsx, admit,
-    appearance, arg_color, authored, classify, error, feature_path, features, flip_value, invalid,
-    margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
+    appearance, arg_color, authored, error, feature_path, features, flip_value, invalid, margin,
+    measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
 pub(super) use crate::format::workbook::drawing::effects::spelled;
@@ -534,15 +534,11 @@ fn assignment(
                         .with_property_wire("src")
                 })?;
                 let bytes = read_source(&src, limits.max_staged_bytes())?;
-                let (content_type, extension) = classify(&bytes)
-                    .or_else(|| litchi_ooxml_common::picture::svg_type(&bytes))
-                    .ok_or_else(|| {
-                        error(
-                            Code::UnsupportedCapability,
-                            "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
-                        )
-                        .with_property_wire("src")
-                    })?;
+                let (content_type, extension) = crate::format::ooxml_picture::image_type(
+                    &bytes,
+                    litchi_core::FileFormat::Xlsx,
+                    "src",
+                )?;
                 image = Some((bytes, content_type, extension));
             },
             "flipBoth" => {
