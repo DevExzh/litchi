@@ -265,7 +265,7 @@ pub enum LayoutDefect {
     /// The format code is kept verbatim. The recorded observed value is its
     /// length in UTF-16 code units (saturated to `u32::MAX`).
     NumberFormatCodeLength,
-    /// A classic conditional rule's redundant formula byte count disagreed
+    /// A classic rule or threshold's redundant formula byte count disagreed
     /// with the self-delimiting CFParsedFormula. Native Excel emits this form.
     /// Keep the fully validated formula's cce/rgce and ancillary bytes; record
     /// the redundant count at the rule's priority. Framing and truncation are

@@ -563,3 +563,36 @@ fn rejects_incomplete_color_scale_collection() {
     .unwrap();
     assert!(reader.next_cell().is_err());
 }
+
+#[test]
+fn excel_extended_rule_keeps_its_style_index_with_a_nested_copy() {
+    let limits = crate::raw::Limits::DEFAULT;
+    for count in [1, 2] {
+        let mut bytes = Vec::new();
+        let mut writer = Encoder::new(&mut bytes, limits);
+        writer.write_record(kind::WS_DIM, &[0; 16]).unwrap();
+        writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+        writer
+            .write_record(kind::BEGIN_DXFS, &[0, 0, 0, 0, count, 0, 0, 0])
+            .unwrap();
+        writer.write_record(kind::DXF, &[0; 10]).unwrap();
+        writer.write_record(kind::END_DXFS, &[]).unwrap();
+        writer.write_record(kind::END_CF_RULE14, &[]).unwrap();
+        let context = Context::default();
+        let stream = Stream::new(std::io::Cursor::new(bytes), limits);
+        let mut reader = CellsReader::new(
+            stream,
+            &[],
+            &context,
+            1,
+            limits,
+            crate::leniency::Leniency::Strict,
+        )
+        .unwrap();
+        let mut rule = Rule::new(RuleType::CellIs, 1);
+        rule.dxf_id = Some(3);
+        let read = reader.consume_extension_conditional_rule(&mut rule, (0, 0));
+        assert_eq!(read.is_ok(), count == 1);
+        assert_eq!(rule.dxf_id, Some(3));
+    }
+}

@@ -460,6 +460,27 @@ where
         Ok(())
     }
 
+    /// Excel repeats the indexed style inside an extended rule. The
+    /// nested records have four extra bytes before the regular DXF fields.
+    pub(super) fn read_inline_style(&mut self) -> Result<()> {
+        let invalid = || Error::InvalidFormat("invalid inline conditional format style");
+        let style = self.iter.next_record()?;
+        if self.buf != [0, 0, 0, 0, 1, 0, 0, 0] || style.kind != kind::DXF {
+            return Err(invalid());
+        }
+        let data = self
+            .iter
+            .payload(style)
+            .strip_prefix(&[0; 4])
+            .ok_or_else(invalid)?;
+        crate::conditional_formatting::edit::DifferentialStyle::parse(data, self.raw_limits)?;
+        let end = self.iter.next_record()?;
+        if end.kind != kind::END_DXFS || !self.iter.payload(end).is_empty() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     fn consume_web_extension_bindings(&mut self) -> Result<()> {
         let mut app_refs = HashSet::new();
         loop {
