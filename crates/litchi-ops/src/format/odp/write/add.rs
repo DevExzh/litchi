@@ -163,7 +163,7 @@ pub(crate) fn add_with_limits(
         },
         _ => Err(Error::new(
             Code::UnsupportedElement,
-            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and runs or line breaks in paragraphs",
+            "Choose a supported ODP parent, such as a slide for a drawing, a text story for a paragraph, a table for a row or column, or a row for a cell.",
         )
         .with_format(FileFormat::Odp)),
     }

@@ -41,3 +41,11 @@ fn last_slide_removal_reports_the_lost_custom_show() {
         assert!(!xml(after.file()).contains("Solo"));
     }
 }
+
+#[test]
+fn mixed_target_errors_describe_supported_kinds() {
+    for file in presentations(FLAT) {
+        let err = file.swap(SHAPE, "/slide[1]").unwrap_err();
+        assert!(err.message().contains("paragraph") && err.message().contains("cell"));
+    }
+}

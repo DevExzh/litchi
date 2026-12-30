@@ -195,7 +195,7 @@ pub(super) fn swap(
     super::commit_scene(file, &plan.cell_text, &plan.changes, limits)
 }
 
-/// Move a slide, or a top-level object within its slide's z-order.
+/// Move a slide, drawing, text element or table entry.
 pub(crate) fn move_to_with_limits<'p, 'q>(
     file: &Odp,
     path: PathArg<'p>,
@@ -253,7 +253,7 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         },
         _ => {
             return Err(unsupported_target(
-                "ODP move supports slides and top-level slide objects",
+                "Move an ODP slide, top-level drawing, paragraph, run, table row, column or cell.",
             ));
         },
     };

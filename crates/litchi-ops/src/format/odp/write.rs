@@ -852,13 +852,13 @@ fn removal(scene: &Scene, node: &Node<'_>) -> Result<(Change, std::ops::Range<us
         },
         _ => {
             return Err(unsupported_target(
-                "ODP remove supports slides, drawing objects, paragraphs, runs, hyperlinks and line breaks",
+                "Remove slides, drawings, paragraphs, runs, hyperlinks, line breaks or a single table row, column or cell.",
             ));
         },
     })
 }
 
-/// Exchange two slides, or two top-level objects of one slide.
+/// Exchange two elements of a compatible kind.
 pub(crate) fn swap_with_limits<'p, 'q>(
     file: &Odp,
     left: PathArg<'p>,
@@ -888,7 +888,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
         },
         _ => {
             return Err(unsupported_target(
-                "ODP swap supports two slides or two objects of one slide",
+                "Swap two ODP slides, drawings on one slide, paragraphs, runs, rows or columns of a table, or cells of one row.",
             ));
         },
     };
