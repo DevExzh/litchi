@@ -219,13 +219,57 @@ impl Grid<'_> {
         targets: &[(Range<usize>, bool)],
     ) -> Result<()> {
         let mut checked = HashSet::new();
+        let mut tables = HashSet::new();
+        let mut cells = HashSet::new();
         for (range, row) in targets {
             if !row {
                 let i = self.member(range.start)?;
                 let owner = self.index.parent(i, "tr", R::CellDelete)?;
                 if checked.insert(owner) {
                     self.check_row(owner)?;
+                    tables.insert(self.index.parent(owner, "tbl", R::CellDelete)?);
                 }
+                if self.index.cell_prop(i, "cellIns").is_none() {
+                    cells.insert(i);
+                }
+            }
+        }
+        // If no complete row remains to anchor the grid, Word may
+        // redistribute columns on save. Require matching coverage.
+        'table: for table in tables {
+            let mut expected = None;
+            let mut mixed = false;
+            for row in self.index.members(table, "tr") {
+                if self
+                    .index
+                    .child(row, "trPr")
+                    .is_some_and(|p| self.index.child(p, "deletion").is_some())
+                {
+                    continue;
+                }
+                let mut survives = false;
+                for c in self.index.members(row, "tc") {
+                    if self.index.cell_prop(c, "deletion").is_some() {
+                        cells.insert(c);
+                    }
+                    survives |= !cells.contains(&c);
+                }
+                if !survives {
+                    continue;
+                }
+                let removed = self.index.removed_columns(row, &cells)?;
+                if removed.is_empty() {
+                    continue 'table;
+                }
+                if expected.as_ref().is_some_and(|old| *old != removed) {
+                    mixed = true;
+                }
+                expected = Some(removed);
+            }
+            if mixed {
+                return Err(unsupported(
+                    "deleting different grid columns in every row changes the table width. Review the pending deletions or edit whole rows",
+                ));
             }
         }
         Ok(())

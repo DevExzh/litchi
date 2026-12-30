@@ -508,3 +508,22 @@ fn removing_a_column_preserves_the_fixed_table_width_on_acceptance() {
         assert_eq!(xml(&review(edited.file(), "reject")), xml(&file));
     }
 }
+
+#[test]
+fn nonmatching_deletions_across_every_row_need_a_grid_decision() {
+    let file = open(TABLE);
+    let first = file.apply(remove("/body/tbl[1]/tr[1]/tc[1]")).unwrap();
+    let error = first
+        .file()
+        .apply(remove("/body/tbl[1]/tr[2]/tc[2]"))
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("revision.author"));
+    assert!(error.message().contains("grid"));
+    let aligned = first
+        .file()
+        .apply(remove("/body/tbl[1]/tr[2]/tc[1]"))
+        .unwrap();
+    let accepted = review(aligned.file(), "accept");
+    assert_eq!(accepted.query("tc").unwrap().count(), 2);
+    assert_eq!(xml(&accepted).matches("<w:gridCol ").count(), 1);
+}

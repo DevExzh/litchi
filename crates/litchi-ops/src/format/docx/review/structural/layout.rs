@@ -92,6 +92,23 @@ impl Index<'_> {
         Ok(())
     }
 
+    pub(super) fn removed_columns(
+        &self,
+        row: usize,
+        cells: &HashSet<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>> {
+        let mut columns = Vec::new();
+        let mut col = 0;
+        for cell in self.members(row, "tc") {
+            let span = self.span(cell)?;
+            if cells.contains(&cell) {
+                columns.push(col..col + span);
+            }
+            col += span;
+        }
+        Ok(columns)
+    }
+
     pub(super) fn settle_cells(
         &self,
         table: usize,
@@ -108,15 +125,7 @@ impl Index<'_> {
         {
             let mut columns = None;
             for row in rows() {
-                let mut drop_at = Vec::new();
-                let mut col = 0;
-                for cell in self.members(row, "tc") {
-                    let span = self.span(cell)?;
-                    if cells.contains(&cell) {
-                        drop_at.push(col..col + span);
-                    }
-                    col += span;
-                }
+                let drop_at = self.removed_columns(row, cells)?;
                 if columns.as_ref().is_some_and(|old| *old != drop_at) {
                     columns = None;
                     break;
