@@ -81,7 +81,7 @@ pub enum DrawingChange {
     TableBorder(TableEdge, Option<([u8; 3], i32, u8)>),
     /// Set each column's width in master units, keeping the left edge fixed.
     ColumnWidths(Vec<i32>),
-    /// Give every row this height in master units, keeping the top edge fixed.
+    /// Set all row heights in master units.
     RowHeight(i32),
     /// Set one row height in master units.
     ResizeRow(Position, i32),
@@ -158,25 +158,20 @@ impl Transaction {
             .ok_or(Error::Refused(Refusal::ElementNotFound {
                 element: "shape",
             }))?;
-        let id = if let Some((row, col)) = cell {
-            self.table_cell_ids(target, row, col)?.0
-        } else {
-            crate::text_edit::native_shape_id(shape)
+        let id = match cell {
+            Some((r, c)) => self.table_cell_ids(target, r, c, true)?.0,
+            None => crate::text_edit::native_shape_id(shape),
         };
         let mut grid = false;
         let mut current_name = shape.name();
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
-                ColumnWidths(_) | RowHeight(_) | ResizeRow(..) | ResizeColumn(..)
-                    if cell.is_some() =>
-                {
-                    false
-                },
                 TableBorder(..) | ColumnWidths(_) | RowHeight(_) | ResizeRow(..)
                 | ResizeColumn(..) => {
                     grid = true;
                     shape.as_table().is_some()
+                        && (cell.is_none() || matches!(change, TableBorder(..)))
                 },
                 Name(text) if cell.is_none() => {
                     if current_name != Some(text.as_str())

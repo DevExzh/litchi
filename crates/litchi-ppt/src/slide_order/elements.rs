@@ -496,6 +496,7 @@ impl Transaction {
         target: crate::text_edit::Target,
         row: Position,
         column: Position,
+        appearance: bool,
     ) -> Result<(u32, Option<u32>)> {
         let refusal = |element| Error::Refused(Refusal::ElementNotFound { element });
         let presentation = self.working_presentation()?;
@@ -522,13 +523,7 @@ impl Transaction {
         if column.get() >= table.columns() {
             return Err(refusal("table column"));
         }
-        table
-            .cell_shape_id(row.get(), column.get())
-            .map(|id| (id, table.embedded_grid.then(|| table.id())))
-            .ok_or(Error::Refused(Refusal::UnsupportedElement {
-                element: "table cell",
-                reason: "the cell is covered by a merged cell",
-            }))
+        super::table::cell_ids(table, row, column, appearance)
     }
 
     /// Replace the text of one table cell.
@@ -552,7 +547,7 @@ impl Transaction {
         text: &str,
     ) -> Result<()> {
         self.require_position(target.slide())?;
-        let (shape_id, owner) = self.table_cell_ids(target, row, column)?;
+        let (shape_id, owner) = self.table_cell_ids(target, row, column, false)?;
         let mut repairs = crate::ToleranceReport::default();
         let mut warnings = Vec::new();
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
@@ -814,7 +809,7 @@ impl Transaction {
         let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
         let defaults = super::effective::Defaults::for_shape(&model, &presentation, &slide);
         let id = if let Some((row, column)) = cell {
-            self.table_cell_ids(target, row, column)?.0
+            self.table_cell_ids(target, row, column, true)?.0
         } else {
             let shape = slide
                 .shapes()?

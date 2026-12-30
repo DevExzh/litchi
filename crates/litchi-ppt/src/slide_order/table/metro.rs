@@ -3,10 +3,7 @@
 use super::{
     Error, MAX_SLOTS, Refusal, Result, TableChange, TableShape, blank, edges, unique, wire,
 };
-use litchi_opc::{
-    PackURI, SourceLimits,
-    phys_pkg::{PhysPkgReader, PhysPkgWriter},
-};
+use litchi_opc::{OpcPackage, PackURI, PackageWriter, SourceLimits, phys_pkg::PhysPkgReader};
 use quick_xml::{Reader, events::Event};
 use std::fmt::Write as _;
 
@@ -20,15 +17,14 @@ fn invalid() -> Error {
     })
 }
 
-fn archive(blob: &[u8]) -> Option<PhysPkgReader<'_>> {
-    let limits = SourceLimits::builder()
+fn limits() -> Option<SourceLimits> {
+    SourceLimits::builder()
         .max_entry_bytes(16 << 20)
         .ok()?
         .max_aggregate_bytes(32 << 20)
         .ok()?
         .build()
-        .ok()?;
-    PhysPkgReader::new(blob, limits).ok()
+        .ok()
 }
 
 fn payload(props: &[u8]) -> Option<&[u8]> {
@@ -49,13 +45,17 @@ pub(crate) fn recover(
     rows: &mut Vec<i32>,
     right: i32,
     bottom: i32,
-) -> Option<()> {
+) -> Option<bool> {
     let props = shape
         .meta()
         .children()
         .flatten()
         .find(|p| p.raw_kind() == 0xf122 && p.instance() == 3)?;
-    let xml = archive(payload(props.data())?)?.read_member(FRAME).ok()?;
+    let xml = PhysPkgReader::new(payload(props.data())?, limits()?)
+        .ok()?
+        .read_member(FRAME)
+        .ok()?;
+    let declared = u16::from_le_bytes(props.data().get(18..20)?.try_into().ok()?) as usize;
     let mut reader = Reader::from_reader(xml.as_slice());
     let (mut xs, mut ys) = (vec![0i32], vec![0i32]);
     loop {
@@ -66,6 +66,9 @@ pub(crate) fn recover(
         };
         let (axis, attr) = match tag.name().as_ref() {
             b"a:gridCol" => (&mut xs, "w"),
+            // Once every native row has an origin the remaining cell
+            // XML cannot contribute any more edges.
+            b"a:tr" if declared == rows.len() => break,
             b"a:tr" => (&mut ys, "h"),
             _ => continue,
         };
@@ -79,9 +82,12 @@ pub(crate) fn recover(
         }
         axis.push(axis.last()?.checked_add(n)?);
     }
-    if (xs.len() - 1) * (ys.len() - 1) > MAX_SLOTS {
+    if (xs.len() - 1).checked_mul(declared.max(rows.len()))? > MAX_SLOTS
+        || (declared != rows.len() && ys.len() != declared + 1)
+    {
         return None;
     }
+    let mut hidden = false;
     for (axis, positions, end) in [(&xs, cols, right), (&ys, rows, bottom)] {
         if axis.len() <= positions.len() + 1 {
             continue;
@@ -91,10 +97,11 @@ pub(crate) fn recover(
         let mut all = edges(first, &sizes).ok()?;
         all.pop();
         if positions.iter().all(|v| all.binary_search(v).is_ok()) {
+            hidden = true;
             *positions = all
         }
     }
-    Some(())
+    Some(hidden)
 }
 
 // Ranges of complete elements, including extension lists and any attributes
@@ -358,7 +365,7 @@ fn text_body(out: &mut String, text: &str) {
     out.push_str("<a:txBody><a:bodyPr/><a:lstStyle/>");
     for p in text.split('\r') {
         out.push_str("<a:p><a:r><a:t>");
-        out.push_str(&litchi_core::xml::escape_xml(p));
+        out.push_str(&quick_xml::escape::escape(p));
         out.push_str("</a:t></a:r></a:p>");
     }
     out.push_str("</a:txBody>");
@@ -379,24 +386,46 @@ pub(in crate::slide_order) fn rewrite_text(
     let (Some(group), Some(bytes)) = (owner, &updated) else {
         return Ok(updated);
     };
-    crate::hyperlink::edit::rewrite_slide_shape(bytes, group, &mut |header| {
-        patch(header, None, &|xml| {
-            let tr = *parts(xml, "a:tr")?.get(row.get())?;
-            let cell = *parts(tr, "a:tc")?.get(column.get())?;
-            let tx = parts(cell, "a:txBody")?;
-            let body = tx
-                .first()
-                .copied()
-                .unwrap_or(cell.get(cell.find('>')? + 1..)?.get(..0)?);
-            let start = body.as_ptr() as usize - xml.as_ptr() as usize;
-            let mut out = String::with_capacity(xml.len());
-            out.push_str(&xml[..start]);
-            text_body(&mut out, text);
-            out.push_str(&xml[start + body.len()..]);
-            Some(out)
-        })
-    })
-    .map(Some)
+    // The native shape editor invalidates alternate drawings. Text has
+    // an exact DrawingML target, so put the updated header back on the
+    // same group. Appearance edits keep the native editor's invalidation.
+    let original = super::selected_table(
+        unique(slide, &[super::DRAWING, super::DG, super::GROUP])?,
+        group,
+    )?;
+    let header = wire::children(original)?
+        .next()
+        .transpose()?
+        .ok_or_else(invalid)?;
+    let new = patch(header, None, &|xml| {
+        let tr = *parts(xml, "a:tr")?.get(row.get())?;
+        let cell = *parts(tr, "a:tc")?.get(column.get())?;
+        let tx = parts(cell, "a:txBody")?;
+        let body = tx
+            .first()
+            .copied()
+            .unwrap_or(cell.get(cell.find('>')? + 1..)?.get(..0)?);
+        let start = body.as_ptr() as usize - xml.as_ptr() as usize;
+        let mut out = String::with_capacity(xml.len());
+        out.push_str(&xml[..start]);
+        text_body(&mut out, text);
+        out.push_str(&xml[start + body.len()..]);
+        Some(out)
+    })?;
+    let drawing = unique(bytes, &[super::DRAWING])?;
+    let dg = unique(drawing, &[super::DG])?;
+    let parent = unique(dg, &[super::GROUP])?;
+    let target = super::selected_table(parent, group)?;
+    let old = wire::children(target)?
+        .next()
+        .transpose()?
+        .ok_or_else(invalid)?;
+    let at = old.as_ptr() as usize - bytes.as_ptr() as usize;
+    let mut out = bytes[..at].to_vec();
+    out.extend(new);
+    out.extend_from_slice(&target[wire::HEADER_LEN + old.len()..]);
+    super::finish_group(&mut out, [bytes, drawing, dg, parent, target])?;
+    Ok(Some(out))
 }
 
 fn patch(
@@ -413,45 +442,34 @@ fn patch(
         payload(props).ok_or_else(invalid)?
     };
     let edit = || -> Option<Vec<u8>> {
-        let mut zip = PhysPkgWriter::new();
-        let mut put = |name: &str, data: &[u8]| {
-            zip.write(&PackURI::new(format!("/{name}")).ok()?, data)
-                .ok()
-        };
-        let xml = if create {
-            for &(name, data) in hidden::MEMBERS {
-                put(name, data)?;
-            }
-            hidden::frame(table?)?
+        let package = if create {
+            hidden::package(change(&hidden::frame(table?)?)?)?
         } else {
-            let source = archive(old)?;
-            for name in source.member_names().ok()? {
-                if name != FRAME {
-                    let mut member = source.read_member(&name).ok()?;
-                    // This checksum describes the original group bounds.
-                    // A stale value can make PowerPoint reconstruct the
-                    // table as ordinary shapes when no inner edge is visible.
-                    // Keep the independent checksums on individual shapes.
-                    if name == "drs/downrev.xml" {
-                        let prefix = " shapeCheckSum=\"";
-                        let xml = std::str::from_utf8(&member).ok()?;
-                        if let Some(at) = xml.find(prefix) {
-                            let start = at + prefix.len();
-                            let end = start + xml[start..].find('"')?;
-                            member.drain(start..end);
-                        }
-                    }
-                    put(&name, &member)?;
-                }
+            let mut package = OpcPackage::from_bytes(old, limits()?).ok()?;
+            let path = PackURI::new("/drs/e2oDoc.xml").ok()?;
+            let xml = std::str::from_utf8(package.get_part(&path).ok()?.blob()).ok()?;
+            let result = change(xml)?;
+            if result == xml {
+                return Some(old.to_vec());
             }
-            String::from_utf8(source.read_member(FRAME).ok()?).ok()?
+            let mut edits = vec![(path, result.into_bytes())];
+            // A stale group checksum makes PowerPoint import wholly
+            // merged tables as ordinary shapes after a height change.
+            // Each cell's own checksum stays with its native records.
+            let path = PackURI::new("/drs/downrev.xml").ok()?;
+            let source = std::str::from_utf8(package.get_part(&path).ok()?.blob()).ok()?;
+            let prefix = " shapeCheckSum=\"";
+            if let Some(at) = source.find(prefix) {
+                let start = at + prefix.len();
+                let end = start + source[start..].find('"')?;
+                let mut member = source.as_bytes().to_vec();
+                member.drain(start..end);
+                edits.push((path, member));
+            }
+            package.replace_part_payloads(edits).ok()?;
+            package
         };
-        let result = change(&xml)?;
-        if !create && result == xml {
-            return Some(old.to_vec());
-        }
-        put(FRAME, result.as_bytes())?;
-        zip.finish().ok()
+        PackageWriter::to_bytes(&package).ok()
     };
     let bytes = edit().ok_or_else(invalid)?;
     let mut new = props[..props.len() - old.len()].to_vec();

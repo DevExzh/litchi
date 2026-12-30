@@ -62,8 +62,8 @@ pub(crate) fn sequence(bytes: &[u8]) -> Result<Vec<&[u8]>> {
 }
 
 /// Office discards the alternate DrawingML representation on edit
-/// ([MS-ODRAW] 2.3.4.41). The table editor maintains the grid on the
-/// group header separately, including edges hidden by a merge.
+/// ([MS-ODRAW] 2.3.4.41). A table's copy belongs to its group header,
+/// so a changed cell invalidates both its own copy and the table's.
 pub(crate) fn finish_drawing_edit(before: &[u8], out: &mut Vec<u8>, start: usize) -> Result<()> {
     let shape = match record_type(before)? {
         0xf004 => start,
@@ -107,10 +107,6 @@ pub(crate) fn drop_metro_blob(out: &mut Vec<u8>, shape: usize) -> Result<()> {
             at += len;
             continue;
         };
-        if count == 3 && index == 2 && data.starts_with(&[0x9f, 3, 1, 0, 0, 0, 0xa0]) {
-            at += len;
-            continue;
-        }
         // Use the property decoder for complex offsets. Some array lengths
         // exclude the array header, so summing the descriptors is unsafe.
         let limits = Limits::default();

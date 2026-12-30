@@ -76,6 +76,36 @@ impl TableChange {
     }
 }
 
+impl TableShape {
+    /// Whether an edge is covered across the entire grid and can be
+    /// recovered only from PowerPoint's embedded DrawingML table.
+    #[must_use]
+    pub fn has_hidden_edges(&self) -> bool {
+        self.embedded_grid == Some(true)
+    }
+}
+
+pub(super) fn cell_ids(
+    table: &TableShape,
+    row: Position,
+    column: Position,
+    appearance: bool,
+) -> Result<(u32, Option<u32>)> {
+    let id = table
+        .cell_shape_id(row.get(), column.get())
+        .ok_or(Error::Refused(Refusal::UnsupportedElement {
+            element: "table cell",
+            reason: "the cell is covered by a merged cell",
+        }))?;
+    if appearance && table.has_hidden_edges() {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: "table cell",
+            reason: "formatting would lose a hidden table edge. Split the merged cells or format them in PowerPoint",
+        }));
+    }
+    Ok((id, table.embedded_grid.map(|_| table.id())))
+}
+
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",
@@ -522,7 +552,7 @@ impl Transaction {
     }
 }
 
-fn selected_table<'a>(group: &'a [u8], table: &TableShape) -> Result<&'a [u8]> {
+fn selected_table(group: &[u8], id: u32) -> Result<&[u8]> {
     let mut selected = None;
     for child in wire::children(group)? {
         let child = child?;
@@ -531,7 +561,7 @@ fn selected_table<'a>(group: &'a [u8], table: &TableShape) -> Result<&'a [u8]> {
                 .next()
                 .transpose()?
                 .ok_or_else(unsupported)?;
-            if wire::shape_id_of(header)? == Some(table.id()) && selected.replace(child).is_some() {
+            if wire::shape_id_of(header)? == Some(id) && selected.replace(child).is_some() {
                 return Err(unsupported());
             }
         }
@@ -623,7 +653,7 @@ pub(super) fn format_grid(
     let drawing = unique(slide, &[DRAWING])?;
     let dg = unique(drawing, &[DG])?;
     let group = unique(dg, &[GROUP])?;
-    let original = selected_table(group, table)?;
+    let original = selected_table(group, table.id())?;
     let mut grid = Grid::read(original, table)?;
     let (cols, rows) = (table.columns(), table.rows());
     let (left, top, right, bottom) = match cell {

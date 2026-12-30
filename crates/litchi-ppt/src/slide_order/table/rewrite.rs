@@ -139,7 +139,7 @@ pub(super) fn rewrite(
     {
         return Err(unsupported());
     }
-    let original = selected_table(group, table)?;
+    let original = selected_table(group, table.id())?;
     let mut grid = Grid::read(original, table)?;
     let mut inserted = None;
     let mut released = Vec::new();
@@ -313,8 +313,7 @@ pub(super) fn rewrite(
                     template = part.shape;
                     part.rect = [c, r, c + columns, r + rows];
                     if let Some(body) = &joined {
-                        let shape =
-                            blank::replace_nested(part.shape, &[TEXT], wire::payload(body)?)?;
+                        let shape = blank::replace_nested(part.shape, &[TEXT], body)?;
                         emit(
                             Part {
                                 shape: &shape,

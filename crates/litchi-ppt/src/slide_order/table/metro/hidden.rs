@@ -2,11 +2,19 @@
 //! DrawingML frame or PowerPoint imports it as a group of ordinary shapes.
 use super::{TableShape, emu, text_body};
 
-pub(super) static MEMBERS: &[(&str,&[u8])] = &[
-("[Content_Types].xml", br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/drs/e2oDoc.xml" ContentType="application/vnd.ms-office.DrsE2oDoc+xml"/><Override PartName="/drs/downrev.xml" ContentType="application/vnd.ms-office.DrsDownRev+xml"/></Types>"#),
-("_rels/.rels",br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2006/relationships/downRev" Target="drs/downrev.xml"/><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/graphicFrameDoc" Target="drs/e2oDoc.xml"/></Relationships>"#),
-("drs/downrev.xml",br#"<a:downRevStg xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" shapeCheckSum="" textCheckSum="" shapeId="0" ver="1"/>"#)
-];
+use litchi_opc::{OpcPackage, PackURI, XmlPart};
+
+pub(super) fn package(frame: String) -> Option<OpcPackage> {
+    let mut package = OpcPackage::new();
+    for (part,kind,rel,data) in [
+        ("/drs/e2oDoc.xml","application/vnd.ms-office.DrsE2oDoc+xml","http://schemas.microsoft.com/office/2006/relationships/graphicFrameDoc",frame.into_bytes()),
+        ("/drs/downrev.xml","application/vnd.ms-office.DrsDownRev+xml","http://schemas.microsoft.com/office/2006/relationships/downRev",br#"<a:downRevStg xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" shapeCheckSum="" textCheckSum="" shapeId="0" ver="1"/>"#.to_vec()),
+    ] {
+        package.add_part(Box::new(XmlPart::new(PackURI::new(part).ok()?,kind.to_owned(),data)));
+        package.relate_to(part,rel);
+    }
+    Some(package)
+}
 
 pub(super) fn frame(table: &TableShape) -> Option<String> {
     let mut xml = format!(

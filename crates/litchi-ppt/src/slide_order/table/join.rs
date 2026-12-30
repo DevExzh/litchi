@@ -1,6 +1,6 @@
 //! Joining text uses the native paragraph terminators as separators. Their
 //! formatting runs already include the trailing mark in each textbox.
-use super::{Grid, MAX_SLOTS, Result, TEXT, TableShape, blank, unique, unsupported, wire, word};
+use super::{Grid, MAX_SLOTS, Result, TEXT, TableShape, blank, unique, unsupported, wire};
 use crate::RecordType as T;
 
 pub(super) fn join(
@@ -29,32 +29,35 @@ pub(super) fn join(
     let mut pf = Vec::new();
     let mut cf = Vec::new();
     let mut specs = Vec::new();
-    let mut text = String::new();
+    // Build one UTF-16 atom directly. A TextBytesAtom omits only
+    // the zero high bytes. Offsets and counts stay in UTF-16 units.
+    let mut text = Vec::new();
     for body in boxes.into_iter().flatten() {
         let bytes = blank::find_nested(body, &[T::TextBytesAtom as u16])?;
         let chars = blank::find_nested(body, &[T::TextCharsAtom as u16])?;
-        let value = match (bytes, chars) {
-            (Some(b), None) => wire::payload(b)?.iter().copied().map(char::from).collect(),
-            (None, Some(c)) => {
-                let (units, rest) = wire::payload(c)?.as_chunks::<2>();
-                if !rest.is_empty() {
-                    return Err(unsupported());
-                }
-                char::decode_utf16(units.iter().copied().map(u16::from_le_bytes))
-                    .collect::<std::result::Result<String, _>>()
-                    .map_err(|_| unsupported())?
-            },
-            (None, None) => continue,
-            _ => return Err(unsupported()),
+        let Some(atom) = bytes.or(chars) else {
+            continue;
         };
+        let value = wire::payload(atom)?;
         if value.is_empty() {
             continue;
         }
-        if !text.is_empty() {
-            text.push('\r')
+        if chars.is_some() && (bytes.is_some() || !value.len().is_multiple_of(2)) {
+            return Err(unsupported());
         }
-        text.push_str(&value);
-        let len = value.encode_utf16().count() + 1;
+        if !text.is_empty() {
+            text.extend([b'\r', 0]);
+        }
+        let start = text.len();
+        if bytes.is_some() {
+            for &b in value {
+                text.extend([b, 0]);
+            }
+        } else {
+            text.extend_from_slice(value);
+        }
+        crate::text_edit::check_slide_text_bytes(text.len())?;
+        let len = (text.len() - start) / 2 + 1;
         if let Some(style) = blank::find_nested(body, &[T::StyleTextPropAtom as u16])? {
             let bytes = wire::payload(style)?;
             let (p, c, end) =
@@ -86,21 +89,20 @@ pub(super) fn join(
             specs.extend([0; 4]);
         }
     }
-    crate::text_edit::check_slide_text_bytes(if text.is_ascii() {
-        text.len()
-    } else {
-        text.encode_utf16().count() * 2
-    })?;
-    let kind = word(unique(first, &[T::TextHeaderAtom as u16])?, 8)?;
-    let body =
-        crate::writer::escher::build_client_textbox(&text, kind).map_err(|_| unsupported())?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let mut body = unique(first, &[T::TextHeaderAtom as u16])?.to_vec();
     pf.extend(cf);
-    let mut body = blank::replace_nested(&body, &[T::StyleTextPropAtom as u16], &pf)?;
-    body.extend(wire::encode(T::TextSpecInfoAtom as u16, 0, 0, &specs)?);
+    for (kind, data) in [
+        (T::TextCharsAtom, text),
+        (T::StyleTextPropAtom, pf),
+        (T::TextSpecInfoAtom, specs),
+    ] {
+        body.extend(wire::encode(kind as u16, 0, 0, &data)?);
+    }
     if let Some(ruler) = blank::find_nested(first, &[T::TextRulerAtom as u16])? {
         body.extend(ruler)
     }
-    let size = (body.len() - 8) as u32;
-    body[4..8].copy_from_slice(&size.to_le_bytes());
     Ok(Some(body))
 }
