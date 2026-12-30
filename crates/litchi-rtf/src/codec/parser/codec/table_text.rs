@@ -78,6 +78,7 @@ impl<'a> Parser<'a> {
                 Some(Token::OpenBrace) if unicode_text_group(self.tokens, self.pos) => {
                     self.pos += 1;
                     self.read_table_name(value, unicode_skip)?;
+                    continue;
                 },
                 Some(Token::OpenBrace | Token::Control(_) | Token::Binary(_)) => {
                     return Err(crate::Error::MalformedDocument(

@@ -63,3 +63,19 @@ fn removal_leaves_the_fallback_table_untouched() {
         .replace(r"{\list{\listlevel\levelnfc0}\listid7}", "");
     assert_eq!(doc.to_bytes().unwrap(), expected.as_bytes());
 }
+
+#[test]
+fn alternate_font_name_resumes_after_nested_unicode() {
+    for suffix in ["", "xy"] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\fonttbl{{\f0\fnil{{\*\falt {{\uc1\u23435 ?}}{suffix}}}Arial;}}}}Body}}"
+        );
+        let doc = Tree::parse(&input, Default::default()).unwrap();
+        let font = doc.font_table().get(0).unwrap();
+        assert_eq!(
+            font.alternate_name.as_deref(),
+            Some(format!("宋{suffix}").as_str())
+        );
+        assert_eq!(font.name, "Arial");
+    }
+}
