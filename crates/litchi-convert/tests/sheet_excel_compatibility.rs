@@ -131,16 +131,32 @@ fn external_name_errors_leave_other_link_definitions_in_place() {
 fn built_in_and_user_names_still_select_their_own_declarations() {
     let source = include_bytes!("../../../test-data/biff8/builtin-and-user-name.xls");
     let binary = convert(source, FileFormat::Xlsb, &Options::new()).unwrap();
-    for book in [xlsx(source), xlsx(&binary.output)] {
-        let names = book.workbook_ref().defined_names();
-        let user = names.iter().find(|name| name.reference == "30").unwrap();
-        assert!(!user.name.eq_ignore_ascii_case("Criteria"));
-        let data = book.workbook_ref().sheets().next().unwrap();
-        for (at, name) in [("A1", "_xlnm.Criteria"), ("C1", user.name.as_str())] {
-            let Some(litchi_xlsx::Cell::Formula(f)) = data.cell(at).unwrap().stored() else {
-                panic!("expected a formula at {at}");
-            };
-            assert_eq!(f.text(), format!("Data!{name}+1"));
-        }
+    let book = xlsx(source);
+    let names = book.workbook_ref().defined_names();
+    let user = names.iter().find(|name| name.reference == "30").unwrap();
+    assert!(!user.name.eq_ignore_ascii_case("Criteria"));
+    let data = book.workbook_ref().sheets().next().unwrap();
+    for (at, name) in [("A1", "_xlnm.Criteria"), ("C1", user.name.as_str())] {
+        let Some(litchi_xlsx::Cell::Formula(f)) = data.cell(at).unwrap().stored() else {
+            panic!("expected a formula at {at}");
+        };
+        assert_eq!(f.text(), format!("Data!{name}+1"));
     }
+
+    // XLSB preserves the two declarations but reports that formulas
+    // consuming sheet-local names keep their cached values only.
+    let restored = xlsx(&binary.output);
+    let restored_names = restored.workbook_ref().defined_names();
+    assert_eq!(names.len(), restored_names.len());
+    for (a, b) in names.iter().zip(restored_names) {
+        assert_eq!((&a.name, &a.reference), (&b.name, &b.reference));
+    }
+    assert_eq!(
+        binary
+            .report
+            .findings_in(litchi_convert::Category::Formulas)
+            .filter(|f| f.reason == litchi_convert::Reason::CachedValueOnly)
+            .count(),
+        2
+    );
 }
