@@ -13,7 +13,7 @@ use litchi_core::unit::ppt_master_i64_to_emu_i32 as emu;
 pub(super) fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "drawing",
-        reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before adding a shape",
+        reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before editing this slide",
     })
 }
 
@@ -27,7 +27,7 @@ fn reserve(document: &[u8], drawing: u32, count: u32) -> Result<(Vec<u8>, u32)> 
         match error {
             Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
                 element: "drawing",
-                reason: "the selected slide has no available shape ID range. Convert to PPTX before adding a shape",
+                reason: "the selected slide has no available shape ID range. Convert to PPTX before editing this slide",
             }),
             other => other,
         }

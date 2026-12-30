@@ -486,3 +486,34 @@ fn notes_format_follows_text_and_undo_is_exact() {
         assert_eq!(err.code(), Code::InvalidValue);
     }
 }
+
+#[test]
+fn vacant_body_slots_do_not_own_the_title() {
+    for (file, number) in [
+        ("bug61881", 17),
+        ("bug61881", 24),
+        ("41246-1", 35),
+        ("42520", 14),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/poi/test-data/slideshow")
+            .join(format!("{file}.ppt"));
+        let original = std::fs::read(path).unwrap();
+        let source = litchi_ops::open_bytes(original.clone()).unwrap();
+        let slide = format!("/slide[{number}]");
+        let changed = source
+            .set(slide.as_str(), wire_entries(&["title=Next"][..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let bodies = |bytes: &[u8]| {
+            let package = litchi_ppt::Package::from_bytes(bytes).unwrap();
+            let reader = package.presentation().unwrap();
+            let page = reader.slide_at(number - 1).unwrap().unwrap();
+            page.outline_text_bodies().to_vec()
+        };
+        let after = bodies(&changed);
+        assert_eq!(after[0].text().unwrap(), "Next");
+        assert_eq!(&bodies(&original)[1..], &after[1..]);
+    }
+}
