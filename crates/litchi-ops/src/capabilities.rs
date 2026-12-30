@@ -2169,22 +2169,14 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 4] = [
+static DOCX_BATCH_GAPS: [GapSpec; 2] = [
     batch_gap(
         "non-v2-dump-metadata",
         "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item.",
     ),
     batch_gap(
-        "add-from",
-        "A batch cannot copy a DOCX element with from, so add a new element with explicit properties.",
-    ),
-    batch_gap(
-        "move-properties",
-        "A move cannot set properties, so follow it with a separate set.",
-    ),
-    batch_gap(
-        "move-parent-and-relative-anchor",
-        "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index.",
+        "add-from-related-content",
+        "Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges.",
     ),
 ];
 #[cfg(feature = "docx")]
@@ -4222,6 +4214,9 @@ impl Serialize for PropertyJson {
         }
         if let ValueType::Token(tokens) = ty {
             map.serialize_entry("values", tokens.values())?;
+        }
+        if property.clearable() {
+            map.serialize_entry("clearable", &true)?;
         }
         map.serialize_entry("add", &property.add())?;
         map.serialize_entry("set", &property.set())?;

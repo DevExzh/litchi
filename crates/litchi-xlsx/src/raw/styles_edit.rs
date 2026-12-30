@@ -5925,16 +5925,10 @@ fn apply_fill_color_change(
     };
     if let Some(child) = child {
         let element = &document.elements[child];
+        // A color with extension data keeps its element.
+        let change = change
+            .or_else(|| color_has_extensions(input, document, child).then(FillColor::default_base));
         match change {
-            None if color_has_extensions(input, document, child) => edits.push(ByteEdit {
-                start: element.start,
-                end: element.open_end,
-                replacement: rewrite_fill_color_opening(
-                    &input[element.start..element.open_end],
-                    FillColor::default_base(),
-                    max_output,
-                )?,
-            }),
             None => edits.push(ByteEdit {
                 start: element.start,
                 end: element.end,
@@ -8343,6 +8337,7 @@ mod tests {
         let output = String::from_utf8(result.bytes).unwrap();
         assert_eq!(output.matches(r#"patternType='solid'"#).count(), 1);
         assert_eq!(output.matches("rgb='FFFF0000'").count(), 1);
+        assert_eq!(output.matches(r#"f:keep="fg""#).count(), 2);
         assert_eq!(output.matches(r#"<x:bgColor"#).count(), 1);
         assert!(output.contains(
             r#"<x:patternFill f:pattern="yes"><x:fgColor f:keep="fg"/><f:future/></x:patternFill>"#

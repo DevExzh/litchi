@@ -90,78 +90,91 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "extended.company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4000,6 +4013,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4086,6 +4100,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4100,6 +4115,7 @@
             "ltr",
             "rtl"
           ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4362,6 +4378,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4379,18 +4396,21 @@
         },
         "header": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "cantSplit": {
           "type": "bool",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4413,6 +4433,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4422,6 +4443,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4431,6 +4453,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4440,6 +4463,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4450,6 +4474,7 @@
             "min": 0,
             "max": 9223372036854775807
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4459,6 +4484,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4545,6 +4571,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4567,6 +4594,7 @@
             "restart",
             "continue"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4577,6 +4605,7 @@
             "restart",
             "continue"
           ],
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4773,6 +4802,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -7220,7 +7250,6 @@
         },
         "name": {
           "type": "string",
-          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -9485,7 +9514,6 @@
             "min": 0,
             "max": 2147483647
           },
-          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -15035,108 +15063,126 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastPrinted": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "version": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "application": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "contentStatus": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -15276,28 +15322,10 @@
       "subject": "operation",
       "verb": "batch",
       "element": "document",
-      "context": "add-from",
+      "context": "add-from-related-content",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "A batch cannot copy a DOCX element with from, so add a new element with explicit properties."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "move-properties",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "A move cannot set properties, so follow it with a separate set."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "move-parent-and-relative-anchor",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "A move cannot combine a parent with before or after, so specify a sibling alone or a parent and index."
+      "reason": "Use Word to copy drawings, range markers, notes, revisions, complex fields, section breaks, data-bound controls or individual rows with vertical merges."
     },
     {
       "subject": "view",

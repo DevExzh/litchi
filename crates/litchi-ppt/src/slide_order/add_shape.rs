@@ -171,6 +171,18 @@ impl Transaction {
         count: u32,
         build: &dyn Fn(u32) -> Result<Vec<u8>>,
     ) -> Result<Target> {
+        self.append_to_drawing(slide, count, true, build)
+    }
+
+    /// Outline placeholders belong to SlideListWithText and need no new
+    /// non-outline data flag on their SlidePersistAtom.
+    pub(super) fn append_to_drawing(
+        &mut self,
+        slide: Position,
+        count: u32,
+        non_outline: bool,
+        build: &dyn Fn(u32) -> Result<Vec<u8>>,
+    ) -> Result<Target> {
         self.require_position(slide)?;
         let persist = self.document.slides()?[slide.get()].persist_id();
         let mut drawing = 0;
@@ -190,7 +202,9 @@ impl Transaction {
                 document: Some(document),
             })
         })?;
-        self.set_slide_non_outline_data(slide, true)?;
+        if non_outline {
+            self.set_slide_non_outline_data(slide, true)?;
+        }
         blank::validate_shape(&self.working, persist, drawing)?;
         let index = self
             .working

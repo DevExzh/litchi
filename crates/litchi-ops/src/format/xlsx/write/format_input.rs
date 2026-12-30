@@ -3,6 +3,31 @@
 use super::{Code, Error, FileFormat, Props};
 use litchi_xlsx::style::stylesheet::NumberFormat;
 
+// A null line removes its color too. The token "none" only hides the
+// line. Resolve the shorthand after checking explicit colors and sides.
+pub(super) fn clear_border_details(op: &mut super::CellAssignments, resets: u64) {
+    use super::CellSetter::{
+        BorderAll, BorderBottom, BorderDiagonal, BorderLeft, BorderRight, BorderTop,
+    };
+    const _: () = assert!((BorderDiagonal as u32) < u64::BITS);
+    let cleared = |setter: super::CellSetter| resets & (1 << setter as usize) != 0;
+    for (setter, line, color) in [
+        (BorderLeft, op.border_left, &mut op.border_left_color),
+        (BorderRight, op.border_right, &mut op.border_right_color),
+        (BorderTop, op.border_top, &mut op.border_top_color),
+        (BorderBottom, op.border_bottom, &mut op.border_bottom_color),
+    ] {
+        if cleared(setter) || (line.is_none() && cleared(BorderAll)) {
+            *color = Some(None);
+        }
+    }
+    if cleared(BorderDiagonal) {
+        op.border_diagonal_color = Some(None);
+        op.border_diagonal_up.get_or_insert(None);
+        op.border_diagonal_down.get_or_insert(None);
+    }
+}
+
 /// Only close a nonempty literal suffix after a valid number pattern.
 /// A section separator, another placeholder or an incomplete escape
 /// could mean that the missing quote belongs somewhere else.
