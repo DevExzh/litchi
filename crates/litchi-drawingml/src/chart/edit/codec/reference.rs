@@ -26,6 +26,46 @@ fn unsupported() -> Error {
     Error::Invalid("the chart cannot hold a separate reference line on its primary axes".into())
 }
 
+// Cache entries omit blanks. Count the positions of the data and category
+// ranges only, excluding titles, error bars and extension payloads.
+fn positions(xml: &[u8], doc: &Document) -> Result<usize> {
+    let mut size = 0;
+    let plot = doc.plot_area()?;
+    for (id, node) in doc.nodes.iter().enumerate() {
+        if node.local != b"ptCount" || !doc.matches_namespace(node, C) {
+            continue;
+        }
+        let mut parent = node.parent;
+        while let Some(i) = parent {
+            let n = doc.node(i);
+            if !doc.matches_namespace(n, C) {
+                break;
+            }
+            match n.local.as_slice() {
+                b"numLit" | b"strLit" | b"numCache" | b"strCache" | b"numRef" | b"strRef"
+                | b"multiLvlStrRef" | b"multiLvlStrCache" => parent = n.parent,
+                b"cat" | b"val" => {
+                    if let Some(series) = n.parent
+                        && doc.node(series).local == b"ser"
+                        && doc
+                            .node(series)
+                            .parent
+                            .is_some_and(|g| doc.node(g).parent == Some(plot))
+                    {
+                        let value = doc
+                            .attribute_from(xml, id, b"val")?
+                            .ok_or_else(unsupported)?;
+                        size = size.max(super::parse_u32(value.trim_ascii())? as usize);
+                    }
+                    break;
+                },
+                _ => break,
+            }
+        }
+    }
+    Ok(size)
+}
+
 fn axis_ids(xml: &[u8], doc: &Document) -> Result<[Vec<u8>; 2]> {
     let plot = doc.plot_area()?;
     let source = doc
@@ -82,8 +122,21 @@ impl ReferenceLine {
             size = size
                 .max(s.categories.as_ref().map_or(0, |c| c.values.len()))
                 .max(s.values.as_ref().map_or(0, |v| v.values.len()));
+            for source in [
+                s.categories.as_ref().and_then(|v| v.source_ref.as_ref()),
+                s.values.as_ref().and_then(|v| v.source_ref.as_ref()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                // A simple range also determines the size when the cell cache is absent.
+                if let Some(n) = super::range_points(&source.formula) {
+                    size = size.max(n);
+                }
+            }
             count += 1;
         }
+        size = size.max(positions(xml, doc)?);
         if !(2..=Limits::DEFAULT.max_points).contains(&size)
             || count >= Limits::DEFAULT.max_series
             || first.common().axis_ids.len() != 2

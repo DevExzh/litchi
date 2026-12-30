@@ -311,3 +311,68 @@ fn target_reuses_signed_plot_axes() {
         );
     }
 }
+
+#[test]
+fn target_spans_blank_positions() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let mut file = create(format).unwrap();
+        for (at, v) in [
+            ("A1", "Region"),
+            ("B1", "Sales"),
+            ("A2", "First"),
+            ("A9", "Last"),
+            ("B3", "4"),
+        ] {
+            file = file
+                .apply(set(&format!("/Sheet1/{at}"), &[("value", v)]))
+                .unwrap()
+                .file()
+                .clone();
+        }
+        for file in [
+            file.clone(),
+            file.apply(set("/Sheet1/B9", &[("value", "6")]))
+                .unwrap()
+                .file()
+                .clone(),
+            file.apply(set("/Sheet1/A4", &[("value", "Other")]))
+                .unwrap()
+                .file()
+                .clone(),
+        ] {
+            for (key, range) in [
+                ("series1.values", "Sheet1!$B$2:$B$9"),
+                ("dataRange", "Sheet1!A1:B9"),
+            ] {
+                let chart = NewNode::wire("chart").prop(Key::wire(key), range);
+                let added = file
+                    .add("/Sheet1", chart.clone().prop(Key::wire("refline"), "20"))
+                    .unwrap();
+                let plain = file.add("/Sheet1", chart).unwrap();
+                let edited = plain
+                    .file
+                    .apply(set("/Sheet1/chart[1]", &[("targetLine", "20")]))
+                    .unwrap();
+                for f in [&added.file, edited.file()] {
+                    assert_eq!(
+                        xml(f).matches("<c:v>20</c:v>").count(),
+                        8,
+                        "{format:?} {key}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn uncached_chart_uses_its_cell_range() {
+    let uncached = open_bytes(
+        include_bytes!("../../../../test-data/ooxml/defined-names/chart-usershape.xlsx").to_vec(),
+    )
+    .unwrap();
+    let edited = uncached
+        .apply(set("/sheet[1]/chart[1]", &[("refline", "20")]))
+        .unwrap();
+    assert_eq!(xml(edited.file()).matches("<c:v>20</c:v>").count(), 5);
+}
