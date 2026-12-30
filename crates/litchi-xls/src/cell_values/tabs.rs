@@ -322,6 +322,16 @@ pub(super) fn rewrite(
 ) -> Result<Vec<u8>> {
     let repaired = crate::sheet_features::repair_legacy_index(workbook);
     let workbook = repaired.as_deref().unwrap_or(workbook);
+    // Excel pads small Workbook streams to the CFB mini-stream cutoff.
+    // This padding belongs after the last EOF, never inside a sheet copy.
+    let (workbook, padding) = if matches!(kind, TabChangeKind::Insert { copy: Some(_), .. })
+        && let Some(at) = workbook.iter().rposition(|&byte| byte != 0)
+        && workbook.get(at..at + 4) == Some(&[0x0a, 0, 0, 0])
+    {
+        workbook.split_at(at + 4)
+    } else {
+        (workbook, &[][..])
+    };
     let (globals_end, tabs) = parse(workbook)?;
     let mut workbook = std::borrow::Cow::Borrowed(workbook);
     let removed = if let TabChangeKind::Remove { position, .. } = kind {
@@ -661,6 +671,7 @@ pub(super) fn rewrite(
             *position,
         )?;
     }
+    output.extend_from_slice(padding);
     Ok(output)
 }
 

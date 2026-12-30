@@ -891,3 +891,16 @@ fn copied_sheet_patches_replay_with_the_same_tab_kind_and_references() {
         );
     }
 }
+
+#[test]
+fn copied_sheet_precedes_the_workbook_padding() {
+    let source =
+        Snapshot::from_bytes(fixture("SimpleWithPrintArea.xls"), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    edit.insert_tab(Position::new(3), "Copy", Some(0)).unwrap();
+    let (copy, _) = edit.commit().unwrap().into_parts();
+    let book = copy.workbook_stream();
+    let tabs = tabs::catalog(book).unwrap();
+    assert_eq!(&book[tabs[3].start - 4..tabs[3].start], &[10, 0, 0, 0]);
+    assert!(book.ends_with(&[0; 1000]));
+}
