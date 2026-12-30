@@ -10,7 +10,7 @@ use super::EMUS_PER_PIXEL;
 const NAMESPACE: &[u8] = b"http://www.w3.org/2000/svg";
 
 /// A transparent PNG of one pixel.
-pub(super) const TRANSPARENT_PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0bIDATx\xdac`\x00\x02\x00\x00\x05\x00\x01\xe9\xfa\xdc\xd8\x00\x00\x00\x00IEND\xaeB`\x82";
+pub(super) use litchi_ooxml_common::picture::TRANSPARENT_PNG;
 
 /// The size of the SVG image `data` in EMUs, from its `width` and `height`
 /// or its `viewBox`; `None` for bytes that are not an SVG image a package can

@@ -459,7 +459,13 @@ impl Docx {
             change = change.with_decorative(decorative);
         }
         if let Some(src) = p.src {
-            change = change.with_image(image("src", &src)?);
+            let data = source("src", &src)?;
+            if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none()
+                && !NewPicture::is_svg(&data)
+            {
+                return Err(not_an_image("src"));
+            }
+            change = change.with_image(data);
         }
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
