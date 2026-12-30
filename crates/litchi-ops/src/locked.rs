@@ -277,9 +277,9 @@ impl Locked {
     /// Consume the handle and open its content with `password`.
     ///
     /// The source the open retained is decrypted once; the input is not
-    /// opened again. The unlocked [`File`](crate::File) uses the eager owner,
-    /// which keeps the encryption profile, so a later save cannot write the
-    /// content in the clear unless asked to. A file whose signature survives
+    /// opened again. An unlocked OOXML file keeps the password and
+    /// encryption profile for edits and saves until the last handle drops.
+    /// Use `SaveOptions::remove_password` for a plaintext copy. A file whose signature survives
     /// decryption opens as [`File::Signed`](crate::File::Signed).
     ///
     /// # Errors
@@ -287,8 +287,7 @@ impl Locked {
     /// Returns [`Code::InvalidArgument`](crate::Code::InvalidArgument) with a
     /// suggestion when the password is wrong,
     /// [`Code::UnsupportedCapability`](crate::Code::UnsupportedCapability)
-    /// for a scheme or format this build cannot decrypt (an encrypted XLSB
-    /// package, for instance), [`Code::IoError`](crate::Code::IoError) when a
+    /// for a scheme or format this build cannot decrypt, [`Code::IoError`](crate::Code::IoError) when a
     /// file source changed after open, and the format's typed error when the
     /// decrypted content cannot be read.
     ///
@@ -313,7 +312,7 @@ impl Locked {
         crate::open::unlock_with_origin(
             state.container,
             bytes,
-            password.as_str(),
+            password,
             state.format,
             &state.options,
             state.origin,

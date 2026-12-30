@@ -304,9 +304,7 @@ class MessageSnapshotTests(unittest.TestCase):
                 ]
             rows += [
                 (L.Document, fixture("ole/doc/PasswordProtected.doc"),
-                 "the Doc document is encrypted (suggestion: remove the password in the"
-                 " application that created the file; litchi_py cannot unlock encrypted"
-                 " documents yet)"),
+                 "the Doc document is encrypted (suggestion: open the file with litchi_py.open and call File.unlock(password))"),
             ]
             for relative, name in zip(FLAT_ODF[:1], ("Odf",)):
                 rows += [(opener, fixture(relative), self.FLAT.format(name)) for opener in OPENERS]

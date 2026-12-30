@@ -39,6 +39,11 @@ impl Charts {
         Ok(false)
     }
 
+    #[cfg(feature = "xlsx")]
+    pub(super) fn has_commands(&self) -> bool {
+        self.groups.iter().any(|group| !group.commands.is_empty())
+    }
+
     /// Charts follow all cell assignments. A failed trial can only
     /// shorten the sequence of charts, never the workbook they belong to.
     pub(super) fn emit(mut self, out: &mut Out, reserved: usize) {
@@ -68,9 +73,11 @@ impl Charts {
                         if let Some(item) = appended.next() {
                             *props = item.props.unwrap_or_default();
                         }
-                        !props
-                            .iter()
-                            .any(|(k, _)| crate::format::chart::layout::is_layout_key(k.as_str()))
+                        !props.iter().any(|(k, _)| {
+                            crate::format::chart::layout::is_layout_key(k.as_str())
+                                || k.as_str().starts_with("point")
+                                || k.as_str().ends_with(".marker")
+                        })
                     });
                 }
                 drop(appended);
@@ -124,7 +131,10 @@ impl Charts {
         }
         let modes = self.modes.unwrap_or(super::trial::Modes::Both);
         Self::try_prefix(out, base, &mut |plan| {
-            modes.accepts(plan.format, &plan.items)
+            (self.modes.is_none()
+                && plan.items.len() < base + keep
+                && super::xlsx::history_fits(&plan.items))
+                || modes.accepts(plan.format, &plan.items)
         });
     }
 
@@ -336,4 +346,30 @@ fn layouts_leave_room_for_existing_chart_commands() {
         );
         assert!(out.warnings[0].message().contains("/sheet[1]/chart[1]"));
     }
+}
+
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn a_shortened_series_list_does_not_retry_the_workbook() {
+    use super::trial;
+    use crate::{ElementKind, Key, Props};
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let chart = Props::from_wire([
+        ("chartType", "boxWhisker"),
+        ("series1.name", "A"),
+        ("series1.values", "1,2,3"),
+        ("series2.name", "B"),
+        ("series2.values", "7,8,9"),
+    ]);
+    out.add("/sheet[1]", ElementKind::Chart, chart.clone());
+    out.add(
+        "/sheet[1]",
+        ElementKind::Chart,
+        chart.with(Key::wire("unknown"), "x".repeat(3 << 20)),
+    );
+    trial::REPLAYS.set(0);
+    Charts::default().extend(&mut out, 0);
+    assert_eq!(out.items.len(), 1);
+    assert_eq!(trial::REPLAYS.get(), 1);
+    assert!(trial::accepts(out.format, &out.items));
 }

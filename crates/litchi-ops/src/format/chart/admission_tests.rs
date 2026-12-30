@@ -76,6 +76,8 @@ fn sample(name: &str, ty: ValueType) -> &'static str {
         | "updownbars" | "secondaryAxis" => "true",
         "labelPos" => "center",
         "scatterStyle" | "radarStyle" => "marker",
+        k if k.ends_with(".marker") => "circle",
+        k if k.starts_with("point") && !k.ends_with(".explosion") => "114477",
         "marker" => "circle",
         "lineDash" => "dash",
         "errBars" => "percent:5",

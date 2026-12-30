@@ -1121,6 +1121,16 @@ fn parse_selected(
     focus: Option<(&HashSet<usize>, bool)>,
 ) -> Result<Vec<Group>> {
     let scan_moves = focus.is_none_or(|(_, moves)| moves);
+    // Only the focused splice planner has a package owner responsible
+    // for resolving and validating a secondary story.
+    let root = |name: &[u8]| {
+        name == b"document"
+            || focus.is_some()
+                && matches!(
+                    name,
+                    b"hdr" | b"ftr" | b"footnotes" | b"endnotes" | b"comments"
+                )
+    };
     let classify = |at: usize, local: &[u8], ns: NamespaceKind, frames: &[Frame]| {
         let parent = frames.last();
         if let Some((wanted, moves)) = focus
@@ -1205,8 +1215,7 @@ fn parse_selected(
                         return Err(invalid("tracked revision XML has multiple root elements"));
                     }
                     root_phase = RootPhase::Open;
-                    if !is_word_namespace(&resolved) || element.local_name().as_ref() != b"document"
-                    {
+                    if !is_word_namespace(&resolved) || !root(element.local_name().as_ref()) {
                         return Err(invalid(
                             "tracked revision owner requires a WordprocessingML document root",
                         ));
@@ -1429,8 +1438,7 @@ fn parse_selected(
                         return Err(invalid("tracked revision XML has multiple root elements"));
                     }
                     root_phase = RootPhase::Closed;
-                    if !is_word_namespace(&resolved) || element.local_name().as_ref() != b"document"
-                    {
+                    if !is_word_namespace(&resolved) || !root(element.local_name().as_ref()) {
                         return Err(invalid(
                             "tracked revision owner requires a WordprocessingML document root",
                         ));

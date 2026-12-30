@@ -154,8 +154,9 @@ impl SemanticLimits {
     /// XLS charges native before/after artifacts and semantic patch payloads.
     /// PPT charges exact before/after native artifacts and its patch header.
     /// PPTX charges the retained native patch wire size.
-    /// Shared endpoints are charged repeatedly; this is a semantic retention
-    /// budget, not a complete bound on allocator or derived-cache memory.
+    /// Shared endpoints can be charged repeatedly. At batch reads, a new
+    /// full snapshot can replace a discarded intermediate one. This limit
+    /// also bounds the combined size of read results separately.
     #[must_use]
     pub const fn max_snapshot_bytes(self) -> usize {
         self.snapshot_bytes

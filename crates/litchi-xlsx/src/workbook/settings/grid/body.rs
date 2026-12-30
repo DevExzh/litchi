@@ -4,6 +4,7 @@ use super::{
     Change, GridResult, INVALID, Shift,
     rules::{Offsets, Origins},
 };
+use crate::column::Width;
 use litchi_sheet::{Cell, formula::text};
 use std::fmt::Write;
 use std::ops::Range;
@@ -20,8 +21,8 @@ pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
 
 impl Edits {
     #[inline(never)]
-    pub(super) fn insert(&mut self, at: usize, lines: Change<'_>, prefix: &str) {
-        self.push((at..at, inserted(lines, prefix)));
+    pub(super) fn insert(&mut self, at: usize, lines: Change<'_>, prefix: &str, width: Width) {
+        self.push((at..at, inserted(lines, prefix, width)));
     }
 
     #[inline(never)]
@@ -68,8 +69,9 @@ impl Edits {
     }
 }
 
+/// `default` is the width of a new column without its own.
 #[inline(never)]
-pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
+pub(super) fn inserted(change: Change<'_>, p: &str, default: Width) -> String {
     let mut out = String::new();
     match change {
         Change::Rows(at, lines) => {
@@ -91,6 +93,8 @@ pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
             write!(out, r#"<{p}col min="{col}" max="{col}""#).unwrap();
             if let Some(w) = width {
                 write!(out, r#" width="{}" customWidth="1""#, w.get()).unwrap();
+            } else {
+                write!(out, r#" width="{}""#, default.get()).unwrap();
             }
             out.push_str(if hidden { r#" hidden="1"/>"# } else { "/>" });
         },

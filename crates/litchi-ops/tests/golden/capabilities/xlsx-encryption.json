@@ -488,6 +488,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "extended.applicationVersion": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.lines": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.paragraphs": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -2084,6 +2102,18 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "matchedTable": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tableSource": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2166,6 +2196,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2278,8 +2314,20 @@
         "totalsRowFunction": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalLabel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -3290,6 +3338,168 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "point1.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "series1": {
@@ -5374,6 +5584,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "anchoredTo": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -6233,14 +6449,6 @@
       "reason": "in-cell pictures are not read"
     },
     {
-      "subject": "property",
-      "element": "column",
-      "key": "numberformat",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "column styles are not readable on the source-backed owner yet"
-    },
-    {
       "subject": "element",
       "element": "smartart",
       "code": "unsupported_capability",
@@ -6300,15 +6508,6 @@
       "code": "unsupported_property",
       "followUp": "XLSX row/column payload and table write admission",
       "reason": "Row and column layout targets cannot accept cell values, so set the values on a cell range."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "structural-and-coalesced-commands",
-      "code": "unsupported_capability",
-      "followUp": "XLSX structure and native transaction coalescing",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
     },
     {
       "subject": "operation",
@@ -6372,60 +6571,6 @@
       "code": "unsupported_type",
       "followUp": "XLSX non-worksheet tab removal",
       "reason": "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSX encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",

@@ -1,4 +1,4 @@
-//! Review changes in the main story. The native authoring editor groups
+//! Review changes in Word stories. The native authoring editor groups
 //! paired moves and owns the namespace and deleted-text rewrites.
 
 use super::{Docx, DocxEditor, Node, marks::MarkValue, node::Value, write::Commit};
@@ -14,7 +14,9 @@ use std::{
     sync::Arc,
 };
 
+mod bulk;
 pub(super) mod selection;
+pub(super) mod stories;
 mod structural;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
@@ -27,6 +29,8 @@ impl Docx {
         nodes: &[Node<'_>],
         props: &Props<'_>,
         budget: usize,
+        all: bool,
+        warnings: Option<(&mut Vec<Error>, usize)>,
     ) -> Result<Commit> {
         let mut accept = None;
         for (key, value) in props.iter() {
@@ -55,14 +59,15 @@ impl Docx {
             }
         }
         let review = accept.is_some() && !nodes.is_empty();
-        self.publish_main(
+        let mut bulk = bulk::Review::new(self, props, all, warnings);
+        self.publish_stories(
             editor,
             budget,
             nodes.len(),
             review,
             |before, limits, _, _| {
                 let Some(accept) = accept else {
-                    return Ok(Arc::clone(before));
+                    return Ok((Arc::clone(before), Vec::new()));
                 };
                 // The visible revision already has a source offset when the projection
                 // preserved the bytes. Only rebind ordinals after an MCE transformation.
@@ -123,87 +128,105 @@ impl Docx {
                         })?;
                     selected.insert(at, raw.revision_type());
                 }
-                let mut formats = HashSet::new();
-                let mut content = Vec::new();
-                let mut moves = false;
-                for (&at, &kind) in &selected {
-                    match kind {
-                        R::Insert
-                        | R::Delete
-                        | R::MoveFrom
-                        | R::MoveTo
-                        | R::ParagraphMarkMoveFrom
-                        | R::ParagraphMarkMoveTo => {
-                            content.push(at);
-                            moves |= !matches!(kind, R::Insert | R::Delete);
-                        },
-                        R::FormatChange
-                        | R::SectionPropertiesChange
-                        | R::RowPropertiesChange
-                        | R::CellPropertiesChange
-                        | R::TablePropertiesChange
-                        | R::TablePropertyExceptionsChange
-                        | R::TableGridChange => {
-                            formats.insert(at);
-                        },
-                        R::Unknown => return Err(unsupported_kind(kind, "unknown revision owner")),
-                        _ => {},
-                    }
-                }
-                let mut edits = Vec::new();
-                if !content.is_empty() {
-                    let action = if accept {
-                        Disposition::Accept
-                    } else {
-                        Disposition::Reject
-                    };
-                    let result = content_splices(
-                        before,
-                        &content,
-                        moves,
-                        action,
-                        limits.tracked_revisions_value(),
-                    );
-                    let owner = if moves {
-                        "tracked move"
-                    } else if selected.values().any(|r| *r == R::Delete)
-                        && selected.values().any(|r| *r == R::Insert)
-                    {
-                        "content insert/delete"
-                    } else if selected.values().any(|r| *r == R::Delete) {
-                        "content deletion"
-                    } else {
-                        "content insertion"
-                    };
-                    edits.extend(result.map_err(|error| {
-                        match error {
-                            litchi_docx::Error::InvalidFormat(reason) => Error::new(
-                                Code::UnsupportedCapability,
-                                format!("cannot review {owner}: {reason}"),
-                            )
-                            .with_format(litchi_core::FileFormat::Docx),
-                            other => Error::from(other),
-                        }
-                    })?);
-                }
-                // Keeping every wrapper's children cannot split a field or a
-                // paired range. Only structural or content-removing dispositions
-                // need the paragraph/table boundary scan.
-                if selected.iter().all(|(at, kind)| {
-                    formats.contains(at)
-                        || matches!((kind, accept), (R::Insert, true) | (R::Delete, false))
-                }) {
-                    edits.extend(properties::property_edits(
-                        before,
-                        &formats,
-                        accept,
-                        &HashMap::new(),
-                    )?);
-                    return splice(before, edits, budget);
-                }
-                structural::apply(self, before, &selected, &formats, accept, edits, budget)
+                let after = bulk.apply(before, limits, selected, accept, budget, "document")?;
+                // The main story has first claim on the transaction budget.
+                let stories = if all {
+                    let remaining = budget.saturating_sub(before.len() + after.len());
+                    self.review_stories(&mut bulk, accept, remaining)?
+                } else {
+                    Vec::new()
+                };
+                Ok((after, stories))
             },
         )
+    }
+
+    fn review_xml(
+        &self,
+        before: &Arc<Vec<u8>>,
+        limits: &litchi_docx::SemanticLimits,
+        selected: &HashMap<usize, R>,
+        accept: bool,
+        trial: &mut bulk::Trial,
+    ) -> Result<Arc<Vec<u8>>> {
+        let mut formats = HashSet::new();
+        let mut content = Vec::new();
+        let mut moves = false;
+        for (&at, &kind) in selected {
+            match kind {
+                R::Insert
+                | R::Delete
+                | R::MoveFrom
+                | R::MoveTo
+                | R::ParagraphMarkMoveFrom
+                | R::ParagraphMarkMoveTo => {
+                    content.push(at);
+                    moves |= !matches!(kind, R::Insert | R::Delete);
+                },
+                R::FormatChange
+                | R::SectionPropertiesChange
+                | R::RowPropertiesChange
+                | R::CellPropertiesChange
+                | R::TablePropertiesChange
+                | R::TablePropertyExceptionsChange
+                | R::TableGridChange => {
+                    formats.insert(at);
+                },
+                R::Unknown => return Err(unsupported_kind(kind, "unknown revision owner")),
+                _ => {},
+            }
+        }
+        let mut edits = Vec::new();
+        if !content.is_empty() {
+            let action = if accept {
+                Disposition::Accept
+            } else {
+                Disposition::Reject
+            };
+            let result = content_splices(
+                before,
+                &content,
+                moves,
+                action,
+                limits.tracked_revisions_value(),
+            );
+            let owner = if moves {
+                "tracked move"
+            } else if selected.values().any(|r| *r == R::Delete)
+                && selected.values().any(|r| *r == R::Insert)
+            {
+                "content insert/delete"
+            } else if selected.values().any(|r| *r == R::Delete) {
+                "content deletion"
+            } else {
+                "content insertion"
+            };
+            edits.extend(result.map_err(|error| {
+                match error {
+                    litchi_docx::Error::InvalidFormat(reason) => Error::new(
+                        Code::UnsupportedCapability,
+                        format!("cannot review {owner}: {reason}"),
+                    )
+                    .with_format(litchi_core::FileFormat::Docx),
+                    other => Error::from(other),
+                }
+            })?);
+        }
+        // Keeping every wrapper's children cannot split a field or a
+        // paired range. Only structural or content-removing dispositions
+        // need the paragraph/table boundary scan.
+        if selected.iter().all(|(at, kind)| {
+            formats.contains(at) || matches!((kind, accept), (R::Insert, true) | (R::Delete, false))
+        }) {
+            edits.extend(properties::property_edits(
+                before,
+                &formats,
+                accept,
+                &HashMap::new(),
+            )?);
+            return splice(before, edits, trial.budget);
+        }
+        structural::apply(self, before, selected, &formats, accept, edits, trial)
     }
 }
 

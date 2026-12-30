@@ -232,6 +232,47 @@ leading and trailing spaces and uses a line feed for each paragraph boundary
 and explicit line break. To read just the first paragraph, append
 `/paragraph[1]` to the cell path, as in `/slide[3]/table[1]/tr[4]/tc[3]/paragraph[1]`.
 
+## Saving pictures and embedded files
+
+`File::extract` writes a `picture` or `ole` node to a file or an existing
+directory. A selector writes each match to a directory, creating it if
+needed. An empty selection returns `zero_matches` without creating a directory.
+The report lists saved and skipped nodes in document order. A write or size
+error after earlier results appears in `stopped`. A single-node error or
+an output failure before the first result returns an error directly.
+
+```rust,no_run
+use litchi::Overwrite;
+use std::path::Path;
+
+let doc = litchi::open("report.docx")?;
+let images = doc.extract("picture", Path::new("images"), Overwrite::Refuse)?;
+for saved in &images.saved {
+    println!("{} {}", saved.node, saved.path.display());
+}
+for issue in images.skipped.iter().chain(&images.stopped) {
+    eprintln!("{} {}", issue.node, issue.reason);
+}
+# Ok::<(), litchi::Error>(())
+```
+
+- Pictures are available in DOCX, PPTX, XLSX, XLSB, DOC, PPT, XLS, RTF,
+  ODT, ODS and ODP, including inline pictures in flat OpenDocument files.
+  Office XML pictures with SVG content yield the original SVG. Packed
+  bitmaps receive a BMP file header.
+- DOCX, PPTX, XLSX, PPT and ODP can expose embedded files as `ole` nodes. Office
+  files keep their bytes. Windows Package objects yield the enclosed file.
+  Other compound files use `.cfb` when their type is unknown. Links and
+  OpenDocument objects stored as directories have no single file to save.
+
+Use a private directory. Litchi strips folders from stored names and
+generates a name from the node path and detected type when needed.
+Repeated names get a numeric prefix. With `Overwrite::Replace`, files
+already in the directory can be replaced. Each file is saved separately,
+so earlier files remain if a later one fails. By default the sum of all
+saved files may reach 512 MiB, including repeated copies. Use
+`File::extract_with_limit` with a final byte count to change that limit.
+
 ## Views
 
 `view(mode)` renders the whole file as text in one of these modes;

@@ -1,52 +1,18 @@
 //! The file of an embedded object: how Word, Excel and PowerPoint store it.
 //!
-//! Office files keep their native bytes. Excel needs an additional wrapper
-//! around encrypted Office Open XML. Other files also use a compound
-//! file whose `Ole10Native` stream ([MS-OLEDS] 2.3.6) holds its name and its
-//! bytes, and opens it with the program that Windows has for the name.
+//! Word and Excel need a Windows Package for compound files identified as
+//! Office Open XML. PowerPoint keeps those bytes in a native object. A
+//! Package stores the file name and original bytes in its `Ole10Native` stream.
 
 use litchi_core::FileFormat;
 use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
-use litchi_ooxml_common::embedded::ObjectContent;
+use litchi_ooxml_common::embedded::{OFFICE, ObjectContent, Office};
 
 use crate::error::{Code, Error, Result};
 
 const OBJECT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
-/// The ProgID of a wrapped file, and its class {0003000C-0000-0000-C000-000000000046}.
+/// The ProgID of a wrapped file.
 const PACKAGE: &str = "Package";
-const PACKAGE_CLASS: [u8; 16] = [
-    0x0C, 0x00, 0x03, 0x00, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
-];
-
-/// An Office file type: extension, ProgID, part name and content type.
-struct Office(&'static str, &'static str, &'static str, &'static str);
-
-const DOCUMENT: &str = "Microsoft_Word_Document";
-const SHEET: &str = "Microsoft_Excel_Worksheet";
-const SHOW: &str = "Microsoft_PowerPoint_Presentation";
-
-#[rustfmt::skip]
-static OFFICE: &[Office] = &[
-    Office("docx", "Word.Document.12", DOCUMENT, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    Office("docm", "Word.DocumentMacroEnabled.12", DOCUMENT, "application/vnd.ms-word.document.macroEnabled.12"),
-    Office("dotx", "Word.Document.12", DOCUMENT, "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
-    Office("dotm", "Word.DocumentMacroEnabled.12", DOCUMENT, "application/vnd.ms-word.template.macroEnabled.12"),
-    Office("doc", "Word.Document.8", "Microsoft_Word_97-2003_Document", "application/msword"),
-    Office("xlsx", "Excel.Sheet.12", SHEET, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    Office("xlsm", "Excel.SheetMacroEnabled.12", SHEET, "application/vnd.ms-excel.sheet.macroEnabled.12"),
-    Office("xlsb", "Excel.SheetBinaryMacroEnabled.12", SHEET, "application/vnd.ms-excel.sheet.binary.macroEnabled.12"),
-    Office("xltx", "Excel.Sheet.12", SHEET, "application/vnd.openxmlformats-officedocument.spreadsheetml.template"),
-    Office("xltm", "Excel.SheetMacroEnabled.12", SHEET, "application/vnd.ms-excel.template.macroEnabled.12"),
-    Office("xls", "Excel.Sheet.8", "Microsoft_Excel_97-2003_Worksheet", "application/vnd.ms-excel"),
-    Office("pptx", "PowerPoint.Show.12", SHOW, "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
-    Office("pptm", "PowerPoint.ShowMacroEnabled.12", SHOW, "application/vnd.ms-powerpoint.presentation.macroEnabled.12"),
-    Office("ppsx", "PowerPoint.Show.12", SHOW, "application/vnd.openxmlformats-officedocument.presentationml.slideshow"),
-    Office("ppsm", "PowerPoint.ShowMacroEnabled.12", SHOW, "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"),
-    Office("potx", "PowerPoint.Show.12", SHOW, "application/vnd.openxmlformats-officedocument.presentationml.template"),
-    Office("potm", "PowerPoint.ShowMacroEnabled.12", SHOW, "application/vnd.ms-powerpoint.template.macroEnabled.12"),
-    Office("sldx", "PowerPoint.Slide.12", "Microsoft_PowerPoint_Slide", "application/vnd.openxmlformats-officedocument.presentationml.slide"),
-    Office("ppt", "PowerPoint.Show.8", "Microsoft_PowerPoint_97-2003_Presentation", "application/vnd.ms-powerpoint"),
-];
 
 /// Whether a file from a dump is one that [`store`] keeps as it is: of the
 /// type that its extension and content type say, and with a directory that
@@ -68,11 +34,13 @@ pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
         && readable(bytes, compound)
 }
 
-/// What the caller says about the file; each is taken before what the file
-/// or its name says.
+/// File properties supplied by the caller. Word uses a recognized Office
+/// archive's main part to determine its media type and extension.
 #[derive(Default)]
 pub(super) struct Hints {
     pub(super) source: Option<String>,
+    #[cfg(feature = "docx")]
+    pub(super) word_program: Option<String>,
     pub(super) content_type: Option<String>,
     pub(super) extension: Option<String>,
     pub(super) package: Option<bool>,
@@ -82,6 +50,9 @@ pub(super) struct Hints {
 pub(super) struct Content {
     pub(super) content: ObjectContent,
     pub(super) prog_id: &'static str,
+    /// A native package can have compound storage, as with an encrypted workbook.
+    #[cfg(feature = "pptx")]
+    pub(super) keep_source_name: bool,
 }
 
 fn invalid(message: &'static str) -> Error {
@@ -113,9 +84,39 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     let Some(source) = &hints.source else {
         return Ok(None);
     };
-    let bytes = super::picture_source::read(source, limit, format)?.0;
+    let input = super::picture_source::read(source, limit, format)?;
+    let bytes = input.0;
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
+    }
+    // Decide before validating a native file. Word can carry even a damaged
+    // compound file as an opaque attachment.
+    #[cfg(feature = "docx")]
+    if format == FileFormat::Docx
+        && (bytes.starts_with(OLE2_SIGNATURE) || hints.word_program.is_some())
+    {
+        let name = (!source.starts_with("data:"))
+            .then(|| std::path::Path::new(source).file_name())
+            .flatten()
+            .and_then(|name| name.to_str());
+        if let Some(content) = litchi_docx::object::package_compound_file(
+            &bytes,
+            name,
+            hints.extension.as_deref().unwrap_or_default(),
+            hints
+                .content_type
+                .as_deref()
+                .or(input.1)
+                .unwrap_or_default(),
+            hints.word_program.as_deref().unwrap_or_default(),
+        )? {
+            return Ok(Some(Content {
+                content,
+                prog_id: PACKAGE,
+                #[cfg(feature = "pptx")]
+                keep_source_name: false,
+            }));
+        }
     }
     store(source, bytes, hints, format).map(Some)
 }
@@ -150,10 +151,13 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     });
     let compound = bytes.starts_with(OLE2_SIGNATURE);
     let zip = bytes.starts_with(ZIP_SIGNATURE);
+    let mut part_hints = Some(hints);
     // A ZIP signature alone also matches OpenDocument and ordinary archives.
     // Check for an Office main part even when the file has been renamed.
+    let explicit_package = format == FileFormat::Docx && hints.package == Some(true);
     let probe = zip
         && (format == FileFormat::Xlsx
+            || (format == FileFormat::Docx && hints.package != Some(false))
             || (format == FileFormat::Pptx && hints.package != Some(true)));
     let (bytes, package) = if probe {
         let (bytes, detected) = office_archive(bytes);
@@ -161,7 +165,15 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         {
             office = detected.or(office);
         }
-        (bytes, detected.is_some())
+        // Word can drop the object on save if the program, extension and
+        // media type do not all describe the detected archive.
+        if format == FileFormat::Docx
+            && let Some(native) = detected
+        {
+            office = Some(native);
+            part_hints = None;
+        }
+        (bytes, detected.is_some() || explicit_package)
     } else {
         let package = !(format == FileFormat::Xlsx && compound)
             && hints
@@ -186,7 +198,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     // A successful catalog probe already checked the directory. Preserve
     // errors for damaged Office files but allow opaque attachments as-is.
     let check_directory = if probe {
-        !package && office.is_some()
+        (!package && office.is_some()) || explicit_package
     } else {
         package || raw
     };
@@ -209,20 +221,20 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         return Ok(Content {
             content: ObjectContent::compound_file(wrap(&name, &bytes)?, OBJECT_TYPE, "bin"),
             prog_id: PACKAGE,
+            #[cfg(feature = "pptx")]
+            keep_source_name: false,
         });
     }
-    let content_type = hints
-        .content_type
-        .as_deref()
+    let content_type = part_hints
+        .and_then(|h| h.content_type.as_deref())
         .or(office.map(|office| office.3))
         .unwrap_or(if package {
             "application/vnd.openxmlformats-officedocument.package"
         } else {
             OBJECT_TYPE
         });
-    let extension = hints
-        .extension
-        .as_deref()
+    let extension = part_hints
+        .and_then(|h| h.extension.as_deref())
         .or(office.map(|office| office.0))
         .unwrap_or("bin");
     let mut content = if package {
@@ -236,7 +248,15 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
     Ok(Content {
         content,
         prog_id: office.map_or(PACKAGE, |office| office.1),
+        #[cfg(feature = "pptx")]
+        keep_source_name: package,
     })
+}
+
+/// Recover a native attachment's extension without copying its archive.
+pub(crate) fn archive_extension(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static str>) {
+    let (bytes, ty) = office_archive(bytes);
+    (bytes, ty.map(|office| office.0))
 }
 
 /// Use the same source-backed catalog as opening an in-memory document.
@@ -281,45 +301,6 @@ fn readable(bytes: &[u8], compound: bool) -> bool {
     !matches!(archive, Err(litchi_opc::OpcError::ZipError(_)))
 }
 
-/// The compound file in which Windows packages the file `name`.
 fn wrap(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
-    // The first names are in the code page of the system; the full ones
-    // follow the file as UTF-16.
-    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-    let plain: String = name
-        .chars()
-        .map(|c| if c.is_ascii() { c } else { '_' })
-        .collect();
-    let too_large = || invalid("the file to embed is too large").with_property_wire("src");
-    let length = |length: usize| {
-        u32::try_from(length)
-            .map(u32::to_le_bytes)
-            .map_err(|_| too_large())
-    };
-    let mut body = Vec::with_capacity(bytes.len() + 6 * name.len() + 64);
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    for _ in 0..2 {
-        body.extend_from_slice(plain.as_bytes());
-        body.push(0);
-    }
-    // The object holds a copy of the file, not a link to it.
-    body.extend_from_slice(&[0, 0, 3, 0]);
-    body.extend_from_slice(&length(plain.len() + 1)?);
-    body.extend_from_slice(plain.as_bytes());
-    body.push(0);
-    body.extend_from_slice(&length(bytes.len())?);
-    body.extend_from_slice(bytes);
-    let wide: Vec<u16> = name.encode_utf16().collect();
-    for _ in 0..3 {
-        body.extend_from_slice(&length(wide.len())?);
-        body.extend(wide.iter().flat_map(|unit| unit.to_le_bytes()));
-    }
-    let mut stream = length(body.len())?.to_vec();
-    stream.append(&mut body);
-    let mut writer = litchi_cfb::OleWriter::new();
-    writer.set_root_clsid(PACKAGE_CLASS);
-    writer.create_stream_owned(&["\u{1}Ole10Native"], stream)?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    writer.write_to(&mut out)?;
-    Ok(out.into_inner())
+    Ok(litchi_cfb::OleWriter::package_file(name, bytes)?)
 }
