@@ -863,7 +863,9 @@ impl fmt::Display for Error {
                 count,
             } => write!(
                 formatter,
-                "RTF body paragraph {paragraph} run insertion boundary {run} is outside 0..={count}"
+                "cannot insert RTF run /body/p[{}]/r[{}], choose a zero-based index from 0 to {count}",
+                paragraph.saturating_add(1),
+                run.saturating_add(1)
             ),
             Self::RunOutOfRange {
                 paragraph,
@@ -871,7 +873,9 @@ impl fmt::Display for Error {
                 count,
             } => write!(
                 formatter,
-                "RTF body paragraph {paragraph} run {run} is outside 0..{count}"
+                "RTF run /body/p[{}]/r[{}] is out of range for a paragraph with {count} runs",
+                paragraph.saturating_add(1),
+                run.saturating_add(1)
             ),
             Self::Conflict { existing, incoming } => write!(
                 formatter,
