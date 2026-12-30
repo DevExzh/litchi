@@ -11,10 +11,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - PPT users can group slide drawings, ungroup them with rotation and mirroring preserved, and replay simple groups of shapes and connectors. Picture batches now release superseded undo data.
+- `set --clear KEY` and batch JSON `null` reset properties marked `clearable` in schema and capabilities, including 17 more DOCX table, row and cell properties. Clearing a solid cell fill in XLSX or XLSB leaves the cell unfilled in Excel.
 - DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
+- In binary PPT files, you can add, replace and replay embedded Office files and other attachments with names and shared preview pictures.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
 - DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Removing or moving the last block out of a content control leaves a paragraph inside it. This also fixes a bug in the document body that prevented Word from opening the file. Moved tables keep their namespace bindings, and tables added or moved to the end of a cell get a trailing paragraph.

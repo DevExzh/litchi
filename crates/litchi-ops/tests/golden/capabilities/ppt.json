@@ -176,24 +176,28 @@
       ],
       "properties": {
         "author": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "category": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "created": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "description": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -210,24 +214,28 @@
           ]
         },
         "extended.application": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "extended.company": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "extended.manager": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "extended.template": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -240,18 +248,21 @@
           "type": "int"
         },
         "keywords": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "lastModifiedBy": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "modified": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -365,6 +376,7 @@
           ]
         },
         "revisionNumber": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -436,12 +448,14 @@
           "get": true
         },
         "subject": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
           "type": "string"
         },
         "title": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -658,12 +672,14 @@
         },
         "advanceTime": {
           "type": "int",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "background": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1080,6 +1096,7 @@
           "type": "length"
         },
         "link": {
+          "clearable": true,
           "add": true,
           "get": true,
           "set": true,
@@ -1203,6 +1220,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1219,6 +1237,7 @@
           ]
         },
         "tooltip": {
+          "clearable": true,
           "add": true,
           "get": true,
           "set": true,
@@ -1445,6 +1464,7 @@
           "type": "length"
         },
         "link": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -1512,6 +1532,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1528,6 +1549,7 @@
           ]
         },
         "tooltip": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -1700,6 +1722,7 @@
           "type": "bool"
         },
         "link": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -1730,6 +1753,7 @@
           "get": false
         },
         "tooltip": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -2325,6 +2349,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -2934,12 +2959,14 @@
         },
         "from": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
         },
         "to": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -3034,7 +3061,7 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3047,14 +3074,14 @@
       },
       "properties": {
         "alt": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3065,32 +3092,32 @@
           "get": true
         },
         "name": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "progId": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3099,6 +3126,18 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3258,6 +3297,7 @@
           "type": "string"
         },
         "tabs": {
+          "clearable": true,
           "add": true,
           "get": true,
           "set": true,
@@ -3265,6 +3305,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -3363,6 +3404,7 @@
           "type": "string"
         },
         "link": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -3388,11 +3430,13 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
         },
         "tooltip": {
+          "clearable": true,
           "add": false,
           "get": true,
           "set": true,
@@ -3464,6 +3508,7 @@
       "properties": {
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3940,6 +3985,7 @@
       "properties": {
         "background": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4307,12 +4353,14 @@
       "properties": {
         "link": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -4610,114 +4658,133 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "category": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "company": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "manager": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "created": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "modified": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastPrinted": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "revisionNumber": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "version": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "template": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "application": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "contentStatus": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "contentType": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4884,24 +4951,6 @@
       "reason": "Paragraphs at the same level share ruler settings, so set the margin on the shape or use separate levels.",
       "subject": "operation",
       "verb": "set"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "ole",
-      "context": "object-storage",
-      "code": "unsupported_type",
-      "followUp": "PPT OLE object writes",
-      "reason": "Embedded objects cannot be added to PPT, so insert the object in PowerPoint."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "ole",
-      "context": "object-storage",
-      "code": "unsupported_property",
-      "followUp": "PPT OLE object writes",
-      "reason": "An embedded object cannot be replaced by editing its frame, so replace the object in PowerPoint."
     },
     {
       "subject": "operation",

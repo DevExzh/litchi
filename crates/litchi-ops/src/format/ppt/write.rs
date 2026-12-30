@@ -27,6 +27,7 @@ pub(crate) mod find;
 pub(crate) mod fonts;
 mod group;
 mod notes;
+mod ole;
 mod paragraph;
 pub(crate) mod picture;
 mod stacking;
@@ -201,6 +202,7 @@ struct SlideTextPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Ole(Box<ole::Input>),
     Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
     Paragraphs {
@@ -665,6 +667,7 @@ pub(crate) fn add_with_limits(
         return add_shape(file, &parent, &node, limits);
     }
     match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(Kind::Ole) => return ole::add(file, &parent, &node, limits),
         Some(Kind::Picture) => return add_shape(file, &parent, &node, limits),
         Some(Kind::Group) => return group::add(file, &parent, &node, limits),
         Some(Kind::Table) => return add_table::add(file, &parent, &node, limits),
@@ -919,8 +922,13 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if (kind == Kind::Picture
-            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
+        if (kind == Kind::Ole
+            && key.eq_ignore_ascii_case("progId")
+            && props
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("src") || k.eq_ignore_ascii_case("path")))
+            || (kind == Kind::Picture
+                && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
             || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
         {
             mask |= 1 << i;
@@ -1379,6 +1387,9 @@ fn build_plans(
     }
     if nodes.iter().all(|n| n.element() == Kind::SlideMaster) {
         return presentation::master_plans(&nodes, props, limits);
+    }
+    if nodes.iter().any(|n| n.element() == Kind::Ole) && ole::requested(props) {
+        return ole::plans(nodes, props, limits);
     }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
@@ -2388,6 +2399,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
+            Plan::Ole(input) => input.targets.len(),
             Plan::Picture(..) | Plan::Paragraphs { .. } => 1,
             Plan::SlideName(_)
             | Plan::Title(_)
@@ -2464,6 +2476,7 @@ fn stage_plans(
             }) if batch_shapes => {
                 replacements.push(ShapeTextReplacement::new(target, text));
             },
+            Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {

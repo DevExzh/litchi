@@ -48,13 +48,13 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
 ];
 
 pub(crate) const METADATA_PROPS: &[PropSpec] = &[
-    writable("title", ValueType::Text),
-    writable("author", ValueType::Text),
-    writable("subject", ValueType::Text),
-    writable("description", ValueType::Text),
-    writable("keywords", ValueType::List),
-    writable("lastModifiedBy", ValueType::Text),
-    writable("language", ValueType::Text),
+    writable("title", ValueType::Text).clearable(),
+    writable("author", ValueType::Text).clearable(),
+    writable("subject", ValueType::Text).clearable(),
+    writable("description", ValueType::Text).clearable(),
+    writable("keywords", ValueType::List).clearable(),
+    writable("lastModifiedBy", ValueType::Text).clearable(),
+    writable("language", ValueType::Text).clearable(),
 ];
 
 static OPERATION_GAPS: [GapSpec; 4] = [
