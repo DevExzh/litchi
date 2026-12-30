@@ -217,6 +217,8 @@ fn warnings_drop_only_the_unsupported_key() {
             item.kind = Some(kind.into());
             for (bad, good, expected) in [
                 (("TeXt", "a\nb"), ("width", "1200"), ("", "1200dxa")),
+                (("WidTH", "50%"), ("text", "yes"), ("yes", "1440dxa")),
+                (("widTH", "auto"), ("text", "yes"), ("yes", "1440dxa")),
                 (("WiDtH", "31000"), ("text", "yes"), ("yes", "1440dxa")),
                 (("badKey", "1"), ("text", "yes"), ("yes", "1440dxa")),
             ] {
@@ -235,14 +237,20 @@ fn warnings_drop_only_the_unsupported_key() {
                     );
                 }
             }
-            item.props = Some(Props::from_wire([("text", "bad"), ("width", "0")]));
-            let rejected = file.batch_with(&[item], &options);
-            if mode == BatchMode::Atomic {
-                assert_eq!(rejected.unwrap_err().code(), Code::InvalidValue);
-            } else {
-                let result = rejected.unwrap();
-                assert!(matches!(result.value()[0], ItemResult::Failed(_)));
-                assert!(result.file().get("/body/tbl[1]/tr[2]/tc[3]").is_err());
+            for props in [
+                [("text", "bad"), ("width", "0")],
+                [("width", "auto"), ("WiDtH", "900")],
+                [("WiDtH", "900"), ("width", "auto")],
+            ] {
+                item.props = Some(Props::from_wire(props));
+                let rejected = file.batch_with(std::slice::from_ref(&item), &options);
+                if mode == BatchMode::Atomic {
+                    assert_eq!(rejected.unwrap_err().code(), Code::InvalidValue);
+                } else {
+                    let result = rejected.unwrap();
+                    assert!(matches!(result.value()[0], ItemResult::Failed(_)));
+                    assert!(result.file().get("/body/tbl[1]/tr[2]/tc[3]").is_err());
+                }
             }
         }
     }
@@ -306,4 +314,31 @@ fn wide_rows_move_to_the_data_stream_before_the_inline_limit() {
     assert_eq!(cell(&file, 1, 22), ("Tea".into(), "700dxa".into()));
     let deleted = file.remove("/body/tbl[1]/col[1]").unwrap();
     assert_eq!(cell(&deleted, 1, 21), cell(&file, 1, 22));
+}
+
+#[test]
+fn column_errors_name_the_index_and_width_ranges() {
+    let file = new_table();
+    let err = file
+        .add(
+            TABLE,
+            NewNode::wire("column").at(litchi_ops::Placement::Position(
+                litchi_core::Position::new(9),
+            )),
+        )
+        .unwrap_err();
+    assert!(err.message().contains("column index 9"), "{err}");
+    assert!(err.message().contains("0 to 2"), "{err}");
+    for value in ["50%", "auto", "0", "31681", "bad"] {
+        let err = file
+            .add(
+                ROW,
+                NewNode::wire("cell")
+                    .with_props(Props::from_wire([("WidTH", value)]))
+                    .unwrap(),
+            )
+            .unwrap_err();
+        assert!(err.message().contains("1 to 31680 twips"), "{err}");
+        assert_eq!(err.property_wire(), Some("WidTH"));
+    }
 }
