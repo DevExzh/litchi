@@ -844,7 +844,7 @@ impl Edit {
             Applied::Unchanged => (self.base.clone(), Arc::clone(&before)),
             Applied::Published { workbook, .. } => {
                 let chain = self.chain_present()?;
-                let (strings, recalculate) = workbook_effects(raw_commit.patch().changes(), chain);
+                let (strings, recalculate) = workbook_effects(raw_commit.patch().changes());
                 let mut workbook = if strings != 0 {
                     super::scalar_sst::reconcile_with_limits(*workbook, worksheet_limits, strings)?
                 } else {
@@ -1130,14 +1130,7 @@ fn scalar_value(scalar: Scalar) -> Value {
     }
 }
 
-fn removed_formula(change: &Change) -> bool {
-    let formula = |cell: &super::worksheet::StoredCell| {
-        cell.formula().is_some() || cell.value().is_formula_cache()
-    };
-    change.before().is_some_and(formula) && !change.after().is_some_and(formula)
-}
-
-fn workbook_effects(changes: &[Change], chain: bool) -> (i64, bool) {
+fn workbook_effects(changes: &[Change]) -> (i64, bool) {
     let shared =
         |cell: &super::worksheet::StoredCell| matches!(cell.value(), Value::SharedStringIndex(_));
     let mut strings = 0;
@@ -1151,7 +1144,7 @@ fn workbook_effects(changes: &[Change], chain: bool) -> (i64, bool) {
         let after = change
             .after()
             .and_then(super::worksheet::StoredCell::formula);
-        recalculate |= removed_formula(change) || (chain && before != after);
+        recalculate |= before != after;
     }
     (strings, recalculate)
 }

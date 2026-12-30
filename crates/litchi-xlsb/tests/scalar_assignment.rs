@@ -590,21 +590,7 @@ fn ordinary_formula_removal_drops_the_complete_record() {
 
 #[test]
 fn formula_removal_inserts_missing_calculation_settings_and_undo_removes_them() {
-    let mut opc = package_with_ordinary_formula().into_opc();
-    let book = opc.main_document_part().unwrap();
-    let uri = book.partname().clone();
-    let mut bytes = Vec::new();
-    let limits = litchi_xlsb::raw::Limits::DEFAULT;
-    for record in Records::new(book.blob(), limits) {
-        let record = record.unwrap();
-        if record.kind() != kind::CALC_PROP {
-            Encoder::new(&mut bytes, limits)
-                .write_record(record.kind(), record.payload())
-                .unwrap();
-        }
-    }
-    opc.get_part_mut(&uri).unwrap().set_blob(bytes);
-    let source = Package::from_opc(opc).unwrap();
+    let source = without_calculation_settings(package_with_ordinary_formula());
     let before = source.to_bytes().unwrap();
     let mut edit = source.edit_cell_values(0).unwrap();
     assert!(edit.remove(a1()).unwrap());
@@ -659,4 +645,44 @@ fn semantic_mutation_refuses_unmodeled_cell_families_without_guessing_coordinate
         Err(litchi_xlsb::package::PackageError::Refused(_))
     ));
     assert_eq!(source.to_bytes().expect("unchanged"), before);
+}
+
+fn without_calculation_settings(package: Package) -> Package {
+    let mut opc = package.into_opc();
+    let book = opc.main_document_part().unwrap();
+    let uri = book.partname().clone();
+    let mut bytes = Vec::new();
+    let limits = litchi_xlsb::raw::Limits::DEFAULT;
+    for record in Records::new(book.blob(), limits) {
+        let record = record.unwrap();
+        if record.kind() != kind::CALC_PROP {
+            Encoder::new(&mut bytes, limits)
+                .write_record(record.kind(), record.payload())
+                .unwrap();
+        }
+    }
+    opc.get_part_mut(&uri).unwrap().set_blob(bytes);
+    Package::from_opc(opc).unwrap()
+}
+
+#[test]
+fn a_formula_written_without_a_chain_requests_recalculation() {
+    for (source, at) in [
+        (package_with_grouped_formula(), b1()),
+        (package_with_scalars(), b1()),
+        (package_with_ordinary_formula(), a1()),
+        (package_with_ordinary_formula(), b1()),
+    ] {
+        let source = without_calculation_settings(source);
+        let mut edit = source.edit_cell_values(0).unwrap();
+        edit.set_formula_text(at, "C1+1000").unwrap();
+        let changed = edit.commit().unwrap();
+        let read = Package::from_bytes(changed.patch().after()).unwrap();
+        assert!(
+            read.workbook()
+                .unwrap()
+                .calc()
+                .has(litchi_xlsb::calc::Opts::FULL_ON_LOAD)
+        );
+    }
 }
