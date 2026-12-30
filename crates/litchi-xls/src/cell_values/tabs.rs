@@ -14,12 +14,17 @@
 //! * every worksheet `Index` absolute offset (2.4.144) and the `ExtSST`
 //!   bucket offsets (2.4.107) that move with the rewritten globals.
 //!
-//! Changes that would leave a dependency dangling are refused before any byte
-//! is published: removing a tab that an XTI range, a sheet-scoped name, a
-//! pivot data connection or a drawing still uses; inserting inside a 3-D XTI
-//! range; or reordering so that a 3-D range would become noncontiguous.
+//! Sheet references retain their XTI slots, including deleted references.
+//! A surviving formula can still use a name scoped to the removed sheet.
+
+mod history;
+mod names;
+pub(super) use history::require_untracked;
+mod ranges;
+pub(super) use ranges::Movement;
 
 use super::{Error, Result};
+use crate::sheet_visibility::window_offsets;
 use litchi_biff::Records;
 use litchi_core::binary;
 use litchi_core::edit::RefusalKind;
@@ -67,16 +72,20 @@ pub(super) struct TabChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TabChangeKind {
     /// New catalog position `i` holds source tab `order[i]`.
-    Reorder { order: Vec<usize> },
+    Reorder {
+        order: Vec<usize>,
+        movement: Movement,
+    },
     /// An empty worksheet inserted at `position`.
     Insert { position: usize, name: String },
-    /// The ordinary worksheet at source `position` removed.
+    /// The tab at source `position` removed.
     Remove {
         position: usize,
         name: String,
         /// Content fingerprint of the removed tab's `BoundSheet8` body and
         /// substream; the exact artifact patch is its only restoring inverse.
         fingerprint: String,
+        drawings: bool,
     },
 }
 
@@ -298,12 +307,19 @@ pub(super) struct Template {
 /// Build the candidate Workbook stream for one tab-structure change.
 pub(super) fn rewrite(
     workbook: &[u8],
-    kind: &TabChangeKind,
+    kind: &mut TabChangeKind,
     template: Option<&Template>,
 ) -> Result<Vec<u8>> {
     let repaired = crate::sheet_features::repair_legacy_index(workbook);
     let workbook = repaired.as_deref().unwrap_or(workbook);
     let (globals_end, tabs) = parse(workbook)?;
+    let mut workbook = std::borrow::Cow::Borrowed(workbook);
+    let removed = if let TabChangeKind::Remove { position, .. } = kind {
+        names::detach(&mut workbook, &tabs, *position)?
+    } else {
+        Vec::new()
+    };
+    let workbook = workbook.as_ref();
     let old_count = tabs.len();
     let mut plan: Vec<Planned<'_>> = Vec::new();
     plan.try_reserve_exact(old_count + 1)
@@ -324,9 +340,9 @@ pub(super) fn rewrite(
             state: tab.state,
         })
     };
-    let mut insert_index = None;
-    match kind {
-        TabChangeKind::Reorder { order } => {
+    let mut movement = Movement::default();
+    match &*kind {
+        TabChangeKind::Reorder { order, .. } => {
             if order.len() != old_count {
                 return Err(Error::InvalidData(
                     "tab reorder must name every catalog tab exactly once".into(),
@@ -389,7 +405,6 @@ pub(super) fn rewrite(
                     state: 0,
                 });
             }
-            insert_index = Some(*position);
         },
     }
     if plan.is_empty() || plan.len() > usize::from(u16::MAX) {
@@ -417,7 +432,12 @@ pub(super) fn rewrite(
 
     let globals = &workbook[..globals_end];
     let records = raw_records(globals)?;
-    let window_target = window_target(globals, &records, &old_to_new, &plan)?;
+    let mut windows = Vec::new();
+    let removed_windows = if let TabChangeKind::Remove { position, .. } = kind {
+        window_offsets(workbook, tabs[*position].start, WINDOW2)?
+    } else {
+        Vec::new()
+    };
     let mut output = Vec::new();
     output
         .try_reserve(workbook.len() + 512)
@@ -430,7 +450,22 @@ pub(super) fn rewrite(
     let mut sst_shift: Option<(usize, usize)> = None;
     let mut ext_sst_output = None;
     let internal_books = internal_sup_books(globals, &records)?;
+    let mut label = 0;
+    let mut omit = false;
+    let movement = match kind {
+        TabChangeKind::Reorder { movement, .. } => movement,
+        _ => &mut movement,
+    };
     for (ordinal, record) in records.iter().enumerate() {
+        if record.kind == LBL {
+            label += 1;
+            omit = removed.get(label).copied().unwrap_or(false);
+        } else if omit && !crate::sheet_features::edit::name_companion(record.kind) {
+            omit = false;
+        }
+        if omit {
+            continue;
+        }
         let original = &globals[record.start..record.end];
         let payload = record.payload(globals)?;
         let followed_by_continue = records
@@ -450,7 +485,12 @@ pub(super) fn rewrite(
                 }
             },
             WINDOW1 => {
-                let rewritten = remap_window1(payload, window_target, plan.len())?;
+                let selected = removed_windows
+                    .get(windows.len())
+                    .is_some_and(|&at| workbook[at + 1] & 2 != 0);
+                let target = window_target(payload, &old_to_new, &plan, selected)?;
+                windows.push((output.len() + 4, target));
+                let rewritten = remap_window1(payload, target, plan.len())?;
                 output.extend_from_slice(&record_bytes(WINDOW1, &rewritten)?);
             },
             RR_TAB_ID => {
@@ -482,7 +522,7 @@ pub(super) fn rewrite(
                     ));
                 }
                 let rewritten =
-                    remap_extern_sheet(payload, &internal_books, &old_to_new, insert_index)?;
+                    ranges::remap_extern_sheet(payload, &internal_books, &old_to_new, movement)?;
                 output.extend_from_slice(&record_bytes(EXTERN_SHEET, &rewritten)?);
             },
             LBL => {
@@ -508,6 +548,7 @@ pub(super) fn rewrite(
             _ => output.extend_from_slice(original),
         }
     }
+    movement.finish()?;
     if !bounds_written {
         return Err(Error::InvalidRecord {
             record_type: BOUND_SHEET,
@@ -524,9 +565,10 @@ pub(super) fn rewrite(
         ));
     }
 
+    let mut charts = crate::chart::RemovedSources::new(&movement.deleted, &internal_books);
     for (slot, planned) in plan.iter().enumerate() {
         let start = output.len();
-        output.extend_from_slice(planned.stream);
+        charts.append(&mut output, planned.stream)?;
         if planned.source.is_none()
             && let Some(sheet) = tabs.iter().find(|tab| tab.kind == 0)
         {
@@ -545,9 +587,36 @@ pub(super) fn rewrite(
             .map(|(new, old)| new - old)
             .ok_or_else(|| Error::InvalidData("substream relocation overflows".into()))?;
         adjust_index_offsets(&mut output[start..], delta)?;
-        if Some(slot) == window_target.select_new_active {
-            select_window2(&mut output[start..])?;
+        if windows
+            .iter()
+            .any(|(_, w)| w.select_new_active == Some(slot))
+        {
+            let offsets = window_offsets(&output, start, WINDOW2)?;
+            for (&offset, &(at, window)) in offsets.iter().zip(&windows) {
+                if window.select_new_active == Some(slot) {
+                    let flags = binary::read_u16_le_at(&output, offset)?;
+                    if flags & WINDOW2_SELECTED == 0 {
+                        let count = window.selected.saturating_add(1).min(plan.len() as u16);
+                        output[at + 14..at + 16].copy_from_slice(&count.to_le_bytes());
+                    }
+                    let mask = if planned.body[5] == 2 {
+                        WINDOW2_SELECTED
+                    } else {
+                        WINDOW2_SELECTED | WINDOW2_PAGED
+                    };
+                    output[offset..offset + 2].copy_from_slice(&(flags | mask).to_le_bytes());
+                }
+            }
         }
+    }
+    if let TabChangeKind::Remove {
+        position,
+        drawings: true,
+        ..
+    } = kind
+    {
+        let tab = &tabs[*position];
+        crate::sheet_features::detach_drawings(&mut output, &workbook[tab.start..tab.end])?;
     }
     Ok(output)
 }
@@ -564,20 +633,11 @@ struct WindowTarget {
 }
 
 fn window_target(
-    globals: &[u8],
-    records: &[RawRecord],
+    payload: &[u8],
     old_to_new: &[Option<usize>],
     plan: &[Planned<'_>],
+    removed_selected: bool,
 ) -> Result<WindowTarget> {
-    let Some(window) = records.iter().find(|record| record.kind == WINDOW1) else {
-        return Ok(WindowTarget {
-            active: 0,
-            first: 0,
-            selected: 1,
-            select_new_active: None,
-        });
-    };
-    let payload = window.payload(globals)?;
     if payload.len() != 18 {
         return Err(Error::InvalidRecord {
             record_type: WINDOW1,
@@ -591,21 +651,25 @@ fn window_target(
     let old_active = usize::from(binary::read_u16_le_at(payload, 10)?);
     let old_first = usize::from(binary::read_u16_le_at(payload, 12)?);
     let old_selected = binary::read_u16_le_at(payload, 14)?;
-    let (active, select_new_active, selected) = match old_to_new.get(old_active).copied().flatten()
-    {
-        Some(active) => (active, None, old_selected),
-        None => (first_visible, Some(first_visible), 1),
+    let selected = old_selected.saturating_sub(u16::from(removed_selected));
+    let (active, select_new_active) = match old_to_new.get(old_active).copied().flatten() {
+        Some(active) => (active, None),
+        None => {
+            let next = (old_active..plan.len())
+                .find(|&i| plan[i].state == 0)
+                .or_else(|| plan.iter().rposition(|tab| tab.state == 0))
+                .unwrap_or(first_visible);
+            (next, Some(next))
+        },
     };
     let first = old_to_new
         .get(old_first)
         .copied()
         .flatten()
-        .unwrap_or(0)
+        .unwrap_or(first_visible)
         .min(active);
-    let selected = selected.clamp(
-        1,
-        u16::try_from(plan.len()).map_err(|_error| Error::InvalidData("tab count".into()))?,
-    );
+    let selected = selected
+        .min(u16::try_from(plan.len()).map_err(|_error| Error::InvalidData("tab count".into()))?);
     Ok(WindowTarget {
         active,
         first,
@@ -626,7 +690,7 @@ fn remap_window1(payload: &[u8], target: WindowTarget, count: usize) -> Result<V
     }
     output[10..12].copy_from_slice(&to_u16(target.active)?.to_le_bytes());
     output[12..14].copy_from_slice(&to_u16(target.first)?.to_le_bytes());
-    output[14..16].copy_from_slice(&target.selected.to_le_bytes());
+    output[14..16].copy_from_slice(&target.selected.max(1).to_le_bytes());
     Ok(output)
 }
 
@@ -677,82 +741,6 @@ fn internal_sup_books(globals: &[u8], records: &[RawRecord]) -> Result<Vec<u16>>
     Ok(internal)
 }
 
-fn remap_extern_sheet(
-    payload: &[u8],
-    internal: &[u16],
-    old_to_new: &[Option<usize>],
-    insert_index: Option<usize>,
-) -> Result<Vec<u8>> {
-    if payload.len() < 2 {
-        return Err(Error::InvalidRecord {
-            record_type: EXTERN_SHEET,
-            message: "ExternSheet is truncated".into(),
-        });
-    }
-    let count = usize::from(binary::read_u16_le_at(payload, 0)?);
-    if payload.len() != 2 + count * 6 {
-        return Err(Error::InvalidRecord {
-            record_type: EXTERN_SHEET,
-            message: "ExternSheet count does not match its payload".into(),
-        });
-    }
-    let mut output = payload.to_vec();
-    for index in 0..count {
-        let offset = 2 + index * 6;
-        if !internal.contains(&binary::read_u16_le_at(payload, offset)?) {
-            continue;
-        }
-        let first = binary::read_u16_le_at(payload, offset + 2)?;
-        let last = binary::read_u16_le_at(payload, offset + 4)?;
-        // 0xFFFE addresses the workbook and 0xFFFF a deleted reference.
-        if matches!(first, 0xfffe | 0xffff) || matches!(last, 0xfffe | 0xffff) {
-            continue;
-        }
-        let first = usize::from(first);
-        let last = usize::from(last);
-        if first > last || last >= old_to_new.len() {
-            return Err(Error::InvalidRecord {
-                record_type: EXTERN_SHEET,
-                message: "internal ExternSheet range is invalid".into(),
-            });
-        }
-        if insert_index.is_some_and(|insert| first < insert && insert <= last) {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "a worksheet cannot be inserted inside an existing 3-D reference range",
-            ));
-        }
-        let mut minimum = usize::MAX;
-        let mut maximum = 0;
-        for mapped in &old_to_new[first..=last] {
-            let new = mapped.ok_or_else(|| {
-                Error::refused(
-                    RefusalKind::UnsupportedOperation,
-                    "edit cells",
-                    "a formula or name still references the removed tab",
-                )
-            })?;
-            minimum = minimum.min(new);
-            maximum = maximum.max(new);
-        }
-        if maximum - minimum != last - first {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "the tab order would make a 3-D reference range noncontiguous",
-            ));
-        }
-        let to_u16 = |value: usize| {
-            u16::try_from(value)
-                .map_err(|_error| Error::InvalidData("ExternSheet tab exceeds u16".into()))
-        };
-        output[offset + 2..offset + 4].copy_from_slice(&to_u16(minimum)?.to_le_bytes());
-        output[offset + 4..offset + 6].copy_from_slice(&to_u16(maximum)?.to_le_bytes());
-    }
-    Ok(output)
-}
-
 fn remap_lbl(payload: &mut [u8], old_to_new: &[Option<usize>]) -> Result<()> {
     if payload.len() < 10 {
         return Err(Error::InvalidRecord {
@@ -766,17 +754,11 @@ fn remap_lbl(payload: &mut [u8], old_to_new: &[Option<usize>]) -> Result<()> {
     }
     let new = old_to_new
         .get(scope - 1)
-        .copied()
-        .flatten()
-        .ok_or_else(|| {
-            Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit cells",
-                "the removed tab owns a sheet-scoped name",
-            )
-        })?;
-    let scope = u16::try_from(new + 1)
-        .map_err(|_error| Error::InvalidData("Lbl tab scope exceeds u16".into()))?;
+        .ok_or_else(|| Error::InvalidData("Lbl tab scope is out of range".into()))?;
+    // Unused local names were omitted. A local name that still has
+    // readers becomes a workbook name, retaining its original formula.
+    let scope = u16::try_from(new.map_or(0, |i| i + 1))
+        .map_err(|_| Error::InvalidData("Lbl tab scope exceeds u16".into()))?;
     payload[8..10].copy_from_slice(&scope.to_le_bytes());
     Ok(())
 }
@@ -872,19 +854,8 @@ fn window2_flags(stream: &mut [u8], set: u16, clear: u16) -> Result<()> {
     Ok(())
 }
 
-fn select_window2(stream: &mut [u8]) -> Result<()> {
-    window2_flags(stream, WINDOW2_SELECTED | WINDOW2_PAGED, 0)
-}
-
 /// Refuse removing a tab whose dependencies this rewrite cannot close.
-pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Result<()> {
-    if tab.kind != 0 {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "only ordinary worksheet tabs can be removed",
-        ));
-    }
+pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Result<bool> {
     let stream = &workbook[tab.start..tab.end];
     let records = raw_records_until_eof(stream)?;
     let substream = records
@@ -894,21 +865,21 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
         .transpose()?
         .map(|payload| binary::read_u16_le_at(payload, 2))
         .transpose()?;
-    if substream != Some(WORKSHEET_SUBSTREAM) {
+    if !matches!(
+        (tab.kind, substream),
+        (0, Some(WORKSHEET_SUBSTREAM)) | (2, Some(0x0020))
+    ) {
         return Err(Error::refused(
             RefusalKind::UnsupportedOperation,
             "edit cells",
-            "only ordinary worksheet tabs can be removed",
+            "remove this type of sheet in Excel",
         ));
     }
-    if records
-        .iter()
-        .any(|record| matches!(record.kind, MSO_DRAWING | OBJ | SX_VIEW))
-    {
+    if records.iter().any(|record| record.kind == SX_VIEW) {
         return Err(Error::refused(
             RefusalKind::UnsupportedTarget,
             "edit cells",
-            "worksheet removal cannot close drawing or pivot record",
+            "the sheet owns a pivot table. Remove the pivot table in Excel first",
         ));
     }
     // Pivot data connections name their source sheet by text anywhere in the
@@ -928,11 +899,11 @@ pub(super) fn certify_removal(workbook: &[u8], catalog: &[Tab], tab: &Tab) -> Re
             return Err(Error::refused(
                 RefusalKind::UnsupportedTarget,
                 "edit cells",
-                "worksheet removal cannot close pivot data connection record",
+                "the workbook contains a pivot data connection. Remove the sheet in Excel",
             ));
         }
     }
-    Ok(())
+    Ok(records.iter().any(|r| matches!(r.kind, MSO_DRAWING | OBJ)))
 }
 
 /// Prepare an empty worksheet substream from a freshly authored workbook.

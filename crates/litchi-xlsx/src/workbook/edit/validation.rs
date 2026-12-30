@@ -218,6 +218,7 @@ pub(super) struct MoveIntent {
 
 #[derive(Debug, Clone)]
 pub(super) struct OrderPlan {
+    pub(super) swap: bool,
     pub(super) positions: Vec<usize>,
     pub(super) moves: Vec<MoveIntent>,
 }

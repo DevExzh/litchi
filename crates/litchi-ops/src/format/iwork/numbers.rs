@@ -1038,6 +1038,8 @@ fn targets<'f>(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Targets<'f>> {
+    let named = crate::path::resolve::sheet_target(&super::Nav::<Numbers>::new(file), target)?;
+    let target = named.as_ref().unwrap_or(target);
     match resolve::<Numbers>(file, target, limits.max_expanded_targets()) {
         Ok(nodes) => Ok(Targets::Nodes(nodes)),
         Err(error) if error.code() == Code::PathNotFound => {
