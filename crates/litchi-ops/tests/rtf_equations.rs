@@ -310,3 +310,19 @@ fn a_nested_equation_is_not_a_corrupt_outer_cell() {
     assert!(err.to_string().contains("equation"), "{err}");
     assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
 }
+
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+#[test]
+fn markdown_orders_math_with_fields_and_notes_at_the_same_offset() {
+    let source = br"{\rtf1 A{\mmath{\mr x}}{\field{\*\fldinst REF mark}{\fldrslt z}}{\mmath{\mr y}}{\footnote abc}{\mmath{\mr w}}B}";
+    let (output, warnings) = open_bytes(source.as_slice())
+        .unwrap()
+        .export_markdown_with_warnings(&Default::default(), &Default::default())
+        .unwrap();
+    assert!(warnings.is_empty());
+    assert!(
+        output.text.starts_with(r"A\(x\)z\(y\)[^fn-1]\(w\)B"),
+        "{}",
+        output.text
+    );
+}

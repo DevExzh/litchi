@@ -530,15 +530,15 @@ impl crate::Package {
         self.raw().text_provenance().equations.len()
     }
 
-    /// Byte offset of an equation in the main paragraph text, excluding
+    /// Byte offset and math zone index in the main paragraph text, excluding
     /// table cells, field results, opaque equations and separate stories.
     #[must_use]
-    pub fn equation_body_offset(&self, index: usize) -> Option<usize> {
+    pub fn equation_body_anchor(&self, index: usize) -> Option<(usize, usize)> {
         let ZoneSource::Body(zone) = self.raw().text_provenance().equations.get(index)?.source
         else {
             return None;
         };
-        Some(self.raw().math_zones().get(zone)?.position)
+        Some((self.raw().math_zones().get(zone)?.position, zone))
     }
 
     /// Decoded native math destination at a zero-based source index.
