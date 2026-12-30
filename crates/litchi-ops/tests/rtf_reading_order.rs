@@ -86,3 +86,62 @@ fn line_before_a_row_stays_before_its_text() {
     let file = open_bytes(input.into_bytes()).unwrap();
     assert_eq!(file.view(Mode::Text).unwrap(), "First\n\nNext\nEnd\n");
 }
+
+#[test]
+fn nested_cells_stay_between_the_surrounding_text() {
+    let input = concat!(
+        r"{\rtf1\ansi Start\par\trowd\cellx5000\pard\intbl\itap1 Outer\par",
+        r"{\pard\intbl\itap2 Inner\nestcell}{\*\nesttableprops\itap2\trowd\cellx800\nestrow}",
+        r"{\nonesttables\par}\pard\intbl\itap1 Last\cell\row\pard Finish\par}",
+    );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let text = file.view(Mode::Text).unwrap();
+    assert_eq!(
+        text.split_whitespace().collect::<Vec<_>>(),
+        ["Start", "Outer", "Inner", "Last", "Finish"]
+    );
+}
+
+#[test]
+fn story_text_stays_with_its_owner() {
+    let input = format!(
+        concat!(
+            r"{{\rtf1\ansi{{\header Top\par {}\pard North\par}}",
+            r"{{\footer Bottom\par {}\pard South\par}}",
+            r"Start{{\super\chftn{{\footnote\pard\plain\chftn Note\par {}\pard EndNote\par}}}}\par",
+            r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt Box\par {}\pard BoxEnd\par}}}}}}",
+            r"{}\pard Finish\par}}",
+        ),
+        row("Head"),
+        row("Foot"),
+        row("NoteCell"),
+        row("BoxCell"),
+        row("Main")
+    );
+    let file = open_bytes(input.into_bytes()).unwrap();
+    for (path, before, cell, after) in [
+        ("/header[1]", "Top", "Head", "North"),
+        ("/footer[1]", "Bottom", "Foot", "South"),
+        ("/footnote[1]", "Note", "NoteCell", "EndNote"),
+        ("/body/textbox[1]", "Box", "BoxCell", "BoxEnd"),
+    ] {
+        let text = file
+            .get(path)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned();
+        assert!(
+            text.find(before).unwrap() < text.find(cell).unwrap()
+                && text.find(cell).unwrap() < text.find(after).unwrap()
+        );
+        assert_eq!(text.matches(cell).count(), 1);
+    }
+    let text = file.view(Mode::Text).unwrap();
+    assert_eq!(
+        text.split_whitespace().collect::<Vec<_>>(),
+        ["Start", "Main", "Finish"]
+    );
+}

@@ -11,8 +11,9 @@ DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
 ## The document view
 
 The document view lists paragraphs and tables through `elements()`.
-DOC, DOCX and ODT keep them in body order. RTF and [Pages](iwork.md) list
-paragraphs first, then tables. The same ordering applies to `/body` in RTF.
+DOC, DOCX, RTF and ODT keep them in body order. RTF numbers paragraphs and
+tables independently, so the first table is always `/body/tbl[1]`.
+[Pages](iwork.md) lists paragraphs first, then tables.
 Runs carry their direct formatting.
 
 ```rust
