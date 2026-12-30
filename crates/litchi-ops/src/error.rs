@@ -1979,6 +1979,7 @@ impl Classify for litchi_pptx::Error {
             Self::PatchConflict => Class::of(Code::InvalidInput),
             // Every well-formed refusal is classified by its shared kind;
             // operation and reason remain content-free diagnostics only.
+            Self::ReferencedZoom { .. } => Class::of(Code::UnsupportedType),
             Self::Refused(refusal) => refusal.classify(),
             Self::UnsupportedOpenPolicy { .. } => Class::of(Code::InvalidArgument),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
@@ -3436,6 +3437,11 @@ impl From<litchi_xlsb::package::PackageError> for Error {
     fn from(error: litchi_xlsb::package::PackageError) -> Self {
         let class = error.classify();
         let message = match &error {
+            litchi_xlsb::package::PackageError::Refused(reason)
+                if reason.operation() == "remove_sheet" =>
+            {
+                Cow::Borrowed(reason.reason())
+            },
             litchi_xlsb::package::PackageError::Sparkline(
                 litchi_xlsb::sparkline::Error::Limit { .. }
                 | litchi_xlsb::sparkline::Error::UnsupportedPlacement,

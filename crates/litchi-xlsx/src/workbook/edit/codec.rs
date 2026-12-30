@@ -86,6 +86,28 @@ pub(super) fn reference_part_named(partname: &PackURI, content_type: &str) -> bo
         || content_type == litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES
 }
 
+/// Keep deferred themes, drawing styles, calculation chains and other
+/// non-formula payloads compressed when only the tab order changes.
+pub(super) fn sheet_range_part(uri: &PackURI, content_type: &str) -> bool {
+    use litchi_opc::constants::content_type as ct;
+    match content_type {
+        ct::SML_WORKSHEET
+        | ct::SML_TABLE
+        | ct::SML_PIVOT_CACHE_DEFINITION
+        | ct::SML_PIVOT_TABLE
+        | ct::DML_CHART
+        | ct::DML_CHARTSHAPES
+        | "application/vnd.ms-office.chartex+xml"
+        | "application/vnd.ms-excel.macrosheet+xml"
+        | "application/vnd.ms-excel.intlmacrosheet+xml"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.dialogsheet+xml"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml" => true,
+        // Some producers leave XML parts with only a default content type.
+        "application/xml" | "text/xml" => reference_part_named(uri, content_type),
+        _ => false,
+    }
+}
+
 pub(super) fn removal_reference_part(part: &dyn Part) -> bool {
     let uri = part.partname().as_str();
     if uri.starts_with("/xl/externalLinks/")
