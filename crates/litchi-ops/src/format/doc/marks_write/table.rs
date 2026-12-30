@@ -2,6 +2,7 @@
 
 mod add;
 pub(in crate::format::doc) mod cells;
+pub(in crate::format::doc) mod moves;
 pub(in crate::format::doc) mod rows;
 pub(super) use add::add;
 

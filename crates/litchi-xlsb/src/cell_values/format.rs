@@ -614,11 +614,18 @@ fn patch_fill(fill: &mut Vec<u8>, format: &Format) -> Result<()> {
         if format.fill_pattern == Some(None) {
             fill[..4].fill(0);
         }
-        if let Some(fg) = format.fill {
-            patch_color(field(fill, 4..12, "BrtFill")?, fg);
-        }
-        if let Some(bg) = format.fill_bg {
-            patch_color(field(fill, 12..20, "BrtFill")?, bg);
+        for (range, color) in [(4..12, format.fill), (12..20, format.fill_bg)] {
+            if let Some(color) = color {
+                let bytes = field(fill, range, "BrtFill")?;
+                // Excel can set fValidRGB on an automatic color. Preserve
+                // that encoding if there is no tint to clear.
+                let automatic = bytes[0] >> 1 == 0 && bytes[2..4] == [0, 0];
+                // Only a direct RGB color is authored on a no-pattern fill.
+                let unused = pattern == 0 && bytes[0] != 0x05;
+                if color.is_some() || (!automatic && !unused) {
+                    patch_color(bytes, color);
+                }
+            }
         }
     }
     Ok(())
@@ -630,10 +637,13 @@ fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
     }
     if format.changes_diagonal() {
         if let Some(style) = format.diagonal {
-            border[41] = super::resources::border_style_bits(style);
             if style == BorderStyle::None {
                 border[0] &= !3;
-                border[41..51].fill(0);
+                if border[41] != 0 {
+                    border[41..51].fill(0);
+                }
+            } else {
+                border[41] = super::resources::border_style_bits(style);
             }
         }
         for (flag, set) in [(1, format.diagonal_down), (2, format.diagonal_up)] {
@@ -648,7 +658,9 @@ fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
                 "a diagonal color or direction requires a diagonal line",
             ));
         }
-        if let Some(color) = format.diagonal_color {
+        if let Some(color) = format.diagonal_color
+            && border[41] != 0
+        {
             patch_color(&mut border[43..51], color);
         }
     }
@@ -668,7 +680,9 @@ fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
                 side[1] = 0;
                 side[2..10].copy_from_slice(&color_bytes(line.color));
             },
-            Some(_) | None => side.copy_from_slice(&[0; 10]),
+            // An absent side may already carry Excel's automatic color.
+            _ if side[0] != 0 => side.fill(0),
+            _ => {},
         }
     }
     Ok(())
@@ -923,4 +937,21 @@ pub(super) fn restyle(
         limits,
     )?;
     Ok(u32::from(index))
+}
+
+#[test]
+fn clearing_an_automatic_pattern_color_preserves_excels_encoding() -> Result<()> {
+    let mut fill = vec![0; 68];
+    fill[0] = 15; // lightGrid
+    // Excel sets fValidRGB even on an automatic pattern color.
+    fill[4] = 1;
+    fill[12..20].copy_from_slice(&color_bytes(Some(0xFF00_FF00)));
+    let original = fill.clone();
+    let reset = Format {
+        fill: Some(None),
+        ..Format::default()
+    };
+    patch_fill(&mut fill, &reset)?;
+    assert_eq!(fill, original);
+    Ok(())
 }
