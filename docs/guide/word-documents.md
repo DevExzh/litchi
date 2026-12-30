@@ -175,10 +175,14 @@ litchi set report.rtf '/body/p[2]/r[1]' --prop text=Summary --prop bold=true
 litchi move report.rtf '/body/p[2]/r[2]' --index 0
 ```
 
-Setting paragraph text keeps inline objects at the start or end of the
-paragraph. If a field, picture or note sits between the words you want
-to replace, set the runs on each side separately. Body edits preserve
-the transport of compressed RTF documents. Cell, header and note text
+When a picture, field, numbered note or bookmark lies between runs, setting
+paragraph text fills each run up to its original character count. The last
+run takes the rest. Replacing `EastWest` with `BlueGreen` keeps a
+picture after the fourth character, between `Blue` and `Green`. For a custom
+note mark, edit the runs on each side separately.
+
+Body edits preserve the transport of compressed RTF documents.
+Cell, header and note text
 can span several character formatting groups. Replacement text takes
 the first group's formatting.
 

@@ -642,3 +642,103 @@ fn ungrouped_entry_controls_do_not_capture_body_runs() {
         assert_eq!(text(&next, "/body/p[3]"), "New");
     }
 }
+
+#[test]
+fn paragraph_text_keeps_inline_anchors_at_character_offsets() {
+    let picture = r"{\pict\pngblip 89504e47}";
+    let note = r"{\super\chftn{\footnote\pard\plain\chftn original}}";
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt 42}}";
+    let source = format!(
+        r"{{\rtf1\ansi\pard {{\b \u233?}}{picture}bc{note}d{field}{{\*\bkmkstart tag}}ef{{\*\bkmkend tag}}g\par Next\par}}"
+    );
+    let file = open_bytes(source.as_bytes()).unwrap();
+    let path = "/body/p[1]";
+    let same = file.set(path, wire_props! {"text"=>"ébcdefg"}).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), source.as_bytes());
+    let commands = batch::from_bytes(
+        br#"[{"command":"set","path":"/body/p[1]","props":{"text":"ABCDEFGH"}},
+             {"command":"set","path":"/body/p[1]","props":{"text":"ABCDEFGH"}}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(&commands, mode).unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        let raw = std::str::from_utf8(&bytes).unwrap();
+        let mut rest = raw;
+        for part in [
+            "A}",
+            picture,
+            "BC}",
+            note,
+            "D}",
+            field,
+            r"{\*\bkmkstart tag}",
+            "EF}",
+            r"{\*\bkmkend tag}",
+            "GH}",
+            r"\par Next\par",
+        ] {
+            rest = rest
+                .split_once(part)
+                .unwrap_or_else(|| panic!("{part} in {raw}"))
+                .1;
+        }
+        let opened = open_bytes(bytes).unwrap();
+        assert_eq!(text(&opened, path), "ABCDEFGH");
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(&opened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source.as_bytes()
+        );
+    }
+    let short = file.set(path, wire_props! {"text"=>"短"}).unwrap();
+    assert_eq!(text(&short, path), "短");
+    let raw = String::from_utf8(short.to_bytes().unwrap()).unwrap();
+    for part in [picture, note, field] {
+        assert!(raw.contains(part), "{raw}");
+    }
+}
+
+#[test]
+fn custom_note_warnings_keep_the_other_property() {
+    use litchi_ops::{
+        BatchItem, Code, ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let source = include_bytes!("../../../test-data/rtf/repeated-deftab.rtf");
+    let file = open_bytes(source.as_slice()).unwrap();
+    let expected = file
+        .set("/body/p[1]", wire_props! {"align"=>"right"})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for props in [
+        wire_props! {"TeXt"=>"New", "align"=>"right"},
+        wire_props! {"align"=>"right", "TeXt"=>"New"},
+    ] {
+        let mut cmd = BatchItem::new("set");
+        cmd.path = Some("/body/p[1]".into());
+        cmd.props = Some(litchi_ops::Props::from_props(props).unwrap());
+        let err = file.apply(&cmd).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert!(err.message().contains("note"));
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let once = file.apply_with(&cmd, &warn).unwrap();
+        assert_eq!(once.value().warnings[0].property_wire(), Some("TeXt"));
+        assert_eq!(once.file().to_bytes().unwrap(), expected);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = file.batch_with([&cmd], &warn.mode(mode)).unwrap();
+            let ItemResult::Applied(item) = &result.value()[0] else {
+                panic!("missing edit")
+            };
+            assert_eq!(item.warnings[0].property_wire(), Some("TeXt"));
+            assert_eq!(result.file().to_bytes().unwrap(), expected);
+        }
+    }
+}

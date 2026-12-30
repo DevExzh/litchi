@@ -1697,7 +1697,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 21] = [
         "paragraph",
         "native-source-closure",
         RICH_PARAGRAPH,
-        "Paragraph text cannot be replaced across an inline object, so edit the runs on each side separately.",
+        "A custom note reference can be part of the paragraph text, so edit the runs on each side of the note separately.",
     ),
     operation_gap(
         crate::Code::UnsupportedCapability,

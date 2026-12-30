@@ -38,6 +38,7 @@
 //! table row; every section must read back with its properties and headers
 //! unchanged.
 
+mod anchors;
 pub(super) mod appearance;
 mod control_names;
 mod controls;
@@ -321,10 +322,9 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
 ///
 /// The paragraph's segment keeps every control word, every destination
 /// (generated list markers, bookmarks, fields, pictures) and every
-/// formatting group; only its visible text changes: the replacement takes
-/// the place of the first text token, in that token's character formatting,
-/// and the paragraph's other text tokens are removed. Every byte outside the
-/// segment is copied verbatim. The candidate is reparsed and must read back
+/// formatting group. Text spanning an inline object fills the original runs
+/// in order. Otherwise the first visible token takes the replacement.
+/// Every byte outside the segment is copied verbatim. The result must read back
 /// with the new text, every other paragraph, table and section unchanged,
 /// and no anchored content lost.
 pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Commit, Error> {
@@ -387,8 +387,14 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
     // leaves it visible and outside any tracked change; later runs are
     // tried in turn.
     let mut refusal = None;
-    for placement in plan.placements.iter().take(MAX_TEXT_PLACEMENTS) {
-        let bytes = build_segment_text(source_bytes, &plan, placement, after);
+    let anchored = plan.anchors.crossed != 0;
+    let attempts = if anchored { 1 } else { MAX_TEXT_PLACEMENTS };
+    for placement in plan.placements.iter().take(attempts) {
+        let bytes = if anchored {
+            plan.anchors.replace(&source, position, &plan, after)?
+        } else {
+            build_segment_text(source_bytes, &plan, placement, after)
+        };
         let attempt = Package::from_bytes_with_options(&bytes, source.options())
             .map_err(|_error| {
                 Error::unsupported_source("the edited paragraph segment does not parse as RTF")
@@ -2122,38 +2128,9 @@ fn encode_body_text(text: &str, output: &mut String) {
     }
 }
 
-/// Whether the group whose `{` precedes `after` shows content of its own
-/// in the paragraph: a field result, a picture, an object, a shape or
-/// drawing, or a note or comment anchor.
-fn holds_visible_content(after: &[u8]) -> bool {
-    let after = after.trim_ascii_start();
-    let Some(rest) = after.strip_prefix(b"\\") else {
-        return false;
-    };
-    let rest = rest.strip_prefix(b"*\\").unwrap_or(rest);
-    let word: Vec<u8> = rest
-        .iter()
-        .take_while(|byte| byte.is_ascii_alphabetic())
-        .copied()
-        .collect();
-    matches!(
-        word.as_slice(),
-        b"field"
-            | b"pict"
-            | b"object"
-            | b"shp"
-            | b"shpgrp"
-            | b"shppict"
-            | b"nonshppict"
-            | b"do"
-            | b"footnote"
-            | b"annotation"
-            | b"atnid"
-    )
-}
-
 /// Where a paragraph's new text may go, and the text it replaces.
 struct SegmentPlan {
+    anchors: anchors::Anchors,
     has_entry: bool,
     /// The visible text tokens and text-producing controls to remove.
     deletions: Vec<Range<usize>>,
@@ -2200,7 +2177,7 @@ fn plan_segment_text(
     let mut deletions: Vec<Range<usize>> = Vec::new();
     let mut placements = Vec::new();
     let mut last_par = None;
-    let mut trailing_object = false;
+    let mut anchors = anchors::Anchors::default();
     let mut previous: Option<(usize, &Range<usize>)> = None;
     for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         if span.start < range.start {
@@ -2214,10 +2191,8 @@ fn plan_segment_text(
         let visible = match token {
             Token::OpenBrace => {
                 let after = bytes.get(span.end..).unwrap_or_default();
-                // An object at either edge has an unambiguous place.
-                // Never move an intervening object to one end of the text.
-                if !inside_kept && !deletions.is_empty() && holds_visible_content(after) {
-                    trailing_object = true;
+                if !inside_kept && !deletions.is_empty() {
+                    anchors.group(span.start, after);
                 }
                 let trimmed = after.trim_ascii_start();
                 kept.push(
@@ -2250,8 +2225,13 @@ fn plan_segment_text(
                 false
             },
             // A line break is part of the replaced text.
-            Token::Control(ControlWord::Line) if !trailing_object => {
+            Token::Control(ControlWord::Line) => {
+                anchors.text();
                 deletions.push(span.clone());
+                false
+            },
+            Token::Control(ControlWord::FootnoteNumber(_)) => {
+                anchors.numbered_note = true;
                 false
             },
             Token::Control(control) => {
@@ -2260,16 +2240,8 @@ fn plan_segment_text(
             },
             Token::Binary(_) => false,
         };
-        if trailing_object
-            && (visible || (!inside_kept && matches!(token, Token::Control(ControlWord::Line))))
-        {
-            return Err(Error::Refused(super::Refusal::new(
-                super::RefusalKind::UnsupportedProperty,
-                "text",
-                "the paragraph text crosses an inline object, set the runs on each side separately",
-            )));
-        }
         if visible {
+            anchors.text();
             placements.push(Placement {
                 offset: span.start,
                 needs_delimiter: needs_delimiter(previous),
@@ -2278,7 +2250,7 @@ fn plan_segment_text(
         }
         previous = Some((index, span));
     }
-    if !trailing_object {
+    if !anchors.trailing() {
         placements.extend(last_par);
     }
     if placements.is_empty() {
@@ -2287,6 +2259,7 @@ fn plan_segment_text(
         ));
     }
     Ok(SegmentPlan {
+        anchors,
         has_entry,
         deletions,
         placements,
