@@ -9,6 +9,8 @@ use litchi_opc::{OpcPackage, PackURI};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 
+type AttachmentDump = Result<(Props<'static>, Vec<&'static str>), &'static str>;
+
 impl Node<'_> {
     pub(crate) fn dump_objects(
         &self,
@@ -82,7 +84,7 @@ impl Node<'_> {
         media: &mut HashSet<String>,
         bytes: &mut usize,
         shapes: &mut HashSet<u32>,
-        add: &mut dyn FnMut(usize, Props<'static>, Vec<&'static str>),
+        add: &mut dyn FnMut(usize, AttachmentDump),
     ) -> Option<usize> {
         use super::super::feature_write::ole;
         use litchi_xlsx::ole_objects::embedded::Part;
@@ -131,7 +133,7 @@ impl Node<'_> {
                     .with(Key::wire("src"), src)
                     .with(Key::wire("oleKind"), kind)
                     .with(Key::wire("embedExt"), content.name.ext().to_owned());
-                let mut skipped = omitted_properties(&item.object);
+                let mut skipped = omitted_properties(&item);
                 if protected {
                     if program != "Package" {
                         skipped.push("progId");
@@ -150,7 +152,9 @@ impl Node<'_> {
                 Some((props, skipped))
             })();
             if let Some((props, skipped)) = props {
-                add(position + 1, props, skipped);
+                add(position + 1, Ok((props, skipped)));
+            } else if item.content.is_some() && item.preview.is_none() {
+                add(position + 1, Err("its preview is missing or unresolved"));
             } else {
                 omitted += 1;
             }
@@ -207,8 +211,9 @@ impl Node<'_> {
 
 // Keep the file when add cannot reproduce every worksheet attribute.
 // Compare explicit values with the ones the new worksheet entry writes.
-fn omitted_properties(object: &litchi_xlsx::ole_objects::OleObject) -> Vec<&'static str> {
+fn omitted_properties(item: &litchi_xlsx::ole_objects::embedded::Attachment) -> Vec<&'static str> {
     use litchi_xlsx::ole_objects::Aspect;
+    let object = &item.object;
     let mut names = Vec::new();
     let mut note = |name, skip| {
         if skip {
@@ -232,12 +237,13 @@ fn omitted_properties(object: &litchi_xlsx::ole_objects::OleObject) -> Vec<&'sta
         note("dde", p.dde.is_some());
         note("moveWithCells", p.anchor.move_with_cells != Some(true));
         note("sizeWithCells", p.anchor.size_with_cells == Some(true));
-        if [p.anchor.from, p.anchor.to]
+    }
+    if let Some(anchor) = &item.anchor
+        && [anchor.from, anchor.to]
             .iter()
             .any(|m| m.column_offset != 0 || m.row_offset != 0)
-        {
-            names.push("anchor offsets");
-        }
+    {
+        names.push("anchor offsets");
     }
     names
 }

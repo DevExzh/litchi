@@ -827,7 +827,9 @@ pub(super) fn new_paragraph_with_list(
                         Ok(())
                     })
                 },
-                (Access::Add(_), None) => prepare_run_entry(entry, value, &mut run, &mut has_run),
+                (Access::Add(_) | Access::SetAndAdd(Setter::Insertion(_)), None) => {
+                    prepare_run_entry(entry, value, &mut run, &mut has_run)
+                },
                 (Access::SetAndAdd(setter), None) if setter.paragraph_run() => {
                     prepare_run_entry(entry, value, &mut run, &mut has_run)
                 },
@@ -931,7 +933,7 @@ fn prepare_run_entry(
     has_run: &mut bool,
 ) -> Result<()> {
     // Direct body additions have already consumed the revision metadata.
-    if matches!(entry.access, Access::Add(Setter::Insertion(_))) {
+    if matches!(entry.access, Access::SetAndAdd(Setter::Insertion(_))) {
         return Err(Error::new(
             Code::UnsupportedProperty,
             "tracked additions require a paragraph in /body or a run in a direct body paragraph outside hyperlinks and smart tags",

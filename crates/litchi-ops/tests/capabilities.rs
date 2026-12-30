@@ -332,7 +332,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name(),
                     "revision.author" | "revision.date" | "revision.id" | "revision.type"
                 ) {
-                    assert!(property.add() && !property.set() && !property.get());
+                    assert!(property.add() && property.set() && !property.get());
                 } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
@@ -2040,12 +2040,12 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(operations.set, "PPT {name} setter");
         assert_eq!(
             operations.add,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} insertion"
         );
         assert_eq!(
             operations.remove,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} removal"
         );
     }

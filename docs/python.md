@@ -92,6 +92,29 @@ three: the `File` holds its single-file form, and `save()` writes it back as
 a directory. The family classes below read iWork inputs through the same
 `File`.
 
+## Saving pictures and embedded files
+
+`File.extract(target, output, overwrite=False, max_bytes=None)` accepts a
+node path for one file or a selector for a directory. The result is a dict.
+Each saved node has a string path. Skips and a stopping error identify
+the node and give a code and reason. A selector with no matches raises
+an exception. Only raise the 512 MiB total limit for trusted files.
+
+```python
+import litchi_py
+
+with litchi_py.open("document.docx") as doc:
+    report = doc.extract("picture", "images")
+    for saved in report["saved"]:
+        print(saved["node"], saved["path"])
+    for skipped in report["skipped"]:
+        print(skipped["node"], skipped["reason"])
+    if report["stopped"]:
+        print(report["stopped"]["reason"])
+```
+
+See [supported nodes and file names](guide/reading.md#saving-pictures-and-embedded-files).
+
 ## Editing
 
 A `File` never changes: every write verb returns a new `File`, and the old one
@@ -438,6 +461,10 @@ with open("presentation.pptx", "rb") as f:
 - **`File.add(parent, type, props=None, index=, after=, before=)`**: Add an element of an `ElementKind`; returns `(File, Path)`
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`
+- For tracked DOCX removal, use `File.batch` or `File.apply`. The
+  `File.remove` and `Edit.remove` methods take only the target.
+  For example, `doc.apply({"command": "remove", "path": "/body/p[1]", "props": {"revision.author": "Ada"}}).file`
+  marks the first body paragraph for deletion.
 - **`File.edit(fn=None)`**: A transaction: an `Edit` (a context manager), or run `fn(edit)` and return its `Commit`
 - Use `deck.add("/", from_="/slide[1]", props={"name": "Summary"})` to copy
   a PPTX slide. Both `File.add` and `Edit.add` also accept a top-level
