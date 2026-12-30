@@ -116,3 +116,23 @@ fn replay_uses_the_same_adjustment_as_ungroup() {
         }
     }
 }
+
+#[test]
+fn curved_arrow_second_handle_uses_the_rounded_first_handle() {
+    let source = stretched(104, vec![])
+        .set("/slide[1]/group[1]", Props::from_wire([("width", "378pt")]))
+        .unwrap();
+    let promoted = source
+        .set(
+            "/slide[1]/group[1]",
+            Props::from_wire([("ungroup", "true")]),
+        )
+        .unwrap();
+    assert_eq!(adjustment(&promoted, false, 0), Some(17486));
+    assert_eq!(adjustment(&promoted, false, 1), Some(20572));
+    let copy = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .batch(source.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(adjustment(copy.file(), true, 1), Some(20572));
+}

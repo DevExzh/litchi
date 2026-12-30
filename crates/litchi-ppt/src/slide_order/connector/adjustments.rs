@@ -117,12 +117,21 @@ impl DrawingChange {
             if short <= 0. || new <= 0. {
                 return Err(unsupported());
             }
+            let mut center_shift = 0.;
             for &(slot, axis, origin, default) in rules {
                 let value = &mut values[usize::from(slot)];
                 let old = value.unwrap_or(origin + default);
                 let factor = new / (short * scale[axis]);
-                let adjusted =
-                    (f64::from(origin) + (f64::from(old) - f64::from(origin)) * factor).round();
+                // A curved arrow's second handle measures from the
+                // halfway point between its rounded first handle and
+                // the far edge. Carry that centre shift before rounding.
+                let exact = f64::from(origin) + (f64::from(old) - f64::from(origin)) * factor;
+                let adjusted = (exact + center_shift).round();
+                center_shift = if matches!(kind, 102..=105) && slot == 0 {
+                    (adjusted - exact) / 2.
+                } else {
+                    0.
+                };
                 if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&adjusted) {
                     return Err(unsupported());
                 }
