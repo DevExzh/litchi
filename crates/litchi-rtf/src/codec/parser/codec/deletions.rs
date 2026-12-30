@@ -3,11 +3,13 @@
 //! its own pending runs until the parser knows the final owner.
 
 use super::{ControlWord as C, Parser, State, Token, control_symbol_text};
+use crate::model::provenance::LinkFormat;
 use crate::review::{DeletedRun, DeletionStory};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Deletion {
     pub(super) active: bool,
+    pub(super) format: LinkFormat,
     author: Option<i32>,
     date: Option<i32>,
 }
@@ -16,6 +18,7 @@ impl Deletion {
     pub(super) fn inherited(state: &State) -> Self {
         Self {
             active: state.revision_type == Some(crate::RevisionType::Deletion),
+            format: LinkFormat::inherited(state.formatting),
             author: state.revision_author_id,
             date: state.revision_date,
         }
@@ -26,9 +29,13 @@ impl Deletion {
             C::Deleted(active) if active != self.active => {
                 *self = Self {
                     active,
+                    format: self.format,
                     ..Self::default()
                 }
             },
+            C::Bold(value) => self.format.bold = Some(value),
+            C::Italic(value) => self.format.italic = Some(value),
+            C::Plain => self.format = LinkFormat::default(),
             C::DeletedRevisionAuthor(value) | C::RevisionAuthor(value) => self.author = Some(value),
             C::DeletedRevisionDate(value)
             | C::RevisionDate(value)
@@ -47,6 +54,7 @@ impl Deletion {
         if let Some(last) = runs.last_mut()
             && last.position == position
             && last.preceding_events == preceding_events
+            && last.format == self.format
             && last.author == self.author
             && last.date == self.date
         {
@@ -55,6 +63,7 @@ impl Deletion {
             runs.push(DeletedRun {
                 position,
                 preceding_events,
+                format: self.format,
                 author: self.author,
                 date: self.date,
                 text: text.to_owned(),

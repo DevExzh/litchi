@@ -267,9 +267,12 @@ fn replacing_visible_story_text_preserves_the_original_deletion_bytes() {
         DeletionStory::Comment(0),
     ] {
         let runs = p.story_deletions(story);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].text, "Oldα\tend");
-        assert_eq!(runs[0].position, 1);
+        assert_eq!(
+            runs.iter().map(|run| &*run.text).collect::<String>(),
+            "Oldα\tend"
+        );
+        assert!(runs.iter().all(|run| run.position == 1));
+        assert!(runs.iter().any(|r| r.text == "α" && r.formatting().bold));
     }
     let mut edit = p.edit();
     edit.set_header_footer_text(

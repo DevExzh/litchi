@@ -103,7 +103,7 @@ pub(super) fn field(
     } else {
         for event in revisions::events(source, DeletionStory::Field(index), &f.result_events) {
             let (position, inlines) = match event {
-                StoryItem::Deleted(run) => revisions::removed(source, run, rec, budget)?,
+                StoryItem::Deleted(run) => revisions::removed(source, run, styles, rec, budget)?,
                 StoryItem::Event(r::StoryEvent::Field(nested)) => (
                     nested.position,
                     field(nested.field_index, source, styles, rec, depth + 1, budget)?,

@@ -12,7 +12,7 @@ use crate::model::provenance::{LinkFormat, LinkPart, LinkRange, LinkSpan};
 #[derive(Default)]
 pub(super) struct Capture {
     spans: SmallVec<[LinkSpan; 2]>,
-    format: LinkFormat,
+    pub(super) format: LinkFormat,
     visibility: Visibility,
     stack: SmallVec<[(LinkFormat, Story, Visibility); 3]>,
     ranges: Vec<LinkRange>,

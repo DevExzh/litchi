@@ -487,9 +487,13 @@ impl Parser<'_> {
                                         .current_field_drawing_capture_mut()?
                                         .story_events
                                         .len();
-                                    if let Ok(text) = std::str::from_utf8(&result[before..]) {
-                                        scope.current.record(&mut deletions, before, events, text);
+                                    let mut deletion = scope.current;
+                                    if let Some(link) = &link {
+                                        deletion.format = link.format;
                                     }
+                                    let text = std::str::from_utf8(&result[before..])
+                                        .map_err(|_| parser_classification_error())?;
+                                    deletion.record(&mut deletions, before, events, text);
                                 }
                                 result.truncate(before);
                                 if line_breaks.last() == Some(&before) {

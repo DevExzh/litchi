@@ -26,6 +26,24 @@ pub struct DeletedRun {
     pub date: Option<i32>,
     /// Deleted characters, omitted from ordinary reads.
     pub text: String,
+    pub(crate) format: crate::model::provenance::LinkFormat,
+}
+
+impl DeletedRun {
+    /// Retained font, size, colour, bold, italic and underline of the deleted text.
+    #[must_use]
+    pub fn formatting(&self) -> crate::Formatting {
+        let plain = crate::Formatting::default();
+        crate::Formatting {
+            font_ref: self.format.font.unwrap_or(plain.font_ref),
+            color_ref: self.format.color.unwrap_or(plain.color_ref),
+            font_size: self.format.size.unwrap_or(plain.font_size),
+            bold: self.format.bold.unwrap_or_default(),
+            italic: self.format.italic.unwrap_or_default(),
+            underline: self.format.underline.unwrap_or(plain.underline),
+            ..plain
+        }
+    }
 }
 
 impl crate::Package {

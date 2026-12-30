@@ -566,7 +566,7 @@ pub(super) fn lower(
         let mut removed = Vec::new();
         for run in source.story_deletions(DeletionStory::Comment(idx)) {
             budget.reserve(&mut removed, 1)?;
-            let (position, items) = revisions::removed(source, run, rec, budget)?;
+            let (position, items) = revisions::removed(source, run, &styles, rec, budget)?;
             removed.push((position.min(a.text.len()), items));
         }
         doc.comments.push(Comment {
@@ -664,7 +664,7 @@ pub(super) fn lower(
         {
             if let StoryItem::Deleted(run) = event {
                 budget.reserve(&mut links, 1)?;
-                links.push(revisions::removed(source, run, rec, budget)?);
+                links.push(revisions::removed(source, run, &styles, rec, budget)?);
             } else if let StoryItem::Event(r::StoryEvent::Field(f)) = event
                 && source
                     .fields()
@@ -1935,7 +1935,7 @@ fn section_props(
             budget.reserve(&mut additions, 1)?;
             match e {
                 StoryItem::Deleted(run) => {
-                    additions.push(revisions::removed(source, run, rec, budget)?)
+                    additions.push(revisions::removed(source, run, styles, rec, budget)?)
                 },
                 StoryItem::Event(r::StoryEvent::Field(f)) => {
                     if f.field_index < raw.fields().len() {

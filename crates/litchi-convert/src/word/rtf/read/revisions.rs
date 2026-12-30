@@ -85,6 +85,7 @@ pub(super) fn events<'a>(
 pub(super) fn removed(
     source: &litchi_rtf::Package,
     run: &litchi_rtf::review::DeletedRun,
+    styles: &Styles,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<(usize, Vec<Inline>)> {
@@ -104,7 +105,7 @@ pub(super) fn removed(
                 Category::TrackedChanges,
             )?,
         }),
-        ..Default::default()
+        ..styles.run(&run.formatting(), source.raw())
     };
     text_items(&mut items, &run.text, &props, budget)?;
     Ok((run.position, items))
