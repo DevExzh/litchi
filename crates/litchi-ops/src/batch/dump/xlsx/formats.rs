@@ -280,22 +280,27 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
+        // Append only the extra bands and permute their indices. A second
+        // command buffer would duplicate every cell for even one column.
         let mut old = Vec::new();
-        let mut result = Vec::with_capacity(out.items.len() + extra);
+        let mut order = Vec::with_capacity(out.items.len() + extra);
+        out.items.reserve_exact(extra);
         let mut standalone = self.standalone.into_iter().peekable();
         // The blank replay workbook already has sheet 1. Each sheet add
         // opens the next tab, even when the first tab needs no rename.
         let mut sheet = 0;
-        for item in std::mem::take(&mut out.items) {
+        for i in 0..out.items.len() {
+            let item = &out.items[i];
+            order.push(i);
             if standalone.peek().is_some()
                 && (item.dump_version.is_some() || item.kind.as_deref() == Some("sheet"))
             {
-                result.push(item);
                 sheet += 1;
                 while let Some(key) = standalone.next_if(|key| key.0 == sheet) {
                     if let Some(parts) = self.replacements.remove(&key) {
-                        old.push((result.len(), parts.len(), None));
-                        result.extend(parts.into_iter().map(Band::command));
+                        old.push((order.len(), parts.len(), None));
+                        order.extend(out.items.len()..out.items.len() + parts.len());
+                        out.items.extend(parts.into_iter().map(Band::command));
                     }
                 }
             } else if let Some(parts) = item
@@ -304,14 +309,19 @@ impl Formats {
                 .and_then(first_column)
                 .and_then(|key| self.replacements.remove(&key))
             {
-                old.push((result.len(), parts.len(), Some(item)));
-                result.extend(parts.into_iter().map(Band::command));
-            } else {
-                result.push(item);
+                let mut parts = parts.into_iter().map(Band::command);
+                if let Some(first) = parts.next() {
+                    let original = std::mem::replace(&mut out.items[i], first);
+                    old.push((order.len() - 1, 1 + parts.len(), Some(original)));
+                    order.extend(out.items.len()..out.items.len() + parts.len());
+                    out.items.extend(parts);
+                }
             }
         }
-        let explicit = protect_cells(&mut result, &selected);
-        out.items = result;
+        if extra != 0 {
+            super::order::permute(&mut out.items, &mut vec![0; order.len()], order);
+        }
+        let explicit = protect_cells(&mut out.items, &selected);
         let bound = history::with_reports(&out.items, growth);
         if bound.fits() || (verify && verify_formats(out, bound)) {
             return true;
