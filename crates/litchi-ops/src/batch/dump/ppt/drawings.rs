@@ -18,6 +18,9 @@ use std::collections::BTreeMap;
 /// What `get` reports, without the values that depend on the deck.
 type Format = BTreeMap<String, String>;
 
+/// Group commands in replay order, with slide numbers.
+type Groups = Vec<(usize, Props<'static>)>;
+
 /// An `add` below the slide of this number.
 type Item = (usize, &'static str, Props<'static>);
 
@@ -41,7 +44,7 @@ pub(super) struct Drawings {
     shapes: Vec<Item>,
     links: Vec<Command>,
     connectors: Vec<Item>,
-    groups: Vec<(usize, Props<'static>)>,
+    groups: Groups,
 }
 
 /// A kind of drawing, whether it has text, what the source reports and what
@@ -478,7 +481,12 @@ impl Drawings {
 
     /// Adds the shapes, their links and then the connectors, as far as a
     /// replay has room for them.
-    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) -> bool {
+    pub(super) fn write(
+        self,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+    ) -> (bool, Groups) {
         let mut links = Some(self.links);
         // Later items may refer to those that are left out.
         let mut full = false;
@@ -527,17 +535,65 @@ impl Drawings {
             }
         }
         let mut prior = 0;
+        let mut pending = Vec::new();
         for (slide, props) in self.groups {
-            full |= out.items.len() >= SemanticLimits::default().max_operations();
-            if full || !history.group(slide, 512 + 2 * text_bytes(&props), &mut prior) {
-                full = true;
+            if full || out.items.len() >= SemanticLimits::default().max_operations() {
                 losses.groups += 1;
-                continue;
+            } else if !pending.is_empty()
+                || !history.group(slide, 512 + 2 * text_bytes(&props), &mut prior)
+            {
+                pending.push((slide, props));
+            } else {
+                out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);
             }
-            out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);
         }
-        !full
+        (!full && pending.is_empty() && losses.groups == 0, pending)
     }
+}
+
+/// Only at the estimated history ceiling, try the remaining groups once
+/// the other commands have their places. The positions in each group
+/// precede all table and picture additions. Later commands use no stacking
+/// indices when the drawing stack is incomplete.
+pub(super) fn finish_groups(out: &mut Out, start: usize, pending: Groups) {
+    if pending.is_empty() {
+        return;
+    }
+    let original = out.items.len();
+    let room = SemanticLimits::default()
+        .max_operations()
+        .saturating_sub(original);
+    let count = pending.len();
+    if room == 0 {
+        super::losses::groups(out, count);
+        return;
+    }
+    let mut ranks = vec![0; start];
+    for (slide, props) in pending.into_iter().take(room) {
+        out.add(&format!("/slide[{slide}]"), ElementKind::Group, props);
+        ranks.push((out.items.len() - original) as u32);
+    }
+    out.items[start..].rotate_left(original - start);
+    ranks.resize(out.items.len(), 0);
+    // Each additional full publication may consume up to the entire
+    // budget. Its rank gives the exact prefix before a refused group.
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    crate::batch::dump::trial::settle_with(
+        FileFormat::Ppt,
+        &mut out.items,
+        &mut ranks,
+        true,
+        true,
+        &|items, _| {
+            let n = items
+                .skip(start)
+                .take_while(|i| i.kind.as_deref() == Some("group"))
+                .count();
+            limit.saturating_mul(n + 1)
+        },
+        &mut |_, _, _| {},
+    );
+    super::losses::groups(out, count - (out.items.len() - original));
 }
 
 /// The placeholders that a replay adds to a slide, title first.
@@ -706,4 +762,44 @@ fn unknown(shape: &odraw::Shape<'_>, restored: bool) -> bool {
         0x0388 | 0x03a9 | 0x03bf => false,
         id => !KNOWN.iter().any(|&(a, b)| (a..=b).contains(&id)),
     })
+}
+
+#[test]
+fn a_conservative_history_estimate_keeps_groups_that_replay() {
+    use crate::batch::dump::trial::REPLAYS;
+    let mut out = Out::new(FileFormat::Ppt);
+    out.items.push(super::super::meta());
+    let mut history = History::default();
+    assert!(history.admits(&Props::new()));
+    out.add("/", ElementKind::Slide, Props::new());
+    // Simulate a large upper bound left by earlier drawing commands.
+    assert!(history.revision(&[1], 60 << 20, None));
+    let mut drawings = Drawings::new(false).unwrap();
+    for _ in 0..4 {
+        out.add(
+            "/slide[1]",
+            ElementKind::Shape,
+            Props::from_wire([("width", "1in"), ("height", "1in")]),
+        );
+    }
+    for numbers in ["3,4", "1,2"] {
+        drawings
+            .groups
+            .push((1, Props::from_wire([("shapes", numbers)])));
+    }
+    let mut losses = Losses::default();
+    REPLAYS.set(0);
+    let (_, pending) = drawings.write(&mut out, &mut history, &mut losses);
+    let start = out.items.len();
+    finish_groups(&mut out, start, pending);
+    losses.warn(&mut out);
+    assert_eq!(
+        out.items
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("group"))
+            .count(),
+        2
+    );
+    assert_eq!(REPLAYS.get(), 2);
+    assert!(out.warnings.is_empty());
 }

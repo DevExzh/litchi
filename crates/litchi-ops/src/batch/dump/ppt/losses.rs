@@ -163,15 +163,7 @@ impl Losses {
                 warning(out, Code::UnsupportedElement, (*message).to_owned());
             }
         }
-        if self.groups > 0 {
-            let n = self.groups;
-            let suffix = if n == 1 { "" } else { "s" };
-            warning(
-                out,
-                Code::LimitExceeded,
-                format!("PPT dump leaves out {n} group{suffix} to stay within replay limits"),
-            );
-        }
+        groups(out, self.groups);
         for (label, &n) in LABELS.iter().zip(&self.excess) {
             if n > 0 {
                 let s = if n == 1 { "" } else { "s" };
@@ -181,6 +173,17 @@ impl Losses {
                 warning(out, Code::LimitExceeded, message);
             }
         }
+    }
+}
+
+pub(super) fn groups(out: &mut Out, n: usize) {
+    if n > 0 {
+        let suffix = if n == 1 { "" } else { "s" };
+        warning(
+            out,
+            Code::LimitExceeded,
+            format!("PPT dump leaves out {n} group{suffix} to stay within replay limits"),
+        );
     }
 }
 

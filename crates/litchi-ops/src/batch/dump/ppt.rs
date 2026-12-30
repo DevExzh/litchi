@@ -238,7 +238,11 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     for command in commands {
         keep(out, &mut history, &mut losses, command);
     }
-    let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
+    let (complete, pending) = match drawings {
+        Some(drawings) => drawings.write(out, &mut history, &mut losses),
+        None => (true, Vec::new()),
+    };
+    let group_end = out.items.len();
     let tables_complete = tables.write(out, &mut history, &mut losses, complete);
     let objects = pictures.write(
         reader,
@@ -300,6 +304,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         objects.write(reader, out, &mut history, &mut omitted, before);
         omitted.warn(out);
     }
+    drawings::finish_groups(out, group_end, pending);
     file.check_source()
 }
 
