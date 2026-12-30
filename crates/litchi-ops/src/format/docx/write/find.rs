@@ -28,6 +28,7 @@ use super::super::element;
 use super::super::merge::owning_editor;
 use super::super::node::{Node, WriteSelection};
 use super::super::spec::Kind;
+use super::super::structure::tracked::{Action, Insertion};
 use super::super::{Docx, DocxOwner};
 use super::{Assignment, Commit, TargetKind, WorkEdit, admit_assignments, property_error};
 use crate::error::{Code, Error, Result};
@@ -104,8 +105,24 @@ impl Docx {
         }
         // Admit the format properties as run properties, values included,
         // before reading.
-        let mut assignments = if spec.formats() {
-            let assignments = admit_assignments(TargetKind::Run, spec.format())?;
+        let request = Insertion::parse_for(spec.format(), Action::Set)?;
+        let props = request.as_ref().map_or(spec.format(), |p| &p.props);
+        let meta = request.as_ref().and_then(|p| p.metadata.as_ref());
+        if let Some(meta) = meta {
+            super::tracked::check_type(spec.format(), spec.replacement().is_some())?;
+            if props.is_empty() && spec.replacement().is_none() {
+                return Err(Error::new(
+                    Code::MissingProperty,
+                    "a tracked find needs replacement text or formatting",
+                )
+                .with_property_wire(meta.key.as_str()));
+            }
+        }
+        let mut assignments = if spec.formats() && !props.is_empty() {
+            let assignments = admit_assignments(TargetKind::Run, props)?;
+            if let Some(meta) = meta {
+                super::tracked::validate(&assignments, meta)?;
+            }
             let mut failure = None;
             format_run(
                 &assignments,
@@ -157,6 +174,7 @@ impl Docx {
         let mut format = |run: &mut litchi_docx::properties::Run| {
             format_run(&assignments, run, &mut failure);
         };
+        let mut tracked = None;
         if reach.main() {
             let story = both!(&work, |edit| if reach.body {
                 edit.story()
@@ -164,8 +182,18 @@ impl Docx {
                 edit.story_within(&reach.paths)
             }
             .map_err(Error::from))?;
-            let replacements = plan(&story, None, &matcher, spec, &mut scratch, &mut totals)?;
-            if !replacements.is_empty() {
+            let replacements = plan(
+                &story,
+                None,
+                &matcher,
+                spec,
+                !assignments.is_empty(),
+                &mut scratch,
+                &mut totals,
+            )?;
+            if meta.is_some() {
+                tracked = Some((story, replacements));
+            } else if !replacements.is_empty() {
                 both!(&mut work, |edit| edit
                     .substitute_formatted(&story, &replacements, &mut format)
                     .map_err(Error::from))?;
@@ -187,11 +215,60 @@ impl Docx {
                     _ => None,
                 };
                 let story = edit.part_story(part.name())?;
-                let replacements = plan(&story, items, &matcher, spec, &mut scratch, &mut totals)?;
+                let replacements = plan(
+                    &story,
+                    items,
+                    &matcher,
+                    spec,
+                    !assignments.is_empty(),
+                    &mut scratch,
+                    &mut totals,
+                )?;
                 if !replacements.is_empty() {
+                    if let Some(meta) = meta {
+                        return Err(meta.refusal(element::refusal("the search also matches text outside the main story. Target /body to track body matches")));
+                    }
                     edit.substitute_part_formatted(&story, &replacements, &mut format)?;
                 }
             }
+        }
+        if let (Some(meta), Some((story, mut replacements))) = (meta, tracked) {
+            if assignments.is_empty() {
+                replacements.retain(|r| {
+                    r.text() != Some(&story.paragraphs()[r.paragraph()].text()[r.range()])
+                });
+            }
+            let commit = meta.change(
+                self,
+                work,
+                limits.max_snapshot_bytes(),
+                totals.matches,
+                &mut |writer, _, _| {
+                    let mut failed = None;
+                    let result = story.replacement_splices(
+                        &replacements,
+                        &mut format,
+                        &mut |at, old, new, out| {
+                            if let Err(error) = writer.run(at, old, new, out) {
+                                failed = Some(error);
+                                return Err(litchi_docx::document::Error::Refused {
+                                    position: at,
+                                    reason: litchi_docx::document::Refusal::RevisionDependency,
+                                });
+                            }
+                            Ok(())
+                        },
+                    );
+                    if let Some(error) = failed {
+                        return Err(error);
+                    }
+                    Ok(result?.collect())
+                },
+            );
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            return Ok((commit?, totals.matches));
         }
         if let Some(error) = failure {
             return Err(error);
@@ -227,6 +304,7 @@ fn plan(
     items: Option<&[usize]>,
     matcher: &Matcher<'_>,
     spec: &Spec<'_>,
+    formats: bool,
     scratch: &mut Scratch,
     totals: &mut Totals,
 ) -> Result<Vec<Replacement>> {
@@ -262,7 +340,7 @@ fn plan(
                     Some(text) => {
                         totals.staged = totals.staged.saturating_add(text.len());
                         let replacement = Replacement::new(index, range, text);
-                        if spec.formats() {
+                        if formats {
                             replacement.formatted()
                         } else {
                             replacement

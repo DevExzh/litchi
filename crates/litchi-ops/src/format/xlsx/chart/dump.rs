@@ -1,4 +1,4 @@
-//! ChartEx and manual layout replay for worksheet charts with inline data.
+//! ChartEx, point and layout replay for worksheet charts with inline data.
 use super::{
     Book, CHART_WRITE_TABLE, Item, Node, Result, SemanticLimits, anchor_cells, chart_value_at,
     new_chart,
@@ -45,8 +45,10 @@ fn rebuild(
     anchor: Anchor,
     xml: &[u8],
 ) -> Option<Props<'static>> {
-    // Only parse chart parts with the manual layout or deterministic series ID we can reproduce.
-    if memchr::memmem::find(xml, b"<c:manualLayout>").is_none() {
+    // Look for a supported override before parsing the chart.
+    let points = memchr::memmem::find(xml, b"<c:dPt>").is_some();
+    let symbols = memchr::memmem::find(xml, b"<c:symbol ").is_some();
+    if !points && !symbols && memchr::memmem::find(xml, b"<c:manualLayout>").is_none() {
         memchr::memmem::find(xml, b"{4C495443-4849-4000-8000-")?;
     }
     let summary = Summary::read(xml).ok()?;
@@ -79,11 +81,20 @@ fn rebuild(
             );
         }
     }
+    // A sparse set of slice fills is not a palette starting at slice one.
+    let separate_fill =
+        points && (summary.dump_point_style(&mut props) || summary.individual_slices(xml));
     let cells = Some(anchor_cells(&anchor));
     for (i, key) in CHART_WRITE_TABLE.props.iter().enumerate() {
         if key.access.get
             && key.access.add
-            && (summary.extended || classic(CHART_WRITE_TABLE.format_key(i), separate_alpha))
+            && !(key.name == "markerSize" && symbols && summary.automatic_size())
+            && (summary.extended
+                || classic(
+                    CHART_WRITE_TABLE.format_key(i),
+                    separate_alpha || separate_fill,
+                    points || symbols,
+                ))
             && let Some(v) = chart_value_at(&summary, cells, i)
         {
             props.push(Key::wire(key.name), v.to_string());
@@ -92,7 +103,17 @@ fn rebuild(
     if let Some(title) = spec.value_axis_title() {
         props.push(Key::wire("axisTitle"), title.to_owned());
     }
+    let partial = points && !separate_fill && spec.series().iter().any(|s| s.color.is_none());
     for (i, series) in spec.series().iter().enumerate() {
+        if partial
+            && !separate_alpha
+            && let Some(color) = series.color
+        {
+            props.push(
+                Key::wire(chart::dotted_key(i + 1, chart::SeriesField::Color)),
+                color.to_string(),
+            );
+        }
         if separate_alpha && let Some(color) = series.color {
             // A color with an alpha channel also changes the outline on radar charts.
             props.push(
@@ -109,6 +130,9 @@ fn rebuild(
             chart::join_values(&series.values),
         );
     }
+    if points {
+        summary.finish_point_dump(xml, &mut props);
+    }
     // Never replay stale cell caches as literals or discard unknown elements.
     let notices = Notices::begin();
     let built = new_chart(host, &CHART_WRITE_TABLE, &props, limits).ok()?;
@@ -121,10 +145,11 @@ fn rebuild(
 // Use the individual coordinates so the shorthand does not assign the plot twice.
 // Leave implicit formatting defaults to the author. The byte comparison checks
 // that the command carries everything this chart needs.
-fn classic(key: Option<FormatKey>, separate_alpha: bool) -> bool {
+fn classic(key: Option<FormatKey>, skip_palette: bool, details: bool) -> bool {
     use FormatKey as K;
     match key {
-        Some(K::Colors) => !separate_alpha,
+        Some(K::Colors) => !skip_palette,
+        Some(K::Detail(_) | K::MarkerSize | K::Series(0) | K::VaryColors) => details,
         None | Some(K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
         Some(K::Formatting(Field::PlotLayout | Field::TitleLayout | Field::LegendLayout)) => false,
         Some(K::Formatting(

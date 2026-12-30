@@ -445,7 +445,7 @@ impl File {
     odf_objects,
     iwork_adapter
 ))]
-fn origin_path(file: &File, format: Option<FileFormat>) -> Result<PathBuf> {
+pub(crate) fn origin_path(file: &File, format: Option<FileFormat>) -> Result<PathBuf> {
     #[cfg(encrypted_ooxml)]
     if let Some(protection) = file.protection() {
         return protection

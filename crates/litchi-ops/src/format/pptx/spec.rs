@@ -1506,7 +1506,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Series, Axis, Animation],
             SHAPE_IDS,
             &["/slide[N]/chart[@id=ID]", "/slide[N]/chart[N]"],
-            CHART_PROPS,
+            CHART_CAPABILITY_PROPS,
         ),
         element(
             Group,
