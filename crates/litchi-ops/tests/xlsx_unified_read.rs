@@ -140,11 +140,11 @@ fn shared_formula_uses_the_member_with_text_as_its_origin() {
             .unwrap()
             .into_file();
         assert!(book.view(Mode::Text).unwrap().contains("C1=3"));
-        assert!(replay.view(Mode::Text).unwrap().contains("C1=E1+$E$1"));
+        assert!(replay.view(Mode::Text).unwrap().contains("C1==E1+$E$1"));
         assert!(
             serde_json::to_string(&replay.view_json(Mode::Text).unwrap())
                 .unwrap()
-                .contains("E1+$E$1")
+                .contains("=E1+$E$1")
         );
         for file in [&book, &replay] {
             assert_eq!(file.query("cell[formula]").unwrap().count(), 4);
@@ -206,4 +206,22 @@ fn a_name_requires_a_sheet_qualifier_on_cell_operands() {
         let file = litchi_ops::open_bytes(fixture(&names, None)).unwrap();
         assert_eq!(file.validate().unwrap().is_valid(), valid, "{name}");
     }
+}
+
+#[test]
+fn text_marks_only_formulas_that_have_no_stored_result() {
+    let rows = r#"<row r="1">
+        <c r="A1"><f>1+1</f></c>
+        <c r="B1" t="inlineStr"><is><t>1+1</t></is></c>
+        <c r="C1"><f>1+1</f><v>2</v></c>
+        <c r="D1" t="str"><f>""</f><v></v></c>
+    </row>"#;
+    let book = litchi_ops::open_bytes(fixture("", Some(rows))).unwrap();
+    let text = book.view(Mode::Text).unwrap();
+    assert!(text.ends_with("A1==1+1\tB1=1+1\tC1=2\tD1="), "{text}");
+    let view = serde_json::to_value(book.view_json(Mode::Text).unwrap()).unwrap();
+    assert_eq!(
+        view["sheets"][0]["rows"][0]["cells"],
+        serde_json::json!({"A1": "=1+1", "B1": "1+1", "C1": "2", "D1": ""})
+    );
 }

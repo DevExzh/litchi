@@ -134,13 +134,12 @@ fn same_sheet(name: &str, wanted: &str) -> bool {
     crate::path::vocabulary::Case::Caseless.matches(name, wanted)
 }
 
-// Replaying a formula restores its expression without copying a possibly
-// stale result. Keep that expression visible until recalculation. A cached
-// empty string, in contrast, is a result and must stay empty.
-fn text_value(cell: &litchi_xlsx::Cell) -> &str {
+// Until recalculation, mark the expression with '=' so that it can be
+// distinguished from plain text. A cached empty string stays empty.
+fn text_value(cell: &litchi_xlsx::Cell) -> (&'static str, &str) {
     match cell {
-        litchi_xlsx::Cell::Formula(f) if f.cached().is_none() => f.text(),
-        _ => display_text(cell),
+        litchi_xlsx::Cell::Formula(f) if f.cached().is_none() => ("=", f.text()),
+        _ => ("", display_text(cell)),
     }
 }
 
@@ -195,11 +194,11 @@ fn text(file: &Xlsx, options: &Options, out: &mut impl fmt::Write) -> Result<()>
                     out.write_char('\t').map_err(sink)?;
                 }
                 first = false;
+                let (prefix, value) = text_value(cell);
                 write!(
                     out,
-                    "{}={}",
+                    "{}={prefix}{value}",
                     Label::cell(column, at.row().get()).as_str(),
-                    text_value(cell)
                 )
                 .map_err(sink)?;
             }
@@ -574,9 +573,10 @@ fn text_json(file: &Xlsx, options: &Options) -> Result<TextJson> {
                 {
                     continue;
                 }
+                let (prefix, value) = text_value(cell);
                 cells.push((
                     Label::cell(column, at.row().get()).as_str().to_owned(),
-                    text_value(cell).to_owned(),
+                    [prefix, value].concat(),
                 ));
             }
             rows.push(TextRow {
