@@ -56,9 +56,48 @@ impl OpcPackage {
             }
         }
         removed.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
-        for name in &removed {
-            self.remove_part(name);
-        }
+        self.remove_parts(&removed);
         Ok((live, removed))
+    }
+
+    /// Remove a group of parts and return the number present. The caller
+    /// updates any relationships that target them.
+    pub fn remove_parts(&mut self, names: &[PackURI]) -> usize {
+        // Only the original graph needs the signature check. Discarding
+        // parts cannot introduce new signature infrastructure.
+        if !names.is_empty() {
+            self.revoke_exact_source();
+        }
+        let mut count = 0;
+        for name in names {
+            count += usize::from(self.discard_part(name));
+        }
+        count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BlobPart;
+
+    #[test]
+    fn a_detached_group_revokes_the_source_once_regardless_of_size() {
+        for count in [0, 1, 64] {
+            let mut package = OpcPackage::new();
+            let mut before = HashSet::new();
+            for i in 0..count {
+                let name = PackURI::new(format!("/xl/media/{i}.png")).unwrap();
+                before.insert(name.clone());
+                package.add_part(Box::new(BlobPart::new(name, "image/png".into(), vec![1])));
+            }
+            // Every source revocation asks whether the package is signed.
+            let start = package.package_revision();
+            let (_, removed) = package
+                .remove_detached_parts(before, BrokenTarget::Report)
+                .unwrap();
+            assert_eq!(removed.len(), count);
+            assert_eq!(package.package_revision() - start, u64::from(count != 0));
+        }
     }
 }
