@@ -169,3 +169,20 @@ fn removing_a_chart_releases_a_cycle_but_keeps_another_charts_image() {
     }
     assert!(next.part_metadata(&uri("/xl/media/image1.png")).is_some());
 }
+
+#[test]
+fn sheet_removal_preserves_excel_power_query_xml() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsx");
+    let source = Package::from_bytes(bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove("Sheet1").unwrap().unwrap();
+    let commit = edit.commit().unwrap();
+    let saved = commit.package().to_bytes().unwrap();
+    let before = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let after = OpcPackage::from_vec(saved, Default::default()).unwrap();
+    let query = uri("/customXml/item1.xml");
+    assert_eq!(
+        after.get_part(&query).unwrap().blob(),
+        before.get_part(&query).unwrap().blob()
+    );
+}
