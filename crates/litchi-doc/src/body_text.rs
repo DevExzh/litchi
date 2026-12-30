@@ -2888,11 +2888,14 @@ impl Edit {
         if paragraphs.get(position.get()).is_none() {
             return Err(Error::Refused(Refusal::ParagraphNotFound));
         }
+        let last = &paragraphs[position.get()];
+        if let Some(range) = self.anchored_paragraph(last)? {
+            return self.transfer_paragraphs(range, None);
+        }
         if paragraphs.len() < 2 {
             return Err(Error::Refused(Refusal::SoleParagraph));
         }
         self.ensure_structural_capacity()?;
-        let last = &paragraphs[position.get()];
         if last.end_cp + 1 == self.editor.main_story_cp_len()
             && self
                 .editor
@@ -2949,6 +2952,9 @@ impl Edit {
         behind: bool,
     ) -> Result<()> {
         self.ensure_structural_capacity()?;
+        if let Some(range) = self.anchored_paragraph(&paragraphs[from.get()])? {
+            return self.move_anchored_paragraph(range, paragraphs, from, to, behind);
+        }
         let candidate = self.editor.clone();
         let result = (|| {
             let paragraph = &paragraphs[from.get()];

@@ -179,6 +179,24 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Copy a whole paragraph or table before another body block, or append it.
+    /// The blocks must come from the current main story. A copy keeps fields,
+    /// pictures, notes and comments. Named bookmarks stay on the original.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a split reference or a block with dependent content that
+    /// cannot be duplicated safely.
+    pub fn copy_body_block(
+        &mut self,
+        source: &crate::StoryBlock,
+        before: Option<&crate::StoryBlock>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .copy_body_block(source, before)
+            .map_err(Error::from)
+    }
+
     /// Move a top-level table before a main-story block, or to the end
     /// when absent. An empty paragraph separates neighboring tables.
     ///

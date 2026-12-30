@@ -58,6 +58,44 @@ impl Edit {
         Ok(())
     }
 
+    pub(super) fn anchored_paragraph(&self, p: &SourceParagraph) -> Result<Option<CpRange>> {
+        let start = self
+            .editor
+            .after_section_breaks(p.start_cp, p.end_cp)
+            .map_err(Error::Invalid)?;
+        let range = CpRange {
+            start,
+            end: p.end_cp + 1,
+        };
+        Ok((p.text.contains([
+            '\u{1}', '\u{2}', '\u{5}', '\u{8}', '\u{13}', '\u{14}', '\u{15}',
+        ]) || self.editor.has_block_anchor(range))
+        .then_some(range))
+    }
+
+    pub(super) fn move_anchored_paragraph(
+        &mut self,
+        range: CpRange,
+        paragraphs: &[SourceParagraph],
+        from: Position,
+        to: Position,
+        behind: bool,
+    ) -> Result<()> {
+        let next = to.get() + usize::from(from < to);
+        let at = if behind || next == paragraphs.len() {
+            paragraphs[next - 1].end_cp + 1
+        } else {
+            let p = &paragraphs[next];
+            self.editor
+                .after_section_breaks(p.start_cp, p.end_cp)
+                .map_err(Error::Invalid)?
+        };
+        if at == range.start || at == range.end {
+            return Ok(());
+        }
+        self.transfer_paragraphs(range, Some(CpRange { start: at, end: at }))
+    }
+
     /// Exchange two paragraphs. Each takes the section of the other. Nothing
     /// is staged when either cannot move.
     pub(crate) fn swap_paragraphs(&mut self, first: Position, second: Position) -> Result<()> {
@@ -82,6 +120,9 @@ impl Edit {
             })
         };
         let (a_range, b_range) = (own_text(a)?, own_text(b)?);
+        if self.anchored_paragraph(a)?.is_some() || self.anchored_paragraph(b)?.is_some() {
+            return self.transfer_paragraphs(a_range, Some(b_range));
+        }
         let both = [Some(a_range), Some(b_range)];
         if a_range.end == b_range.start {
             // Nothing stands between them, no table and no break. Then only

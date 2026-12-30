@@ -99,7 +99,8 @@ impl RevisionEditor {
     /// A main-story field has its own PLC, separate from the story-relative
     /// field tables of notes and headers.
     pub(crate) fn capture_row(&self, range: CpRange) -> Result<StoryText> {
-        let mut text = self.capture_story(range.start, range.end)?;
+        let mut text = StoryText::default();
+        self.capture_text(&mut text, range.start, range.end)?;
         for (cp, record) in self.main_field_markers() {
             if range.contains(cp) {
                 text.fields.push((cp - range.start, record));
@@ -110,9 +111,10 @@ impl RevisionEditor {
 
     /// A point reference can be the very first character of a row. The end
     /// of a range belonging to the previous paragraph may also be there.
-    pub(crate) fn row_dependency(&self, range: CpRange) -> Option<&'static str> {
+    pub(crate) fn row_dependency(&self, range: CpRange, transfer: bool) -> Option<&'static str> {
         for table in &self.cp_tables {
-            if matches!(table.index, PLCFFLD_MOM | PLCFTCH)
+            if (transfer && matches!(table.index, 2 | 46 | PLCFANDREF | PLCFBKL | PLCFATNBKL | 40))
+                || matches!(table.index, PLCFFLD_MOM | PLCFTCH)
                 || super::super::advisory::is_advisory(table.index)
             {
                 continue;
@@ -133,9 +135,21 @@ impl RevisionEditor {
                         else {
                             return true;
                         };
+                        if transfer
+                            && matches!(table.index, PLCFBKF | PLCFATNBKF)
+                            && range.contains(from)
+                            && from <= to
+                            && to <= range.end
+                        {
+                            return false;
+                        }
                         from > to
                             || if range.is_empty() {
-                                from < range.start && range.start <= to
+                                from < range.start
+                                    && (range.start < to
+                                        || (range.start == to
+                                            && !(transfer
+                                                && matches!(table.index, PLCFBKF | PLCFATNBKF))))
                             } else {
                                 range.contains(from) || (from < range.start && to > range.start)
                             }
