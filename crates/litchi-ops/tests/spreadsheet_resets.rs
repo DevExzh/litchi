@@ -333,3 +333,55 @@ fn redrawing_an_xls_border_does_not_resurrect_the_old_palette_color() {
         );
     }
 }
+
+#[test]
+fn xlsx_reset_preserves_extensions_on_the_color_elements() {
+    let path = "/Sheet1/A1";
+    let source = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            path,
+            Props::from_wire([
+                ("fill", "FF0000"),
+                ("border.left", "thin"),
+                ("border.left.color", "accent2+tint40"),
+            ]),
+        )
+        .unwrap();
+    let mut book = package(&source);
+    let styles = book
+        .get_part_mut(&PackURI::new("/xl/styles.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(styles.blob())
+        .unwrap()
+        .replace("<styleSheet ", r#"<styleSheet xmlns:v="urn:vendor" "#)
+        .replace("<fgColor ", r#"<fgColor v:note="keep-fill" "#)
+        .replace("<color ", r#"<color v:note="keep-border" "#);
+    styles.set_blob(xml.into_bytes());
+    let file = litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&book).unwrap()).unwrap();
+    for (key, id, table, tag, marker) in [
+        ("fill", "fillId", "fills", "fill", "keep-fill"),
+        (
+            "border.left",
+            "borderId",
+            "borders",
+            "border",
+            "keep-border",
+        ),
+    ] {
+        let reset = Props::from_wire([(key, PropValue::Null)]);
+        let cleared = file.set(path, &reset).unwrap();
+        let saved = package(&cleared);
+        let xml = resource(&saved, 0, id.as_bytes(), table.as_bytes(), tag.as_bytes());
+        assert!(
+            xml.contains(marker)
+                && !xml.contains("rgb=")
+                && !xml.contains("theme=")
+                && !xml.contains("tint="),
+            "{xml}"
+        );
+        assert!(
+            cleared.set(path, &reset).unwrap().to_bytes().unwrap() == cleared.to_bytes().unwrap()
+        );
+    }
+}
