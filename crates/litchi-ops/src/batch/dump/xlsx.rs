@@ -100,7 +100,7 @@ impl Drawings {
         }
         let images = links.images;
         let (mut image, mut shape) = (false, false);
-        use crate::format::picture_source::dump::{PREVIEW, SOURCE};
+        use crate::format::picture_source::dump::SOURCE;
         let mut omitted = [(0usize, 0); 2];
         let (mut pictures, mut drawings) = node
             .dump_objects(
@@ -125,13 +125,7 @@ impl Drawings {
                 },
             )
             .unwrap_or((images, !images));
-        for ((count, first), reason) in omitted.into_iter().zip([PREVIEW, SOURCE]) {
-            if count != 0 {
-                let plural = if count == 1 { "" } else { "s" };
-                warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,
-                    format!("dump omitted content from {count} picture{plural} ({reason}), first at /sheet[{index}]/picture[{first}]")).with_property_wire("picture"));
-            }
-        }
+        omitted::picture_warnings(index, omitted, warnings);
         pictures |= image;
         drawings |= shape;
         (pictures, drawings, skipped.map(|n| n + full))

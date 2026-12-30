@@ -2,6 +2,22 @@
 use super::super::{Code, Error, Out};
 use super::{BatchItem, Key};
 
+/// Report each kind of picture loss once, identifying the first affected anchor.
+pub(super) fn picture_warnings(
+    index: usize,
+    omitted: [(usize, usize); 2],
+    warnings: &mut Vec<Error>,
+) {
+    use crate::format::picture_source::dump::{PREVIEW, SOURCE};
+    for ((count, first), reason) in omitted.into_iter().zip([PREVIEW, SOURCE]) {
+        if count != 0 {
+            let plural = if count == 1 { "" } else { "s" };
+            warnings.push(Error::new(Code::UnsupportedProperty,
+                    format!("dump omitted content from {count} picture{plural} ({reason}), first at /sheet[{index}]/picture[{first}]")).with_property_wire("picture"));
+        }
+    }
+}
+
 /// One kind of content left out of a sheet, or of the workbook as sheet 0.
 struct Omission {
     sheet: usize,
