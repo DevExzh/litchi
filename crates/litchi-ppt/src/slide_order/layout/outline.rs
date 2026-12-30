@@ -446,8 +446,12 @@ impl super::Transaction {
             PlaceholderContext::PresentationSlide,
             self.working.limits,
             &mut |shape| {
-                if shape.depth == 2
-                    && blank::find_nested(shape.bytes, &[0xf00d])?.is_some()
+                // A table's text belongs to nested cells. Its group header
+                // holds the enclosing anchor in slide coordinates.
+                let group =
+                    shape.depth == 3 && blank::find_nested(shape.bytes, &[0xf009])?.is_some();
+                if (group
+                    || (shape.depth == 2 && blank::find_nested(shape.bytes, &[0xf00d])?.is_some()))
                     && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
                 {
                     text_boxes.push(Anchor::parse(

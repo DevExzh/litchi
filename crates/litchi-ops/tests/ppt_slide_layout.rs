@@ -517,3 +517,34 @@ fn vacant_body_slots_do_not_own_the_title() {
         assert_eq!(&bodies(&original)[1..], &after[1..]);
     }
 }
+
+#[test]
+fn a_returning_layout_recovers_the_placeholders_outline_slots() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let file = litchi_ops::open_bytes(SHAPES.to_vec()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commands = [
+            ("layout", "blank"),
+            ("layout", "titleOnly"),
+            ("title", "Restored"),
+        ]
+        .map(|kv| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(SLIDE.into());
+            item.props = Some(Props::from_wire([kv]));
+            item
+        });
+        let done = file.batch(commands, mode).unwrap();
+        assert_eq!(prop(done.file(), "title"), "Restored");
+        assert_eq!(prop(done.file(), "layoutType"), "titleOnly");
+        assert!(
+            done.patch()
+                .inverse()
+                .apply(done.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == SHAPES
+        );
+    }
+}

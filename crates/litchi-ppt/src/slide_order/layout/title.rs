@@ -179,15 +179,7 @@ impl TextOwners {
         if let Some(index) = reference {
             let placeholder = shape.placeholder.ok_or_else(ambiguous)?;
             let owner = self.slots.get_mut(index).ok_or_else(ambiguous)?;
-            let pos = if index == 1
-                && matches!(
-                    layout.geometry,
-                    Geometry::TwoRowsColumn | Geometry::TwoColumnsRow
-                ) {
-                3
-            } else {
-                index
-            };
+            let pos = super::outline_slot(layout.geometry, index);
             // Even two different references can be swapped. Bind each one
             // to its physical placeholder slot, regardless of drawing order.
             if inline
