@@ -7,6 +7,10 @@ use crate::path::{Path, PathArg};
 use crate::{BatchItem, BatchMode, Code, TargetArg};
 
 impl Edit {
+    pub(crate) fn independent_xlsb_values(&self, count: usize) -> bool {
+        matches!(&self.pending, super::RunState::XlsbCells(run) if run.independent_values(count))
+    }
+
     /// Stage a new chart with the ones just before it. `None` leaves the
     /// item to the ordinary route.
     pub(super) fn append_xlsb_chart(
