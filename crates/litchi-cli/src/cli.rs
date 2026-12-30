@@ -97,7 +97,9 @@ pub(crate) enum Command {
     Move(Move),
     /// Swap two nodes.
     Swap(Swap),
-    /// Run a JSON array of OfficeCLI batch items.
+    /// Run a JSON array of OfficeCLI batch items. Interleave writes with
+    /// get, query, view, raw, validate or dump. Each read sees earlier edits
+    /// and returns its standalone JSON in the indexed item's output field.
     Batch(Batch),
     /// Print what a file or a format supports.
     Capabilities(Capabilities),
@@ -266,6 +268,11 @@ pub(crate) struct Create {
     /// The document or template type (docx, xltx, pot, ...). Defaults to the extension.
     #[arg(long = "type", value_name = "TYPE")]
     pub(crate) kind: Option<String>,
+    /// Initial document properties, using the same keys as set on /metadata.
+    #[arg(long = "prop", value_name = "KEY=VALUE")]
+    pub(crate) props: Vec<String>,
+    #[command(flatten)]
+    pub(crate) policy: Policy,
     /// Replace an existing file instead of refusing it.
     #[arg(long)]
     pub(crate) force: bool,
@@ -281,6 +288,15 @@ pub(crate) struct Get {
     /// Child levels to list below the node (0 lists none).
     #[arg(long, default_value_t = 1)]
     pub(crate) depth: u32,
+    /// Save a picture or embedded file. For a selector, give a directory.
+    #[arg(long, value_name = "PATH", conflicts_with = "depth")]
+    pub(crate) save: Option<PathBuf>,
+    /// Maximum total saved bytes (default 512 MiB). Raise only for trusted inputs.
+    #[arg(long, requires = "save", value_name = "N")]
+    pub(crate) max_extract_bytes: Option<u64>,
+    /// Replace existing extracted files.
+    #[arg(long, requires = "save")]
+    pub(crate) force: bool,
 }
 
 #[derive(Debug, Args)]

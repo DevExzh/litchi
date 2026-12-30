@@ -12,12 +12,16 @@ use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use serde_json::{Value, json};
 
+#[path = "cli/batch_reads.rs"]
+mod batch_reads;
 #[path = "cli/cell_values.rs"]
 mod cell_values;
 #[path = "cli/docx_shapes.rs"]
 mod docx_shapes;
 #[path = "cli/merge_onto_template.rs"]
 mod merge_onto_template;
+#[path = "cli/metadata.rs"]
+mod metadata;
 #[path = "cli/odp.rs"]
 mod odp;
 #[path = "cli/ppt_chart.rs"]
@@ -593,7 +597,10 @@ fn markdown_places_rtf_pictures_in_outer_and_nested_cells() {
     let md = expect(0, ["markdown", arg(&file)]).stdout;
     let (body, trailing) = md.split_once("|----------|----------|").unwrap();
     assert!(!body.contains("!["), "{md}");
-    assert_eq!(trailing.trim(), "![](<data:image/png;base64,iVBORwE=>)");
+    assert_eq!(
+        trailing.trim(),
+        "![](<data:image/png;base64,iVBORwE=>)\n\nafter"
+    );
 }
 
 #[test]

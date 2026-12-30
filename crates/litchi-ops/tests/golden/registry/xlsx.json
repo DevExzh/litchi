@@ -3917,6 +3917,168 @@
           "set": false,
           "get": true
         },
+        "point1.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "constraint": {
@@ -7146,6 +7308,141 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "xlsx",
+      "element": "metadata",
+      "parent": "workbook",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/metadata",
+          "/metadata/<property>"
+        ]
+      },
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "language": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "category": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "created": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "modified": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastPrinted": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "revisionNumber": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "version": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "template": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "application": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contentStatus": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -7194,15 +7491,6 @@
     },
     {
       "subject": "operation",
-      "verb": "get",
-      "element": "metadata",
-      "context": "path-read",
-      "code": "path_not_found",
-      "followUp": "File::metadata()",
-      "reason": "Use File::metadata() to read properties because get treats /metadata as a sheet name."
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "range",
       "context": "merge-native-preservation-guards",
@@ -7218,15 +7506,6 @@
       "code": "unsupported_property",
       "followUp": "XLSX row/column payload and table write admission",
       "reason": "Row and column layout targets cannot accept cell values, so set the values on a cell range."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "structural-and-coalesced-commands",
-      "code": "unsupported_capability",
-      "followUp": "XLSX structure and native transaction coalescing",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
     },
     {
       "subject": "operation",

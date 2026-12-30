@@ -624,7 +624,6 @@ enum PropKind<'a> {
     Shape {
         kind: Kind,
         shape: &'a ShapeEnum<'static>,
-        top_level: bool,
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
@@ -707,7 +706,6 @@ impl<'a> Props<'a> {
                 PropKind::Shape {
                     kind,
                     shape,
-                    top_level: item.path.len() == 1,
                     space: enclosing_space(&item.source, &item.path),
                     style: if matches!(
                         kind,
@@ -843,16 +841,12 @@ impl<'a> Props<'a> {
             PropKind::Shape {
                 kind,
                 shape,
-                top_level,
                 space,
                 style,
                 paragraph,
                 click,
             } => {
                 let key = kind.spec().props.get(index)?.name;
-                if key == "zorder" && !top_level {
-                    return None;
-                }
                 if super::spec::is_link_key(key) {
                     return super::elements::link_value(click.as_deref(), key);
                 }

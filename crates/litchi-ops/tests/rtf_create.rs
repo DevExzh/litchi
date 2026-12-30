@@ -28,7 +28,10 @@ fn create_options_and_capability_gaps_agree() {
     for options in [
         CreateOptions::new().flavor(Flavor::Template),
         CreateOptions::new().conformance(Conformance::Strict),
-        CreateOptions::new().metadata(Metadata::default()),
+        CreateOptions::new().metadata(Metadata {
+            application: Some("App".into()),
+            ..Metadata::default()
+        }),
     ] {
         let error = create_with(FileFormat::Rtf, &options).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -38,7 +41,11 @@ fn create_options_and_capability_gaps_agree() {
         "{:?}",
         Capabilities::of(FileFormat::Rtf).gaps().collect::<Vec<_>>()
     );
-    for name in ["template", "strict-conformance", "initial-metadata"] {
+    for name in [
+        "template",
+        "strict-conformance",
+        "unrepresentable-initial-metadata",
+    ] {
         assert!(gaps.contains(name), "{gaps}");
     }
 }

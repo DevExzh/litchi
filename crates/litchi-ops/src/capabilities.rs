@@ -1770,11 +1770,11 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
         subject: Subject::Operation {
             verb: Verb::Create,
             element: ElementKind::Document,
-            context: "initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "RTF typed metadata creation",
-        reason: "Metadata cannot be supplied at creation, so set the document properties after creating the file.",
+        follow_up: "CreateOptions::metadata (RTF information group)",
+        reason: "Supply only fields stored in the RTF information group and use whole seconds.",
     },
 ];
 
@@ -1825,18 +1825,6 @@ const _: () = {
     }
 };
 
-#[cfg(feature = "doc")]
-static DOC_WRITE_GAPS: [GapSpec; 1] = [GapSpec {
-    subject: Subject::Operation {
-        verb: Verb::Get,
-        element: ElementKind::Metadata,
-        context: "path-read",
-    },
-    code: Code::InvalidPath,
-    follow_up: "File::metadata()",
-    reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
-}];
-
 /// DOCX creator options that are intentionally refused by the leaf creator.
 /// They are format-level operation gaps rather than element properties: the
 /// default creator is available, while these option classes fail closed with
@@ -1857,11 +1845,11 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
         subject: Subject::Operation {
             verb: Verb::Create,
             element: ElementKind::Document,
-            context: "noncore-initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "CreateOptions::metadata (DOCX core properties)",
-        reason: "Only core properties are accepted at creation, so omit other fields such as page count.",
+        follow_up: "CreateOptions::metadata (DOCX document properties)",
+        reason: "Supply core properties, application, template, company or manager and omit other fields such as page count.",
     },
 ];
 
@@ -1921,19 +1909,9 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 ];
 
 #[cfg(feature = "xlsb")]
-static XLSB_WRITE_GAPS: [GapSpec; 17] = [
+static XLSB_WRITE_GAPS: [GapSpec; 16] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Metadata,
-            context: "path-read",
-        },
-        code: Code::PathNotFound,
-        follow_up: "File::metadata()",
-        reason: "Use File::metadata() to read properties because get treats /metadata as a sheet name.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Add,
@@ -2133,19 +2111,9 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 13] = [
+static XLSX_WRITE_GAPS: [GapSpec; 11] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Metadata,
-            context: "path-read",
-        },
-        code: Code::PathNotFound,
-        follow_up: "File::metadata()",
-        reason: "Use File::metadata() to read properties because get treats /metadata as a sheet name.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,
@@ -2165,16 +2133,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 13] = [
         code: Code::UnsupportedProperty,
         follow_up: "XLSX row/column payload and table write admission",
         reason: "Row and column layout targets cannot accept cell values, so set the values on a cell range.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Batch,
-            element: ElementKind::Workbook,
-            context: "structural-and-coalesced-commands",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "XLSX structure and native transaction coalescing",
-        reason: "Read commands have no batch results, so run get, query or view separately.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2251,11 +2209,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 13] = [
 /// Remaining command-channel contexts are discoverable even though the core
 /// five mutations and current-version metadata are executable.
 #[cfg(feature = "docx")]
-static DOCX_BATCH_GAPS: [GapSpec; 5] = [
-    batch_gap(
-        "read-and-extended-commands",
-        "Read commands have no batch results, so run get, query or view separately.",
-    ),
+static DOCX_BATCH_GAPS: [GapSpec; 4] = [
     batch_gap(
         "non-v2-dump-metadata",
         "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item.",
@@ -2294,11 +2248,6 @@ const _: () = {
         assert!(crate::node::spec::gap_valid(
             &DOC_CREATION_OPTION_GAPS[index]
         ));
-        index += 1;
-    }
-    let mut index = 0;
-    while index < DOC_WRITE_GAPS.len() {
-        assert!(crate::node::spec::gap_valid(&DOC_WRITE_GAPS[index]));
         index += 1;
     }
 };
@@ -2656,12 +2605,10 @@ impl Iterator for Elements {
 
     fn next(&mut self) -> Option<Element> {
         let adapter = self.adapter?;
-        if usize::from(self.next) >= element_count(adapter) {
-            return None;
-        }
+        let count = element_count(adapter);
         #[cfg(feature = "ppt")]
         if self.legacy {
-            while usize::from(self.next) < element_count(adapter)
+            while usize::from(self.next) < count
                 && !matches!(
                     element_data(adapter, self.next).canonical,
                     "presentation"
@@ -2675,9 +2622,11 @@ impl Iterator for Elements {
             {
                 self.next += 1;
             }
-            if usize::from(self.next) >= element_count(adapter) {
-                return None;
-            }
+        }
+        let explicit =
+            usize::from(self.next) == count && !crate::node::metadata::native(adapter.format());
+        if usize::from(self.next) >= count && !explicit {
+            return None;
         }
         let element = Element {
             #[cfg(feature = "ppt")]
@@ -2688,7 +2637,7 @@ impl Iterator for Elements {
             pptx_shape_add: self.pptx_shape_add,
             pptx_slide_remove: self.pptx_slide_remove,
             pptx_shape_remove: self.pptx_shape_remove,
-            index: self.next,
+            index: if explicit { metadata::INDEX } else { self.next },
         };
         self.next += 1;
         Some(element)
@@ -2833,11 +2782,18 @@ impl Element {
     /// The declared properties, in the order the node view emits them;
     /// write-only entries remain visible with `get == false`.
     pub fn properties(&self) -> Properties {
+        let retains_source = self.retains_source;
+        #[cfg(feature = "ppt")]
+        let retains_source = if self.legacy && self.index == metadata::INDEX {
+            Some(false)
+        } else {
+            retains_source
+        };
         Properties {
             aliases: self.data().prop_aliases,
             props: self.data().props.iter().chain(self.data().seeds),
             element: *self,
-            retains_source: self.retains_source,
+            retains_source,
         }
     }
 
@@ -2885,6 +2841,9 @@ impl Element {
             };
         }
 
+        if self.index == metadata::INDEX {
+            return metadata::operations(self);
+        }
         let readable = self.gap().is_none();
         let settable = {
             #[cfg(feature = "docx")]
@@ -3352,6 +3311,9 @@ fn element_count(adapter: Adapter) -> usize {
 
 /// The element at `index` of `adapter`'s spec table.
 fn element_data(adapter: Adapter, index: u16) -> Data {
+    if index == metadata::INDEX {
+        return metadata::data(adapter.format());
+    }
     with_spec!(adapter, spec => {
         let element = &spec.elements[usize::from(index)];
         let props = element.props;
@@ -3450,6 +3412,9 @@ fn level_seeds(adapter: Adapter, element: &str) -> &'static [PropSpec] {
 /// The index of the parent (`parents`) or child at `next` of the element at
 /// `index`.
 fn related(adapter: Adapter, index: u16, parents: bool, next: u16) -> Option<u16> {
+    if index == metadata::INDEX {
+        return (parents && next == 0).then_some(0);
+    }
     with_spec!(adapter, spec => {
         let element = &spec.elements[usize::from(index)];
         let list = if parents { element.parents } else { element.children };
@@ -3514,17 +3479,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 9] = [
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Metadata,
-            context: "path-read",
-        },
-        code: Code::InvalidPath,
-        follow_up: "File::metadata()",
-        reason: "Read document properties with File::metadata() because /metadata is a write-only path.",
-    },
+static PPTX_WRITE_GAPS: [GapSpec; 8] = [
     pptx_create_gap(
         Code::UnsupportedCapability,
         "strict",
@@ -3608,12 +3563,7 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
     }
     #[cfg(feature = "doc")]
     if adapter == Adapter::Doc {
-        if let Some(gap) = DOC_CREATION_OPTION_GAPS.get(index) {
-            return Some(Some(gap));
-        }
-        return DOC_WRITE_GAPS
-            .get(index.saturating_sub(DOC_CREATION_OPTION_GAPS.len()))
-            .map(Some);
+        return DOC_CREATION_OPTION_GAPS.get(index).map(Some);
     }
     #[cfg(feature = "pptx")]
     if adapter == Adapter::Pptx {
@@ -3792,7 +3742,8 @@ impl Iterator for Properties {
         self.props
             .by_ref()
             .find(|property| {
-                !with_spec!(element.adapter, spec => crate::query::compile::native_key(
+                element.index == metadata::INDEX
+                    || !with_spec!(element.adapter, spec => crate::query::compile::native_key(
                 &spec.elements[usize::from(element.index)], property.name))
             })
             .map(|spec| Property {
@@ -4449,6 +4400,7 @@ impl fmt::Display for Support {
 mod find;
 mod import_eval;
 mod merge;
+mod metadata;
 mod refresh;
 #[cfg(test)]
 mod tests;

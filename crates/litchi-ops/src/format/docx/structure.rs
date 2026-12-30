@@ -222,7 +222,12 @@ impl Docx {
             (NewKind::Paragraph, Kind::Body) => {
                 let (paragraph, list) =
                     new_paragraph_with_list(props, self.covers_fill(props, &parent)?)?;
-                let anchor = body_anchor(self, placement.as_ref(), false)?;
+                let anchor = match body_anchor(self, placement.as_ref(), false) {
+                    Err(e) if e.code() == Code::UnsupportedCapability => {
+                        return self.add_nested(editor, &parent, kind, &node, snapshot_budget);
+                    },
+                    result => result?,
+                };
                 (
                     PlannedNode::Paragraph(Box::new(paragraph), list),
                     PlannedAnchor::Body(anchor),
@@ -481,7 +486,12 @@ impl Docx {
         };
         let destination = match selection {
             Selection::Paragraph(position) => {
-                MoveDestination::Paragraph(move_anchor(self, &node, position, &placement)?)
+                match move_anchor(self, &node, position, &placement) {
+                    Err(e) if e.code() == Code::UnsupportedCapability => {
+                        return self.move_nested(editor, &node, &placement, snapshot_budget);
+                    },
+                    result => MoveDestination::Paragraph(result?),
+                }
             },
             Selection::Run { paragraph, run } => {
                 let (target_paragraph, anchor) =
@@ -817,7 +827,9 @@ pub(super) fn new_paragraph_with_list(
                         Ok(())
                     })
                 },
-                (Access::Add(_), None) => prepare_run_entry(entry, value, &mut run, &mut has_run),
+                (Access::Add(_) | Access::SetAndAdd(Setter::Insertion(_)), None) => {
+                    prepare_run_entry(entry, value, &mut run, &mut has_run)
+                },
                 (Access::SetAndAdd(setter), None) if setter.paragraph_run() => {
                     prepare_run_entry(entry, value, &mut run, &mut has_run)
                 },
@@ -921,7 +933,7 @@ fn prepare_run_entry(
     has_run: &mut bool,
 ) -> Result<()> {
     // Direct body additions have already consumed the revision metadata.
-    if matches!(entry.access, Access::Add(Setter::Insertion(_))) {
+    if matches!(entry.access, Access::SetAndAdd(Setter::Insertion(_))) {
         return Err(Error::new(
             Code::UnsupportedProperty,
             "tracked additions require a paragraph in /body or a run in a direct body paragraph outside hyperlinks and smart tags",

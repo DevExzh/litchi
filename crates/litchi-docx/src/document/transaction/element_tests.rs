@@ -182,6 +182,26 @@ fn paragraphs_insert_and_remove_inside_cells_but_a_cell_keeps_one() {
 }
 
 #[test]
+fn moving_the_only_wrapped_paragraph_keeps_the_cell_and_refusal_kind() {
+    let base = snapshot(
+        r#"<w:tbl><w:tr><w:tc><w:customXml w:element="entry"><w:p/></w:customXml></w:tc></w:tr></w:tbl>"#,
+    );
+    let mut edit = base.edit();
+    let first = Position::new(0);
+    let paragraph = cell(0, 0, 0)
+        .child(ElementStep::CustomXml(first))
+        .child(ElementStep::Paragraph(first));
+    assert!(matches!(
+        edit.move_element_at(&paragraph, &ElementPath::body(), ElementAnchor::End),
+        Err(Error::Refused {
+            reason: Refusal::ComplexContent,
+            ..
+        })
+    ));
+    assert_eq!(edit.projected().xml_bytes(), base.xml_bytes());
+}
+
+#[test]
 fn tables_insert_grow_shrink_move_and_remove_exactly() {
     let base = snapshot(r#"<w:p><w:r><w:t>before</w:t></w:r></w:p><w:sectPr/>"#);
     let mut edit = base.edit();

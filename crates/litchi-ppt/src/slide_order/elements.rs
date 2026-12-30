@@ -9,6 +9,7 @@
 mod language;
 mod paragraph;
 mod ruler;
+mod run;
 
 use std::io::Cursor;
 
@@ -716,35 +717,6 @@ impl Transaction {
         let runs = slide.shape_text_runs(shape_id)?;
         drop(slide);
         Ok((persist_id, shape_id, runs, presentation))
-    }
-
-    pub(crate) fn replace_run(
-        &mut self,
-        target: crate::text_edit::Target,
-        range: std::ops::Range<usize>,
-        text: &str,
-        style: &crate::text_edit::TextStyle,
-    ) -> Result<()> {
-        self.require_position(target.slide())?;
-        if text.contains(['\r', '\n', '\u{b}'])
-            || (text.is_empty() && *style != Default::default())
-            || style.paragraph != Default::default()
-        {
-            return Err(Error::Refused(Refusal::InvalidElementValue {
-                element: "run",
-                reason: "run formatting requires a nonempty span within a single line",
-            }));
-        }
-        let (persist_id, id, _, _) = self.shape_runs(target)?;
-        self.splice_text(target, persist_id, id, range.clone(), text)?;
-        if range.is_empty() || *style != Default::default() {
-            let end = range
-                .start
-                .checked_add(text.encode_utf16().count())
-                .ok_or_else(missing_record)?;
-            self.style_range(target, None, range.start..end, style, range.is_empty())?;
-        }
-        Ok(())
     }
 
     fn splice_text(

@@ -24,7 +24,7 @@ from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union, fina
 
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
-from ._batch import WordStoriesItem, WordStoriesReplay
+from ._batch import DumpItem, GetItem, QueryItem, RawItem, ValidateItem, ViewItem, WordStoriesItem, WordStoriesReplay
 from ._native import Length, Path, RGBColor, Selector
 from .vocabulary import ElementKindName, NodeKindName, PropertyKey
 
@@ -1045,6 +1045,15 @@ class SetItem(TypedDict):
 
 
 @final
+class MetadataSetItem(TypedDict):
+    """Document property names include the file's own ``custom.<name>`` keys."""
+
+    command: Literal["set"]
+    path: Literal["/metadata"]
+    props: Dict[str, BatchPropValue]
+
+
+@final
 class AddItem(TypedDict):
     """Adds an element of ``type`` under ``parent``."""
 
@@ -1111,8 +1120,15 @@ class ImportCellsItem(TypedDict):
 
 
 BatchItem: TypeAlias = Union[
+    GetItem,
+    QueryItem,
+    ViewItem,
+    RawItem,
+    ValidateItem,
+    DumpItem,
     MetaItem,
     SetItem,
+    MetadataSetItem,
     AddItem,
     CopyItem,
     RemoveItem,
@@ -1121,6 +1137,6 @@ BatchItem: TypeAlias = Union[
     WordStoriesItem,
     ImportCellsItem,
 ]
-"""One OfficeCLI batch item (``File.batch``, ``File.apply``, ``File.dump``).
+"""One OfficeCLI batch item. Reads return their result through ``ItemResult.output``.
 The keys are the canonical spellings; the extension also reads OfficeCLI's
 case-insensitive keys and the ``op`` alias of ``command`` from JSON text."""

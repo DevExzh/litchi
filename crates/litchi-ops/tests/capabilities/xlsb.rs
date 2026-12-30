@@ -274,6 +274,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 property.set(),
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
                     || metadata
+                    || element.name() == "metadata"
                     || sheet_setting
                     || (element.name() == "workbook"
                         && (name.starts_with("workbook.")

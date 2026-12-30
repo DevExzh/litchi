@@ -41,13 +41,34 @@ pub(crate) struct InlinePicture {
 }
 
 /// Position and ownership captured when a top-level row opens. The number of
-/// preceding body paragraphs is updated at the first cell. A paragraph
-/// mark closing a table is structural and has no matching body paragraph.
+/// preceding body paragraphs is updated at the first cell. A grid can
+/// contain rows from several stories. Only a pure body grid can replay.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TableSource {
-    pub(crate) offset: usize,
+    /// The first body row. Other stories already retain their own text.
+    pub(crate) offset: Option<usize>,
     pub(crate) body: Option<usize>,
     pub(crate) separator: Option<usize>,
+    /// A manual break before the row definition belongs to the first cell,
+    /// but its source is disjoint from the rest of that cell's text.
+    pub(crate) leading_line: Option<LeadingLine>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LeadingLine {
+    pub(crate) token: usize,
+    pub(crate) separates_tables: bool,
+}
+
+impl LeadingLine {
+    /// Keep adjacent tables distinct when moving or replacing the break.
+    pub(crate) fn replacement(self) -> Vec<u8> {
+        if self.separates_tables {
+            br"{\pard\v\par }".to_vec()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 /// Source provenance for every retained destination text story.
@@ -195,11 +216,12 @@ impl TextProvenance {
             .map(|v| (v.1, &v.2))
     }
 
-    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize, body: Option<usize>) {
+    pub(crate) fn set_table_start(&mut self, index: usize, body: Option<usize>) {
         let table = TableSource {
-            offset,
+            offset: None,
             body,
             separator: None,
+            leading_line: None,
         };
         // An empty provisional table has no semantic table record. Reuse
         // its slot when the next table begins at the same index.
@@ -211,7 +233,7 @@ impl TextProvenance {
     }
 
     pub(crate) fn table_start(&self, index: usize) -> Option<usize> {
-        self.table_starts.get(index).map(|v| v.offset)
+        self.table_starts.get(index)?.offset
     }
 
     pub(crate) fn push_cell(&mut self, key: CellKey, source: StorySource) {
