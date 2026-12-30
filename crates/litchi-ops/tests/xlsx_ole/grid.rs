@@ -213,3 +213,93 @@ fn an_inserted_column_is_visible_at_all_three_placements() {
         assert_eq!(prop(&moved, PATH, "anchor"), expected);
     }
 }
+
+#[test]
+fn hidden_attachments_do_not_block_edits_or_lose_their_markers() {
+    for (attrs, insert, delete, near, far) in [
+        (
+            r#"{"command":"set","path":"/Sheet1/row[4]","props":{"hidden":true}},{"command":"set","path":"/Sheet1/row[5]","props":{"hidden":true}}"#,
+            INSERT_ROW,
+            "/Sheet1/1:1",
+            "B5:C6",
+            "B3:C4",
+        ),
+        (
+            r#"{"command":"set","path":"/Sheet1/col[B]","props":{"hidden":true}},{"command":"set","path":"/Sheet1/col[C]","props":{"hidden":true}}"#,
+            INSERT_COL,
+            "/Sheet1/A:A",
+            "C4:D5",
+            "A4:B5",
+        ),
+    ] {
+        let file = run(
+            &blank(),
+            &format!(
+                r#"[{},{{"command":"set","path":"/Sheet1/F8","props":{{"value":1}}}},{attrs}]"#,
+                ADD.replace("B2:F7", "B4:C5")
+            ),
+            BatchMode::Atomic,
+        );
+        for (i, book) in [
+            file.clone(),
+            placement(&file, true),
+            placement(&file, false),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let before = book.to_bytes().unwrap();
+            for (command, expected) in [
+                (INSERT_ROW.replace(":0", ":14"), "B4:C5"),
+                (UP.replace("B1", "F1:F3"), "B4:C5"),
+                (insert.to_owned(), near),
+                (format!(r#"{{"command":"remove","path":"{delete}"}}"#), far),
+            ] {
+                let input = format!("[{command}]");
+                let items = batch::from_bytes(input.as_bytes(), &Default::default()).unwrap();
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let edit = book.batch(&items, mode).unwrap();
+                    assert!(matches!(&edit.value()[0], ItemResult::Applied(_)));
+                    let after = edit.file();
+                    assert_eq!(content(after), content(book));
+                    if i != 2 || expected == "B4:C5" {
+                        assert_eq!(prop(after, PATH, "anchor"), expected);
+                    } else {
+                        let vml = xml(after, "/xl/drawings/vmlDrawing1.vml");
+                        assert!(vml.contains("margin-left:48pt;margin-top:45pt"), "{vml}");
+                    }
+                    assert!(
+                        edit.patch()
+                            .inverse()
+                            .apply(after)
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap()
+                            == before
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hidden_start_keeps_its_offset_without_adding_to_the_height() {
+    let file = run(
+        &blank(),
+        &format!(
+            r#"[{},{{"command":"set","path":"/Sheet1/row[4]","props":{{"hidden":true}}}},{{"command":"set","path":"/Sheet1/row[5]","props":{{"hidden":true}}}}]"#,
+            ADD.replace("B2:F7", "B4:C5")
+        ),
+        BatchMode::Atomic,
+    );
+    let file = worksheet::change_part(&file, "xl/worksheets/sheet1.xml", |s| {
+        s.replacen("<xdr:rowOff>0", "<xdr:rowOff>47625", 1)
+    });
+    let edited = run(&file, &format!("[{INSERT_ROW}]"), BatchMode::Atomic);
+    let vml = xml(&edited, "/xl/drawings/vmlDrawing1.vml");
+    assert!(
+        vml.contains("height:0pt") && vml.contains("1, 0, 4, 5, 3, 0, 6, 0"),
+        "{vml}"
+    );
+}

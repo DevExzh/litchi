@@ -1,6 +1,6 @@
 //! Relocate each attachment once, then splice all representations by shape id.
 use super::{
-    collection, legacy_drawing,
+    OleObjectMarker, collection, legacy_drawing,
     markup::{self, Anchor, Frame, Grid},
     scan, vml, vml_anchor, vml_limits,
     write::markers,
@@ -46,26 +46,41 @@ fn place(
     let before = old.frame_at(anchor).ok_or_else(ambiguous)?;
     let mut moved = anchor.clone();
     let resize = anchor.size_with_cells == Some(true);
-    if anchor.move_with_cells == Some(true) || resize {
+    let fixed = !resize && anchor.move_with_cells != Some(true);
+    if !fixed {
         shift(&mut moved)?;
-    } else {
+    }
+    // Hidden cells can share a physical boundary. Keep the original
+    // markers if the edit left both corners in the same place.
+    if moved == *anchor && new.frame_at(anchor) == Some(before) {
+        return Ok(None);
+    }
+    if fixed {
         moved.from = new
             .frame_from(Default::default(), (before.left_pt, before.top_pt))
             .anchor
             .to;
     }
-    if moved == *anchor && new.frame_at(anchor) == Some(before) {
-        return Ok(None);
-    }
     let after = if resize {
-        new.frame_at(&moved).ok_or_else(|| {
-            super::write::unsupported(
-                "edit_grid",
-                "the edit would erase an embedded file. Move or remove it first",
-            )
-        })?
+        new.frame_at(&moved)
+            .filter(|f| {
+                before.width_pt == 0.0
+                    || before.height_pt == 0.0
+                    || (f.width_pt > 0.0 && f.height_pt > 0.0)
+            })
+            .ok_or_else(|| {
+                super::write::unsupported(
+                    "edit_grid",
+                    "the edit would erase an embedded file. Move or remove it first",
+                )
+            })?
     } else {
-        new.frame_from(moved.from, (before.width_pt, before.height_pt))
+        let mut frame = new.frame_from(
+            new.displayed(moved.from),
+            (before.width_pt, before.height_pt),
+        );
+        frame.anchor.from = moved.from;
+        frame
     };
     if before == after {
         return Ok(None);
@@ -205,9 +220,20 @@ pub(crate) fn relocate(
 }
 
 impl Grid {
+    // Excel retains offsets in a hidden cell but ignores them for layout.
+    fn displayed(&self, mut marker: OleObjectMarker) -> OleObjectMarker {
+        if marker.row_offset != 0 && self.row_emu(marker.row) == 0 {
+            marker.row_offset = 0;
+        }
+        if marker.column_offset != 0 && self.column_emu(marker.column) == 0 {
+            marker.column_offset = 0;
+        }
+        marker
+    }
+
     fn frame_at(&self, a: &OleObjectAnchor) -> Option<Frame> {
         use super::markup::EMU_PER_POINT;
-        let pos = |m: super::OleObjectMarker| {
+        let pos = |m: OleObjectMarker| {
             if m.row >= litchi_sheet::ROWS
                 || m.column >= litchi_sheet::COLUMNS
                 || !(0..=i64::from(i32::MAX)).contains(&m.row_offset)
@@ -215,6 +241,7 @@ impl Grid {
             {
                 return None;
             }
+            let m = self.displayed(m);
             let (x, y) = self.offset_pt(m.column, m.row);
             Some((
                 x + m.column_offset as f64 / EMU_PER_POINT,
@@ -223,7 +250,7 @@ impl Grid {
         };
         let (left_pt, top_pt) = pos(a.from)?;
         let (right, bottom) = pos(a.to)?;
-        (right > left_pt && bottom > top_pt).then_some(Frame {
+        (right >= left_pt && bottom >= top_pt).then_some(Frame {
             anchor: Anchor {
                 from: a.from,
                 to: a.to,

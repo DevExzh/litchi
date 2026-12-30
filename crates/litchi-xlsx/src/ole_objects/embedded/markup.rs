@@ -223,7 +223,7 @@ impl Grid {
         Ok(grid)
     }
 
-    fn column_emu(&self, column: u32) -> i64 {
+    pub(super) fn column_emu(&self, column: u32) -> i64 {
         let px = self
             .columns
             .iter()
@@ -232,7 +232,7 @@ impl Grid {
         (px * EMU_PER_PIXEL as f64).round() as i64
     }
 
-    fn row_emu(&self, row: u32) -> i64 {
+    pub(super) fn row_emu(&self, row: u32) -> i64 {
         let height = self.rows.get(&row).copied().unwrap_or(self.default_row_pt);
         (height * EMU_PER_POINT).round() as i64
     }
