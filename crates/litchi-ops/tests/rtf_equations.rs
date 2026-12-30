@@ -292,3 +292,21 @@ fn paragraph_move_carries_math_and_undo_restores_the_source() {
         source
     );
 }
+
+#[test]
+fn a_nested_equation_is_not_a_corrupt_outer_cell() {
+    use litchi_ops::{Code, wire_props};
+    let input = concat!(
+        r"{\rtf1\ansi Start\par\trowd\cellx5000\pard\intbl\itap1 Outer\par",
+        r"{\pard\intbl\itap2 Inner{\mmath{\mr x}}\nestcell}{\*\nesttableprops\itap2\trowd\cellx800\nestrow}",
+        r"{\nonesttables\par}\pard\intbl\itap1 Last\cell\row\pard Finish\par}",
+    );
+    let file = open_bytes(input.as_bytes()).unwrap();
+    let err = file
+        .set("/body/tbl[1]/tr[1]/tc[1]", wire_props! {"TeXt"=>"a"})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty, "{err}");
+    assert_eq!(err.property_wire(), Some("TeXt"));
+    assert!(err.to_string().contains("equation"), "{err}");
+    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+}
