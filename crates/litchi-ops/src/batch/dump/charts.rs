@@ -39,6 +39,11 @@ impl Charts {
         Ok(false)
     }
 
+    #[cfg(feature = "xlsx")]
+    pub(super) fn has_commands(&self) -> bool {
+        self.groups.iter().any(|group| !group.commands.is_empty())
+    }
+
     /// Charts follow all cell assignments. A failed trial can only
     /// shorten the sequence of charts, never the workbook they belong to.
     pub(super) fn emit(mut self, out: &mut Out, reserved: usize) {
