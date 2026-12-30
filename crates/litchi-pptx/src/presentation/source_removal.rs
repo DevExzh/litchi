@@ -264,12 +264,7 @@ impl SourceBackedPresentationEditor {
         // The source catalog may intentionally skip a repaired relationship
         // subtree. Removal requires the complete typed relationship graph, so
         // do not infer unique ownership from a non-clean ingress report.
-        if !self.package.tolerance_report().is_clean() {
-            return refusal(
-                SlideRemovalRefusal::UnknownSemanticSurface,
-                "the source relationship or content-type manifests required ingress repairs",
-            );
-        }
+        validate_manifests(&self.package)?;
         let owned = if crate::presentation::owned_parts::may_own(slide.rels()) {
             crate::presentation::owned_parts::Graph::from_source(
                 &self.package,
@@ -351,6 +346,27 @@ impl SourceBackedPresentationEditor {
     }
 }
 
+fn validate_manifests(package: &SourceBackedPackage) -> Result<()> {
+    use litchi_opc::leniency::{Defect, RelationshipDefect};
+    let report = package.tolerance_report();
+    if report.is_clean() {
+        return Ok(());
+    }
+    let reason = if report
+        .iter()
+        .any(|d| d.defect() == Defect::Relationship(RelationshipDefect::UnresolvableTarget))
+    {
+        "a relationship target has an invalid package path. Correct the path or resave the presentation in PowerPoint first"
+    } else {
+        "the package required manifest repairs. Resave the presentation in PowerPoint first"
+    };
+    Err(Error::refused(
+        SlideRemovalRefusal::UnknownSemanticSurface.kind(),
+        "slide_removal",
+        reason,
+    ))
+}
+
 /// Shared policy admission for a primary effective topology. The primary
 /// owner applies its final-slide guard to the effective catalog separately.
 pub(super) fn validate_primary_root(
@@ -360,12 +376,7 @@ pub(super) fn validate_primary_root(
     relationship_id: &str,
 ) -> Result<()> {
     package.validate_topology_source_boundary()?;
-    if !package.tolerance_report().is_clean() {
-        return refusal(
-            SlideRemovalRefusal::UnknownSemanticSurface,
-            "the source manifests required ingress repairs",
-        );
-    }
+    validate_manifests(package)?;
     crate::source_limits::validate_xml_limits(root, package.read_limits())?;
     reject_package_features(package, root)?;
     map_order_refusal(super::order::validate_removal_publication(

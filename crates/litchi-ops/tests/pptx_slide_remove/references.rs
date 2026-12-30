@@ -84,8 +84,7 @@ fn nonmember_removal_and_slide_copy_preserve_custom_shows() {
     }
 }
 
-pub(super) fn check_paths(slide_target: &str, root_target: &str) {
-    let file = linked();
+fn with_paths(file: File, slide_target: &str, root_target: &str) -> File {
     use std::io::{Cursor, Read, Write};
     let bytes = file.to_bytes().unwrap();
     let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -117,7 +116,11 @@ pub(super) fn check_paths(slide_target: &str, root_target: &str) {
             .unwrap();
         output.write_all(&data).unwrap();
     }
-    let source = open_bytes(output.finish().unwrap().into_inner()).unwrap();
+    open_bytes(output.finish().unwrap().into_inner()).unwrap()
+}
+
+pub(super) fn check_paths(slide_target: &str, root_target: &str) {
+    let source = with_paths(linked(), slide_target, root_target);
     let removed = check_removal(&source);
     assert_eq!(removed.query("shape[link='slide[2]']").unwrap().count(), 1);
 }
@@ -230,4 +233,18 @@ fn shared_jump_warns_once_per_named_drawing() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].message().contains("Arrow"));
     assert!(warnings[0].message().contains("slide 1"));
+}
+
+#[test]
+fn encoded_unreserved_target_explains_the_invalid_path() {
+    let file = with_paths(linked(), "slid%652.xml", "slides/slide2.xml");
+    let bytes = file.to_bytes().unwrap();
+    let error = file.remove("/slide[2]").unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(
+        error.message().contains("relationship target"),
+        "{}",
+        error.message()
+    );
+    assert!(bytes == file.to_bytes().unwrap());
 }
