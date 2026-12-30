@@ -6,6 +6,8 @@ use std::path::Path;
 
 #[path = "xlsb/formula_groups.rs"]
 mod formula_groups;
+#[path = "xlsb/table_formulas.rs"]
+mod table_formulas;
 
 #[test]
 fn table_losses_name_the_owning_tab_and_distinguish_cached_results() {

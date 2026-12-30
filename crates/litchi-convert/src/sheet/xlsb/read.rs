@@ -280,7 +280,8 @@ pub(crate) fn read(
     });
     let projection = match target {
         FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
-        FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),
+        FileFormat::Xlsx => Some(source.spreadsheetml_formulas_without_tables()),
+        FileFormat::Ods => Some(source.spreadsheetml_formulas()),
         _ => None,
     }
     .transpose()
