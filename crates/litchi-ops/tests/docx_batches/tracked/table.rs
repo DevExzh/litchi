@@ -97,3 +97,96 @@ fn a_row_cannot_take_a_range_endpoint_or_another_authors_insertion() {
         assert!(error.message().contains(obstacle), "{error}");
     }
 }
+
+#[test]
+fn cancelling_a_table_insertion_restores_the_grid_and_every_sibling_byte() {
+    let source = litchi_ops::open_bytes(
+        include_bytes!("../../../../../test-data/ooxml/docx/table-alignment.docx").to_vec(),
+    )
+    .unwrap();
+    for (parent, kind, target) in [
+        ("/body/tbl[1]", "row", "/body/tbl[1]/tr[4]"),
+        ("/body/tbl[2]/tr[2]", "cell", "/body/tbl[2]/tr[2]/tc[4]"),
+    ] {
+        let json = format!(
+            r#"[
+            {{"command":"add","parent":"{parent}","type":"{kind}","props":{{"revision.author":"Ada"}}}},
+            {{"command":"remove","path":"{target}","props":{{"revision.author":"Ada"}}}}
+        ]"#
+        );
+        let commands = items(&json);
+        let added = source.apply(&commands[0]).unwrap().into_file();
+        assert_eq!(xml(&reject(&added, "/revision")), xml(&source));
+        assert_eq!(xml(added.apply(&commands[1]).unwrap().file()), xml(&source));
+    }
+}
+
+#[test]
+fn tracked_table_changes_respect_the_enclosing_control() {
+    let file = open(&format!(
+        r#"<w:sdt><w:sdtPr><w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent>{TABLE}</w:sdtContent></w:sdt>"#
+    ));
+    for command in items(
+        r#"[
+        {"command":"add","parent":"/body/sdt[1]/tbl[1]","type":"row","props":{"Revision.Author":"Ada"}},
+        {"command":"remove","path":"/body/sdt[1]/tbl[1]/tr[1]","props":{"Revision.Author":"Ada"}}
+    ]"#,
+    ) {
+        let error = file.apply(command).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("Revision.Author"));
+        assert!(error.message().contains("control"));
+    }
+}
+
+#[test]
+fn conflicting_tracked_row_and_cell_properties_are_atomic() {
+    let file = open(TABLE);
+    for (path, kind, first, second) in [
+        (
+            "/body/tbl[1]",
+            "row",
+            ("height", "12"),
+            ("height.atLeast", "90"),
+        ),
+        (
+            "/body/tbl[1]/tr[1]",
+            "cell",
+            ("text", "first"),
+            ("TEXT", "second"),
+        ),
+    ] {
+        for [a, b] in [[first, second], [second, first]] {
+            let node = litchi_ops::NewNode::wire(kind)
+                .prop(litchi_ops::Key::wire(a.0), a.1)
+                .prop(litchi_ops::Key::wire("revision.author"), "Ada")
+                .prop(litchi_ops::Key::wire(b.0), b.1);
+            let error = file.add(path, node).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(b.0));
+        }
+    }
+}
+
+#[test]
+fn a_cell_selector_can_cancel_an_insertion_and_delete_a_matching_sibling() {
+    let file = open(TABLE);
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/body/tbl[1]/tr[2]","type":"cell","props":{"text":"B","revision.author":"Ada"}},
+        {"command":"remove","path":"/body/tbl[1]/tc[text=B]","props":{"revision.author":"Ada"}}
+    ]"#,
+    );
+    let changed = file.batch(&commands, BatchMode::Atomic).unwrap();
+    assert_eq!(changed.file().query("revision").unwrap().count(), 1);
+    assert_eq!(
+        reject(changed.file(), "/revision").text().unwrap(),
+        file.text().unwrap()
+    );
+    let accepted = changed
+        .file()
+        .set("/revision", Props::from_wire([("action", "accept")]))
+        .unwrap();
+    assert_eq!(accepted.query("tc").unwrap().count(), 3);
+    assert!(!accepted.text().unwrap().contains('B'));
+}

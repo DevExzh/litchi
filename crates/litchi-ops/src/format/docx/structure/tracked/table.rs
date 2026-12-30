@@ -1,8 +1,8 @@
 //! Record row and cell changes at the structural owner's property set.
 use super::change::{head, insert, property};
 use super::{
-    Commit, Docx, ElementPath, ElementStep, HashSet, Kind, Metadata, Node, Reader, Result,
-    WorkEdit,
+    Commit, Docx, ElementPath, ElementStep, HashSet, Insertion, Kind, Metadata, Node, Props,
+    Reader, Result, WorkEdit,
     element::{refusal, structural_path},
     identifiers, main_part,
 };
@@ -65,6 +65,48 @@ impl<'a> Member<'a> {
     }
 }
 
+pub(in crate::format::docx) fn prepare<'a>(
+    parent: &Node<'_>,
+    props: &'a Props<'_>,
+) -> Result<(ElementPath, Option<Insertion<'a>>)> {
+    let request = Insertion::parse(props)?;
+    let owner = if let Some(Insertion {
+        metadata: Some(meta),
+        props,
+    }) = &request
+    {
+        use crate::format::docx::spec::{CELL_REGISTRY, ROW_PROPS, ROW_REGISTRY, index_of};
+        let mut seen = 0_u64;
+        for (key, _) in props.iter() {
+            let entry = if parent.kind == Kind::Table {
+                ROW_REGISTRY.lookup(key.as_str())
+            } else {
+                CELL_REGISTRY.lookup(key.as_str())
+            };
+            let Some((index, entry)) = entry else {
+                continue;
+            };
+            let slot = if matches!(entry.spec.name, "height.exact" | "height.atLeast") {
+                const { index_of(ROW_PROPS, "height") }
+            } else {
+                index
+            };
+            if seen & (1 << slot) != 0 {
+                return Err(crate::Error::new(
+                    crate::Code::InvalidValue,
+                    "use only one value for each property on a tracked addition",
+                )
+                .with_property_wire(key.as_str()));
+            }
+            seen |= 1 << slot;
+        }
+        structural_path(parent).map_err(|e| meta.refusal(e))?
+    } else {
+        super::element::element_path(parent)?
+    };
+    Ok((owner, request))
+}
+
 pub(in crate::format::docx) fn add(
     docx: &Docx,
     edit: WorkEdit,
@@ -105,6 +147,58 @@ pub(in crate::format::docx) fn add(
     })
 }
 
+// A selector can address thousands of cells in one table. The reader
+// retains each fragment as a slice of the visible block. Reuse those
+// offsets only after proving that the block is the exact source table.
+fn ranges(
+    docx: &Docx,
+    doc: &super::Snapshot,
+    nodes: &[Node<'_>],
+) -> Result<Vec<(Range<usize>, bool)>> {
+    use crate::format::docx::{nav, node::Value};
+    use litchi_core::Position;
+    let mut ranges = Vec::with_capacity(nodes.len());
+    let mut table = None;
+    for node in nodes {
+        let path = structural_path(node)?;
+        if nodes.len() > 1
+            && let [ElementStep::Table(pos), ElementStep::Row(_), rest @ ..] = path.steps()
+            && matches!(rest, [] | [ElementStep::Cell(_)])
+        {
+            let ordinal = Position::new(node.address.steps()[1].ordinal as usize);
+            if !matches!(&table,Some((id,_)) if id==pos) {
+                let raw = doc.element_range(&ElementPath::new([ElementStep::Table(*pos)]))?;
+                let block = nav::load_body(docx)?
+                    .nth(litchi_docx::BlockKind::Table, ordinal)
+                    .ok_or_else(|| refusal("the selected table has no source block"))?;
+                let bytes = block.xml_bytes();
+                let same = bytes == &doc.xml_bytes()[raw.clone()]
+                    && memchr::memmem::find(bytes, b"sdt").is_none()
+                    && memchr::memmem::find(bytes, b"customXml").is_none();
+                table = Some((*pos, same.then_some((block, raw.start))));
+            }
+            if let Some((_, Some((block, start)))) = &table {
+                let child = match &node.value {
+                    Value::Row(r) => r.xml_bytes(),
+                    Value::Cell(c) => c.xml_bytes(),
+                    _ => unreachable!(),
+                };
+                let bytes = block.xml_bytes();
+                if let Some(offset) = child.as_ptr().addr().checked_sub(bytes.as_ptr().addr())
+                    && offset.saturating_add(child.len()) <= bytes.len()
+                {
+                    let at = start + offset;
+                    ranges.push((at..at + child.len(), node.kind == Kind::Row));
+                    continue;
+                }
+            }
+        }
+        ranges.push((doc.element_range(&path)?, node.kind == Kind::Row));
+    }
+    ranges.sort_unstable_by_key(|(r, _)| r.start);
+    Ok(ranges)
+}
+
 pub(super) fn remove(
     docx: &Docx,
     doc: &super::Snapshot,
@@ -121,14 +215,7 @@ pub(super) fn remove(
     let mut ids = identifiers(records);
     let mut requested = meta.id.as_ref();
     let attributes = meta.attributes(doc);
-    let mut ranges = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        ranges.push((
-            doc.element_range(&structural_path(node)?)?,
-            node.kind == Kind::Row,
-        ));
-    }
-    ranges.sort_unstable_by_key(|(r, _)| r.start);
+    let ranges = ranges(docx, doc, nodes)?;
     let mut cancel = HashMap::new();
     let mut added = HashSet::new();
     let mut edits = Vec::new();

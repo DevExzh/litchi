@@ -129,16 +129,13 @@ fn children(
             ResolveResult::Unknown(_)
                 if matches!(
                     name.as_ref(),
-                    b"pPr"
-                        | b"rPr"
-                        | b"pPrChange"
-                        | b"rPrChange"
-                        | b"sectPr"
-                        | b"trPr"
-                        | b"tcPr"
-                        | b"tblPrEx"
-                        | b"trPrChange"
-                        | b"tcPrChange"
+                    b"pPr" | b"rPr" | b"pPrChange" | b"rPrChange" | b"sectPr"
+                ) || matches!(
+                    owner.local_name().as_ref(),
+                    b"tr" | b"tc" | b"trPr" | b"tcPr"
+                ) && matches!(
+                    name.as_ref(),
+                    b"trPr" | b"tcPr" | b"tblPrEx" | b"trPrChange" | b"tcPrChange"
                 ) =>
             {
                 return Err(refusal(

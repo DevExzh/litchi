@@ -96,9 +96,8 @@ impl Docx {
                 Ok((commit, path_with(parent, Some((Kind::Table, ordinal)))))
             },
             (NewKind::Row, Kind::Table) => {
-                let request = tracked::Insertion::parse(node.props())?;
+                let (table, request) = tracked::table::prepare(parent, node.props())?;
                 let input = request.as_ref().map_or(node.props(), |i| &i.props);
-                let table = element_path(parent)?;
                 let rows = Nav::rows(parent)?.len();
                 let at = sibling_position(self, parent, Kind::Row, rows, placement)?;
                 let mut props = litchi_docx::properties::Row::default();
@@ -131,9 +130,8 @@ impl Docx {
             },
             // A single cell, after OfficeCLI's `AddCell`.
             (NewKind::Cell, Kind::Row) => {
-                let request = tracked::Insertion::parse(node.props())?;
+                let (row, request) = tracked::table::prepare(parent, node.props())?;
                 let input = request.as_ref().map_or(node.props(), |i| &i.props);
-                let row = element_path(parent)?;
                 let Value::Row(value) = &parent.value else {
                     return Err(refusal("the cell parent holds no row"));
                 };
