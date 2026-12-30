@@ -168,7 +168,11 @@ impl Band {
     }
 }
 
-pub(super) fn move_rows(rows: &mut BTreeMap<u16, RowData>, band: Option<Band>) -> Result<()> {
+pub(super) fn move_rows(
+    rows: &mut BTreeMap<u16, RowData>,
+    band: Option<Band>,
+    defaults: Option<u32>,
+) -> Result<()> {
     let mut pending = Vec::new();
     for (&row, data) in rows.iter_mut() {
         let records = std::mem::take(&mut data.cell_records);
@@ -238,13 +242,7 @@ pub(super) fn move_rows(rows: &mut BTreeMap<u16, RowData>, band: Option<Band>) -
     for (row, records) in pending {
         let col = cell_column(&records[0])?;
         if let std::collections::btree_map::Entry::Vacant(entry) = rows.entry(row) {
-            let mut row_record = Vec::new();
-            crate::writer::biff::write_row(&mut row_record, u32::from(row), 0, 0, 255, false)?;
-            entry.insert(RowData {
-                row_record,
-                cell_records: Vec::new(),
-                stored_extents: None,
-            });
+            entry.insert(sizes::new_row(row, defaults)?);
         }
         let data = rows
             .get_mut(&row)
@@ -353,9 +351,9 @@ mod tests {
             rows
         };
         let area = Area::new(0, 253, 1, 253);
-        assert!(move_rows(&mut rows(), Some(Band::new(area, CellShift::Right))).is_err());
+        assert!(move_rows(&mut rows(), Some(Band::new(area, CellShift::Right)), None).is_err());
         let mut rows = rows();
-        move_rows(&mut rows, Some(Band::new(area, CellShift::Left))).unwrap();
+        move_rows(&mut rows, Some(Band::new(area, CellShift::Left)), None).unwrap();
         assert_eq!(
             rows[&0].cell_records[1],
             encode_blank_segment(0, 253, &styles[2..]).unwrap()
