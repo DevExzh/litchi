@@ -50,6 +50,33 @@ pub(in crate::cell_values) fn certify_cleared(
     Ok(start + 19)
 }
 
+// Reordering changes the inputs of SHEET and of ranges over multiple
+// tabs. Ordinary single-sheet references follow their tabs by identity.
+// Check only the globals before walking the worksheet substreams.
+fn independent_reorder(bytes: &[u8]) -> Result<bool> {
+    for item in Records::new(bytes, litchi_biff::Limits::default())? {
+        let record = item?;
+        let p = record.payload();
+        match record.kind().get() {
+            EOF => return Ok(true),
+            LBL if p.get(3) == Some(&11)
+                && crate::sheet_features::edit::defined_name(p)
+                    .is_some_and(|n| n.eq_ignore_ascii_case("_xlfn.SHEET")) =>
+            {
+                return Ok(false);
+            },
+            EXTERN_SHEET
+                if p.get(2..)
+                    .is_none_or(|entries| entries.chunks_exact(6).any(|e| e[2..4] != e[4..])) =>
+            {
+                return Ok(false);
+            },
+            _ => {},
+        }
+    }
+    Ok(false)
+}
+
 impl Caches {
     pub(in crate::cell_values) fn cleared(&self, sheet: usize, at: Reference) -> bool {
         self.entries.contains_key(&(sheet, at))
@@ -181,6 +208,12 @@ impl Caches {
     ) -> Result<Self> {
         let source = &edit.source;
         if !source.inner.has_results && edit.restore_results.is_none() {
+            return Ok(Self::default());
+        }
+        if matches!(tabs, Some(TabChangeKind::Reorder { .. }))
+            && edit.restore_results.is_none()
+            && independent_reorder(&source.inner.workbook_stream)?
+        {
             return Ok(Self::default());
         }
         let mut seeds = Vec::new();
@@ -332,6 +365,8 @@ impl Scan {
     }
 
     fn collect_writes(&mut self, bytes: &[u8], records: &[RawRecord]) -> Result<()> {
+        #[cfg(test)]
+        FULL_SCANS.set(FULL_SCANS.get() + 1);
         let xti = extern_sheets(bytes, records)?;
         for (i, rec) in records.iter().enumerate() {
             let p = &bytes[rec.start + 4..rec.end];
@@ -397,5 +432,36 @@ impl InputChange<'_> {
             rebuild_sheets(bytes, &bounds, &strings, 0, None, scan.band)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FULL_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cell_values::Selector;
+
+    fn workbook() -> crate::Package {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-data/poi/test-data/spreadsheet/15228.xls"
+        );
+        crate::Package::from_bytes(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn moving_tabs_without_spans_skips_result_graph() {
+        let book = workbook();
+        let mut edit = book.edit().unwrap();
+        let mut order: Vec<Selector<'_>> = (0usize..18).map(Into::into).collect();
+        order.rotate_right(1);
+        FULL_SCANS.set(0);
+        edit.reorder_sheets(&order).unwrap();
+        edit.commit().unwrap();
+        assert_eq!(FULL_SCANS.get(), 0);
     }
 }
