@@ -201,3 +201,13 @@ fn table_edits_keep_a_rectangular_grid_and_resize_merges() {
         );
     }
 }
+
+#[test]
+fn removing_a_field_does_not_join_the_runs_on_its_sides() {
+    let source = FLAT.replace("Title", "left<text:page-number>1</text:page-number>right");
+    for file in presentations(&source) {
+        let path = "/slide[1]/shape[1]/paragraph[1]/run[2]";
+        let after = file.remove(path).unwrap();
+        assert_eq!(text(&after, path), "right");
+    }
+}

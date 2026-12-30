@@ -22,6 +22,8 @@ pub struct TextPosition {
 pub enum TextAction {
     /// Move to a final position.
     Move,
+    /// Move before a paragraph in another story, using its list level.
+    MoveBefore,
     /// Exchange the two elements.
     Swap,
     /// Insert a copy, taking the list level from the preceding paragraph.
@@ -31,6 +33,28 @@ pub enum TextAction {
 }
 
 impl<'a> Planner<'a> {
+    /// When a single span, link or field leaves its paragraph, the two
+    /// literal neighbours must remain independently addressable.
+    pub(super) fn separate_runs(
+        &mut self,
+        story: &StoryRef,
+        paragraph: usize,
+        run: usize,
+    ) -> Result<()> {
+        let p = self.paragraph(story, paragraph)?;
+        if run > 0
+            && run < p.runs.len().saturating_sub(1)
+            && p.runs[run - 1].kind == RunKind::Text
+            && p.runs[run + 1].kind == RunKind::Text
+        {
+            let left = p.runs[run - 1].range();
+            let prefix = self.inline_prefix(&p.start_tag)?;
+            let markup = format!("<{prefix}:span>{}</{prefix}:span>", &self.xml[left.clone()]);
+            self.push(left, Fragment::Markup(markup));
+        }
+        Ok(())
+    }
+
     pub(super) fn insert_paragraph(
         &mut self,
         reference: &StoryRef,
@@ -151,7 +175,8 @@ impl<'a> Planner<'a> {
             }
             return Ok(());
         }
-        if action == TextAction::Move && from.story == to.story && from.paragraph == to.paragraph {
+        let moving = matches!(action, TextAction::Move | TextAction::MoveBefore);
+        if moving && from.story == to.story && from.paragraph == to.paragraph {
             // List wrappers carry levels, numbering and restarts. Rotate
             // only the elements in their slots, leaving every wrapper intact.
             let mut dest = from.clone();
@@ -171,8 +196,9 @@ impl<'a> Planner<'a> {
             return Ok(());
         }
         let mut markup = source.bytes(self.xml).to_owned();
-        if action == TextAction::Move {
-            let removal = if from.paragraph.is_some() {
+        if moving {
+            let removal = if let Some(p) = from.paragraph {
+                self.separate_runs(&from.story, p, from.index)?;
                 self.text_range(from)?.0
             } else {
                 self.paragraph(&from.story, from.index)?.removal.clone()
@@ -199,7 +225,7 @@ impl<'a> Planner<'a> {
             self.insert_paragraph(
                 &to.story,
                 to.index,
-                action == TextAction::CopyBefore,
+                matches!(action, TextAction::CopyBefore | TextAction::MoveBefore),
                 "",
                 Some(markup),
             )

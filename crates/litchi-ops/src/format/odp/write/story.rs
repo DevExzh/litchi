@@ -107,7 +107,11 @@ pub(super) fn move_text(node: &Node<'_>, placement: &Placement<'_>) -> Result<Ch
     Ok(Change::TransferText {
         from,
         to,
-        action: TextAction::Move,
+        action: if matches!(placement, Placement::Before(_)) {
+            TextAction::MoveBefore
+        } else {
+            TextAction::Move
+        },
     })
 }
 

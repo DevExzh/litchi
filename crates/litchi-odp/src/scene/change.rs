@@ -12,8 +12,8 @@ mod group;
 mod request;
 mod stack;
 mod story;
-pub use story::{TextAction, TextPosition};
 pub use request::Change;
+pub use story::{TextAction, TextPosition};
 mod fragment;
 pub(crate) use fragment::{Fragment, Plan};
 pub use frame::PictureSource;
@@ -260,6 +260,16 @@ pub(super) fn plan_in(
     };
     for change in changes {
         planner.change(change)?;
+    }
+    if let [
+        Change::RemoveRun {
+            story,
+            paragraph,
+            run,
+        },
+    ] = changes
+    {
+        planner.separate_runs(story, *paragraph, *run)?;
     }
     planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
