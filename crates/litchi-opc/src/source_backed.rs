@@ -10501,9 +10501,19 @@ impl SourceBackedPackage {
                     let _comparison_memory = self.reserve_topology_memory(
                         canonical_relationship_comparison_memory_bound(source_relationships.len())?,
                     )?;
-                    canonical_relationship_source_matches(&original, source_relationships)?
+                    if canonical_relationship_source_matches(&original, source_relationships)? {
+                        true
+                    } else if canonical_removals && original.len() == source_canonical_len {
+                        // Only the order may differ. A producer's other XML
+                        // (including comments) still needs the lossless splice.
+                        let mut ordered = source_relationships.clone();
+                        ordered.keep_source_order();
+                        canonical_relationship_source_matches(&original, &ordered)?
+                    } else {
+                        false
+                    }
                 };
-                if original_is_canonical || canonical_removals {
+                if original_is_canonical {
                     let canonical_len = canonical_relationship_xml_len(owner_relationships)?;
                     let canonical_len_u64 = u64::try_from(canonical_len).map_err(|_| {
                         overlay_unavailable("canonical relationship XML length exceeds u64")

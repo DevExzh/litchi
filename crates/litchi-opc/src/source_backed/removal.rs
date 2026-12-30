@@ -28,25 +28,17 @@ impl PreparedTopology {
         let mut present = vec![false; parts.len()];
         let mut edges = vec![Vec::new(); parts.len()];
         let mut pending = Vec::new();
+        let mut removed_links = Vec::new();
         for part in &self.state.effective_data().parts {
             let index = part.source_index?;
             present[index] = true;
             let name = &parts[index].partname;
-            if part.replacement.is_some() {
-                if let Some(xml) = &part.source_xml {
-                    plan.try_replace_source_xml_part(name.clone(), xml.clone())
-                        .ok()?;
-                } else {
-                    plan.try_replace_part_verified(name.clone(), part.xml_proof.clone()?)
-                        .ok()?;
-                }
-            }
             let current = part.relationships(source);
             for link in parts[index].relationships.iter() {
                 let id = link.r_id();
                 let removed = current.get(id).is_none() || (name == owner && ids.contains(id));
                 if removed {
-                    plan.try_remove_relationship(name.clone(), id).ok()?;
+                    removed_links.push((index, id));
                 }
                 if !link.is_external() {
                     let target = source.part_index(&link.target_partname().ok()?)?;
@@ -77,6 +69,29 @@ impl PreparedTopology {
         for (index, part) in parts.iter().enumerate() {
             if !present[index] || detached[index] {
                 plan.try_remove_part(part.partname.clone()).ok()?;
+            }
+        }
+        // Omitted owners take all their changes with them.
+        for part in &self.state.effective_data().parts {
+            let index = part.source_index?;
+            if detached[index] {
+                continue;
+            }
+            let name = &parts[index].partname;
+            if part.replacement.is_some() {
+                if let Some(xml) = &part.source_xml {
+                    plan.try_replace_source_xml_part(name.clone(), xml.clone())
+                        .ok()?;
+                } else {
+                    plan.try_replace_part_verified(name.clone(), part.xml_proof.clone()?)
+                        .ok()?;
+                }
+            }
+        }
+        for (index, id) in removed_links {
+            if !detached[index] {
+                plan.try_remove_relationship(parts[index].partname.clone(), id)
+                    .ok()?;
             }
         }
         source.clone().prepare_topology(plan).ok()

@@ -299,6 +299,14 @@ fn a_dump_keeps_the_types_of_breaks() {
 
 /// `file` with a paragraph after the others.
 fn with_paragraph(file: &File, content: &str) -> File {
+    with_member(file, DOCUMENT, &|xml| {
+        let paragraph = format!("<w:p>{content}</w:p><w:sectPr");
+        assert_eq!(xml.matches("<w:sectPr").count(), 1, "{xml}");
+        xml.replace("<w:sectPr", &paragraph)
+    })
+}
+
+fn with_member(file: &File, member: &str, update: &dyn Fn(&str) -> String) -> File {
     let bytes = file.to_bytes().unwrap();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -307,11 +315,8 @@ fn with_paragraph(file: &File, content: &str) -> File {
         let name = entry.name().unwrap().into_owned();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
-        if name == DOCUMENT {
-            let xml = String::from_utf8(bytes).unwrap();
-            let paragraph = format!("<w:p>{content}</w:p><w:sectPr");
-            assert_eq!(xml.matches("<w:sectPr").count(), 1, "{xml}");
-            bytes = xml.replace("<w:sectPr", &paragraph).into_bytes();
+        if name == member {
+            bytes = update(std::str::from_utf8(&bytes).unwrap()).into_bytes();
         }
         writer
             .start_file(name, zip::write::SimpleFileOptions::default())
@@ -758,4 +763,20 @@ fn a_replaced_picture_can_share_its_original_with_another_paragraph() {
             2
         );
     }
+}
+
+#[test]
+fn source_removal_keeps_opaque_relationship_markup() {
+    const RELS: &str = "word/_rels/document.xml.rels";
+    let source = with_member(&picture(&[]), RELS, &|xml| {
+        xml.replace(
+            "</Relationships>",
+            "<!-- other producer --></Relationships>",
+        )
+    });
+    let after = source.remove(PICTURE).unwrap();
+    assert!(matches!(&after, File::Docx(doc) if doc.is_source_backed()));
+    let xml = part(&after, RELS);
+    assert!(xml.contains("<!-- other producer -->"));
+    assert!(!xml.contains("image1.png"));
 }
