@@ -26,7 +26,11 @@ impl Clone for Ids {
 impl Ids {
     // The original ids stay reserved even after removal. Each immutable
     // successor gets its own cursor, so rollback cannot consume an id.
-    pub(in crate::format::docx) fn next(doc: &Docx, xml: &[u8]) -> Result<i32> {
+    pub(super) fn next(doc: &Docx, xml: &[u8]) -> Result<i32> {
+        Self::after(doc, xml, 0)
+    }
+
+    pub(in crate::format::docx) fn after(doc: &Docx, xml: &[u8], previous: i32) -> Result<i32> {
         let cache = &doc.0.control_ids;
         let ids = if let Some(ids) = cache.get() {
             ids
@@ -47,7 +51,7 @@ impl Ids {
                 last: AtomicI32::new(0),
             })
         };
-        (ids.last.load(Ordering::Relaxed)..i32::MAX)
+        (ids.last.load(Ordering::Relaxed).max(previous)..i32::MAX)
             .map(|i| i + 1)
             .find(|id| !ids.used.contains(id))
             .ok_or_else(|| unsupported("no available content control id"))

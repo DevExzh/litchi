@@ -86,10 +86,7 @@ impl Docx {
                         if name.as_ref() != b"id" || key.as_ref() != b"val" {
                             continue;
                         }
-                        if control.is_some() {
-                            return Err(refusal("copy one content control at a time"));
-                        }
-                        *control = Some(Ids::next(self, xml)?);
+                        *control = Some(Ids::after(self, xml, control.unwrap_or_default())?);
                     } else {
                         continue;
                     }
@@ -97,7 +94,10 @@ impl Docx {
                         .checked_sub(xml.as_ptr() as usize)
                         .filter(|p| span.contains(p))
                         .ok_or_else(|| refusal("cannot locate the copied identifier"))?;
-                    replacements.push((start..start + attr.value.len(), paragraph));
+                    replacements.push((
+                        start..start + attr.value.len(),
+                        if paragraph { None } else { *control },
+                    ));
                 }
             }
             Ok(())
@@ -118,15 +118,13 @@ impl Docx {
         let mut ids = (1..).map_while(Id::new).filter(|n| !used.contains(n));
         let mut copy = Vec::with_capacity(span.len());
         let mut from = span.start;
-        for (range, paragraph) in replacements {
+        for (range, control_id) in replacements {
             copy.extend_from_slice(&xml[from..range.start]);
-            let value = if paragraph {
+            let value = if let Some(id) = control_id {
+                id.to_string()
+            } else {
                 ids.next()
                     .ok_or_else(|| refusal("no available paragraph identifier"))?
-                    .to_string()
-            } else {
-                control
-                    .ok_or_else(|| refusal("missing control identifier"))?
                     .to_string()
             };
             copy.extend_from_slice(value.as_bytes());

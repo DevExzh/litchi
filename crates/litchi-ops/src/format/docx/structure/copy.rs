@@ -136,7 +136,7 @@ impl Docx {
                     .file()
                     .set_with_limits(&target, node.props(), limits)?
             };
-            commit.with_parts(update)
+            commit.with_overrides(update)?
         };
         if let Some(id) = control {
             Ids::published(commit.file(), id);

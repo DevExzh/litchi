@@ -4,7 +4,7 @@ use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{EditOptions, File};
 
 fn content(file: &File, path: &str) -> String {
-    file.get(path)
+    file.get(litchi_ops::path::raw::path(path).unwrap())
         .unwrap()
         .view()
         .text()
@@ -245,6 +245,33 @@ fn failed_control_copy_does_not_consume_an_identifier() {
         assert_eq!(
             content(result, &format!("/body/sdt[@sdtId={index}]")),
             expected
+        );
+    }
+}
+
+#[test]
+fn copy_history_charges_the_final_text_and_allocates_each_nested_control() {
+    let file = open(false);
+    let input = items(
+        r#"[{"command":"add","from":"/body/p[2]","parent":"/body","props":{"text":"A longer final text"}}]"#,
+    );
+    let commit = file.apply(&input[0]).unwrap();
+    assert_eq!(
+        commit.diagnostics().snapshot_bytes(),
+        super::main_document_xml(&file).len() + super::main_document_xml(commit.file()).len()
+    );
+    let controls = items(
+        r#"[
+        {"command":"add","parent":"/body/p[1]","type":"sdt","props":{"text":"left"}},
+        {"command":"add","parent":"/body/p[1]","type":"sdt","props":{"text":"right"}},
+        {"command":"add","parent":"/body","from":"/body/p[1]"}
+    ]"#,
+    );
+    let result = file.batch(controls, BatchMode::Atomic).unwrap();
+    for (index, text) in [(3, "left"), (4, "right")] {
+        assert_eq!(
+            content(result.file(), &format!("/body/p[3]/sdt[@sdtId={index}]")),
+            text
         );
     }
 }
