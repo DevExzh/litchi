@@ -537,3 +537,50 @@ fn stale_positional_structural_edit_is_refused_before_publication() {
         Code::IoError
     );
 }
+
+#[test]
+fn removing_linked_slides_follows_the_next_survivor_and_undo_restores_the_original() {
+    let mut builder = Builder::new();
+    let link = builder.add_hyperlink(litchi_ppt::writer::Hyperlink::slide(2));
+    for title in ["A", "B", "C", "D"] {
+        let at = builder.add_slide().unwrap();
+        builder.add_textbox(at, 10, 10, 200, 40, title).unwrap();
+        if title == "A" {
+            builder.set_last_shape_hyperlink(at, link).unwrap();
+        }
+    }
+    let before = builder.build().unwrap().to_bytes().unwrap();
+    let file = eager(&before);
+    let commit = file
+        .edit(|edit| edit.remove("/slide[2], slide[3]"))
+        .unwrap();
+    let moved = eager(&commit.file().to_bytes().unwrap());
+    assert_eq!(slide_texts(&moved), ["A", "D"]);
+    let target = "/slide[1]/shape[1]/hyperlink";
+    assert!(
+        moved
+            .get(target)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "link" && p.value().to_string() == "slide[2]")
+    );
+    let disabled = moved.remove("/slide[2]").unwrap();
+    assert_eq!(disabled.query("hyperlink").unwrap().count(), 0);
+    let again = disabled
+        .add("/", litchi_ops::NewNode::wire("slide"))
+        .unwrap()
+        .file;
+    assert_eq!(again.query("hyperlink").unwrap().count(), 0);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}

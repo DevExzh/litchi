@@ -45,6 +45,7 @@ enum WorkbookContext {
 pub(crate) struct Settings {
     pub(crate) first_sheet: Option<String>,
     pub(crate) calc_mode: Option<String>,
+    pub(crate) full_calc_on_load: bool,
 }
 
 struct WorkbookInfo {
@@ -361,6 +362,8 @@ impl WorkbookInfo {
             && is_spreadsheetml_name(namespace, element.name(), b"calcPr")
         {
             self.settings.calc_mode = optional_string(element, b"calcMode", decoder)?;
+            self.settings.full_calc_on_load = optional_string(element, b"fullCalcOnLoad", decoder)?
+                .is_some_and(|value| matches!(value.trim(), "1" | "true"));
         } else if parent == WorkbookContext::DefinedNames
             && is_spreadsheetml_name(namespace, element.name(), b"definedName")
         {
