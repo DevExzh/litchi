@@ -435,7 +435,7 @@ impl super::Transaction {
             )
         });
         let mut target = None;
-        drawing(
+        let slots = drawing(
             &persisted_record(&self.working, persist)?,
             PlaceholderContext::PresentationSlide,
             self.working.limits,
@@ -490,14 +490,7 @@ impl super::Transaction {
             let target = crate::text_edit::Target::new(position, super::Position::new(index));
             return self.set_shape_text(target, breaks(value, '\r').into_owned());
         }
-        // A title-only or blank source has no body outline. Use the same
-        // unpositioned body that a new title-only slide would receive.
-        if slide
-            .outline_text_bodies()
-            .iter()
-            .any(|body| !matches!(body.text_type(), TextType::Title | TextType::CenterTitle))
-            || geometry == Geometry::BigObject
-        {
+        if geometry == Geometry::BigObject {
             return Err(missing());
         }
         let id = layout.master_id;
@@ -518,6 +511,34 @@ impl super::Transaction {
             unused: [0; 2],
         };
         let bounds = placement::place(&template.slots, geometry, &mut ph, template.centered)?;
+        // A deleted subtitle can leave a vacant header and proofing data.
+        // Restore its reference rather than creating a second body.
+        let mut bodies = slide
+            .outline_text_bodies()
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| {
+                !matches!(body.text_type(), TextType::Title | TextType::CenterTitle)
+            });
+        if let Some((index, body)) = bodies.next() {
+            if bodies.next().is_some()
+                || body.text_type() != role
+                || !super::title::vacant(body)?
+                || body_slot.is_none_or(|at| slots.occupied[at] != 0)
+            {
+                return Err(missing());
+            }
+            let target = self.append_to_drawing(position, 1, false, &|next| {
+                let textbox = wire::encode(
+                    T::OutlineTextRefAtom.as_u16(),
+                    0,
+                    0,
+                    &(index as u32).to_le_bytes(),
+                )?;
+                slot.shape(next, ph, bounds, textbox)
+            })?;
+            return self.set_shape_text(target, breaks(value, '\r').into_owned());
+        }
         ph.position = -1;
         self.append_to_drawing(position, 1, true, &|next| {
             slot.shape(

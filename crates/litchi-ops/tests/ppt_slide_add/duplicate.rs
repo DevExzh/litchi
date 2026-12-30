@@ -44,6 +44,8 @@ fn copy_overrides_are_local_reversible_and_replayable() {
             );
             let result = file.batch([add], mode).unwrap();
             let copy = eager(&result.file().to_bytes().unwrap());
+            let undone = result.patch().inverse().apply(&copy).unwrap();
+            assert!(undone.to_bytes().unwrap() == before);
             assert_eq!(value(&copy, "/slide[1]", "title"), original);
             assert_eq!(value(&copy, "/slide[2]", "title").as_deref(), Some("Copy"));
             assert_eq!(
@@ -83,5 +85,25 @@ fn copy_overrides_are_local_reversible_and_replayable() {
                 .unwrap(),
             before
         );
+    }
+}
+
+#[test]
+fn a_deleted_subtitle_recovers_its_own_outline_entry() {
+    let source = eager(&fixture(
+        "poi/test-data/slideshow/bug58144-headers-footers-2003.ppt",
+    ));
+    let slide = NewNode::wire("slide")
+        .prop(Key::wire("duplicateFrom"), 1)
+        .prop(Key::wire("text"), "Restored subtitle");
+    let result = source.add("/", slide).unwrap();
+    let pkg = litchi_ppt::Package::from_bytes(&result.file.to_bytes().unwrap()).unwrap();
+    let reader = pkg.presentation().unwrap();
+    for (index, expected) in [(0, ""), (1, "Restored subtitle")] {
+        let page = reader.slide_at(index).unwrap().unwrap();
+        let bodies = page.outline_text_bodies();
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0].text().unwrap(), "Test");
+        assert_eq!(bodies[1].text().unwrap(), expected);
     }
 }

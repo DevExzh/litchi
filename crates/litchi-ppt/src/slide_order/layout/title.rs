@@ -257,7 +257,7 @@ impl TextOwners {
     }
 }
 
-fn vacant(body: &crate::OutlineTextBody) -> Result<bool> {
+pub(super) fn vacant(body: &crate::OutlineTextBody) -> Result<bool> {
     for record in wire::sequence(body.records())? {
         if matches!(
             T::from(wire::record_type(record)?),
