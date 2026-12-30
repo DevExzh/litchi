@@ -3938,7 +3938,6 @@ mod tests {
     use crate::transaction::SemanticLimits;
     use crate::value::Scalar;
 
-    pub(crate) type SortSource = (Xlsx, xlsx::sort::BatchKeys);
     use litchi_xlsx as xlsx;
 
     #[test]
