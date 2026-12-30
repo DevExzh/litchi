@@ -290,14 +290,7 @@ pub(super) fn rewrite(
                 } else {
                     part.rect[axis] -= usize::from(lo > at);
                     part.rect[axis + 2] -= usize::from(hi > at);
-                    if !line
-                        && lo == at
-                        && hi > at + 1
-                        && part.rect[3 - axis] - part.rect[1 - axis] > 1
-                        && table
-                            .cell(part.rect[1], part.rect[0])
-                            .is_some_and(|s| !s.is_empty())
-                    {
+                    if !line && lo == at && hi > at + 1 {
                         emit(
                             Part {
                                 shape: &empty_anchor(part.shape)?,

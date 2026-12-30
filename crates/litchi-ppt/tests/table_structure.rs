@@ -244,3 +244,6 @@ fn crossing_a_merge_preserves_formatted_paragraphs() {
         assert_eq!(body(&published), before);
     }
 }
+
+#[path = "table_structure/merged_bands.rs"]
+mod merged_bands;

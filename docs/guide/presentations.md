@@ -192,9 +192,9 @@ Only visible cells can take seed text. With `--unsupported warn`, a
 covered `c2` leaves the other seeds intact. If any cell in a new column
 is covered, the whole `text` assignment is skipped.
 
-Removing a row or column shortens a merge. For a merge spanning both
-rows and columns, deleting the first row or column also deletes the
-text in its first cell. Each remaining row and column must still have
+Removing a row or column shortens a merge. Deleting the row or column
+that holds its first cell also deletes the text in that cell.
+Each remaining row and column must still have
 a cell starting there. PowerPoint opens a rotated binary table as a
 group of shapes. Remove rotations and flips and ungroup the table
 before editing its grid. If PowerPoint stored a second copy of the grid

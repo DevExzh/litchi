@@ -229,7 +229,7 @@ fn edits_keep_merged_cells_and_dividers_at_grid_edges() {
     assert_eq!((grid.width(), grid.height()), (2000, 840));
     assert_eq!(grid.cell_shape_id(1, 0), id);
     assert_eq!(grid.cell_span(1, 0), Some((1, 1)));
-    assert_eq!(grid.cell(1, 0), Some("Tall"));
+    assert_eq!(grid.cell(1, 0), Some(""));
     assert_eq!(grid.cell(2, 2), Some("Wide"));
 }
 

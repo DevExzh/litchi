@@ -1,0 +1,35 @@
+//! Structural edits through merges in both directions.
+use super::{Builder, Package, Position, RemoveColumn, RemoveRow, Table, apply};
+
+fn deck(table: Table) -> Package {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 0, 0, 120, 40, "Title").unwrap();
+    writer.add_table(slide, 36, 60, table).unwrap();
+    writer.build().unwrap()
+}
+
+#[test]
+fn removing_a_band_through_a_rectangle_deletes_every_anchor_in_it() {
+    for row_band in [true, false] {
+        let (row, col, height, width) = if row_band { (0, 2, 2, 1) } else { (2, 0, 1, 2) };
+        let change: fn(Position) -> super::TableChange =
+            if row_band { RemoveRow } else { RemoveColumn };
+        let mut table = Table::new(4, 4).unwrap();
+        table.merge_cells(0, 0, 2, 2).unwrap();
+        table.merge_cells(row, col, height, width).unwrap();
+        for (r, c, t) in [(0, 0, "A"), (row, col, "B"), (3, 3, "Keep")] {
+            table.set_cell_text(r, c, t).unwrap();
+        }
+        let original = deck(table);
+        for at in [0, 1] {
+            let changed = apply(&original, change(Position::new(at)));
+            let view = changed.presentation().unwrap();
+            let slide = view.slide_at(0).unwrap().unwrap();
+            let grid = slide.shapes().unwrap()[1].as_table().unwrap();
+            assert_eq!(grid.cell(0, 0), Some(if at == 0 { "" } else { "A" }));
+            assert_eq!(grid.cell(row, col), Some(if at == 0 { "" } else { "B" }));
+            assert_eq!(grid.cell(grid.rows() - 1, grid.columns() - 1), Some("Keep"));
+        }
+    }
+}
