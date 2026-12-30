@@ -668,7 +668,7 @@ impl Builder {
             })?;
             persist_builder.set_offset(plan.persist_id, offset);
             let storage = super::super::chart::ole_storage_record(
-                &self.slides[plan.slide].ole_objects[plan.object],
+                &self.slides[plan.slide].ole_objects[plan.object].payload,
             )?;
             ppt_stream.extend_from_slice(&storage);
         }

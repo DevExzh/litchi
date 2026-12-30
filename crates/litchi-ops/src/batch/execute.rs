@@ -951,6 +951,21 @@ fn set_fields<'a>(item: &'a BatchItem<'_>) -> Result<(&'a str, &'a Props<'a>)> {
     if props.is_empty() {
         return Err(invalid("set requires at least one property"));
     }
+    // Distinct properties can overlap in wire order, but a reset cannot
+    // repeat the same key. Check before joining a run of edits.
+    if props.len() > 1 && props.iter().any(|(_, value)| value.is_null()) {
+        let mut seen = std::collections::HashMap::new();
+        for (key, value) in props.iter() {
+            if let Some(reset) = seen.insert(key.as_str().to_ascii_lowercase(), value.is_null())
+                && (reset || value.is_null())
+            {
+                return Err(
+                    Error::new(Code::InvalidValue, "a reset key must occur only once")
+                        .with_property_wire(key.as_str()),
+                );
+            }
+        }
+    }
     Ok((path, props))
 }
 

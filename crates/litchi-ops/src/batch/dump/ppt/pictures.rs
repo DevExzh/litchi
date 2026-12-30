@@ -3,8 +3,8 @@
 #[cfg(test)]
 use super::FileFormat;
 use super::{
-    Code, ElementKind, History, Loss, Losses, Out, Props, SemanticLimits, losses::warning, push,
-    shown,
+    Code, ElementKind, History, Loss, Losses, Out, Props, SemanticLimits, losses::warning, ole,
+    push, shown,
 };
 #[cfg(test)]
 use crate::batch::dump::trial;
@@ -17,13 +17,18 @@ use litchi_ppt::{
     writer::{PictureId, PictureKind, blip},
 };
 
+enum Content {
+    Picture(PictureId, Props<'static>),
+    Object(ole::Frame),
+}
+
 struct Frame {
     slide: usize,
     source_slide: usize,
     source: usize,
     below: Option<usize>,
     // Keep the original position even for an unreadable or unsupported picture.
-    picture: Option<(PictureId, Props<'static>)>,
+    picture: Option<Content>,
 }
 
 #[derive(Default)]
@@ -35,13 +40,24 @@ impl Pictures {
         (slide, source_slide, source): (usize, usize, usize),
         shape: &ShapeEnum<'static>,
         native: Option<(&odraw::Shape<'_>, &DrawingDefaults)>,
+        losses: &mut Losses,
     ) {
+        let picture = if shape
+            .as_picture()
+            .is_some_and(|p| p.frame_kind() == PictureFrameKind::OleObject)
+        {
+            ole::frame(shape, losses).map(Content::Object)
+        } else {
+            native
+                .and_then(|(native, defaults)| frame(shape, native, defaults))
+                .map(|(id, props)| Content::Picture(id, props))
+        };
         self.0.push(Frame {
             slide,
             source_slide,
             source,
             below: None,
-            picture: native.and_then(|(native, defaults)| frame(shape, native, defaults)),
+            picture,
         });
     }
 
@@ -71,9 +87,10 @@ impl Pictures {
         history: &mut History,
         losses: &mut Losses,
         complete_stack: bool,
-    ) {
+    ) -> ole::Objects {
+        let mut objects = ole::Objects::default();
         if self.0.is_empty() {
-            return;
+            return objects;
         }
         let limits = SemanticLimits::default();
         let images = reader.picture_slots().unwrap_or_default();
@@ -112,9 +129,18 @@ impl Pictures {
                 omitted(out, Code::LimitExceeded);
                 continue;
             }
-            let Some((slot, mut props)) = picture else {
-                omitted(out, Code::UnsupportedElement);
-                continue;
+            // Object frames also count towards the physical picture ordinal,
+            // even though their optional commands are written after pictures.
+            let (slot, mut props) = match picture {
+                Some(Content::Picture(slot, props)) => (slot, props),
+                Some(Content::Object(frame)) => {
+                    objects.collect(slide, source_slide, ordinal, frame);
+                    continue;
+                },
+                None => {
+                    omitted(out, Code::UnsupportedElement);
+                    continue;
+                },
             };
             if let Some(below) = below {
                 if !complete_stack {
@@ -174,10 +200,12 @@ impl Pictures {
             out.add(&format!("/slide[{slide}]"), ElementKind::Picture, props);
             losses.add(Loss::Pictures);
         }
+        objects.previews = paths;
+        objects
     }
 }
 
-fn standalone(
+pub(super) fn standalone(
     kind: PictureKind,
     data: std::borrow::Cow<'_, [u8]>,
 ) -> Option<(&'static str, std::borrow::Cow<'_, [u8]>)> {
@@ -295,6 +323,7 @@ fn a_picture_on_the_first_rejected_slide_has_no_replay_command() {
         (required, required, 0),
         picture,
         Some((native, &DrawingDefaults::default())),
+        &mut losses,
     );
     assert_eq!(pictures.0.len(), 1);
     pictures.write(&reader, &mut out, &mut history, &mut losses, true);
@@ -331,6 +360,7 @@ fn pictures_stop_at_the_history_limit_without_trying_the_dump() {
             (1, 1, 0),
             picture,
             Some((native.unwrap(), &DrawingDefaults::default())),
+            &mut losses,
         );
     }
     trial::REPLAYS.set(0);

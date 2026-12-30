@@ -176,36 +176,42 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -865,6 +871,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -1330,6 +1337,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -1990,6 +1998,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -2451,6 +2460,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -2976,6 +2986,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -3153,6 +3164,7 @@
         },
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -3264,6 +3276,7 @@
       "properties": {
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3348,6 +3361,7 @@
       "properties": {
         "text": {
           "type": "string",
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -3789,42 +3803,49 @@
       "properties": {
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "lastModifiedBy": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
         "language": {
           "type": "string",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
