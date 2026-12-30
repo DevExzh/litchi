@@ -3116,9 +3116,10 @@ fn insert_sheet(workbook: &mut Workbook, position: usize, name: &str, state: Sta
         }
     }
     package.replace_part_payloads(replacements)?;
-    catalog::publish(workbook, package, &|first, last| {
+    let recalculate = catalog::any_internal_range(workbook, &|first, last| {
         first < position && position <= last
-    })?;
+    });
+    catalog::publish(workbook, package, recalculate)?;
     Ok(())
 }
 
@@ -3762,16 +3763,21 @@ fn rewrite_volatile_dependencies_insert(
 /// Apply one source-catalog sheet removal. All physical graph work is done on
 /// a package clone and adopted only after a strict workbook reparse succeeds.
 fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<bool> {
-    let package = removal_candidate(workbook, positions)?;
-    catalog::publish(workbook, package, &|first, last| {
-        positions
-            .get(positions.partition_point(|&p| p < first))
-            .is_some_and(|&p| p <= last)
-    })?;
+    let (package, redirected) = removal_candidate(workbook, positions)?;
+    let recalculate = redirected
+        || catalog::any_internal_range(workbook, &|first, last| {
+            positions
+                .get(positions.partition_point(|&p| p < first))
+                .is_some_and(|&p| p <= last)
+        });
+    catalog::publish(workbook, package, recalculate)?;
     Ok(true)
 }
 
-fn removal_candidate(workbook: &Workbook, positions: &[usize]) -> Result<litchi_opc::OpcPackage> {
+fn removal_candidate(
+    workbook: &Workbook,
+    positions: &[usize],
+) -> Result<(litchi_opc::OpcPackage, bool)> {
     let catalog_len = workbook.sheets().len();
     let (remaining, removed) = validate_sheet_removal_positions(positions, catalog_len)?;
     let chain = check_catalog_dependencies(&workbook.package, catalog::Change::Remove)?;
@@ -3901,8 +3907,8 @@ fn removal_candidate(workbook: &Workbook, positions: &[usize]) -> Result<litchi_
         &roots,
         &modeled_parts,
     )?;
-    names.prune(workbook, &mut package)?;
-    Ok(package)
+    let redirected = names.prune(workbook, &mut package)?;
+    Ok((package, redirected))
 }
 
 fn validate_sheet_removal_positions(
@@ -5231,7 +5237,8 @@ fn apply_sheet_order(
     let package = order_candidate(workbook, order, &inverse, &|first, last| {
         Ok(catalog::endpoints(&inverse, moved, first, last))
     })?;
-    catalog::publish(workbook, package, &|first, last| first != last)?;
+    let recalculate = catalog::any_internal_range(workbook, &|first, last| first != last);
+    catalog::publish(workbook, package, recalculate)?;
     Ok(true)
 }
 
