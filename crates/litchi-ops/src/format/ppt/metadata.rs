@@ -9,6 +9,7 @@ use super::write::{SidePatch, StepPatch, WriteCommit};
 use crate::Props;
 use crate::error::{Error, Result};
 use crate::format::ole_metadata;
+use crate::node::properties;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 /// Build the minimal presentation with creation-time metadata.
@@ -486,6 +487,20 @@ pub(super) fn comparison_keys(keys: &Props<'_>) -> &'static [crate::node::spec::
     }
 }
 
+impl Ppt {
+    pub(crate) fn read_properties(
+        &self,
+        data: &mut Metadata,
+        custom: &mut properties::Custom,
+    ) -> Result<()> {
+        if let super::PptOwner::Eager(package) | super::PptOwner::Source(package) = &self.0.owner {
+            self.check_source()?;
+            properties::ole(data, custom, package.shared_ole_file())?;
+            self.check_source()?;
+        }
+        Ok(())
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -66,7 +66,7 @@ impl Docx {
     }
 }
 
-fn edit_run(
+pub(super) fn edit_run(
     run: &[u8],
     scope: &InScopeNamespaces,
     assignments: &[Assignment<'_>],

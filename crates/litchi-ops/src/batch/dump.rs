@@ -7,7 +7,7 @@
 //! `add`) already made, and `remove` for the ones the source does not have.
 //! Each command carries the node's readable properties that the registry
 //! marks as writable by that command, so a dump never names a property the
-//! replay would refuse. A DOCX dump may end with a batch-only `import`
+//! replay would refuse. A DOCX dump may include a batch-only `import`
 //! of type `wordStories` for the document's related parts and the blocks
 //! containing pictures, fields, comments and other anchors. Keep this item
 //! with its preceding commands and replay it once on a new document.
@@ -19,6 +19,18 @@ mod doc;
 mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "ods",
+    feature = "odp"
+))]
+mod metadata;
 #[cfg(feature = "odp")]
 mod odp;
 #[cfg(feature = "ods")]
@@ -44,13 +56,14 @@ mod sorts;
 #[cfg(any(
     feature = "doc",
     feature = "docx",
-    feature = "odt",
-    feature = "ods",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
     feature = "ppt",
     feature = "pptx",
-    feature = "odp",
-    feature = "xlsx",
-    feature = "xls"
+    feature = "odt",
+    feature = "ods",
+    feature = "odp"
 ))]
 mod trial;
 #[cfg(feature = "xlsb")]
@@ -347,6 +360,20 @@ impl File {
             if let File::Docx(doc) = self {
                 docx::locale(&mut out, doc, stories)?;
             }
+        }
+        #[cfg(any(
+            feature = "doc",
+            feature = "docx",
+            feature = "xls",
+            feature = "xlsx",
+            feature = "xlsb",
+            feature = "ppt",
+            feature = "pptx",
+            feature = "ods",
+            feature = "odp"
+        ))]
+        if format != FileFormat::Ppt {
+            metadata::emit(&mut out, self, 0);
         }
         Ok(Dump {
             items: out.items,
@@ -1238,6 +1265,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             if let Node::Rtf(node) = &child {
                 let file = node.file();
                 if !rtf::compact(out, file) {
+                    rtf::definitions::lists(out, file);
                     rtf::objects::append(out, file, "/body");
                     rtf::stories::append(out, file, &doc)?;
                 }
@@ -1281,6 +1309,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
 /// source style leaves unset, so rewriting them would not reproduce the
 /// source either.
 fn styles(out: &mut Out, styles: &Node<'_>, defaults: &mut Vec<String>) -> Result<()> {
+    #[cfg(feature = "rtf")]
+    if let Node::Rtf(native) = styles {
+        return rtf::definitions::styles(out, styles, native.file(), defaults);
+    }
     // The flat batch has no style catalogue operation. ODT names are
     // family-scoped and may refer forward. Emit inherited formatting on
     // body nodes instead of replaying dangling or ambiguous references.
@@ -1806,7 +1838,9 @@ fn paragraph(
     let numbered = match node {
         #[cfg(feature = "rtf")]
         Node::Rtf(native) => {
-            if !out.omitted_paragraph_properties && native.dump_loses_paragraph_properties() {
+            if !out.omitted_paragraph_properties
+                && native.dump_loses_paragraph_properties(&doc.styles)
+            {
                 out.omitted_paragraph_properties = true;
                 out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
             }
@@ -1909,6 +1943,13 @@ fn paragraph(
         let rest = settings(out, rest);
         #[cfg(feature = "rtf")]
         if let Node::Rtf(native) = node {
+            if parent == "/body"
+                && !doc.styles.is_empty()
+                && let Some(name) = node.view().style()?
+                && doc.styles.iter().any(|n| n == &name)
+            {
+                add.push(crate::Key::wire("style"), name.into_owned());
+            }
             rtf::number(out, native, &mut add);
         }
         if let Some(text) = text {
