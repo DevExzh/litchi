@@ -367,7 +367,13 @@ impl Pptx {
         );
         let mut edit = file.native_edit(&source, &limits)?;
         let slide = group.container.select(&mut edit)?;
-        edit.nest_drawing(slide, group.handle.position(), id, index)?;
+        edit.nest_drawing(slide, group.handle.position(), id, index)
+            .map_err(|e| match e {
+                litchi_pptx::Error::Refused(r) => litchi_pptx::Error::Refused(
+                    litchi_core::edit::Refusal::new(r.kind(), "add_drawing", r.reason()),
+                ),
+                other => other,
+            })?;
         let next = file.commit_native(source, edit)?;
         let result = crate::path::resolve::get(&Nav::new(&next.after), &PathArg::from(&path))?;
         if result.shape().and_then(|h| h.view().id()) != Some(id) {

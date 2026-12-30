@@ -1979,6 +1979,7 @@ impl Classify for litchi_pptx::Error {
             Self::PatchConflict => Class::of(Code::InvalidInput),
             // Every well-formed refusal is classified by its shared kind;
             // operation and reason remain content-free diagnostics only.
+            Self::ReferencedZoom { .. } => Class::of(Code::UnsupportedType),
             Self::Refused(refusal) => refusal.classify(),
             Self::UnsupportedOpenPolicy { .. } => Class::of(Code::InvalidArgument),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),

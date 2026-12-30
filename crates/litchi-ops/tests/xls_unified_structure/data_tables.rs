@@ -438,3 +438,75 @@ fn trial_values_still_read_the_actual_input_and_ranges_follow_both_changes() {
         );
     }
 }
+
+#[test]
+fn deleting_all_outputs_with_a_shift_removes_only_the_selected_owner() {
+    for (range, key, other) in [
+        ("C4:C7", "C4", "J4"),
+        ("J4:J7", "J4", "M4"),
+        ("M4:P7", "M4", "J4"),
+    ] {
+        let source = open_owner(BOOK, false);
+        let address = format!("/Sheet1/{range}");
+        let mut item = BatchItem::new("remove");
+        item.path = Some(address.into());
+        item.props = Some(Props::new().with(Key::wire("shift"), "up"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch([item.clone()], mode).unwrap();
+            let output = reopen(commit.file());
+            assert_eq!(text(&output, &format!("/Sheet1/{key}")), "");
+            let peer = format!("/Sheet1/{other}");
+            assert_eq!(text(&output, &peer), text(&source, &peer));
+            let bytes = output.to_bytes().unwrap();
+            let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(bytes)).unwrap();
+            let sheet = reader.xls_worksheet(0).unwrap();
+            assert_eq!(sheet.array_formulas().len(), usize::from(key != "C4"));
+            assert_eq!(sheet.data_tables().len(), 1 + usize::from(key == "C4"));
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                BOOK
+            );
+        }
+    }
+}
+
+#[test]
+fn deleting_a_table_with_a_separate_owner_must_include_that_owner() {
+    use litchi_xls::{DataTable, DataTableInputCell, DataTableRange};
+
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Model").unwrap();
+    let table = DataTable::one_variable(
+        DataTableRange::new(2, 5, 8, 8).unwrap(),
+        false,
+        DataTableInputCell::Present { row: 0, col: 0 },
+    );
+    builder.add_data_table(sheet, 1, 7, table).unwrap();
+    builder.write_number(sheet, 6, 8, 101.).unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = open_owner(&bytes, true);
+    let err = source.apply(shift("/Model/I3:I6", "up")).unwrap_err();
+    assert_eq!(err.property_wire(), Some("Shift"));
+    assert!(err.message().contains("data table"));
+    let result = source.apply(shift("/Model/H2:I6", "up")).unwrap();
+    let output = result.file().to_bytes().unwrap();
+    let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(output)).unwrap();
+    assert!(reader.xls_worksheet(0).unwrap().data_tables().is_empty());
+    assert_eq!(text(result.file(), "/Model/I2"), "101");
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
