@@ -283,6 +283,8 @@ impl Formats {
         let mut old = Vec::new();
         let mut result = Vec::with_capacity(out.items.len() + extra);
         let mut standalone = self.standalone.into_iter().peekable();
+        // The blank replay workbook already has sheet 1. Each sheet add
+        // opens the next tab, even when the first tab needs no rename.
         let mut sheet = 0;
         for item in std::mem::take(&mut out.items) {
             if standalone.peek().is_some()
