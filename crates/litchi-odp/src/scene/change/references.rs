@@ -151,6 +151,16 @@ impl<'a> Planner<'a> {
         if targets.names.is_empty() && targets.ids.is_empty() && targets.moved.is_empty() {
             return Ok(());
         }
+        // A slide takes precedence over an identically named drawing
+        // when resolving a fragment link. IDs still bind connectors.
+        for name in self.scene.pages.iter().filter_map(|page| page.name()) {
+            if !targets.pages.contains_key(name) {
+                targets.names.remove(name);
+                if targets.ids.contains(name) {
+                    targets.names.insert(name, Some(name));
+                }
+            }
+        }
         deleted.sort_unstable_by_key(|r| r.start);
         self.retarget(&targets, &deleted, out)
     }
@@ -293,7 +303,9 @@ impl<'a> Planner<'a> {
                         .or_else(|| targets.ids.contains(target).then_some(None))
                 {
                     if let Some(next) = next {
-                        self.tag(&range, key.to_owned(), Some(format!("#{next}")));
+                        if next != target {
+                            self.tag(&range, key.to_owned(), Some(format!("#{next}")));
+                        }
                     } else {
                         if scope.matches(qname, TEXTNS, "a") || scope.matches(qname, DRAWNS, "a") {
                             if raw.contains("xmlns") && !empty {
@@ -340,13 +352,15 @@ impl<'a> Planner<'a> {
                                 ));
                             },
                             Some(Some(next)) => names.push(*next),
-                            Some(None) => {
-                                notice(out, "Removed the deleted slide from its ODP custom show")
-                            },
+                            Some(None) => {},
                             None => names.push(name),
                         }
                     }
                     if names.is_empty() {
+                        notice(
+                            out,
+                            "Removed the empty custom show after deleting its last slide",
+                        );
                         drop_element = true;
                         if let Some((tag, k, active)) = &selected
                             && attr(PRESENTATIONNS, "name").is_some_and(|(_, v)| &v == active)
@@ -354,6 +368,9 @@ impl<'a> Planner<'a> {
                             self.tag(tag, (*k).to_owned(), None);
                         }
                     } else {
+                        if names.len() < pages.split(',').count() {
+                            notice(out, "Removed the deleted slide from its ODP custom show");
+                        }
                         self.tag(&range, key.to_owned(), Some(names.join(",")));
                     }
                 }
