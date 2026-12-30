@@ -243,3 +243,30 @@ fn source_and_caption_in_either_order_preserve_crop_and_click_target() {
         }
     }
 }
+
+#[test]
+fn word_uses_the_last_source_for_add_and_set() {
+    let blank = create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Example"),
+        )
+        .unwrap()
+        .into_file();
+    let path = "/body/p[1]/picture[1]";
+    for [first, last] in [[SVG, PNG], [PNG, SVG]] {
+        let pic = NewNode::wire("picture")
+            .prop(Key::wire("src"), src(first))
+            .prop(Key::wire("src"), src(last));
+        let added = blank.add("/body/p[1]", pic).unwrap().into_file();
+        assert_eq!(image(&added, path), last);
+        let changed = added
+            .set(
+                path,
+                props! {Key::wire("src") => src(last), Key::wire("src") => src(first)},
+            )
+            .unwrap();
+        assert_eq!(image(&changed, path), first);
+    }
+}

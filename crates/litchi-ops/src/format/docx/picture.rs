@@ -231,14 +231,7 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
             .prepare(operation, value, |setter, value| {
                 let invalid = || Error::new(Code::InvalidValue, "invalid picture property value");
                 match (setter, value.ok_or_else(invalid)?) {
-                    (Setter::PictureSrc, Scalar::Text(s)) => {
-                        if p.src.replace(s.to_owned()).is_some() {
-                            return Err(Error::new(
-                                Code::InvalidArgument,
-                                "a picture source was assigned more than once",
-                            ));
-                        }
-                    },
+                    (Setter::PictureSrc, Scalar::Text(s)) => p.src = Some(s.to_owned()),
                     (Setter::PictureWidth, Scalar::Length(n)) => p.width = Some(n.emu()),
                     (Setter::PictureHeight, Scalar::Length(n)) => p.height = Some(n.emu()),
                     (Setter::PictureAlt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
