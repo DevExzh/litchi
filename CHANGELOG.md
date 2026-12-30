@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOC supports moving and swapping whole tables in the body. You can also move or swap rows within a table or between tables with the same column count. Adding or removing columns in wide tables preserves cell shading.
+- DOC supports moving and swapping whole tables in the body. You can also move or swap rows within a table or between tables with the same column count. Rows moved, swapped or copied between tables take the destination’s position, direction and style. Adding or removing columns in wide tables preserves cell shading.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
 - DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Removing or moving the last block out of a content control leaves a paragraph inside it. This also fixes a bug in the document body that prevented Word from opening the file. Moved tables keep their namespace bindings, and tables added or moved to the end of a cell get a trailing paragraph.
 - In DOCX files, `litchi set` can track text and formatting edits on runs and paragraphs, including changes made with find and replace.
