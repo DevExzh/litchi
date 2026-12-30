@@ -95,12 +95,8 @@ impl Parser<'_> {
                     return Ok(true);
                 },
                 Token::Control(ControlWord::FontTable) => {
-                    // Four entries deep is a font table inside one alternative of a root
-                    // `\upr` group, the only place it is accepted below root-child depth.
-                    let valid_scope = self.in_root_child_group()
-                        || (self.unicode_alternate_depth == 1 && self.states.len() == 4);
                     if self.header_items.has(HeaderItem::FontTable)
-                        || !valid_scope
+                        || !self.in_root_table()
                         || self.has_flushed_body_text()
                     {
                         return Err(crate::Error::MalformedDocument(
