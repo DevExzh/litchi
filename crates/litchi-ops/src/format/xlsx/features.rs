@@ -216,7 +216,7 @@ impl Feature {
             },
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
             Data::Drawing(element) => match self.kind {
-                Kind::Picture => picture::picture_value(element, index),
+                Kind::Picture => picture::value(element, index, sheet),
                 _ => shape_value(element, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?, Thresholds::All),
@@ -958,7 +958,8 @@ use crate::format::workbook::feature::{
 };
 mod drawings;
 mod picture;
-pub(crate) use crate::format::workbook::drawing::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
+pub(crate) use crate::format::workbook::drawing::{PICTURE_TABLE, PictureKey};
+pub(crate) use picture::PICTURE_PROPS;
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

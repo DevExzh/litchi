@@ -49,9 +49,10 @@ use litchi_xlsx as xlsx;
 
 use super::cell_text;
 use super::signature::{self, Opened, Signature};
-use crate::detect::workbook_metadata::{MetadataRepairs, read_source_backed_metadata};
+use crate::detect::workbook_metadata::MetadataRepairs;
 use crate::error::{Code, Error, Result};
 use crate::options::{OpenOptions, SourceMode};
+use litchi_ooxml_common::properties::app;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -149,8 +150,8 @@ pub(super) struct XlsxState {
     /// Display format for cells without a local style.
     base_number_format: OnceLock<String>,
     /// Core properties, read at open as the facade does.
-    metadata: Metadata,
-    extended_metadata: Option<Box<OnceLock<Metadata>>>,
+    metadata: metadata::Extended,
+    extended_metadata: Option<Box<OnceLock<metadata::Extended>>>,
     /// Repairs of that core-properties read, folded into
     /// [`Xlsx::tolerance_report`].
     metadata_repairs: MetadataRepairs,
@@ -348,18 +349,19 @@ impl Xlsx {
         // on first access with the same source and error policy.
         let defer_extended =
             options.source_mode != SourceMode::Eager && package.is_unmanaged_owned_source();
-        let (metadata, metadata_repairs) = if defer_extended {
-            let mut repairs = MetadataRepairs::default();
-            let core = litchi_ooxml_common::properties::read_source_backed_with_report(
-                &package,
-                &mut repairs,
-            )
-            .map_err(metadata_error)?
-            .unwrap_or_default();
-            (core, repairs)
+        let mut metadata_repairs = MetadataRepairs::default();
+        let core = litchi_ooxml_common::properties::read_source_backed_with_report(
+            &package,
+            &mut metadata_repairs,
+        )
+        .map_err(metadata_error)?
+        .unwrap_or_default();
+        let app = if defer_extended {
+            None
         } else {
-            read_source_backed_metadata(&package).map_err(metadata_error)?
+            app::read_source_backed(&package).ok().flatten()
         };
+        let metadata = metadata::Extended::new(core, app);
         let owner = if options.source_mode == SourceMode::Eager {
             XlsxOwner::Eager(materialize(&package)?)
         } else {
@@ -390,7 +392,7 @@ impl Xlsx {
             litchi_ooxml_common::properties::read_with_report(&package, &mut metadata_repairs)
                 .map_err(metadata_error)?
                 .unwrap_or_default();
-        let metadata = super::metadata::with_app_props(metadata, &package);
+        let metadata = metadata::Extended::new(metadata, app::read(&package).ok().flatten());
         let workbook = xlsx::Package::from_opc(package)?;
         Ok(Self::with_owner(
             XlsxOwner::Eager(workbook),
@@ -415,9 +417,11 @@ impl Xlsx {
         origin: Option<Arc<Path>>,
     ) -> Result<Self> {
         let ooxml_limits = workbook.source_limits();
+        let metadata =
+            metadata::Extended::new(Metadata::default(), workbook.app_props().ok().flatten());
         Ok(Self::with_owner(
             XlsxOwner::Eager(workbook),
-            Metadata::default(),
+            metadata,
             MetadataRepairs::default(),
             options,
             ooxml_limits,
@@ -427,7 +431,7 @@ impl Xlsx {
 
     fn with_owner(
         owner: XlsxOwner,
-        metadata: Metadata,
+        metadata: metadata::Extended,
         metadata_repairs: MetadataRepairs,
         options: &OpenOptions,
         ooxml_limits: litchi_opc::SourceLimits,
@@ -443,7 +447,7 @@ impl Xlsx {
 
     fn state(
         owner: XlsxOwner,
-        metadata: Metadata,
+        metadata: metadata::Extended,
         metadata_repairs: MetadataRepairs,
         options: &OpenOptions,
         ooxml_limits: litchi_opc::SourceLimits,
@@ -494,7 +498,7 @@ impl Xlsx {
         let options = OpenOptions::new().retain_source(self.0.retain_source);
         Self(self.0.committed(Self::state(
             XlsxOwner::Eager(workbook),
-            self.projected_metadata().clone(),
+            self.extended().clone(),
             self.0.metadata_repairs.clone(),
             &options,
             self.0.ooxml_limits,
@@ -589,14 +593,21 @@ impl Xlsx {
     }
 
     fn projected_metadata(&self) -> &Metadata {
+        &self.extended().metadata
+    }
+
+    fn extended(&self) -> &metadata::Extended {
         if let (Some(extended), XlsxOwner::Source(book)) =
             (&self.0.extended_metadata, &self.0.owner)
         {
             return extended.get_or_init(|| {
-                let core = self.0.metadata.clone();
+                let core = self.0.metadata.metadata.clone();
                 match book.source_backed_package() {
-                    Ok(package) => super::metadata::with_source_app_props(core, package),
-                    Err(_) => core,
+                    Ok(package) => metadata::Extended::new(
+                        core,
+                        app::read_source_backed(package).ok().flatten(),
+                    ),
+                    Err(_) => self.0.metadata.clone(),
                 }
             });
         }
