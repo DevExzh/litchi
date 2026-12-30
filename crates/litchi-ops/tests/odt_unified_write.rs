@@ -47,6 +47,8 @@ mod replay;
 mod run;
 #[path = "odt_unified_write/styles.rs"]
 mod styles;
+#[path = "odt_unified_write/toc.rs"]
+mod toc;
 #[path = "odt_unified_write/values.rs"]
 mod values;
 

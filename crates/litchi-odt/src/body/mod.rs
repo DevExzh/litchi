@@ -62,6 +62,7 @@ pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::regions::{FIELDS as REGION_FIELDS, RegionUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
+pub use edit::toc::ContentsUpdate;
 pub use edit::value::CellValue;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
@@ -215,6 +216,8 @@ pub struct Tree {
     comments: std::sync::OnceLock<Box<edit::comment::Index>>,
     comment_runs: edit::comment::RunIndex,
     comment_ends: Vec<(u32, Range<u32>)>,
+    indexes: Vec<Range<u32>>,
+    contents: Vec<u32>,
     links: std::sync::OnceLock<links::Bindings>,
     numbered: Vec<numbering::Wrapper>,
     list_ids: Vec<(Box<str>, u32)>,

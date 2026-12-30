@@ -497,6 +497,16 @@ const WRITER_BOX: Recipe = Recipe {
     ..WRITER_PICTURE
 };
 
+// Contents indexes are read at the root and inserted into the body.
+const WRITER_TOC: Recipe = Recipe {
+    format: "odt",
+    element: "toc",
+    fixture: "seed",
+    parent: "/body",
+    props: &[("levels", "1-3"), ("title", "Contents")],
+    start: false,
+};
+
 const fn worksheet_table(format: &'static str) -> Recipe {
     Recipe {
         format,
@@ -509,6 +519,15 @@ const fn worksheet_table(format: &'static str) -> Recipe {
 }
 
 const RECIPES: &[Recipe] = &[
+    WRITER_TOC,
+    Recipe {
+        format: "oth",
+        ..WRITER_TOC
+    },
+    Recipe {
+        format: "odm",
+        ..WRITER_TOC
+    },
     Recipe {
         format: "rtf",
         element: "footnote",

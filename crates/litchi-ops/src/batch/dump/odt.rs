@@ -3,6 +3,7 @@ pub(super) mod drawing;
 mod history;
 pub(super) mod marks;
 mod metadata;
+pub(super) mod toc;
 pub(super) mod values;
 pub(super) use metadata::document_properties;
 
@@ -19,7 +20,7 @@ pub(super) fn extra_columns(cell: &Node<'_>) -> usize {
         .saturating_sub(1)
 }
 
-pub(super) fn group(out: &mut Out, first: usize) {
+fn group(out: &mut Out, first: usize) {
     values::pack(out);
     if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
@@ -37,12 +38,15 @@ pub(super) fn group(out: &mut Out, first: usize) {
         }
     }
     let paragraph = ElementKind::Paragraph.as_str();
+    // Cached index entries often alternate a bare paragraph with a link.
+    // Publish the paragraphs together even when none have direct formatting.
     if out.format != FileFormat::Odt
-        || !out.items[first..].iter().any(|item| {
-            item.kind.as_deref() == Some(paragraph)
-                && item.parent.as_deref() == Some("/body")
-                && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        })
+        || !out.marks.packs()
+            && !out.items[first..].iter().any(|item| {
+                item.kind.as_deref() == Some(paragraph)
+                    && item.parent.as_deref() == Some("/body")
+                    && item.props.as_ref().is_some_and(|props| !props.is_empty())
+            })
     {
         return;
     }
@@ -50,12 +54,97 @@ pub(super) fn group(out: &mut Out, first: usize) {
     // References to an earlier picture must stay after its add, including
     // when the first use is in a table and the second in a body paragraph.
     if !out.frames.nested {
+        // Start the outline's packed paragraphs with their initial text,
+        // even when the first paragraph gets all of its text from later
+        // inline adds. Best effort can then group them from the start.
+        if out.marks.packs()
+            && let Some(item) = out.items[first..].iter_mut().find(|item| {
+                item.kind.as_deref() == Some(paragraph)
+                    && item.parent.as_deref() == Some("/body")
+                    && crate::format::odt::write::coalesce::replay_group(item).is_some()
+            })
+            && item
+                .props
+                .as_ref()
+                .is_none_or(|props| props.get(crate::keys::TEXT).is_none())
+        {
+            item.props
+                .get_or_insert_default()
+                .push(crate::Key::wire("text"), "");
+        }
         group_inlines(out, first);
     }
 }
 
+/// Group the commands of a complete body. Take it back when it has too many
+/// for one batch with native lists, or when it takes more room than the whole
+/// dump that keeps text with its paragraphs and nothing in it can give way.
+/// Returns whether the next body writes its lists. `start` holds the numbers
+/// of commands and warnings before the body.
+pub(super) fn complete(
+    out: &mut Out,
+    start: (usize, usize),
+    lists: bool,
+    native: bool,
+) -> Option<bool> {
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    group(out, start.0);
+    let mut cache = out.marks.cache;
+    let crowded = out.items.len() > limit;
+    let lists = if let toc::Cache::Main { rival } = cache
+        && rival != usize::MAX
+        && !drawing::gives_way(out)
+        && (crowded || charges(&out.items).iter().all(|charge| *charge >= rival))
+    {
+        cache = toc::Cache::Only { last: true };
+        true
+    } else if lists
+        && native
+        && crowded
+        && !out.marks.contents.as_ref().is_some_and(|p| p.can_omit())
+    {
+        false
+    } else {
+        return None;
+    };
+    out.items.truncate(start.0);
+    out.warnings.truncate(start.1);
+    out.omitted_odt = 0;
+    out.omitted_odt_urls = false;
+    out.frames = Default::default();
+    out.list_counts = Default::default();
+    out.marks = Default::default();
+    out.values = Default::default();
+    out.marks.cache = cache;
+    Some(lists)
+}
+
+/// What the commands take in place, and with the text after all blocks.
+fn charges(items: &[BatchItem<'static>]) -> [usize; 2] {
+    let blocks = items.iter().filter(|item| !body_inline(item));
+    let inlines = items.iter().filter(|item| body_inline(item));
+    [
+        toc::room::charge(items),
+        toc::room::charge(blocks.chain(inlines)),
+    ]
+}
+
+/// Move the text of a finished dump behind all blocks if that takes less room.
+/// Comments and breaks are settled in the order that they were counted in, and
+/// frames refer to earlier ones.
+fn compact(out: &mut Out) {
+    if matches!(out.marks.cache, toc::Cache::Main { .. })
+        && out.marks.contents.is_some()
+        && !drawing::gives_way(out)
+        && let [in_place, after] = charges(&out.items)
+        && after < in_place
+    {
+        group_inlines(out, 1);
+    }
+}
+
 fn group_inlines(out: &mut Out, first: usize) {
-    // Body paragraphs have no text assignment here. Their inline children
+    // Inline children follow any initial text in the paragraph add and
     // address the finished paragraph sequence, independently of layout.
     // Extract only the children. The other items stay in the dump's
     // allocation, which still has room to append the children again.
@@ -220,20 +309,27 @@ fn layout_only(item: &BatchItem<'_>) -> bool {
         })
 }
 
-/// A single plain run can share the paragraph add or the assignment
-/// which already formats a cell's first paragraph.
+/// A leading plain run can share the paragraph add in an outline.
+/// Keep cell and list packing restricted to a single plain run.
 pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
-    if let [set, run] = &mut out.items[first..]
+    if let [set, run, rest @ ..] = &mut out.items[first..]
+        && (rest.is_empty()
+            || out.marks.packs()
+                && !existing
+                && set.parent.as_deref() == Some("/body")
+                && rest[0].kind.is_some())
         && (!existing || layout_only(set))
         && run.kind.as_deref() == Some(ElementKind::Run.as_str())
         && let Some(props) = &run.props
         && props.len() == 1
-        && let Some(text) = props.get(crate::Key::wire("text"))
+        // A paragraph takes literal newlines. Decode the run's soft
+        // breaks before moving its text out of the run command.
+        && let Some(text) = crate::batch::inline_text_props(props).get(crate::keys::TEXT)
     {
         set.props
             .get_or_insert_default()
-            .push(crate::Key::wire("text"), text.clone());
-        out.items.pop();
+            .push(crate::Key::wire("text"), text.clone().into_owned());
+        out.items.remove(first + 1);
     }
 }
 
@@ -328,7 +424,8 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
-    if literal(raw) {
+    let plain = literal(raw);
+    if plain {
         props.push(crate::Key::wire("text"), raw.to_owned());
     } else {
         let text = super::text(paragraph)?;
@@ -336,7 +433,23 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
             props.push(crate::Key::wire("text"), super::break_lines(&text));
         }
     }
-    out.add(path, ElementKind::Run, props);
+    // An index groups its links after the body paragraphs. Keep a lone
+    // literal with its blank paragraph instead of moving a second command
+    // for every unrelated paragraph through that group.
+    if out.marks.packs()
+        && raw.len() <= marks::MAX_TEXT
+        && plain
+        && path.starts_with("/body/p[")
+        && let Some(item) = out.items.last_mut()
+        && item.parent.as_deref() == Some("/body")
+        && item.kind.as_deref() == Some("paragraph")
+        && item.props.is_none()
+        && props.len() == 1
+    {
+        item.props = Some(props);
+    } else {
+        out.add(path, ElementKind::Run, props);
+    }
     Ok(true)
 }
 
