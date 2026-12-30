@@ -153,8 +153,23 @@ work on .docx, .xlsx, .pptx, .xlsb and .rtf, and on the subsets of .doc, .xls
 and .ppt that `capabilities()` lists; a verb or element a format does not
 support raises `UnsupportedError` with the code the report gives. A signed
 file refuses edits (`ProtectedError`) until `unsign()` returns a `File` whose
-first write drops the signature; an encrypted file opens locked and refuses
-every read and write.
+first write drops the signature. An encrypted file opens locked.
+Call `file.unlock(password)` to get a readable snapshot. The original
+handle stays locked.
+
+For DOCX, XLSX, XLSB and PPTX, edits, `save()`, `save_as()` and `to_bytes()`
+keep the original password and encryption settings. Pass `new_password=`
+or `remove_password=True` to either save method to change or remove the
+password on that output. Dumps contain readable content and omit the password.
+
+```python
+import os
+import litchi_py as L
+
+book = L.open("budget.xlsx").unlock(os.environ["INPUT_KEY"])
+edited = book.set("/Sheet1/A1", {"value": "Updated"})
+edited.save_as("revised.xlsx", new_password=os.environ["OUTPUT_KEY"])
+```
 
 An unedited, source-backed `File` can raise `IoError` with code `io_error` if
 it detects a change to its input. Edited DOCX, PPTX and XLSX files can

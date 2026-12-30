@@ -17,6 +17,46 @@ use crate::props::Props;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 
+/// The workbook view also shows fields outside the cross-format metadata model.
+#[derive(Clone, Default)]
+pub(super) struct Extended {
+    pub(super) metadata: Metadata,
+    version: Option<String>,
+    lines: Option<i32>,
+    paragraphs: Option<i32>,
+}
+
+impl Extended {
+    pub(super) fn new(
+        mut metadata: Metadata,
+        app: Option<litchi_ooxml_common::properties::app::Props>,
+    ) -> Self {
+        let Some(app) = app else {
+            return Self {
+                metadata,
+                ..Self::default()
+            };
+        };
+        app.project_into(&mut metadata);
+        Self {
+            metadata,
+            version: app.app_version,
+            lines: app.lines,
+            paragraphs: app.paragraphs,
+        }
+    }
+
+    pub(super) fn value(&self, index: usize) -> Option<crate::node::Value<'_>> {
+        use crate::node::Value;
+        match index {
+            9 => Some(Value::Text(self.version.as_deref()?.into())),
+            10 => Some(Value::Int(self.lines?.into())),
+            11 => Some(Value::Int(self.paragraphs?.into())),
+            _ => None,
+        }
+    }
+}
+
 fn native(error: xlsx::metadata::Error) -> crate::Error {
     metadata::native_error(error, FileFormat::Xlsx)
 }
@@ -358,7 +398,10 @@ impl Xlsx {
         let options = OpenOptions::new().retain_source(self.0.retain_source);
         Self(self.0.committed(Self::state(
             XlsxOwner::Eager(workbook),
-            metadata,
+            Extended {
+                metadata,
+                ..self.extended().clone()
+            },
             self.0.metadata_repairs.clone(),
             &options,
             self.0.ooxml_limits,

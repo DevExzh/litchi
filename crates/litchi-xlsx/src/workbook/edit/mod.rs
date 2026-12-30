@@ -107,8 +107,8 @@ pub use svg::{PictureSelector, SvgInput};
 pub use wire::{DurablePatch, SealedPatch};
 
 use model::{
-    GraphAction, GraphChange, PartChange, StyleGuard, defaults_after, ensure_merge_area,
-    merge_conflicts, project_merges,
+    GraphAction, GraphChange, PartChange, StyleGuard, default_column_width, defaults_after,
+    ensure_merge_area, merge_conflicts, project_merges,
 };
 
 /// Use the cell editor's calculation-chain checks and graph changes when

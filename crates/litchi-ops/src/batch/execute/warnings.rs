@@ -38,6 +38,7 @@ pub(super) fn apply_item(
     let warn = unsupported == Unsupported::Warn
         && item.props.as_ref().is_some_and(|props| !props.is_empty())
         && (matches!(verb, Verb::Set | Verb::Add)
+            || (format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Remove)
             || (format == Some(litchi_core::FileFormat::Xlsx)
                 && (verb == Verb::Remove
                     || (verb == Verb::Import && item.kind.as_deref() == Some("cells")))));

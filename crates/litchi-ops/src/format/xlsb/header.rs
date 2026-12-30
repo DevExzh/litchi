@@ -327,6 +327,7 @@ pub(super) fn bind(
     match found.as_slice() {
         [] => Err(no_column(scope, keys, &tables, &detected)),
         [(header, columns)] => Ok(HeaderBinding {
+            source: None,
             sheet: Position::new(header.sheet),
             rows: header.rows,
             columns: columns

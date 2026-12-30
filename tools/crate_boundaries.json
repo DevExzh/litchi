@@ -528,10 +528,6 @@
     },
     {
       "dependent": "litchi-docx",
-      "dependency": "litchi-cfb"
-    },
-    {
-      "dependent": "litchi-docx",
       "dependency": "soapberry-zip"
     },
     {
