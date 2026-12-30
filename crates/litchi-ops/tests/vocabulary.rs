@@ -306,6 +306,7 @@ const ENUM_NAMES: &[(&str, &str)] = &[
     ("docGrid.type", "GridType"),
     ("revision.type", "RevisionType"),
     ("footnotePr.numFmt", "NoteNumFmt"),
+    ("numFmt", "NumFmt"),
     ("footnotePr.numRestart", "NoteNumRestart"),
     ("endnotePr.pos", "EndnotePosition"),
     ("footnotePr.pos", "FootnotePosition"),
@@ -450,7 +451,8 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     // DOC and RTF published free-text page formats before DOCX added
     // a closed vocabulary. Keep the shared key source-compatible.
     // DOCX row heights were published as text. ODF also has a length key.
-    if matches!(name, "pageNumFmt" | "opacity" | "autoFilter") && property.types.contains("string")
+    if matches!(name, "pageNumFmt" | "opacity" | "autoFilter" | "format")
+        && property.types.contains("string")
     {
         return KeyType::Plain("Text");
     }
@@ -504,8 +506,12 @@ fn scoped_key_type(
     if (element, name) == ("run", "shading") && property.formats.len() > 1 {
         return KeyType::Plain("Color");
     }
-    // The shared table indent accepts DOCX text. RTF has a twip count.
-    if (element, name) == ("table", "indent") && property.types.contains("string") {
+    // The shared keys accept DOCX text. RTF has integer indent and list keys.
+    if matches!(
+        (element, name),
+        ("table", "indent") | ("style", "numId" | "numLevel")
+    ) && property.types.contains("string")
+    {
         return KeyType::Plain("Text");
     }
     // Keep the shared picture anchor key textual for spreadsheet drawings.
@@ -881,7 +887,12 @@ fn render_keys(registry: &Registry) -> String {
         for (name, property) in scoped_properties {
             // keys::LOCKED already names the write-only spelling. Preserve
             // keys::cell::LOCKED for reading and writing protection.locked.
-            if (element == "cell" && name == "locked") || cell_shortcut(element, name) {
+            // Numbered point keys already live in keys::point1 and its peers.
+            // Keep keys::chart::COLOR bound to series1.color.
+            if (element == "cell" && name == "locked")
+                || cell_shortcut(element, name)
+                || (element == "chart" && name.starts_with("point"))
+            {
                 continue;
             }
             let ty = scoped_rust_type(
@@ -1089,6 +1100,12 @@ fn the_deprecated_line_width_key_keeps_its_type() {
         litchi_ops::keys::chart::LINE_WIDTH.name(),
         litchi_ops::keys::LINE_WIDTH.name()
     );
+}
+
+#[test]
+fn chart_color_keeps_its_series_target() {
+    assert_eq!(litchi_ops::keys::chart::COLOR.name(), "series1.color");
+    assert_eq!(litchi_ops::keys::point1::COLOR.name(), "point1.color");
 }
 
 #[test]

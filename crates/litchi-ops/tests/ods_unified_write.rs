@@ -558,7 +558,8 @@ fn batches_coalesce_cell_sets_into_one_leaf_commit() {
         json(edited, "/sheet1/H1")["format"]["formula"],
         "of:=[.A2]*2"
     );
-    assert_eq!(text(edited, "/sheet1/H1"), "1");
+    // The earlier literal is not the result of the newly assigned formula.
+    assert_eq!(text(edited, "/sheet1/H1"), "");
 }
 
 #[test]

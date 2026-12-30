@@ -60,6 +60,35 @@ impl<W: Write + ?Sized> Writer<W> {
         Ok(())
     }
 
+    /// Write a name inside a resource-table entry, without its terminating semicolon.
+    ///
+    /// Word's table reader consumes an extra character after a Unicode fallback.
+    /// Keep the skip count local to the entry and delimit each UTF-16 unit with a space.
+    ///
+    /// # Errors
+    /// Returns the first error from the output stream.
+    pub fn write_table_name(&mut self, text: &str) -> io::Result<()> {
+        if text.is_ascii() {
+            return self.write_text(text);
+        }
+        self.write_str(r"\uc0 ")?;
+        for c in text.chars() {
+            if (' '..='~').contains(&c) && !matches!(c, '{' | '}' | '\\') {
+                self.writer.write_all(&[c as u8])?;
+            } else {
+                self.write_unicode_units(c)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_unicode_units(&mut self, c: char) -> io::Result<()> {
+        for unit in c.encode_utf16(&mut [0; 2]) {
+            write!(self.writer, "\\u{} ", unit.cast_signed())?;
+        }
+        Ok(())
+    }
+
     /// Write plain text (with proper escaping)
     ///
     /// # Errors

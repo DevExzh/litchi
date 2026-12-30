@@ -20,6 +20,7 @@ mod ppt;
 pub(crate) use doc::{ListChange as DocListChange, Skip as DocSkip, StyleChange as DocStyleChange};
 #[cfg(feature = "pptx")]
 mod pptx;
+mod read;
 #[cfg(feature = "rtf")]
 mod rtf;
 #[cfg(any(feature = "xls", feature = "xlsx"))]
@@ -33,6 +34,7 @@ mod xls;
 mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
+pub use read::ReadOutput;
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;
@@ -125,6 +127,8 @@ impl fmt::Debug for Applied {
 pub enum ItemResult {
     /// The item succeeded, possibly as a no-op.
     Applied(Applied),
+    /// The JSON result of a read at this position in the batch.
+    Read(Box<ReadOutput>),
     /// The item was discarded. Its error carries the original input index.
     Failed(Error),
 }
@@ -190,7 +194,7 @@ impl fmt::Debug for BatchCommit {
 impl File {
     /// Execute one command, preserving its patch, diagnostics and item result.
     ///
-    /// Uses the same strict admission as [`Self::batch`]. Commands include
+    /// For read results, use [`Self::batch`] with one item. Edits include
     /// `set`, `add`, `remove`, `move`, `swap` and v2 `meta`; supported targets
     /// and properties are reported by [`Self::capabilities`].
     ///
@@ -267,6 +271,12 @@ impl File {
 
     /// Execute ordered command payloads with atomic or explicit best-effort
     /// behavior. Every item resolves against earlier successful results.
+    ///
+    /// `get`, `query`, `view`, `raw`, `validate` and `dump` return
+    /// [`ItemResult::Read`] with the standalone command's JSON form. A read
+    /// sees the preceding successful edits and is never a mutation. Its
+    /// failure follows the same mode and fatal error rules as a write.
+    /// The snapshot limit separately bounds the total retained JSON bytes.
     ///
     /// Atomic DOCX batches group consecutive direct-path paragraph/run
     /// formatting sets in one native commit. Text, selectors, metadata and
@@ -422,8 +432,8 @@ pub(super) enum Verb {
     Move,
     Swap,
     Import,
-    /// A known OfficeCLI command the batch result channel does not carry.
-    ReadOnly,
+    Read(BatchCommand),
+    Pending,
     Unknown,
 }
 
@@ -436,7 +446,7 @@ impl Verb {
             {
                 Self::Import
             },
-            Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
+            Self::Import if file.format() != Some(FileFormat::Numbers) => Self::Pending,
             verb => verb,
         }
     }
@@ -450,7 +460,8 @@ impl Verb {
             Some(BatchCommand::Swap) => Self::Swap,
             Some(BatchCommand::Meta) => Self::Meta,
             Some(BatchCommand::Import) => Self::Import,
-            Some(_) => Self::ReadOnly,
+            Some(command) if command.is_read() => Self::Read(command),
+            Some(_) => Self::Pending,
             None => Self::Unknown,
         }
     }
@@ -575,6 +586,14 @@ impl Edit {
     ///
     /// The errors of the verb the operation runs.
     pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
+        self.apply_reporting(op, None)
+    }
+
+    fn apply_reporting(
+        &mut self,
+        op: BatchOp<'_>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
+    ) -> Result<Option<Path<'static>>> {
         match op {
             BatchOp::DumpVersion => {},
             #[cfg(feature = "xlsx")]
@@ -583,7 +602,7 @@ impl Edit {
             BatchOp::DocFonts(data) => self.initialize_doc_fonts(data)?,
             #[cfg(feature = "numbers")]
             BatchOp::Import { path, text } => self.import_numbers_csv(path, text)?,
-            BatchOp::Set { target, props } => self.set_command(target, props.as_ref())?,
+            BatchOp::Set { target, props } => self.set_command(target, props.as_ref(), warnings)?,
             BatchOp::Add { parent, node } => return self.add_command(parent, node).map(Some),
             BatchOp::Remove { target } => self.remove(target)?,
             BatchOp::Move { path, to } => self.move_to(path, to)?,
@@ -598,6 +617,7 @@ fn dispatch(
     edit: &mut Edit,
     verb: Verb,
     item: &BatchItem<'_>,
+    warnings: (&mut Vec<Error>, usize),
 ) -> Result<Option<Path<'static>>> {
     #[cfg(any(feature = "xls", feature = "xlsx"))]
     if verb == Verb::Remove
@@ -624,7 +644,7 @@ fn dispatch(
         return Ok(None);
     }
     let op = admit_on(verb, item, format, Some(edit))?;
-    edit.apply(op)
+    edit.apply_reporting(op, Some(warnings))
 }
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
@@ -778,7 +798,12 @@ fn admit_on<'a>(
         Verb::Import => Err(pending(
             "this command is not integrated into the batch result channel",
         )),
-        Verb::ReadOnly => Err(pending(
+        Verb::Read(_) => Err(Error::new(
+            Code::UnsupportedCapability,
+            "this command returns a read result",
+        )
+        .with_suggestion("use File::batch with one item")),
+        Verb::Pending => Err(pending(
             "this command is not integrated into the batch result channel",
         )),
         Verb::Unknown => Err(Error::new(

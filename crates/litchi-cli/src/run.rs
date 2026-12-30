@@ -36,6 +36,37 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
     match cli.command {
         Command::Convert(args) => convert(&args, json, out),
         Command::Create(args) => create(&args, json, out),
+        Command::Save(args) => {
+            let file = crate::limits::open(&args.file)?;
+            let mut options = crate::limits::save_options();
+            if let Some(name) = &args.new_password_env {
+                options = options.reencrypt(crate::limits::password(name)?);
+            } else if args.remove_password {
+                options = options.remove_password();
+            }
+            let saved = file.save_with(
+                args.output
+                    .out
+                    .as_deref()
+                    .map_or(SaveTo::Origin, SaveTo::Path),
+                &options,
+            )?;
+            let omitted = "Password removed. The plain package omits all outer compound-file streams and storages.";
+            if json {
+                let mut report = serde_json::json!({"path": saved.path.display().to_string(), "bytes": saved.bytes});
+                if args.remove_password {
+                    report["warning"] = omitted.into();
+                }
+                render::json(out, &report)?;
+            } else {
+                writeln!(out, "saved {}", saved.path.display())
+                    .map_err(|error| render::io(&error))?;
+                if args.remove_password {
+                    writeln!(out, "{omitted}").map_err(|error| render::io(&error))?;
+                }
+            }
+            Ok(exit::OK)
+        },
         Command::Get(args) => get(&args, json, out),
         Command::Query(args) => query(&args, json, out),
         Command::View(args) => view(&args, json, out),
@@ -380,6 +411,59 @@ fn view_warning(file: &File) {
 
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
+    if let Some(path) = &args.save {
+        if path == Path::new("-") {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "--save requires a filename or directory. Use ./- to name a file literally -",
+            ));
+        }
+        let mode = if args.force {
+            Overwrite::Replace
+        } else {
+            Overwrite::Refuse
+        };
+        let report = file.extract_with_limit(
+            &args.path,
+            path,
+            mode,
+            args.max_extract_bytes
+                .unwrap_or(litchi_ops::extraction::DEFAULT_MAX_BYTES),
+        )?;
+        if json {
+            render::json(out, &report)?;
+        } else {
+            for file in &report.saved {
+                writeln!(out, "saved {} to {}", file.node, file.path.display())
+                    .map_err(|e| render::io(&e))?;
+            }
+            for issue in &report.skipped {
+                writeln!(
+                    out,
+                    "skipped {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+            if let Some(issue) = &report.stopped {
+                writeln!(
+                    out,
+                    "stopped at {} ({}) {}",
+                    issue.node,
+                    issue.code.as_str(),
+                    issue.reason
+                )
+                .map_err(|e| render::io(&e))?;
+            }
+        }
+        return Ok(match report.stopped {
+            Some(issue) => exit::of(issue.code),
+            None if !report.skipped.is_empty() => exit::PARTIAL,
+            None => exit::OK,
+        });
+    }
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
@@ -503,7 +587,12 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
     })?;
     let file = crate::limits::open(&args.file)?;
     if json {
-        render::json(out, &file.view_json(mode)?)?;
+        let mut buffer = std::io::BufWriter::new(out);
+        file.view_json(mode)?
+            .write_pretty(&mut buffer)
+            .and_then(|()| writeln!(buffer))
+            .and_then(|()| buffer.flush())
+            .map_err(|error| render::io(&error))?;
     } else {
         let text = file.view(mode)?;
         out.write_all(text.as_bytes())
@@ -735,11 +824,16 @@ fn batch(args: &cli::Batch, json: bool, out: &mut impl Write) -> Result<u8> {
     };
     let mut warned = false;
     for result in commit.value() {
-        if let ItemResult::Applied(applied) = result {
-            warned |= partial(args.policy.unsupported, &applied.warnings);
-            if !json {
-                render::warnings(&applied.warnings);
-            }
+        let warnings = match result {
+            ItemResult::Applied(applied) => {
+                warned |= partial(args.policy.unsupported, &applied.warnings);
+                &applied.warnings
+            },
+            ItemResult::Read(read) => &read.warnings,
+            _ => continue,
+        };
+        if !json {
+            render::warnings(warnings);
         }
     }
     let changed = commit.diagnostics().changed();

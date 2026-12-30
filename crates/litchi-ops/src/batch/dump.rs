@@ -1245,6 +1245,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             if let Node::Rtf(node) = &child {
                 let file = node.file();
                 if !rtf::compact(out, file) {
+                    rtf::definitions::lists(out, file);
                     rtf::objects::append(out, file, "/body");
                     rtf::stories::append(out, file, &doc)?;
                 }
@@ -1288,6 +1289,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
 /// source style leaves unset, so rewriting them would not reproduce the
 /// source either.
 fn styles(out: &mut Out, styles: &Node<'_>, defaults: &mut Vec<String>) -> Result<()> {
+    #[cfg(feature = "rtf")]
+    if let Node::Rtf(native) = styles {
+        return rtf::definitions::styles(out, styles, native.file(), defaults);
+    }
     // The flat batch has no style catalogue operation. ODT names are
     // family-scoped and may refer forward. Emit inherited formatting on
     // body nodes instead of replaying dangling or ambiguous references.
@@ -1815,7 +1820,9 @@ fn paragraph(
     let numbered = match node {
         #[cfg(feature = "rtf")]
         Node::Rtf(native) => {
-            if !out.omitted_paragraph_properties && native.dump_loses_paragraph_properties() {
+            if !out.omitted_paragraph_properties
+                && native.dump_loses_paragraph_properties(&doc.styles)
+            {
                 out.omitted_paragraph_properties = true;
                 out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
             }
@@ -1918,6 +1925,13 @@ fn paragraph(
         let rest = settings(out, rest);
         #[cfg(feature = "rtf")]
         if let Node::Rtf(native) = node {
+            if parent == "/body"
+                && !doc.styles.is_empty()
+                && let Some(name) = node.view().style()?
+                && doc.styles.iter().any(|n| n == &name)
+            {
+                add.push(crate::Key::wire("style"), name.into_owned());
+            }
             rtf::number(out, native, &mut add);
         }
         if let Some(text) = text {

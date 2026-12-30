@@ -6,6 +6,12 @@ use super::{
 };
 use quick_xml::events::BytesStart;
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Svg {
+    pub(super) id: String,
+    pub(super) target: Option<litchi_opc::PackURI>,
+}
+
 // Take the first value of each field in one pass, even when the tag
 // contains other qualified names with the same local spelling.
 fn fields(tag: &BytesStart<'_>, keys: [&[u8]; 4]) -> [Option<String>; 4] {
@@ -269,7 +275,24 @@ pub(super) fn inventory<C: Color>(
                     {
                         object.line = Some(Line::None);
                     },
-                    b"blip" => object.embed = relationship_attribute(&element, b"embed"),
+                    b"blip" => {
+                        object.embed =
+                            relationship_attribute(&element, b"embed").map(String::into_boxed_str)
+                    },
+                    b"svgBlip"
+                        if depth == 7
+                            && object.kind == ElementKind::Picture
+                            && stack[3].local_name().as_ref() == b"blipFill"
+                            && stack[4].local_name().as_ref() == b"blip"
+                            && stack[5].local_name().as_ref() == b"extLst"
+                            && stack[6].local_name().as_ref() == b"ext"
+                            && attribute(&stack[6], b"uri").is_some_and(|s| {
+                                s.eq_ignore_ascii_case("{96DAC541-7B7A-43D3-8B79-37D633B846F1}")
+                            }) =>
+                    {
+                        object.svg = relationship_attribute(&element, b"embed")
+                            .map(|id| Box::new(Svg { id, target: None }));
+                    },
                     b"bodyPr" => {
                         object.valign = body_properties(&element, &mut object.margin);
                     },

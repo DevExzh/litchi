@@ -3017,6 +3017,168 @@
           "set": false,
           "get": true
         },
+        "point1.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point4.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point5.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "point6.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series1.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series2.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "series3.marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "add": true,
@@ -5838,60 +6000,6 @@
       "code": "unsupported_capability",
       "followUp": "XLSB 3-D dependency-aware sheet ordering",
       "reason": "Reordering would split a 3-D reference, so keep the referenced sheets together."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
     },
     {
       "subject": "view",

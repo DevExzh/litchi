@@ -86,9 +86,8 @@ pub(crate) struct Failure {
     item: Option<usize>,
 }
 
-/// Python callers cannot unlock a document yet: the bindings expose no
-/// password entry point.
-const PROTECTED_SUGGESTION: &str = "remove the password in the application that created the file; litchi_py cannot unlock encrypted documents yet";
+const PROTECTED_SUGGESTION: &str =
+    "open the file with litchi_py.open and call File.unlock(password)";
 
 /// The Python form of Rust's suggestion for an edit of a signed document.
 const SIGNED_SUGGESTION: &str = "remove the signature explicitly with File.unsign() before editing; the first write then publishes the document without it";
@@ -173,8 +172,7 @@ impl Failure {
             // names on `File`.
             (_, Some(Remedy::Convert(target))) => Some(convert_suggestion(target)),
             // Rust's suggestions name Rust APIs: `Signed::unsign`, which
-            // `File.unsign()` exposes, and `Locked::unlock`, which the
-            // bindings do not expose yet.
+            // `File.unsign()` exposes, and `Locked::unlock`, exposed by `File.unlock()`.
             (Code::DocumentProtected, _) => match error.suggestion() {
                 Some(text) if text.contains("unsign") => Some(SIGNED_SUGGESTION.into()),
                 Some(text) if !text.contains("unlock") => Some(text.to_owned().into()),

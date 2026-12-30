@@ -332,7 +332,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name(),
                     "revision.author" | "revision.date" | "revision.id" | "revision.type"
                 ) {
-                    assert!(property.add() && !property.set() && !property.get());
+                    assert!(property.add() && property.set() && !property.get());
                 } else if paragraph_initial_run {
                     // What all runs have in common is read too.
                     let shared = matches!(
@@ -810,23 +810,10 @@ fn docx_write_context_gaps_are_explicit() {
             )
         })
         .collect();
-    assert_eq!(
-        operation_gaps.len(),
-        19 + if cfg!(feature = "encryption") { 8 } else { 0 }
-    );
+    assert_eq!(operation_gaps.len(), 14);
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
-        Subject::OperationWire {
-            verb: "set",
-            element: "paragraph",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "set",
-            element: "run",
-            context: "wrapped-or-unproven-selection",
-        },
         Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
@@ -860,17 +847,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
-            context: "wrapped-or-unproven-selection",
-        },
-        Subject::OperationWire {
-            verb: "move",
-            element: "paragraph/run",
             context: "complex-leaf-content",
-        },
-        Subject::OperationWire {
-            verb: "swap",
-            element: "paragraph/run",
-            context: "nested-or-unproven-selection",
         },
         Subject::OperationWire {
             verb: "swap",
@@ -890,13 +867,6 @@ fn docx_write_context_gaps_are_explicit() {
     ] {
         assert!(subjects.contains(&expected), "missing {expected:?}");
     }
-    #[cfg(feature = "encryption")]
-    assert!(subjects.contains(&Subject::OperationWire {
-        verb: "save",
-        element: "document",
-        context: "encrypted-without-reencrypt",
-    }));
-
     let json = serde_json::to_value(caps).unwrap();
     let json_gaps = json["gaps"].as_array().unwrap();
     assert!(json_gaps.iter().any(|gap| {
@@ -919,28 +889,6 @@ fn docx_write_context_gaps_are_explicit() {
             }),
             "missing serialized create gap {context}"
         );
-    }
-    #[cfg(feature = "encryption")]
-    {
-        let encrypted_gap = operation_gaps
-            .iter()
-            .find(|gap| {
-                gap.subject()
-                    == Subject::OperationWire {
-                        verb: "save",
-                        element: "document",
-                        context: "encrypted-without-reencrypt",
-                    }
-            })
-            .expect("missing encrypted publication gap");
-        assert_eq!(encrypted_gap.code(), Code::DocumentProtected);
-        assert!(json_gaps.iter().any(|gap| {
-            gap["subject"] == "operation"
-                && gap["verb"] == "save"
-                && gap["element"] == "document"
-                && gap["context"] == "encrypted-without-reencrypt"
-                && gap["code"] == "document_protected"
-        }));
     }
     assert!(
         caps.element(litchi_ops::ElementKind::Paragraph)
@@ -2092,12 +2040,12 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(operations.set, "PPT {name} setter");
         assert_eq!(
             operations.add,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} insertion"
         );
         assert_eq!(
             operations.remove,
-            matches!(name, "slide" | "shape" | "connector"),
+            matches!(name, "slide" | "shape" | "connector" | "picture"),
             "PPT {name} removal"
         );
     }
