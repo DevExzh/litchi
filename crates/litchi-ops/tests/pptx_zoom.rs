@@ -205,8 +205,8 @@ fn shared_relationships_follow_slide_order() {
     let f = f.set(FIRST, wire_entries(["target=2"])).unwrap();
     assert_eq!(get(&f, second, "target"), "3");
     assert_eq!(get(&f, "/slide[1]/picture[2]", "link"), "slide[3]");
-    assert!(f.remove("/slide[3]").is_err());
-    let f = f.remove(second).unwrap().remove("/slide[3]").unwrap();
+    let f = f.remove("/slide[3]").unwrap();
+    assert!(f.get(second).is_err());
     assert_eq!(get(&f, FIRST, "target"), "2");
 }
 
@@ -567,9 +567,32 @@ fn removing_either_grouped_picture_after_grouping_matches_a_reopened_slide() {
 }
 
 #[test]
-fn shared_target_refusal_mentions_zooms() {
-    let e = zoomed().remove("/slide[2]").unwrap_err();
-    assert!(e.message().contains("zoom"), "{e}");
+fn removing_a_slide_removes_its_zoom_and_fallback() {
+    let original = zoomed().to_bytes().unwrap();
+    let file = litchi_ops::open_bytes(original.clone()).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/slide[2]".into());
+    let result = file.apply(&remove).unwrap();
+    assert!(
+        result
+            .value()
+            .warnings
+            .iter()
+            .any(|w| w.message().contains("zoom"))
+    );
+    let saved = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+    assert!(saved.get(FIRST).is_err());
+    assert!(saved.get("/slide[1]/picture[1]").is_err());
+    assert!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == original
+    );
 }
 
 #[test]
@@ -622,5 +645,49 @@ fn slide_creation_id_at_the_end_of_a_formatted_slide() {
         duplicate
             .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("target"), 2))
             .is_err()
+    );
+}
+
+#[test]
+fn emptying_a_zoom_section_disables_its_fallback_and_undo_restores_both_slides() {
+    let source = native();
+    let mut last = BatchItem::new("remove");
+    last.path = Some("/slide[7]".into());
+    let mut first = last.clone();
+    first.path = Some("/slide[6]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch([last.clone(), first.clone()], mode).unwrap();
+        let reopened = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(get(&reopened, "/section[3]", "slideCount"), "0");
+        assert_eq!(slide_xml(&reopened, 1).matches("hlinksldjump").count(), 1);
+        assert!(!slide_xml(&reopened, 3).contains("hlinksldjump"));
+        let undo = result.patch().inverse().apply(result.file()).unwrap();
+        assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn opaque_use_of_a_shared_jump_prevents_a_partial_deletion() {
+    let file = rewrite_slide(&native(), 3, |xml| {
+        xml.replace("</p:sld>",r#"<p:extLst><p:ext uri="urn:test"><x:ref xmlns:x="urn:test" r:id="rId3"/></p:ext></p:extLst></p:sld>"#)
+    });
+    let bytes = file.to_bytes().unwrap();
+    let e = file.remove("/slide[6]").unwrap_err();
+    assert!(e.message().contains("shares a slide jump"), "{e}");
+    assert!(file.to_bytes().unwrap() == bytes);
+}
+
+#[test]
+fn animated_zoom_refusal_identifies_its_source() {
+    let f = zoomed();
+    let id = get(&f, "/slide[1]/picture[1]", "id");
+    let f = rewrite_slide(&f, 1, |xml| {
+        xml.replace("</p:sld>", &format!(r#"<p:timing><p:bldLst><p:bldP spid="{id}" grpId="0"/></p:bldLst></p:timing></p:sld>"#))
+    });
+    let e = f.remove("/slide[2]").unwrap_err();
+    assert!(
+        e.message().contains("A & B") && e.message().contains("slide 1"),
+        "{e:?} {}",
+        e.message()
     );
 }

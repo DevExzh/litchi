@@ -543,6 +543,11 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
                 2 => Some(Value::Bool(toc.links())),
                 3 => Some(Value::Bool(toc.page_numbers())),
                 4 => text_value(toc.name()),
+                5 => toc
+                    .leader()
+                    .as_deref()
+                    .and_then(toc_leader)
+                    .map(Value::Token),
                 _ => None,
             }
         },
@@ -791,6 +796,17 @@ pub(super) fn tab_kind(stop: &TabStop<'_>) -> &'static str {
         _ => "left",
     }
 }
+pub(crate) fn toc_leader(leader: &str) -> Option<&'static str> {
+    Some(match leader {
+        "" | " " => "none",
+        "." => "dot",
+        "-" => "hyphen",
+        "_" => "underscore",
+        "·" => "middleDot",
+        _ => return None,
+    })
+}
+
 pub(super) fn tab_leader(stop: &TabStop<'_>) -> &'static str {
     match (stop.leader_text(), stop.leader_style()) {
         (Some("."), _) => "dot",

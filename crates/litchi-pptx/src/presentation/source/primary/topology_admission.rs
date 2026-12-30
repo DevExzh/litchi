@@ -464,10 +464,7 @@ fn canonical_edge(owner: &PackURI, relationship: &litchi_opc::Relationship) -> R
             .target_partname()?
             .relative_ref(owner.base_uri())
     {
-        return refuse(
-            SlideRemovalRefusal::AmbiguousTopology,
-            "primary durable removal requires canonical owner-relative relationship targets",
-        );
+        return Err(Error::noncanonical_slide_edge());
     }
     Ok(())
 }
@@ -539,9 +536,7 @@ pub(crate) fn release_mixed(
             let types = package.source_content_types(limits)?;
             let reduced = types.without_parts(owned.parts(), limits.max_content_types_bytes())?;
             package.try_replace_content_types(types.bytes(), &reduced, limits)?;
-            for part in owned.parts() {
-                package.remove_part(part);
-            }
+            package.remove_parts(owned.parts());
         }
     }
     package.try_replace_relationships(&rels, &reduced, limits)?;

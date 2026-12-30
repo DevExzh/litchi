@@ -69,11 +69,17 @@ pub(super) fn apply_item(
         if !warnings.is_empty() {
             // The action is supported. Pending markers are a limitation of
             // this document, distinct from an ignored chart default.
+            // A text box disagreement is already a capability warning, even
+            // when that box is the only pending work in the document.
+            let blocked = !changed
+                && warnings
+                    .iter()
+                    .any(|w| w.code() == Code::UnsupportedProperty);
             warnings = warnings
                 .into_iter()
                 .map(|issue| issue.caused_by_argument(Code::UnsupportedCapability))
                 .collect();
-            if !changed && edit.find("/revision[1]")?.is_some() {
+            if blocked && edit.find("/revision[1]")?.is_some() {
                 return Err(warnings
                     .remove(0)
                     .with_warnings(warnings.into_boxed_slice()));
@@ -141,6 +147,7 @@ pub(super) fn apply_item(
         feature = "xls",
         feature = "xlsb",
         feature = "ods",
+        feature = "odt",
         feature = "rtf"
     ))]
     if result.changed
@@ -270,9 +277,18 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
     feature = "xls",
     feature = "xlsb",
     feature = "ods",
+    feature = "odt",
     feature = "rtf"
 ))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "odt")]
+    if edit.kept_index_entries() {
+        return Some(Error::new(
+            Code::UnsupportedProperty,
+            "The index settings changed. Update the table of contents in LibreOffice Writer to refresh the displayed entries.",
+        ));
+    }
+
     #[cfg(feature = "rtf")]
     if let Some(warning) = edit.bookmark_warning() {
         return Some(warning.clone());
