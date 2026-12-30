@@ -3,7 +3,7 @@
 use super::{COMPLEX, Edit, Error, Refusal, Result, rows};
 use crate::body_text::stories;
 use crate::tracked_revision::{Splices, StorySlot, StoryText};
-use crate::{CpRange, Row, Table};
+use crate::{CpRange, Row, StoryBlock, StoryBlockKind, Table};
 use litchi_core::Position;
 
 impl Edit {
@@ -23,7 +23,7 @@ impl Edit {
             return Ok(());
         }
         rows::check_merge(row)?;
-        self.exchange_rows(source, CpRange { start: at, end: at })
+        self.exchange_rows(source, CpRange { start: at, end: at }, None)
     }
 
     pub(crate) fn swap_table_rows(&mut self, a: &Row, b: &Row) -> Result<()> {
@@ -32,12 +32,52 @@ impl Edit {
             rows::check_merge(a)?;
             rows::check_merge(b)?;
         }
-        self.exchange_rows(left, right)
+        self.exchange_rows(left, right, None)
+    }
+
+    fn table_range(&self, table: &Table) -> Result<CpRange> {
+        let rows = table.iter_rows().as_slice();
+        let first = self.row_range(rows.first().ok_or(COMPLEX)?)?;
+        let last = self.row_range(rows.last().ok_or(COMPLEX)?)?;
+        let range = first.cover(last);
+        if Some(range) != table.cp_range() {
+            return Err(Error::Refused(Refusal::NestedTable));
+        }
+        Ok(range)
+    }
+
+    pub(crate) fn swap_tables(&mut self, a: &Table, b: &Table) -> Result<()> {
+        self.exchange_rows(self.table_range(a)?, self.table_range(b)?, None)
+    }
+
+    pub(crate) fn move_table(&mut self, table: &Table, before: Option<&StoryBlock>) -> Result<()> {
+        let source = self.table_range(table)?;
+        let end = self.editor.main_story_cp_len();
+        let at = before.map_or(end, |block| block.cp_range().start);
+        if at == source.start || at == source.end {
+            return Ok(());
+        }
+        // Adjacent rows would coalesce. Keep each table distinct and
+        // leave a terminating ordinary paragraph at the story end.
+        let separator = if before.is_none_or(|b| b.kind() == StoryBlockKind::Table) {
+            Some(at.checked_add(source.len()).ok_or(COMPLEX)?)
+        } else if at > 0
+            && self
+                .editor
+                .table_depth_at_mark(at - 1)
+                .map_err(Error::Invalid)?
+                != 0
+        {
+            Some(at)
+        } else {
+            None
+        };
+        self.exchange_rows(source, CpRange { start: at, end: at }, separator)
     }
 
     // An empty range denotes an insertion. Capture both sides in the
     // original coordinates, then splice from right to left in one editor.
-    fn exchange_rows(&mut self, a: CpRange, b: CpRange) -> Result<()> {
+    fn exchange_rows(&mut self, a: CpRange, b: CpRange, separator: Option<u32>) -> Result<()> {
         if a == b {
             return Ok(());
         }
@@ -60,7 +100,7 @@ impl Edit {
             }
         }
         self.ensure_structural_capacity()?;
-        let added = left.len() as usize + right.len() as usize;
+        let added = left.len() as usize + right.len() as usize + usize::from(separator.is_some());
         self.ensure_replacement_capacity(added)?;
         let mut editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         let capture = |range: CpRange| {
@@ -84,7 +124,7 @@ impl Edit {
         let effects = editor.pending_effects.detach(left);
         let other = editor.pending_effects.detach(right);
         let mut work = Splices::default();
-        for (range, text) in [(right, &first), (left, &last)] {
+        for (range, text, pending) in [(right, &first, effects), (left, &last, other)] {
             editor
                 .splice_story(
                     &mut work,
@@ -94,11 +134,17 @@ impl Edit {
                     text,
                 )
                 .map_err(stories::anchored)?;
+            editor.pending_effects.attach(pending, range.start)?;
+            if range.is_empty()
+                && let Some(cp) = separator
+            {
+                let mut paragraph = StoryText::default();
+                paragraph.paragraph(&[], &[0, 0]).map_err(Error::Invalid)?;
+                editor
+                    .splice_story(&mut work, StorySlot::Main, 0, (cp, cp), &paragraph)
+                    .map_err(stories::anchored)?;
+            }
         }
-        editor
-            .pending_effects
-            .attach(effects, right.end - left.len())?;
-        editor.pending_effects.attach(other, left.start)?;
         self.adopt_stories(editor, work, added)
     }
 }

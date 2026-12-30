@@ -685,6 +685,16 @@ litchi move report.doc '/body/tbl[1]/tr[2]' --to '/body/tbl[2]' --index 0
 litchi swap report.doc '/body/tbl[2]/tr[1]' '/body/tbl[2]/tr[2]'
 ```
 
+Move a whole table before or after a body paragraph or another table.
+A table move by index counts both paragraphs and tables in body order,
+starting at zero after detaching the table. An empty paragraph separates
+neighboring tables. Use `swap` to exchange two tables in place.
+
+```sh
+litchi move report.doc '/body/tbl[1]' --before '/body/p[2]'
+litchi swap report.doc '/body/tbl[1]' '/body/tbl[2]'
+```
+
 Removing the last row removes its table. To remove a whole table directly,
 use `remove` on its path. A template row or copy source must have no nested
 table or merged cells. Edits that would split a vertical merge or detach a

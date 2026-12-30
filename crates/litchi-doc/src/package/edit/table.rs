@@ -178,4 +178,32 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .swap_table_rows(first, second)
             .map_err(Error::from)
     }
+
+    /// Move a top-level table before a main-story block, or to the end
+    /// when absent. An empty paragraph separates neighboring tables.
+    ///
+    /// # Errors
+    ///
+    /// Refuses incomplete tables, tracked changes and references that
+    /// cannot be moved together with their text.
+    pub fn move_table(
+        &mut self,
+        table: &crate::Table,
+        before: Option<&crate::StoryBlock>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .move_table(table, before)
+            .map_err(Error::from)
+    }
+
+    /// Exchange two top-level main-story tables from the current document.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::move_table].
+    pub fn swap_tables(&mut self, first: &crate::Table, second: &crate::Table) -> Result<()> {
+        self.inner_mut()?
+            .swap_tables(first, second)
+            .map_err(Error::from)
+    }
 }

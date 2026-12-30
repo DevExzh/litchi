@@ -121,8 +121,66 @@ pub(in crate::format::doc) fn swap(
             same_table(first, &owner(second)?)?;
             edit.swap_table_rows(a, b)
         },
-        _ => return Err(unsupported("select two DOC rows to swap")),
+        (Item::Table(a), Item::Table(b)) => edit.swap_tables(a, b),
+        _ => return Err(unsupported("select two DOC rows or two DOC tables to swap")),
     }
     .map_err(rows::failure)?;
     first.doc.publish(edit, 2, limits)
+}
+
+pub(in crate::format::doc) fn move_table(
+    node: &Node<'_>,
+    placement: &Placement<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    use litchi_doc::StoryBlockKind as Block;
+    let doc = node.doc;
+    let Item::Table(table) = node.item() else {
+        return Err(unsupported("select a DOC table"));
+    };
+    let nav = Nav::new(doc);
+    let blocks = doc.reader()?.body_blocks()?;
+    let position = |n: &Node<'_>| {
+        let kind = match n.item() {
+            Item::Table(_) => Block::Table,
+            Item::BodyParagraph { .. } => Block::Paragraph,
+            _ => {
+                return Err(unsupported(
+                    "choose a DOC body paragraph or table as the anchor",
+                ));
+            },
+        };
+        blocks
+            .get_kind(kind, Position::new(ordinal(n)?))
+            .map(|b| b.position())
+            .ok_or_else(|| unsupported("missing DOC body block"))
+    };
+    let from = position(node)?;
+    let numbered = |i: usize| i.saturating_add(usize::from(i > from));
+    let gap = match placement {
+        Placement::Start => 0,
+        Placement::End => blocks.len(),
+        Placement::Position(p) => numbered(p.get()),
+        Placement::Before(path) | Placement::After(path) => {
+            position(&crate::path::resolve::get(&nav, path)?)?
+                + usize::from(matches!(placement, Placement::After(_)))
+        },
+        Placement::Into(path, index) => {
+            if crate::path::resolve::get(&nav, path)?.element_kind() != super::Kind::Body {
+                return Err(unsupported("move a DOC table within the body"));
+            }
+            index.map_or(blocks.len(), |i| numbered(i.get()))
+        },
+    };
+    if gap > blocks.len() {
+        return Err(
+            Error::new(Code::OutOfRange, "table position outside the DOC body")
+                .with_format(FileFormat::Doc),
+        );
+    }
+    limit(LimitKind::Operations, 1, limits.max_operations())?;
+    let mut edit = doc.native_edit(limits)?;
+    edit.move_table(table, blocks.get(Position::new(gap)).as_ref())
+        .map_err(rows::failure)?;
+    doc.publish(edit, 1, limits)
 }

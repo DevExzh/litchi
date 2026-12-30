@@ -595,3 +595,71 @@ fn moving_the_only_row_removes_its_table_and_nested_prefixes_stay_attached() {
         }
     }
 }
+
+#[test]
+fn whole_tables_keep_their_rows_and_the_paragraphs_between_them() {
+    let source = two_tables()
+        .set("/body/p[2]", Props::from_wire([("text", "Between")]))
+        .unwrap()
+        .add(
+            "/body/p[2]",
+            NewNode::wire("footnote")
+                .with_props(Props::from_wire([("text", "Note")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let swapped = source.swap(TABLE, OTHER).unwrap();
+    let moved = swapped
+        .move_to(OTHER, Placement::before(TABLE).unwrap())
+        .unwrap();
+    assert_eq!(cell(&swapped, 1), "Drink");
+    assert_eq!(cell(&moved, 1), "Item");
+    assert_eq!(cell(&moved, 3), "Pears");
+    assert_eq!(property(&moved, OTHER, "rows"), "2");
+    for file in [&source, &swapped, &moved] {
+        assert_eq!(
+            file.get("/footnote[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "Note"
+        );
+    }
+    let mut swap = BatchItem::new("swap");
+    swap.path = Some(TABLE.into());
+    swap.path2 = Some(OTHER.into());
+    let mut place = BatchItem::new("move");
+    place.path = Some(OTHER.into());
+    place.before = Some(TABLE.into());
+    check_sequence(&source, &[swap, place], &moved);
+    let end = moved.move_to(TABLE, Placement::End).unwrap();
+    assert_eq!(cell(&end, 1), "Drink");
+    assert_eq!(property(&end, OTHER, "rows"), "3");
+}
+
+#[test]
+fn word_tables_move_by_body_block_or_sibling() {
+    let bytes = include_bytes!("../../../test-data/word/tables/position-and-width.doc");
+    let source = open_bytes(bytes.to_vec()).unwrap();
+    let moved = source.move_to(OTHER, 0usize).unwrap();
+    let mut item = BatchItem::new("move");
+    item.path = Some(OTHER.into());
+    item.before = Some("/body/p[1]".into());
+    check_sequence(&source, &[item], &moved);
+    assert_eq!(cell(&moved, 1), "Rich text");
+    let swapped = moved.swap(TABLE, "/body/tbl[3]").unwrap();
+    assert_eq!(cell(&swapped, 1), "One");
+    let original = open_bytes(WORD.to_vec()).unwrap();
+    let after = original
+        .move_to(TABLE, Placement::after("/body/p[7]").unwrap())
+        .unwrap();
+    assert_eq!(cell(&after, 4), "Tea");
+    assert!(after.get("/section[2]").is_ok());
+    let commented = include_bytes!("../../../test-data/ole/doc/commented-table.doc");
+    let file = open_bytes(commented.to_vec()).unwrap();
+    let err = file.move_to(TABLE, Placement::End).unwrap_err();
+    assert!(err.message().contains("comment"), "{err}");
+}
