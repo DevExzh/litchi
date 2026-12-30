@@ -1,5 +1,5 @@
 //! Bounded access to native and preview images during dump.
-use litchi_ooxml_common::picture::TRANSPARENT_PNG;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_opc::{OpcPackage, PackURI, PartData, SourceBackedPackage};
 
 pub(crate) enum Parts<'a> {
@@ -41,12 +41,24 @@ impl Parts<'_> {
             },
         }
     }
+}
 
-    // A larger preview already differs by size. Never inflate it just to warn.
-    pub(crate) fn loses_preview(&self, name: &PackURI) -> bool {
-        self.image(name, TRANSPARENT_PNG.len())
-            .is_none_or(|image| image.bytes() != TRANSPARENT_PNG)
-    }
+#[inline(never)]
+pub(crate) fn encode(data: &[u8], mime: &str) -> String {
+    let mut result = format!("data:{mime};base64,");
+    STANDARD.encode_string(data, &mut result);
+    result
+}
+
+// Leave room in a single patch for the base64 expansion and frame properties.
+pub(crate) const MAX_SOURCE: usize = 3 * 1024 * 1024 - 8192;
+
+#[cfg(feature = "xlsx")]
+pub(crate) struct WorksheetPicture {
+    pub(crate) original: Option<String>,
+    pub(crate) preview: Option<String>,
+    pub(crate) reserved: usize,
+    pub(crate) ordinal: usize,
 }
 
 pub(crate) const SOURCE: &str = "SVG source";

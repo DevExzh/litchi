@@ -3,23 +3,86 @@ use super::{
     Element, ElementKind, Item, Node, SHAPE_KEYS, SHAPE_PROPS, Value, XlsxOwner, picture,
     shape_value,
 };
-use crate::format::picture_source::dump::{PREVIEW, Parts, SOURCE};
+use crate::format::picture_source::dump::{
+    MAX_SOURCE, PREVIEW, Parts, SOURCE, WorksheetPicture, encode,
+};
 use crate::{ElementKind as Kind, Key, PropValue, Props};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use litchi_opc::{OpcPackage, PackURI};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 
-type PictureLoss = Option<(&'static str, usize)>;
+const MAX_MEDIA: usize = 4 * 1024 * 1024;
 type AttachmentDump = Result<(Props<'static>, Vec<&'static str>), &'static str>;
 
+impl Parts<'_> {
+    // Credit only the current anchor. Later pictures and embedded objects
+    // retain their reservations until they choose their own source.
+    pub(crate) fn worksheet_source(
+        &self,
+        picture: &WorksheetPicture,
+        media: &mut HashSet<String>,
+        bytes: &mut usize,
+    ) -> Option<(String, Option<&'static str>)> {
+        let preview = picture.preview.as_deref();
+        let original = picture.original.as_deref();
+        if picture.reserved != 0 {
+            media.remove(preview?);
+            *bytes -= picture.reserved;
+        }
+        let mut source = |path: &str| {
+            if !media.insert(path.to_owned()) {
+                return None;
+            }
+            let mut limit = MAX_MEDIA - *bytes;
+            if Some(path) != preview {
+                limit = limit.min(MAX_SOURCE);
+            }
+            let name = PackURI::new(path).ok()?;
+            let image = self.image(&name, limit)?;
+            let data = image.bytes();
+            let (mime, _) = super::super::feature_write::classify(data)
+                .or_else(|| litchi_ooxml_common::picture::svg_type(data))?;
+            *bytes += data.len();
+            Some(encode(data, mime))
+        };
+        if let Some(src) = original.and_then(&mut source) {
+            let loss = preview
+                .filter(|_| preview != original)
+                .and_then(|path| PackURI::new(path).ok())
+                .is_some_and(|name| {
+                    let png = litchi_ooxml_common::picture::TRANSPARENT_PNG;
+                    self.image(&name, png.len())
+                        .is_none_or(|image| image.bytes() != png)
+                });
+            return Some((src, loss.then_some(PREVIEW)));
+        }
+        Some((
+            source(preview.filter(|_| preview != original)?)?,
+            Some(SOURCE),
+        ))
+    }
+}
+
 impl Node<'_> {
+    pub(crate) fn picture_parts<'a>(
+        &'a self,
+        eager: &'a OnceCell<OpcPackage>,
+    ) -> Option<Parts<'a>> {
+        Some(match &self.file().0.owner {
+            XlsxOwner::Eager(book) => {
+                Parts::Eager(eager.get_or_init(|| book.clone().into_plain_opc()))
+            },
+            XlsxOwner::Source(book) => Parts::Source(book.source_backed_package().ok()?),
+        })
+    }
+
     pub(crate) fn dump_objects(
         &self,
         media: &mut HashSet<String>,
         bytes: &mut usize,
         attachments: &HashSet<u32>,
-        add: &mut dyn FnMut(Kind, Props<'static>, PictureLoss),
+        add: &mut dyn FnMut(Kind, Props<'static>, Option<WorksheetPicture>),
     ) -> Option<(bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
             return None;
@@ -28,7 +91,6 @@ impl Node<'_> {
         if objects.is_empty() {
             return None;
         }
-        let eager = OnceCell::new();
         let mut pictures = false;
         let mut ordinal = 0;
         let mut shapes = false;
@@ -53,60 +115,39 @@ impl Node<'_> {
                 *skipped = true;
                 continue;
             };
-            let mut omission = None;
-            if picture {
-                let preview = e.image.as_ref().map(|image| image.part.as_str());
-                let original = e.original_image_part();
-                let parts = match &self.file().0.owner {
-                    XlsxOwner::Eager(book) => {
-                        Parts::Eager(eager.get_or_init(|| book.clone().into_plain_opc()))
-                    },
-                    XlsxOwner::Source(book) => Parts::Source(book.source_backed_package().ok()?),
-                };
-                let mut encode = |path: &str| {
-                    use super::super::feature_write::classify;
-                    // Invalid and oversized originals are remembered too. Do not
-                    // decode the same shared part for every anchor.
-                    if !media.insert(path.to_owned()) {
-                        return None;
-                    }
-                    let name = PackURI::new(path).ok()?;
-                    let mut limit = (4 * 1024 * 1024usize).saturating_sub(*bytes);
-                    if Some(path) != preview {
-                        // Leave room in a single patch for the base64 and anchor.
-                        limit = limit.min(3 * 1024 * 1024 - 8192);
-                    }
-                    let image = parts.image(&name, limit)?;
-                    let data = image.bytes();
-                    let (mime, _) =
-                        classify(data).or_else(|| litchi_ooxml_common::picture::svg_type(data))?;
-                    let mut result = format!("data:{mime};base64,");
-                    STANDARD.encode_string(data, &mut result);
-                    *bytes += data.len();
-                    Some(result)
-                };
-                let src = if let Some(src) = original.and_then(&mut encode) {
-                    if let Some(path) = preview.filter(|_| preview != original)
-                        && let Ok(name) = PackURI::new(path)
-                        && parts.loses_preview(&name)
-                    {
-                        omission = Some((PREVIEW, ordinal));
-                    }
-                    src
-                } else if let Some(src) = preview.filter(|_| preview != original).and_then(encode) {
-                    omission = Some((SOURCE, ordinal));
-                    src
-                } else {
-                    pictures = true;
-                    continue;
-                };
-                props.push(Key::wire("src"), src);
-            }
+            // Check the anchor independently of the final source. Only a
+            // real image selected below can enter the emitted command.
+            let source = if picture {
+                props.push(
+                    Key::wire("src"),
+                    encode(litchi_ooxml_common::picture::TRANSPARENT_PNG, "image/png"),
+                );
+                let reserved = e
+                    .image
+                    .as_ref()
+                    .and_then(|image| {
+                        let size = usize::try_from(image.size).ok()?;
+                        (size != 0
+                            && size <= MAX_MEDIA - *bytes
+                            && media.insert(image.part.clone()))
+                        .then_some(size)
+                    })
+                    .unwrap_or(0);
+                *bytes += reserved;
+                Some(WorksheetPicture {
+                    original: e.original_image_part().map(str::to_owned),
+                    preview: e.image.map(|image| image.part),
+                    reserved,
+                    ordinal,
+                })
+            } else {
+                None
+            };
             if self.file().can_add_object(picture, &props, e.placement?) {
                 add(
                     if picture { Kind::Picture } else { Kind::Shape },
                     props,
-                    omission,
+                    source,
                 );
             } else if picture {
                 pictures = true;
@@ -155,8 +196,7 @@ impl Node<'_> {
                     .size
                     .checked_add(if shared { 0 } else { image.size })?;
                 let size = usize::try_from(size).ok()?;
-                if size.saturating_add(*bytes) > 4 * 1024 * 1024
-                    || media.contains(content.name.as_str())
+                if size.saturating_add(*bytes) > MAX_MEDIA || media.contains(content.name.as_str())
                 {
                     return None;
                 }

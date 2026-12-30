@@ -3,8 +3,18 @@ use super::{BatchMode, FileFormat, Key, NewNode, PNG, SVG, create, image, open_b
 use std::io::{Cursor, Read, Write};
 
 fn stored(format: FileFormat, svg: &[u8], preview: &[u8]) -> Vec<u8> {
+    stored_pictures(format, &[SVG], svg, preview, PNG).0
+}
+
+fn stored_pictures(
+    format: FileFormat,
+    order: &[&[u8]],
+    svg: &[u8],
+    preview: &[u8],
+    photo: &[u8],
+) -> (Vec<u8>, &'static str) {
     let file = create(format).unwrap();
-    let (file, parent) = if format == FileFormat::Pptx {
+    let (mut file, parent) = if format == FileFormat::Pptx {
         (
             file.add("/", NewNode::wire("slide")).unwrap().into_file(),
             "/slide[1]",
@@ -12,13 +22,15 @@ fn stored(format: FileFormat, svg: &[u8], preview: &[u8]) -> Vec<u8> {
     } else {
         (file, "/sheet[1]")
     };
-    let file = file
-        .add(
-            parent,
-            NewNode::wire("picture").prop(Key::wire("src"), src(SVG)),
-        )
-        .unwrap()
-        .into_file();
+    for data in order {
+        file = file
+            .add(
+                parent,
+                NewNode::wire("picture").prop(Key::wire("src"), src(data)),
+            )
+            .unwrap()
+            .into_file();
+    }
     // Use producer bytes directly. Some SVG inputs cannot be authored.
     let mut input = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -33,6 +45,8 @@ fn stored(format: FileFormat, svg: &[u8], preview: &[u8]) -> Vec<u8> {
         .unwrap();
         out.write_all(if bytes == SVG {
             svg
+        } else if bytes == PNG {
+            photo
         } else if bytes == litchi_ooxml_common::picture::TRANSPARENT_PNG {
             preview
         } else {
@@ -40,7 +54,7 @@ fn stored(format: FileFormat, svg: &[u8], preview: &[u8]) -> Vec<u8> {
         })
         .unwrap();
     }
-    out.finish().unwrap().into_inner()
+    (out.finish().unwrap().into_inner(), parent)
 }
 
 fn check(svg: &[u8], preview: &[u8], expected: &[u8], loss: Option<&str>) {
@@ -127,4 +141,109 @@ fn a_long_path_can_replay_as_a_vector() {
         svg.as_bytes(),
         Some("SVG raster fallback"),
     );
+}
+
+#[test]
+fn vector_upgrades_do_not_displace_raster_pictures() {
+    let large = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0{}"/></svg>"#,
+        " L1 1".repeat(560_000)
+    );
+    let mut photo = PNG.to_vec();
+    photo.resize(1_460_943, 5);
+    for fmt in [FileFormat::Xlsx, FileFormat::Pptx] {
+        for order in [[SVG, PNG], [PNG, SVG]] {
+            let (raw, parent) = stored_pictures(fmt, &order, large.as_bytes(), PNG, &photo);
+            let file = open_bytes(raw).unwrap();
+            let dump = file.dump().unwrap();
+            let expected = order.map(|bytes| if bytes == SVG { PNG } else { photo.as_slice() });
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let replay = create(fmt).unwrap().batch(dump.items(), mode).unwrap();
+                for (index, want) in expected.iter().enumerate() {
+                    let path = format!("{parent}/picture[{}]", index + 1);
+                    assert!(
+                        replay.file().get(&path).is_ok(),
+                        "{fmt:?} {mode:?} lost {path}"
+                    );
+                    assert!(
+                        image(replay.file(), &path) == *want,
+                        "{fmt:?} {mode:?} {path}"
+                    );
+                }
+            }
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|err| err.message().contains("SVG source"))
+                    .count(),
+                1
+            );
+        }
+    }
+    // Without a readable fallback the first shape may have to be left
+    // out altogether. It must not take the photograph's place.
+    for fmt in [FileFormat::Xlsx, FileFormat::Pptx] {
+        let (raw, parent) = stored_pictures(fmt, &[SVG, PNG], large.as_bytes(), b"broken", &photo);
+        let dump = open_bytes(raw).unwrap().dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(fmt).unwrap().batch(dump.items(), mode).unwrap();
+            assert!(
+                image(replay.file(), &format!("{parent}/picture[1]")) == photo,
+                "{fmt:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_preview_keeps_its_own_source_after_a_vector_upgrade() {
+    let (raw, parent) = stored_pictures(FileFormat::Pptx, &[SVG, PNG, SVG, PNG], SVG, PNG, PNG);
+    let file = open_bytes(raw).unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Pptx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for (i, want) in [SVG, PNG, SVG, PNG].into_iter().enumerate() {
+            assert_eq!(
+                image(replay.file(), &format!("{parent}/picture[{}]", i + 1)),
+                want
+            );
+        }
+    }
+}
+
+#[test]
+fn an_upgraded_worksheet_picture_releases_its_preview_for_a_later_picture() {
+    let (raw, _) = stored_pictures(FileFormat::Xlsx, &[SVG, PNG], SVG, PNG, PNG);
+    let file = open_bytes(raw).unwrap();
+    let name = "/xl/drawings/drawing1.xml";
+    let xml = super::member(&file, name);
+    let (before, second) = xml.rsplit_once("<a:blip ").unwrap();
+    let id = |s: &str| {
+        s.split_once("r:embed=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let second = second.replacen(&id(second), &id(before), 1);
+    let file = super::with_part(
+        &file,
+        name,
+        format!("{before}<a:blip {second}").into_bytes(),
+    );
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for path in ["/sheet[1]/picture[1]", "/sheet[1]/picture[2]"] {
+            assert_eq!(image(replay.file(), path), image(&file, path));
+        }
+    }
 }

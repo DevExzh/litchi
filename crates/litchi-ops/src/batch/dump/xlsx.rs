@@ -46,12 +46,15 @@ pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text
     content.push(Key::wire("type"), ty);
 }
 
+use crate::format::picture_source::dump::WorksheetPicture;
+
 #[derive(Default)]
 pub(super) struct Drawings {
     items: Vec<(usize, ElementKind, Props<'static>)>,
     attachments: Vec<(usize, Props<'static>)>,
     media: std::collections::HashSet<String>,
     bytes: usize,
+    pictures: Vec<(usize, usize, WorksheetPicture)>,
 }
 
 impl Drawings {
@@ -100,21 +103,15 @@ impl Drawings {
         }
         let images = links.images;
         let (mut image, mut shape) = (false, false);
-        use crate::format::picture_source::dump::SOURCE;
-        let mut omitted = [(0usize, 0); 2];
         let (mut pictures, mut drawings) = node
             .dump_objects(
                 &mut self.media,
                 &mut self.bytes,
                 &ids,
-                &mut |kind, props, loss| {
+                &mut |kind, props, source| {
                     if self.items.len() < SemanticLimits::default().max_operations() {
-                        if let Some((reason, ordinal)) = loss {
-                            let (count, first) = &mut omitted[usize::from(reason == SOURCE)];
-                            if *count == 0 {
-                                *first = ordinal;
-                            }
-                            *count += 1;
+                        if let Some(source) = source {
+                            self.pictures.push((index, self.items.len(), source));
                         }
                         self.items.push((index, kind, props));
                     } else if kind == ElementKind::Picture {
@@ -125,7 +122,6 @@ impl Drawings {
                 },
             )
             .unwrap_or((images, !images));
-        omitted::picture_warnings(index, omitted, warnings);
         pictures |= image;
         drawings |= shape;
         (pictures, drawings, skipped.map(|n| n + full))
@@ -619,6 +615,7 @@ impl Sheets {
                 }
             }
         }
+        out.xlsx_drawings.select_sources(book, &mut out.warnings);
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,

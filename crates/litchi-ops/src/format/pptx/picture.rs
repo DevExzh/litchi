@@ -12,6 +12,7 @@ use super::spec::{Kind, PICTURE_WRITE_TABLE, PictureSetter};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
 use super::{Editable, Nav, Pptx, steps};
+use crate::format::picture_source::dump::{MAX_SOURCE, PREVIEW, Parts, SOURCE, encode};
 use crate::path::PathArg;
 use crate::registry::Operation;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -404,21 +405,26 @@ impl super::Node<'_> {
             .target(self.file().picture_relationships(tree.container)?)
     }
 
-    pub(crate) fn picture_source(
-        &self,
-        pictures: &mut Pictures,
-        path: &str,
-        svg: bool,
-    ) -> Option<(String, Option<&'static str>)> {
-        use crate::format::picture_source::dump::{PREVIEW, Parts, SOURCE};
-        let parts = match &self.file().0.owner {
+    fn picture_parts(&self) -> Option<Parts<'_>> {
+        Some(match &self.file().0.owner {
             super::PptxOwner::Eager(package) => Parts::Eager(package.opc().ok()?),
             super::PptxOwner::Source(presentation) => {
                 Parts::Source(presentation.source_backed_package())
             },
-        };
+        })
+    }
+
+    pub(crate) fn picture_source(
+        &self,
+        pictures: &mut Pictures,
+        item: usize,
+        path: &str,
+        svg: Option<String>,
+    ) -> Option<()> {
+        let parts = self.picture_parts()?;
         let original = self.picture_part();
-        let preview = if svg {
+        let mut vector = None;
+        let preview = if svg.is_some() {
             let Item::Tree(tree) = self.item() else {
                 return None;
             };
@@ -428,71 +434,154 @@ impl super::Node<'_> {
         } else {
             None
         };
-        if let Some(src) = original
+        let image = if let Some(index) = preview
             .as_ref()
-            .and_then(|name| pictures.source(&parts, name, path))
+            .and_then(|name| pictures.source(&parts, name, None))
         {
-            let loss = preview
-                .as_ref()
-                .is_some_and(|name| parts.loses_preview(name))
-                .then_some(PREVIEW);
-            return Some((src, loss));
-        }
-        Some((pictures.source(&parts, &preview?, path)?, Some(SOURCE)))
+            vector = Some(Vector {
+                part: original,
+                path: svg?,
+            });
+            index
+        } else {
+            pictures.source(&parts, original.as_ref()?, None)?
+        };
+        pictures.images[image].uses += 1;
+        pictures.pending.push(Picture {
+            item,
+            path: path.to_owned(),
+            image,
+            vector,
+        });
+        Some(())
     }
+}
+
+// A preview shared by two shapes can be dropped for one but still needed
+// by the other. Bind cid references only once the source of each is known.
+struct Vector {
+    part: Option<litchi_opc::PackURI>,
+    path: String,
+}
+
+struct Picture {
+    item: usize,
+    path: String,
+    image: usize,
+    vector: Option<Vector>,
+}
+
+struct Image {
+    uri: String,
+    bytes: usize,
+    uses: usize,
+    preview: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Pictures {
+    parts: std::collections::HashMap<String, usize>,
+    sources: std::collections::HashMap<String, usize>,
+    images: Vec<Image>,
+    pending: Vec<Picture>,
+    bytes: usize,
+    // Images with no usable preview cost space that a raster-only dump never spent.
+    unpaired: usize,
+    pub(crate) previews_only: bool,
+    pub(crate) displaced: bool,
 }
 
 impl Pictures {
     fn source(
         &mut self,
-        parts: &crate::format::picture_source::dump::Parts<'_>,
+        parts: &Parts<'_>,
         part: &litchi_opc::PackURI,
-        path: &str,
-    ) -> Option<String> {
+        credit: Option<usize>,
+    ) -> Option<usize> {
         use std::collections::hash_map::Entry;
-        // As in ODT, an empty reference caches a failed read.
         let slot = match self.parts.entry(part.as_str().to_owned()) {
-            Entry::Occupied(entry) => {
-                return (!entry.get().is_empty()).then(|| entry.get().clone());
-            },
-            Entry::Vacant(entry) => entry.insert(String::new()),
+            // Remember failed reads too, even for an image shared by many slides.
+            Entry::Occupied(entry) => return (*entry.get() != usize::MAX).then_some(*entry.get()),
+            Entry::Vacant(entry) => entry.insert(usize::MAX),
         };
-        let image = parts.image(part, MAX_IMAGE_BYTES)?;
+        let image = parts.image(part, MAX_SOURCE)?;
         let bytes = image.bytes();
         use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
-        let (mime, _) =
-            classify(bytes).or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?;
+        let raster = classify(bytes);
+        if self.previews_only && raster.is_none() && credit.is_none() {
+            return None;
+        }
+        let (mime, _) = raster.or_else(|| litchi_ooxml_common::picture::svg_type(bytes))?;
         let hash = STANDARD.encode(Sha256::digest(bytes));
-        let src = if let Some(shared) = self.sources.get(&hash) {
-            slot.clone_from(shared);
-            shared.clone()
+        let index = if let Some(&shared) = self.sources.get(&hash) {
+            shared
         } else {
-            if bytes.len() + self.bytes > MAX_IMAGE_BYTES {
+            let total = self.bytes + bytes.len() - credit.unwrap_or(0);
+            if total > MAX_SOURCE {
+                if credit.is_none() && raster.is_some() && total - self.unpaired <= MAX_SOURCE {
+                    self.displaced = true;
+                }
                 return None;
             }
+            if credit.is_none() && raster.is_none() {
+                self.unpaired += bytes.len();
+            }
             self.bytes += bytes.len();
-            let mut src = format!("data:{mime};base64,");
-            STANDARD.encode_string(bytes, &mut src);
-            let reference = format!("cid:{path}");
-            self.sources.insert(hash, reference.clone());
-            *slot = reference;
-            src
+            let index = self.images.len();
+            self.sources.insert(hash, index);
+            self.images.push(Image {
+                uri: encode(bytes, mime),
+                bytes: bytes.len(),
+                uses: 0,
+                preview: bytes != litchi_ooxml_common::picture::TRANSPARENT_PNG,
+            });
+            index
         };
-        Some(src)
+        *slot = index;
+        Some(index)
     }
-}
 
-// Leave room for frame properties when base64 expands the bytes by a third.
-const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 - 8192;
-
-/// Resolve each part once, even when several slides share it. Different
-/// parts containing the same bytes also share one picture on replay.
-#[derive(Default)]
-pub(crate) struct Pictures {
-    parts: std::collections::HashMap<String, String>,
-    sources: std::collections::HashMap<String, String>,
-    bytes: usize,
+    pub(crate) fn finish(
+        &mut self,
+        root: &super::Node<'_>,
+        emit: &mut dyn FnMut(usize, String, &str, Option<&'static str>),
+    ) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let parts = root.picture_parts();
+        for picture in std::mem::take(&mut self.pending) {
+            let mut image = picture.image;
+            let mut loss = None;
+            let mut path = &picture.path;
+            if let Some(vector) = &picture.vector {
+                path = &vector.path;
+                let old = &self.images[image];
+                let credit = if old.uses == 1 { old.bytes } else { 0 };
+                if let Some(new) = vector
+                    .part
+                    .as_ref()
+                    .and_then(|name| self.source(parts.as_ref()?, name, Some(credit)))
+                    .filter(|&new| new != image)
+                {
+                    loss = self.images[image].preview.then_some(PREVIEW);
+                    self.images[image].uses -= 1;
+                    self.bytes -= credit;
+                    image = new;
+                } else {
+                    loss = Some(SOURCE);
+                }
+            }
+            let src = &mut self.images[image].uri;
+            let value = if src.starts_with("cid:") {
+                src.clone()
+            } else {
+                std::mem::replace(src, format!("cid:{}", picture.path))
+            };
+            emit(picture.item, value, path, loss);
+        }
+    }
 }
 
 impl super::Node<'_> {
