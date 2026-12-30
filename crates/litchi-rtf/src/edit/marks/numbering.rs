@@ -15,12 +15,9 @@ impl Source<'_> {
         } else {
             (b"listtable", b"list")
         };
-        let parent = self
-            .groups_named(table)
-            .find(|g| g.depth == 1)
-            .ok_or_else(invalid)?;
+        let parent = self.root_table(table).ok_or_else(invalid)?;
         let mut groups = self.groups_named(word).filter(|g| {
-            g.depth == 2
+            g.depth == parent.depth + 1
                 && parent.range.contains(&g.range.start)
                 && self
                     .direct_tokens(g.open + 1..g.close)
@@ -70,7 +67,7 @@ impl Source<'_> {
     ) -> Result<(), Error> {
         let level = self
             .groups_named(b"listlevel")
-            .filter(|g| g.depth == 3 && group.range.contains(&g.range.start))
+            .filter(|g| g.depth == group.depth + 1 && group.range.contains(&g.range.start))
             .nth(usize::from(before.level))
             .ok_or_else(invalid)?;
         if before.level_type != after.level_type {
@@ -132,6 +129,12 @@ impl Source<'_> {
                             bytes: payload.take().unwrap_or_default().to_owned(),
                         });
                     }
+                }
+                for run in self.scoped_text(old) {
+                    changes.push(Splice {
+                        range: run.range.clone(),
+                        bytes: payload.take().unwrap_or_default().to_owned(),
+                    });
                 }
                 if let Some(data) = payload {
                     let end = old.range.end - 1;
@@ -231,7 +234,7 @@ impl Package {
             // Without the override table an \ls matching the definition
             // is ambiguous. Keep the definition until the binding is removed.
             let unresolved = self.model().list_override_table().get(id).is_none();
-            for (i, (token, span)) in src.tokens.iter().zip(&src.spans).enumerate() {
+            for (i, (token, span)) in src.active_tokens() {
                 if entry.range.contains(&span.start) {
                     continue;
                 }

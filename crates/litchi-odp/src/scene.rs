@@ -412,6 +412,7 @@ pub enum FrameContent {
 pub struct Object {
     pub(crate) kind: ObjectKind,
     pub(crate) wrapped: bool,
+    page_link: Option<std::sync::Arc<PageLink>>,
     pub(crate) content: FrameContent,
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,
@@ -469,7 +470,21 @@ fn translation(transform: &str) -> Option<(&str, [&str; 2], &str)> {
     Some((&transform[..start], [x, y], &params[values.len()..]))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PageLink {
+    bytes: Range<usize>,
+    members: Range<usize>,
+}
+
 impl Object {
+    /// Sibling positions covered by the same multi-drawing hyperlink.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_link_members(&self) -> Option<Range<usize>> {
+        let link = self.page_link.as_ref()?;
+        (link.members.len() > 1).then(|| link.members.clone())
+    }
+
     /// The drawing element.
     #[must_use]
     pub fn kind(&self) -> ObjectKind {
