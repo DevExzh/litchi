@@ -6,6 +6,8 @@
 //! records remain bounded and opaque so they can be written back losslessly.
 
 mod codec;
+mod copy;
+pub(crate) use copy::copy_tables;
 mod model;
 mod package;
 mod table_metadata;

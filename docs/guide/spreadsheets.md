@@ -210,8 +210,8 @@ Use `litchi add book.xls / --from /Data --prop name=Budget` to copy a sheet with
 the workbook. The copy retains cell formatting, formulas, local names,
 notes and drawings. Its local references point to the copy. References
 to other sheets keep their targets. The copy goes at the end unless you
-give a position. Copy sheets with tables, pivot reports or embedded OLE
-objects in Excel.
+give a position. An ordinary table receives a new name. Copy sheets
+with linked tables, pivot reports or embedded OLE objects in Excel.
 
 You can set `name`, `hidden` and `visibility` on chart and macro tabs.
 Removing a macro sheet requires a workbook without a VBA project.

@@ -55,11 +55,11 @@ fn copy_keeps_formats_and_rebinds_the_local_name_and_self_reference() {
         );
         assert_eq!(
             property(&copy, "/Budget/C1", "formula").as_deref(),
-            Some("Rate+'Budget'!B2+'Archive'!A1")
+            Some("Rate+Budget!B2+Archive!A1")
         );
         assert_eq!(
             property(&copy, "/namedrange[2]", "ref").as_deref(),
-            Some("'Budget'!$B$2")
+            Some("Budget!$B$2")
         );
         assert_eq!(
             property(&copy, "/namedrange[2]", "comment").as_deref(),
@@ -102,4 +102,31 @@ fn copy_drawings_in_both_batch_modes() {
             }
         }
     }
+}
+
+#[test]
+fn ordinary_tables_get_independent_names_and_column_records() {
+    let file = open_owner(
+        &test_data("../../microsoft-office/excel/excel-values-formulas-chart.xls"),
+        true,
+    );
+    let added = file
+        .add(
+            "/",
+            NewNode::copy_from("/Sheet1").prop(Key::wire("name"), "Budget"),
+        )
+        .unwrap()
+        .file;
+    let names = |path| property(&added, path, "name").unwrap();
+    assert_ne!(names("/Sheet1/table[1]"), names("/Budget/table[1]"));
+    let edited = added
+        .set("/Budget/A1", Props::from_wire([("value", "New item")]))
+        .unwrap();
+    assert_eq!(text(&edited, "/Sheet1/A1"), "Item");
+    assert_eq!(text(&edited, "/Budget/A1"), "New item");
+    assert!(
+        property(&edited, "/Budget/table[1]", "columns")
+            .unwrap()
+            .starts_with("New item,")
+    );
 }

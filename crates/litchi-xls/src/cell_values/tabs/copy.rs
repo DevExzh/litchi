@@ -17,6 +17,7 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
     let tabs = catalog(book)?;
     let tab = &tabs[target];
     let mut drawings = false;
+    let mut tables = false;
     let mut labels = 0_u32;
     let mut depth = 0usize;
     let mut end = None;
@@ -51,10 +52,10 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
                 ));
             },
             crate::list_object::FEATURE11_RECORD_TYPE
-            | crate::list_object::FEATURE12_RECORD_TYPE => {
-                return Err(unsupported(
-                    "the sheet contains a table with a workbook-wide identifier. Copy it in Excel",
-                ));
+            | crate::list_object::FEATURE12_RECORD_TYPE
+                if binary::read_u16_le_at(r.payload(), 12)? == crate::list_object::ISF_LIST =>
+            {
+                tables = true
             },
             MSO_DRAWING | OBJ => drawings = true,
             crate::cell_values::LABEL_SST => labels += 1,
@@ -95,6 +96,10 @@ pub(super) fn finish(book: &mut Vec<u8>, source: usize, target: usize) -> Result
             target,
             tab.start..tab.start + (end - tabs[target].start),
         )?;
+    }
+    if tables {
+        let tab = &catalog(book)?[target];
+        crate::list_object::copy_tables(book, tab.start..tab.end)?;
     }
     Ok(())
 }
