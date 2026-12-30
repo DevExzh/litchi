@@ -662,3 +662,23 @@ fn line_edits_update_chart_series_and_refresh_addresses_together() {
         assert!(part(&undone, "Sales/content.xml").contains("Sheet1.B2:Sheet1.B4"));
     }
 }
+
+#[test]
+fn a_chart_alone_requires_reference_updates_in_a_new_workbook() {
+    let file = super::workbook()
+        .set("/Sheet1/B1", props! {Key::wire("value")=>"Total"})
+        .must()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>5})
+        .must()
+        .add(
+            "/Sheet1",
+            NewNode::wire("chart").prop(Key::wire("dataRange"), "Sheet1!A1:B3"),
+        )
+        .must()
+        .file;
+    let updated = file
+        .add("/Sheet1", NewNode::wire("row").at(at(0)))
+        .must()
+        .file;
+    assert!(part(&updated, "Object 1/content.xml").contains("Sheet1.B3:Sheet1.B4"));
+}

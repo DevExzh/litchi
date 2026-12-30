@@ -733,6 +733,7 @@ pub(crate) fn edit_logical_rows(
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
                 || sheet_features::drawing::grid_object(s)
+                || is_element(s, DRAW, "object")
                 || is_element(s, CALCEXT, "conditional-formats")
                 || is_element(s, OFFICE, "annotation")
                 || is_element(s, TABLE, "table")
