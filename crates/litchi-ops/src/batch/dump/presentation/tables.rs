@@ -132,16 +132,26 @@ impl Tables {
                 budget::join_names(&mut out.items);
             }
             if skipped > 0 {
-                let first = out.items.len() - skipped;
-                out.items.truncate(first);
-                let plural = if skipped == 1 { "" } else { "s" };
+                let slides = || {
+                    out.items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| item.kind.as_deref() == Some("slide"))
+                };
+                let last = slides().count();
+                let first = last + 1 - skipped;
+                let (end, _) = slides().nth(first - 1).expect("first omitted slide");
+                out.items.truncate(end);
+                let range = if skipped == 1 {
+                    format!("slide at /slide[{first}]")
+                } else {
+                    format!("slides from /slide[{first}] to /slide[{last}]")
+                };
                 super::warn(
                     out,
                     FileFormat::Pptx,
                     Some("slide"),
-                    format!(
-                        "dump omitted {skipped} slide{plural} at the replay history limit, first at /slide[{first}]"
-                    ),
+                    format!("dump omitted {skipped} {range} at the replay history limit"),
                 );
             }
         } else {

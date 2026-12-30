@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(out.items.len(), 679);
         assert_eq!(out.warnings.len(), 1);
         assert!(out.warnings[0].message().contains("/slide[679]"));
-        assert!(out.warnings[0].message().contains("12 slides"));
+        assert!(out.warnings[0].message().contains("/slide[690]"));
     }
 
     #[test]
