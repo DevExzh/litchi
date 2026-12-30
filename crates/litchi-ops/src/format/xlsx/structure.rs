@@ -217,7 +217,16 @@ impl Xlsx {
             .and_then(|commit| self.enforce_signed_noop(commit))
     }
 
-    fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
+    fn remove_inner<'p>(
+        &self,
+        mut target: TargetArg<'p>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        if target.is_selector()
+            && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(self), &target)?
+        {
+            target = tab;
+        }
         if let Some(path) = target.path()
             && path
                 .path()

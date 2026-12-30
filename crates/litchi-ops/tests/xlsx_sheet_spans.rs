@@ -122,3 +122,58 @@ fn authored_names_use_excel_utf16_limits_and_reject_tabs_before_writing() {
     let valid = format!("{}a", "📈".repeat(15));
     file.set("/Red", props! {Key::wire("name")=>valid}).unwrap();
 }
+
+#[test]
+#[cfg(all(feature = "xls", feature = "xlsb", feature = "ods"))]
+fn a_root_sheet_name_with_spaces_resolves_for_every_workbook_mutation() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{NewNode, Props};
+
+    for format in [
+        FileFormat::Xlsx,
+        FileFormat::Xlsb,
+        FileFormat::Xls,
+        FileFormat::Ods,
+        #[cfg(feature = "numbers")]
+        FileFormat::Numbers,
+    ] {
+        let book = litchi_ops::create(format)
+            .unwrap()
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(Key::wire("name"), "Sheet 2023"),
+            )
+            .unwrap()
+            .file;
+        let rename = Props::new().with(Key::wire("name"), "a b");
+        let renamed = book.set("/Sheet 2023", rename.clone()).unwrap();
+        renamed.get("/a b").unwrap();
+        let removed = renamed.remove("/a b").unwrap();
+        assert!(removed.find("/a b").unwrap().is_none());
+        let mut set = BatchItem::new("set");
+        set.path = Some("/Sheet 2023".into());
+        set.props = Some(rename);
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/a b".into());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = book.batch([&set, &remove], mode).unwrap();
+            assert!(commit.file().find("/sheet[2]").unwrap().is_none());
+            let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), book.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn punctuation_in_a_spaced_sheet_name_is_not_a_selector_operator() {
+    let file = open_bytes(source()).unwrap();
+    for name in ["O'Brien Sales", "Sales 2023 (2)"] {
+        let renamed = file
+            .set("/Yellow", props! {Key::wire("name") => name})
+            .unwrap();
+        let path = format!("/{name}");
+        renamed.get(&path).unwrap();
+        let removed = renamed.remove(&path).unwrap();
+        assert!(removed.find(&path).unwrap().is_none());
+    }
+}

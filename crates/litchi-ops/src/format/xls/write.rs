@@ -141,7 +141,7 @@ const WRITE_ENTRY_OVERHEAD: usize = 64;
 /// the native immutable XLS package owner.
 pub(crate) fn set_with_limits<'p, 'v>(
     file: &Xls,
-    target: TargetArg<'p>,
+    mut target: TargetArg<'p>,
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
@@ -149,6 +149,11 @@ pub(crate) fn set_with_limits<'p, 'v>(
         file.refuse_read_only("setting document properties")?;
     }
     file.admit_edit_for_write()?;
+    if target.is_selector()
+        && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(file), &target)?
+    {
+        target = tab;
+    }
     let props = Props::from_props(props)?;
 
     // `/metadata` names the document properties unless the call carries a
@@ -202,10 +207,15 @@ pub(crate) fn set_with_limits<'p, 'v>(
 /// by one native transaction so row and worksheet neighbors never shift.
 pub(crate) fn remove_with_limits(
     file: &Xls,
-    target: TargetArg<'_>,
+    mut target: TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
+    if target.is_selector()
+        && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(file), &target)?
+    {
+        target = tab;
+    }
     if let Some(commit) = file.try_remove_feature(&target, limits)? {
         return Ok(commit);
     }
