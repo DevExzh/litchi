@@ -289,7 +289,8 @@ fn invalid_metadata_names_its_field_even_in_warning_mode() {
 #[test]
 fn metadata_warnings_match_elements_not_template_attributes() {
     for (element, omitted) in [
-        ("<d:language>en</d:language>", true),
+        ("<d:language>en</d:language>", false),
+        ("<m:editing-cycles>3</m:editing-cycles>", true),
         (
             r#"<m:user-defined m:name="X">custom</m:user-defined>"#,
             true,
@@ -301,6 +302,14 @@ fn metadata_warnings_match_elements_not_template_attributes() {
     ] {
         let file = flat(&format!("<o:meta>{element}</o:meta>"));
         let dump = file.dump().unwrap();
+        if element.starts_with("<d:language>") {
+            let replay = create(FileFormat::Odt)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            let properties = replay.file().metadata().unwrap().unwrap();
+            assert_eq!(properties.language.as_deref(), Some("en"));
+        }
         assert_eq!(
             dump.warnings()
                 .iter()
