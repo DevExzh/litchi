@@ -39,6 +39,8 @@ pub(super) fn warn(out: &mut Out, path: &str, content: &Content) {
         (content.threads, "threaded comments"),
         (content.conditional_formatting, "conditional formatting"),
         (content.validation, "data validation"),
+        (content.arrays, "array formula grouping"),
+        (content.data_tables, "what-if data tables"),
         (content.hyperlinks, "hyperlinks"),
         (content.breaks && !xlsb, "page breaks"),
         (content.shapes, "drawing shapes"),
