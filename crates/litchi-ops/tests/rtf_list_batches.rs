@@ -432,7 +432,8 @@ fn a_failed_paragraph_group_reports_the_first_refused_command() {
         vec![add(0,r#","align":"center""#),add(1,r#","listStyle":"bullet""#)],1),
         (br"{\rtf1\ansi\pard Start\par}".as_slice(),
         vec![r#"{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":2,"data":"Cell"}}"#.to_owned(),
-             add(0,r#","align":"center""#).replace("Item 0"," "),add(1,r#","align":"center""#)],2),
+             add(0,r#","align":"center""#).replace("Item 0"," "),add(1,r#","align":"center""#),
+             add(2,r#","align":"invalid""#)],3),
     ] {
         let file=open_bytes(source).unwrap();
         let json=format!("[{}]",items.join(","));

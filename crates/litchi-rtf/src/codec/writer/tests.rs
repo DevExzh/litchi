@@ -43,6 +43,7 @@ fn write_body_story_for_test(
             &[], // sections
             story_events,
             &[], // opaque nodes
+            None,
         )?;
     }
     Ok(output)
