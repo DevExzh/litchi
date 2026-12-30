@@ -47,7 +47,7 @@ pub(super) fn batch(
     }
     let (mut edits, covered) = grid.plan_with_rows(Change::InsertRows(&at), &[])?;
     let refs = edits.len();
-    let keep = MAX_ROWS - at.len() as u32;
+    let keep = MAX_ROWS.saturating_sub(u32::try_from(at.len()).unwrap_or(u32::MAX));
     grid.reserve(&rows, keep, at.last().copied().unwrap_or(0), &mut edits)?;
     let mut rest = &at[..];
     for r in rows {

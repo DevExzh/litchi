@@ -713,9 +713,15 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
+    // A mixed batch may remove rows before inserting replacements. Its
+    // sequential positions belong to the ordinary row editor.
+    let needs_space = sheet_model.logical_row_count().saturating_add(edits.len())
+        > crate::worksheet::validation::MAX_LOGICAL_ROWS
+        && edits.iter().all(|op| {
+            matches!(op, LogicalRowOperation::Insert { rows, .. } if matches!(rows.as_slice(), [r] if r.repeat() == 1))
+        });
     let wrapped = xml[spans[table].start..spans[table].tag_end].starts_with("<table:table")
-        && (sheet_model.logical_row_count().saturating_add(edits.len())
-            > crate::worksheet::validation::MAX_LOGICAL_ROWS
+        && (needs_space
             || package.package().has_file("settings.xml")?
             || package.package().has_file("styles.xml")?
             || spans
