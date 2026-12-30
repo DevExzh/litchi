@@ -16,6 +16,7 @@ impl Grid<'_> {
         let s = &self.spans[i];
         match s.local.as_str() {
             "frame" if sf::drawing::picture_frame(self.spans, i) => {},
+            "frame" => return self.chart_frame(i, change, selected, edits),
             "custom-shape" | "rect" | "ellipse" => {
                 // A shape with its own embedded object or link must not
                 // bypass the structural dependency checks.
