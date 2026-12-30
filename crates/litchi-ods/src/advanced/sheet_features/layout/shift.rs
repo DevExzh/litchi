@@ -339,6 +339,7 @@ impl Grid<'_> {
                 local: selected,
                 fixed_offsets: named,
                 planes: results.is_some() && (s.local == "table-cell" || named),
+                deleted: None,
             };
             if map || validation || conditional || named {
                 let base = attrs
@@ -407,6 +408,10 @@ impl Grid<'_> {
                         self.addresses(&value, change, origin, false)?
                     },
                     "table:formula" | "table:condition" | "calcext:value" | "style:condition" | "table:expression" => {
+                        let mut origin = origin;
+                        if key == "table:formula" && results.as_ref().is_some_and(|r| r.single_cell(index)) {
+                            origin.deleted = Some("#REF!");
+                        }
                         self.formula(&value, change, origin)?
                     },
                     _ if key.ends_with("-spanned")

@@ -1128,8 +1128,7 @@ fn audit_structure_package(package: &Archive, scope: Structure) -> Result<()> {
             continue;
         }
         // Older Calc documents include an empty keyboard shortcut file.
-        if matches!(scope, Structure::Sheet)
-            && path == "Configurations2/accelerator/current.xml"
+        if path == "Configurations2/accelerator/current.xml"
             && package
                 .package()
                 .package()?
