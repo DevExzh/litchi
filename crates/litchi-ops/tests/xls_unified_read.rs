@@ -556,3 +556,20 @@ fn defined_names_are_readable_on_both_owner_routes() {
         assert_eq!(query_paths(file, "namedrange"), ["/namedrange[1]"]);
     }
 }
+
+#[test]
+fn volatile_formula_with_saved_empty_text_is_evaluated() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/spreadsheet/15228.xls");
+    let bytes = std::fs::read(fixture).unwrap();
+    let (_temporary, source) = source_file(&bytes);
+    for file in [&source, &eager(&bytes)] {
+        let result = file.get("/sheet[9]/F94").unwrap();
+        assert_eq!(property_text(&result, "evaluated").as_deref(), Some("true"));
+        assert_eq!(
+            property_text(&result, "type").as_deref(),
+            Some("SharedString")
+        );
+        assert_eq!(result.view().text().unwrap().as_deref(), Some(""));
+    }
+}

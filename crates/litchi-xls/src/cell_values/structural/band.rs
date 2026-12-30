@@ -205,7 +205,9 @@ pub(super) fn move_rows(
             if kind == FORMULA {
                 // A cleared FormulaValue can no longer own a String. Its
                 // group, if any, stands between those two records.
-                cleared = record.get(10..18) == Some(&results::empty()[..]);
+                cleared = record
+                    .get(4..)
+                    .is_some_and(crate::records::formula_is_pending);
             }
             if kind != CONTINUE {
                 drop_string = kind == STRING && cleared;

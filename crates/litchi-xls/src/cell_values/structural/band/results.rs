@@ -5,12 +5,8 @@
 mod table;
 
 use super::*;
-use crate::cell_values::{FormulaCache, encode_formula_cache};
 use crate::formula::{ShiftFormula, resolve_shared_reference};
 use std::collections::{HashMap, HashSet};
-pub(super) fn empty() -> [u8; 8] {
-    encode_formula_cache(&FormulaCache::Empty)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
@@ -796,7 +792,7 @@ pub(super) fn clear_at(workbook: &mut [u8], start: usize) {
     if workbook[start..start + 2] == TABLE.to_le_bytes() {
         workbook[field] |= 1;
     } else {
-        workbook[field..field + 8].copy_from_slice(&empty());
+        workbook[field..field + 8].copy_from_slice(&crate::records::PENDING_RESULT[..8]);
         workbook[field + 8] |= 1;
     }
 }

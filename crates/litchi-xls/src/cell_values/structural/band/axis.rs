@@ -47,9 +47,8 @@ pub(in crate::cell_values) fn updates<'a>(
         }
     })) {
         for (&(sheet, cell), bytes) in &caches.entries {
-            static CLEARED: [u8; 9] = [3, 0, 0, 0, 0, 0, 0xff, 0xff, 1];
             let bytes = if bytes.is_empty() {
-                &CLEARED[..]
+                &crate::records::PENDING_RESULT[..]
             } else {
                 bytes
             };
@@ -317,7 +316,7 @@ impl Caches {
             let empty = if rec.kind == TABLE {
                 p[6] & 1 != 0
             } else {
-                p[6..14] == results::empty() && p[14] & 1 != 0
+                crate::records::formula_is_pending(p)
             };
             if !plan.forward.is_empty() || !empty {
                 let slot = if plan.forward.is_empty() {
@@ -372,7 +371,10 @@ impl Caches {
                 Vec::new()
             } else {
                 let restored = restore_value(&mut input)?;
-                if !empty {
+                // Only an explicit saved inverse identifies the old,
+                // untagged placeholder at this address.
+                let legacy = p[6..14] == [3, 0, 0, 0, 0, 0, 0xff, 0xff] && p[14] & 1 != 0;
+                if !empty && !legacy {
                     let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
                     if restored[..8] == p[6..14]
                         && restored[8] == p[14] & 1

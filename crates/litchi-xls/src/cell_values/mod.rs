@@ -7006,6 +7006,15 @@ fn formula_dependency_fingerprint(snapshot: &Snapshot, entry: &Entry) -> Result<
     Ok(DiagnosticFingerprint::of(dependency).as_hex())
 }
 
+// Earlier writers left the unused bytes zero. An inverse still checks
+// every other byte of the authored record.
+fn matches_authored_formula(record: &[u8], expected: &mut [u8]) -> bool {
+    if record.get(12..16) == Some(&[0; 4]) {
+        expected[12..16].fill(0);
+    }
+    record == expected
+}
+
 fn authored_formula_record_matches(
     snapshot: &Snapshot,
     entry: &Entry,
@@ -7058,7 +7067,7 @@ fn authored_formula_record_matches(
         .inner
         .workbook_stream
         .get(start..end)
-        .is_some_and(|record| record.len() == expected.len() && record == expected.as_slice()))
+        .is_some_and(|record| matches_authored_formula(record, &mut expected)))
 }
 
 fn verify_formula_dependency(
@@ -9259,8 +9268,7 @@ fn parse_worksheet(
                 // A dump replay can add thousands of formulas before any
                 // result is saved. Those pending cells need no further work.
                 let p = record.payload();
-                *has_results |= p.get(6..14) != Some(&encode_formula_cache(&FormulaCache::Empty))
-                    || p.get(14).is_some_and(|flags| flags & 1 == 0);
+                *has_results |= !crate::records::formula_is_pending(p);
                 // A recalculation placeholder followed by a String takes the
                 // String as its cached result, as the worksheet reader does
                 // (`formula_has_recalculation_placeholder`).

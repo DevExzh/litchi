@@ -355,3 +355,46 @@ fn long_shared_formula_survives_wrapping_member_counts() {
         book = next;
     }
 }
+
+#[test]
+fn saved_inverses_still_accept_earlier_calculation_placeholders() {
+    let mut edit = Snapshot::from_bytes(fixture(), Limits::default())
+        .unwrap()
+        .edit();
+    edit.set_value(
+        0.into(),
+        reference(3, 0),
+        Value::FormulaCache(FormulaCache::Number(3.)),
+    )
+    .unwrap();
+    let (source, _) = edit.commit().unwrap().into_parts();
+    for authored in [false, true] {
+        let mut edit = source.edit();
+        if authored {
+            edit.set_formula(0.into(), reference(5, 5), "A1*2").unwrap();
+        } else {
+            edit.set_value(0.into(), reference(0, 0), Value::Number(9.))
+                .unwrap();
+        }
+        let (target, patch) = edit.commit().unwrap().into_parts();
+        let mut bytes = target.bytes().to_vec();
+        let pos = bytes
+            .windows(9)
+            .position(|w| w == crate::records::PENDING_RESULT)
+            .unwrap();
+        bytes[pos + 2..pos + 6].fill(0);
+        let earlier = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+        let (restored, _) = patch
+            .semantic()
+            .inverse()
+            .apply(&earlier)
+            .unwrap()
+            .into_parts();
+        assert_eq!(formula_at(&restored, 5, 5), (None, None));
+        let sheet = restored.worksheet(0.into()).unwrap().unwrap();
+        assert_eq!(
+            sheet.cell(reference(3, 0)).unwrap().unwrap().value(),
+            &Value::FormulaCache(FormulaCache::Number(3.))
+        );
+    }
+}

@@ -4191,7 +4191,7 @@ fn apply_formula_cell_resource(
         style.get(),
         tokens,
     )?;
-    if record.as_slice() != expected.as_slice() {
+    if !super::matches_authored_formula(record, &mut expected) {
         return Err(Error::PatchConflict {
             operation: "edit cells",
             reason: "authored Formula inverse state is stale",
