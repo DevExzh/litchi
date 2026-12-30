@@ -27,7 +27,9 @@ impl<W: Write + ?Sized> Writer<W> {
             self.write_str("{\\pard\\v\\par }\n")?;
         }
         self.write_table(
-            &doc.tables()[i],
+            doc.tables()
+                .get(i)
+                .ok_or_else(super::invalid_story_reference)?,
             doc.fields(),
             doc.navigation_entries(),
             doc.revisions(),
