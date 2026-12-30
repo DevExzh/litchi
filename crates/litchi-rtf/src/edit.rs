@@ -6046,7 +6046,7 @@ fn commit_body_run_insertions(
                 ..
             },
         ] if paragraph_run_counts.get(*paragraph) == Some(run) => {
-            paragraph_format::replay_end(&edit.source, *paragraph, *run == 0)
+            paragraph_format::replay_end(&edit.source, *paragraph)
         },
         _ => None,
     };
@@ -6066,8 +6066,8 @@ fn commit_body_run_insertions(
                 _ => Err(Error::Internal("unexpected RTF replay insertion")),
             })
             .collect::<Result<Vec<_>, _>>()?
-    } else if let Some((offset, _)) = &replay_end {
-        vec![(*offset, false)]
+    } else if let Some(offset) = replay_end {
+        vec![(offset, false)]
     } else {
         ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?
     };
@@ -6111,9 +6111,6 @@ fn commit_body_run_insertions(
             edit.source.limits(),
         )?;
         replacements.push((*source_offset..*source_offset, encoded));
-    }
-    if let Some((_, Some(separator))) = replay_end {
-        replacements.push((separator, Vec::new()));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;

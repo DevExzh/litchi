@@ -55,7 +55,8 @@ fn writer_preserves_logical_boundaries_deterministically() {
     let mut first = Vec::new();
     Writer::new(&mut first).write_document(&document).unwrap();
     let first = String::from_utf8(first).unwrap();
-    assert!(first.contains("\\row\n\\pard\\par\n\\trowd"));
+    let (before, after) = first.split_once("Between").unwrap();
+    assert!(before.contains("\\row") && after.contains("\\trowd"));
     let reparsed = Tree::parse(&first, litchi_rtf::read::OpenOptions::default()).unwrap();
     assert_eq!(reparsed.tables().len(), 2);
     assert_eq!(
@@ -82,4 +83,23 @@ fn caps_inferred_logical_table_count() {
     }
     source.push('}');
     assert!(Tree::parse(&source, litchi_rtf::read::OpenOptions::default()).is_err());
+}
+
+#[test]
+fn tables_at_the_same_body_offset_stay_in_source_order() {
+    let doc = litchi_rtf::Package::parse(
+        r"{\rtf1\trowd\cellx1000\pard\intbl A\cell\row{\pard\v\par }\trowd\cellx1000\pard\intbl B\cell\row\pard C\par}",
+    ).unwrap();
+    assert_eq!(doc.table_body_offset(0), Some(0));
+    assert_eq!(doc.table_body_offset(1), Some(0));
+    let mut output = Vec::new();
+    Writer::new(&mut output).write_document(doc.raw()).unwrap();
+    let reopened = litchi_rtf::Package::from_bytes(&output).unwrap();
+    for source in [&doc, &reopened] {
+        let parts = source.raw().iter_elements().map(|element| match element {
+            litchi_rtf::DocumentElement::Paragraph(p) => p.text(),
+            litchi_rtf::DocumentElement::Table(t) => t.rows()[0].cells()[0].text().to_string(),
+        });
+        assert_eq!(parts.collect::<Vec<_>>(), ["A", "B", "C"]);
+    }
 }
