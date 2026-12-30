@@ -1067,6 +1067,7 @@ fn admit_properties(props: &Props<'_>) -> Result<CellAssignments> {
 
 fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellAssignments> {
     let mut operation = CellAssignments::default();
+    let mut border_resets = 0_u64;
     let mut payload_setter = None;
     let mut script_setter = None;
     for (key, value) in props.iter() {
@@ -1718,6 +1719,9 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                             return Err(duplicate_property(entry.spec.name));
                         }
                         *line = Some(admit_border_line(value, entry.spec.name)?);
+                        if value.is_none() {
+                            border_resets |= 1 << current as usize;
+                        }
                         return Ok(());
                     },
                     CellSetter::BorderAllColor
@@ -1814,6 +1818,9 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
     }
 
     validate_border_assignments(&operation, props)?;
+    if border_resets != 0 {
+        format_input::clear_border_details(&mut operation, border_resets);
+    }
     resolve_cell_type(&mut operation).map_err(|e| cell_type::spelled(props, e))?;
 
     Ok(operation)

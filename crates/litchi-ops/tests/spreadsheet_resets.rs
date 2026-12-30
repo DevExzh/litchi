@@ -234,3 +234,102 @@ fn fill_resets_clear_the_solid_background_and_leave_explicit_patterns_alone() {
         );
     }
 }
+
+#[test]
+fn clearing_a_line_removes_its_dependent_colour_and_directions() {
+    let source = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    for (line, colour) in [
+        ("border.left.style", "border.left.color"),
+        ("border.all", "border.all.color"),
+        ("border", "border.color"),
+        ("border.diagonal", "border.diagonal.color"),
+    ] {
+        let mut props = Props::from_wire([(line, "thin"), (colour, "accent2+tint40")]);
+        if line == "border.diagonal" {
+            props.push(Key::wire("border.diagonalUp"), true);
+            props.push(Key::wire("border.diagonalDown"), true);
+        }
+        let file = source.set("/Sheet1/A1", props).unwrap();
+        let reset = Props::from_wire([(line, PropValue::Null)]);
+        let cleared = file.set("/Sheet1/A1", &reset).unwrap();
+        let saved = package(&cleared);
+        let border = resource(&saved, 0, b"borderId", b"borders", b"border");
+        assert!(
+            !border.contains("color")
+                && !border.contains("style=")
+                && !border.contains("diagonalUp")
+                && !border.contains("diagonalDown"),
+            "{line} {border}"
+        );
+        assert_eq!(
+            cleared
+                .set("/Sheet1/A1", reset)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            cleared.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn named_line_survives_the_reset_of_other_sides() {
+    let source = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            Props::from_wire([("border.all", "thin"), ("border.color", "FF0000")]),
+        )
+        .unwrap();
+    for reversed in [false, true] {
+        let mut props = [
+            ("border.all", PropValue::Null),
+            ("border.top", "double".into()),
+        ];
+        if reversed {
+            props.reverse();
+        }
+        let file = source.set("/Sheet1/A1", Props::from_wire(props)).unwrap();
+        let saved = package(&file);
+        let border = resource(&saved, 0, b"borderId", b"borders", b"border");
+        assert!(border.contains(r#"<top style="double""#), "{border}");
+        assert_eq!(border.matches("FFFF0000").count(), 1, "{border}");
+    }
+}
+
+#[cfg(feature = "xls")]
+#[test]
+fn redrawing_an_xls_border_does_not_resurrect_the_old_palette_color() {
+    let path = "/Sheet1/A1";
+    let file = litchi_ops::create(FileFormat::Xls)
+        .unwrap()
+        .set(path, Props::from_wire([("value", "one")]))
+        .unwrap()
+        .set(
+            path,
+            Props::from_wire([("border.all", "thin"), ("border.color", "FF0000")]),
+        )
+        .unwrap();
+    for line in ["border.left", "border.all"] {
+        let cleared = file
+            .set(path, Props::from_wire([(line, PropValue::Null)]))
+            .unwrap();
+        let reopened = litchi_ops::open_bytes(cleared.to_bytes().unwrap()).unwrap();
+        let redrawn = reopened
+            .set(path, Props::from_wire([(line, "thin")]))
+            .unwrap();
+        let cell = redrawn.get(path).unwrap();
+        let color = |side: &str| {
+            cell.view()
+                .format()
+                .unwrap()
+                .find(|f| f.key() == side)
+                .map(|f| f.value().to_string())
+        };
+        assert_eq!(color("border.left.color"), None);
+        assert_eq!(
+            color("border.right.color").as_deref(),
+            (line == "border.left").then_some("#FF0000")
+        );
+    }
+}
