@@ -601,7 +601,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
@@ -637,20 +637,28 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "Cells on a tab without a worksheet grid cannot be changed, so select an ordinary worksheet.",
     ),
     operation_gap(
-        Code::UnsupportedCapability,
+        Code::UnsupportedType,
         "remove",
         "sheet",
         "native-dependency-closure",
-        "XLS dependency-closing tab removal",
-        "A sheet that a name, formula or drawing uses or has used cannot be removed, so hide it instead.",
+        "XLS pivot and embedded object removal",
+        "Use Excel to remove sheets with pivot connections, embedded objects, shared drawing resources or unreadable name references.",
+    ),
+    operation_gap(
+        Code::DocumentProtected,
+        "remove",
+        "sheet",
+        "tracked-changes",
+        "Stop sharing the workbook in Excel.",
+        "Excel cannot remove a sheet while tracking changes, so stop sharing the workbook in Excel first.",
     ),
     operation_gap(
         Code::DocumentProtected,
         "move",
         "sheet",
         "native-dependency-closure",
-        "XLS 3-D range rewriting",
-        "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first.",
+        "Unlock the workbook in Excel.",
+        "Unlock workbook protection before reordering sheets.",
     ),
     operation_gap(
         Code::UnsupportedCapability,

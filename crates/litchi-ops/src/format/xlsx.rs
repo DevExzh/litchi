@@ -65,7 +65,7 @@ mod chart;
 mod children;
 pub(crate) mod create;
 mod dimension_write;
-pub(crate) use dimension_write::row_batch;
+pub(crate) use dimension_write::layout_batch;
 pub(crate) type Outcomes = Vec<(bool, Option<Box<crate::path::Path<'static>>>)>;
 /// The cursor names the first uncommitted command on a staging failure.
 /// The run length means all commands staged but publication failed.
