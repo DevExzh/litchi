@@ -1,8 +1,8 @@
 //! Unified XLSB cell removal through the public [`File`] and transaction APIs.
 //!
 //! Cell removal is deliberately a sparse operation: coordinates are never
-//! shifted, a missing coordinate is an exact no-op, and a formula group is
-//! refused until the native owner supports group lifecycle edits.  The same assertions run through retained source and eager owners.
+//! shifted and a missing coordinate is an exact no-op. The same assertions
+//! run through retained source and eager owners.
 #![cfg(feature = "xlsb")]
 
 use std::io::Cursor;
@@ -67,8 +67,9 @@ fn grouped_formula_fixture() -> Vec<u8> {
 
     let mut writer = Builder::new();
     let mut data = builder::Worksheet::new("Data");
-    data.set_shared_formula(0, 4, 0, 5, "1")
+    data.set_shared_formula(0, 4, 1, 5, "SUM(A1:$B$3)+C1")
         .expect("install shared formula group");
+    data.set_array_formula(3, 2, 6, 2, "A4:A7*B4:B7").unwrap();
     data.set_cell(1, 0, "untouched");
     writer.add_worksheet(data);
 
@@ -418,24 +419,194 @@ fn ordinary_formula_and_styled_records_are_removed_without_rewriting_opaque_part
 }
 
 #[test]
-fn partial_formula_group_removal_is_a_typed_failure_and_is_atomic() {
-    let bytes = grouped_formula_fixture();
+fn shared_members_keep_their_own_relative_references() {
     for eager in [false, true] {
-        let original = open_owner(&bytes, eager);
-        let before = original.to_bytes().expect("publish grouped fixture");
-        let error = original
-            .remove("Data!E1")
-            .expect_err("partial shared-formula removal must be refused");
-        assert_eq!(error.code(), Code::UnsupportedType);
-        assert!(matches!(
-            error.leaf(),
-            Source::Xlsb(litchi_xlsb::package::PackageError::Refused(refusal))
-                if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedTarget
-        ));
+        let original = open_owner(&grouped_formula_fixture(), eager);
+        let before = original.to_bytes().unwrap();
+        let formula = |f: &File, path: &str| cell_property(f, path, "formula").unwrap();
+        let follower = formula(&original, "Data!F2");
+        assert!(
+            follower.contains("B2:$B$3") && follower.contains("D2"),
+            "{follower}"
+        );
+        let same = original
+            .set(
+                "Data!F2",
+                litchi_ops::props! {litchi_ops::Key::wire("formula") => follower.as_str()},
+            )
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before);
+        let edit = original
+            .edit(|tx| {
+                tx.remove("Data!E1")?;
+                tx.set(
+                    "Data!F1",
+                    litchi_ops::props! {litchi_ops::Key::wire("value") => 5},
+                )?;
+                Ok::<_, litchi_ops::Error>(())
+            })
+            .unwrap();
+        let read = open_owner(&edit.file().to_bytes().unwrap(), eager);
+        assert_eq!(cell_text(&read, "Data!E1").as_deref(), Some("(empty)"));
+        assert_eq!(cell_text(&read, "Data!F1").as_deref(), Some("5"));
+        assert_eq!(formula(&read, "Data!F2"), follower);
+        assert_eq!(formula(&read, "Data!E2"), formula(&original, "Data!E2"));
         assert_eq!(
-            original.to_bytes().expect("source after formula refusal"),
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
             before
         );
+    }
+}
+
+const OWNERS: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+
+#[test]
+fn ordinary_writes_must_cover_every_result() {
+    use litchi_ops::{Key, props};
+    for bytes in [OWNERS, &grouped_formula_fixture()] {
+        let file = open_owner(bytes, false);
+        let before = file.to_bytes().unwrap();
+        for path in ["/sheet[1]/C6", "/sheet[1]/A2:C5", "/sheet[1]/C5:D7"] {
+            for error in [
+                file.remove(path).unwrap_err(),
+                file.set(path, props! {Key::wire("value") => 9})
+                    .unwrap_err(),
+                file.set(path, props! {Key::wire("clear") => true})
+                    .unwrap_err(),
+                file.set(path, props! {Key::wire("formula") => "2+3"})
+                    .unwrap_err(),
+            ] {
+                assert!(
+                    error.message().contains("edit the entire array C4:C7"),
+                    "{error}"
+                );
+            }
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+        for (key, value) in [("value", "new"), ("formula", "2+3"), ("clear", "true")] {
+            let changed = file
+                .set("/sheet[1]/C3:C8", props! {Key::wire(key)=>value})
+                .unwrap();
+            let read = open_owner(&changed.to_bytes().unwrap(), false);
+            for path in ["/sheet[1]/C4", "/sheet[1]/C6", "/sheet[1]/C7"] {
+                assert!(cell_property(&read, path, "arrayformula").is_none());
+                if key == "formula" {
+                    assert_eq!(
+                        cell_property(&read, path, "formula").as_deref(),
+                        Some("(2+3)")
+                    );
+                } else {
+                    assert_eq!(
+                        cell_text(&read, path).as_deref(),
+                        Some(if key == "clear" { "" } else { value })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_partial_table_cannot_be_overwritten_or_combined_across_batch_items() {
+    use litchi_ops::{Key, props};
+    let file = open_owner(OWNERS, false);
+    for path in ["/sheet[1]/N5", "/sheet[1]/L3:P6", "/sheet[1]/J4:N7"] {
+        let err = file.remove(path).unwrap_err();
+        assert!(
+            err.message()
+                .contains("edit the entire what-if table M4:P7"),
+            "{err}"
+        );
+    }
+    let items = [
+        batch_remove("/sheet[1]/D6"),
+        batch_remove("/sheet[1]/J4"),
+        batch_remove("/sheet[1]/J5:J7"),
+    ];
+    let err = file.batch(items.clone(), BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(1));
+    assert!(err.message().contains("J4:J7"), "{err}");
+    let best = file.batch(items, BatchMode::BestEffort).unwrap();
+    assert!(
+        best.value()[1..]
+            .iter()
+            .all(|r| matches!(r, ItemResult::Failed(e) if e.message().contains("J4:J7")))
+    );
+    assert_eq!(
+        cell_text(best.file(), "/sheet[1]/D6").as_deref(),
+        Some("(empty)")
+    );
+    for at in ["/sheet[1]/J4", "/sheet[1]/J7"] {
+        assert_eq!(cell_text(&file, at), cell_text(best.file(), at));
+    }
+    let full = file
+        .set("/sheet[1]/M4:P7", props! {Key::wire("value")=>5})
+        .unwrap();
+    for at in ["/sheet[1]/M4", "/sheet[1]/P7"] {
+        assert_eq!(cell_text(&full, at).as_deref(), Some("5"));
+    }
+    full.remove("/sheet[1]/N5").unwrap();
+}
+
+#[test]
+fn imports_check_the_actual_fields_before_overwriting_results() {
+    use litchi_ops::import::Options;
+    let file = open_owner(OWNERS, false);
+    let csv = Options::csv().formulas(true);
+    for input in [b"1,2\n".as_slice(), b",\n", b"=1,=2\n"] {
+        let err = file.import("/sheet[1]/B5", input, &csv).unwrap_err();
+        assert!(err.message().contains("C4:C7"), "{err}");
+    }
+    let changed = file
+        .import("/sheet[1]/C4", b"10\n20\n30\n40\n", &csv)
+        .unwrap();
+    assert_eq!(
+        cell_text(changed.file(), "/sheet[1]/C7").as_deref(),
+        Some("40")
+    );
+    let partial = file.import("/sheet[1]/N6", b"1\n", &csv).unwrap_err();
+    assert!(partial.message().contains("M4:P7"), "{partial}");
+}
+
+#[test]
+fn excel_groups_remove_only_the_selected_results_and_undo_exactly() {
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = open_owner(OWNERS, false);
+        let edit = file
+            .batch(
+                [
+                    "/sheet[1]/D6",
+                    "/sheet[1]/C4:C7",
+                    "/sheet[1]/M4:P7",
+                    "/sheet[1]/J4:J7",
+                ]
+                .map(batch_remove),
+                mode,
+            )
+            .unwrap();
+        let bytes = edit.file().to_bytes().unwrap();
+        let read = open_owner(&bytes, false);
+        for addr in ["D6", "C4", "C7", "M4", "P7", "J4", "J7"] {
+            assert_eq!(
+                cell_text(&read, &format!("/sheet[1]/{addr}")).as_deref(),
+                Some("(empty)"),
+                "{addr}"
+            );
+        }
+        for addr in ["D5", "D7", "I4", "L6", "M3", "P3"] {
+            let path = format!("/sheet[1]/{addr}");
+            assert_eq!(cell_properties(&read, &path), cell_properties(&file, &path));
+        }
+        let package = litchi_xlsb::Package::from_bytes(&bytes).unwrap();
+        assert!(!package.calculation_chain().unwrap().is_present());
+        let undo = edit.patch().inverse().apply(edit.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 }
 
@@ -697,4 +868,117 @@ fn deleting_a_formula_requests_recalculation_even_with_a_current_excel_engine() 
             assert_eq!(undo.to_bytes().unwrap(), before);
         }
     }
+}
+
+#[test]
+fn a_group_refusal_names_only_the_value_and_keeps_the_format() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{Key, Props, props};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let file = open_owner(OWNERS, false);
+    for (path, key) in [("/sheet[1]/C5", "VaLuE"), ("/sheet[1]/J5", "FoRmUlA")] {
+        for props in [
+            props! { Key::wire(key) => "42", Key::wire("bold") => true },
+            props! { Key::wire("bold") => true, Key::wire(key) => "42" },
+        ] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_props(props).unwrap());
+            let one = file.apply_with(item.clone(), &warn).unwrap();
+            assert_eq!(one.value().warnings[0].property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+                assert!(
+                    matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some(key))
+                );
+                assert_eq!(
+                    cell_property(batch.file(), path, "font.bold").as_deref(),
+                    Some("true")
+                );
+                assert_eq!(cell_text(batch.file(), path), cell_text(&file, path));
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_group_then_writing_a_different_member_observes_the_removal() {
+    let file = open_owner(OWNERS, false);
+    let edit = file
+        .edit(|tx| {
+            tx.remove("Sheet1!J4:J7")?;
+            tx.set(
+                "Sheet1!J6",
+                litchi_ops::props! {litchi_ops::Key::wire("value") => 77},
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(cell_text(edit.file(), "Sheet1!J6").as_deref(), Some("77"));
+    assert_eq!(
+        cell_text(edit.file(), "Sheet1!J7").as_deref(),
+        Some("(empty)")
+    );
+}
+
+#[test]
+fn consecutive_shared_formula_writes_share_one_snapshot() {
+    use litchi_ops::{Key, props};
+    let file = open_owner(OWNERS, false);
+    let edit = file
+        .edit(|tx| {
+            for row in 6..66 {
+                tx.set(
+                    format!("Sheet1!D{row}").as_str(),
+                    props! {Key::wire("formula")=>"1+2"},
+                )?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(edit.diagnostics().commits(), 1);
+    assert_eq!(edit.diagnostics().operations(), 60);
+    assert_eq!(
+        cell_property(edit.file(), "Sheet1!D65", "formula").as_deref(),
+        Some("(1+2)")
+    );
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn best_effort_formula_groups_publish_once_and_isolate_a_bad_member() {
+    use litchi_ops::{Key, Props, props};
+    let file = open_owner(OWNERS, false);
+    let item = |row, formula: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(format!("/Sheet1/D{row}").into());
+        item.props = Some(Props::from_props(props! { Key::wire("formula") => formula }).unwrap());
+        item
+    };
+    let batch = file
+        .batch((6..66).map(|row| item(row, "1+2")), BatchMode::BestEffort)
+        .unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(batch.diagnostics().operations(), 60);
+    let bad = [item(6, "1+1"), item(7, "1+*"), item(8, "2+2")];
+    let batch = file.batch(bad, BatchMode::BestEffort).unwrap();
+    assert!(
+        matches!(&batch.value()[1], ItemResult::Failed(e) if e.item()==Some(1) && e.code()==Code::InvalidValue)
+    );
+    assert_eq!(
+        cell_property(batch.file(), "Sheet1!D6", "formula").as_deref(),
+        Some("(1+1)")
+    );
+    assert_eq!(
+        cell_property(batch.file(), "Sheet1!D8", "formula").as_deref(),
+        Some("(2+2)")
+    );
 }

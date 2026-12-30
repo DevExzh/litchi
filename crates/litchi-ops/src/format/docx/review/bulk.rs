@@ -9,11 +9,16 @@ use std::sync::Arc;
 /// ordinary paragraph marks so an unsafe chain can be left intact.
 pub(super) struct Trial {
     pub budget: usize,
-    pub chain: Vec<usize>,
+    pub boxes: Vec<usize>,
+    pub blocked: Vec<(usize, Error)>,
+    pub collect: bool,
 }
 
 pub(super) struct Review<'a> {
-    doc: &'a Docx,
+    pub(super) doc: &'a Docx,
+    pub(super) hidden: Vec<usize>,
+    pub(super) boxes: bool,
+    pub(super) all: bool,
     key: &'a str,
     warnings: Option<(&'a mut Vec<Error>, usize)>,
 }
@@ -27,8 +32,11 @@ impl<'a> Review<'a> {
     ) -> Self {
         Self {
             doc,
+            hidden: Vec::new(),
+            boxes: false,
             key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
-            warnings: warnings.filter(|_| all),
+            all,
+            warnings,
         }
     }
 
@@ -41,20 +49,38 @@ impl<'a> Review<'a> {
         budget: usize,
         part: &str,
     ) -> Result<Arc<Vec<u8>>> {
-        if selected.is_empty() {
-            return Ok(before.clone());
-        }
         let doc = self.doc;
         let mut trial = Trial {
             budget,
-            chain: Vec::new(),
+            boxes: Vec::new(),
+            blocked: Vec::new(),
+            collect: false,
         };
+        let prepared = super::boxes::settle(
+            self,
+            before,
+            limits,
+            &mut selected,
+            accept,
+            &mut trial,
+            part,
+        )?;
+        let before = &prepared.xml;
+        if selected.is_empty() {
+            return Ok(before.clone());
+        }
         let plan = |selection: &HashMap<usize, R>, trial: &mut Trial| {
-            trial.chain.clear();
+            trial.blocked.clear();
             doc.review_xml(before, limits, selection, accept, trial)
         };
         let original = match plan(&selected, &mut trial) {
-            Err(e) if e.code() == Code::UnsupportedCapability && self.warnings.is_some() => e,
+            Err(e)
+                if self.all
+                    && self.warnings.is_some()
+                    && e.code() == Code::UnsupportedCapability =>
+            {
+                e
+            },
             result => return result,
         };
         // Probe disjoint groups on the immutable source. Never renumber the
@@ -92,11 +118,6 @@ impl<'a> Review<'a> {
                     continue;
                 }
                 if remaining == 0 {
-                    // Reserve the final verification for the rest of the
-                    // story, without any unresolved paragraph joins.
-                    unresolved = Some(super::unsupported(
-                        "the review could not isolate all conflicting changes within its trial limit",
-                    ));
                     break 'isolate;
                 }
                 remaining -= 1;
@@ -110,32 +131,51 @@ impl<'a> Review<'a> {
         // Two individually safe joins can carry text across a boundary
         // together. Replan without the entire offending chain, never
         // joining results from independent probes.
-        selected.retain(|at, kind| {
-            let joins = matches!(
-                (kind, accept),
-                (R::ParagraphMarkDelete, true) | (R::ParagraphMarkInsert, false)
-            );
-            !(failed.contains_key(at) || unresolved.is_some() && joins)
-        });
+        selected.retain(|at, _| !failed.contains_key(at));
+        // On exhaustion, collect every blocked chain in one pass. Reserve
+        // one recheck for the rest, and one for a story with unsafe moves.
+        let mut rechecks = 2;
         let after = loop {
             if selected.is_empty() {
                 break before.clone();
             }
+            trial.collect = remaining == 0;
             match plan(&selected, &mut trial) {
                 Ok(after) => break after,
                 Err(error) if error.code() == Code::UnsupportedCapability => {
-                    if trial.chain.is_empty() || remaining == 0 {
+                    if trial.collect && rechecks > 0 {
+                        rechecks -= 1;
+                        if trial.blocked.is_empty() {
+                            // A move is reviewed with its partner. Do not
+                            // let an unisolated pair block ordinary joins.
+                            let count = selected.len();
+                            selected.retain(|_, kind| {
+                                !matches!(
+                                    kind,
+                                    R::MoveFrom
+                                        | R::MoveTo
+                                        | R::ParagraphMarkMoveFrom
+                                        | R::ParagraphMarkMoveTo
+                                )
+                            });
+                            if count != selected.len() {
+                                unresolved = Some(error);
+                                continue;
+                            }
+                        }
+                    } else if remaining == 0 {
+                        trial.blocked.clear();
+                    } else {
+                        remaining -= 1;
+                    }
+                    if trial.blocked.is_empty() {
                         unresolved = Some(error);
                         selected.clear();
                         break before.clone();
                     }
-                    remaining -= 1;
-                    for at in &trial.chain {
-                        selected.remove(at);
-                        failed.insert(
-                            *at,
-                            Error::new(Code::UnsupportedCapability, error.message().to_owned()),
-                        );
+                    for (at, reason) in trial.blocked.drain(..) {
+                        selected.remove(&at);
+                        failed.insert(at, reason);
                     }
                 },
                 Err(error) => return Err(error),
@@ -148,7 +188,7 @@ impl<'a> Review<'a> {
                 self.skipped(
                     &format!(
                         "{part} /revision[{}] ({kind}, position before the command)",
-                        i + 1
+                        prepared.ordinals.get(at).copied().unwrap_or(i + 1)
                     ),
                     error.message(),
                 );
@@ -157,18 +197,34 @@ impl<'a> Review<'a> {
         Ok(after)
     }
 
+    pub(super) fn pending_box(&mut self, part: &str, number: usize, error: Error) -> Result<()> {
+        let name = format!("{part} text box {number} (position before the command)");
+        if self.warnings.is_none() {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                format!("Review {name} in Word. {}", error.message()),
+            )
+            .with_format(litchi_core::FileFormat::Docx)
+            .with_property_wire(self.key)
+            .optional_value());
+        }
+        self.pending(&name, error.message(), Code::UnsupportedCapability);
+        Ok(())
+    }
+
     pub(super) fn skipped(&mut self, part: &str, reason: &str) {
+        self.pending(part, reason, Code::UnsupportedProperty);
+    }
+
+    fn pending(&mut self, part: &str, reason: &str, code: Code) {
         let Some((warnings, index)) = self.warnings.as_mut() else {
             return;
         };
         warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("Left {part} for review in Word. {reason}"),
-            )
-            .with_item(*index)
-            .with_property_wire(self.key)
-            .with_format(litchi_core::FileFormat::Docx),
+            Error::new(code, format!("Left {part} for review in Word. {reason}"))
+                .with_item(*index)
+                .with_property_wire(self.key)
+                .with_format(litchi_core::FileFormat::Docx),
         );
     }
 }

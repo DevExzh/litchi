@@ -398,17 +398,20 @@ fn mixed_formatting_text_set_splices_the_paragraph_and_keeps_the_input() {
     );
     assert_eq!(source.to_bytes().unwrap(), input);
 
-    // A replacement spanning a field would move it to the end of the text.
+    // The field retains its position after the first character, and
+    // only the second character takes the bold run's formatting.
     let input = br"{\rtf1\ansi A{\field{\*\fldinst PAGE}{\fldrslt 1}}{\b B}C}";
     let source = open_bytes(input.as_slice()).unwrap();
-    let error = source
+    let changed = source
         .set(
             "/body/p[1]",
             props! {litchi_ops::Key::wire("text") => "replacement"},
         )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property_wire(), Some("text"));
+        .unwrap();
+    assert_eq!(
+        changed.to_bytes().unwrap(),
+        br"{\rtf1\ansi {\uc1 r}{\field{\*\fldinst PAGE}{\fldrslt 1}}{\b {\uc1 e}}{\uc1 placement}}"
+    );
     assert_eq!(source.to_bytes().unwrap(), input);
 }
 
