@@ -30,6 +30,26 @@ pub(in crate::cell_values) fn formula_observer(p: &[u8]) -> Option<bool> {
     }
 }
 
+pub(in crate::cell_values) fn certify_cleared(
+    source: &[u8],
+    target: &[u8],
+    start: usize,
+    cursor: usize,
+) -> Result<usize> {
+    if start < cursor || target[cursor..start] != source[cursor..start] {
+        return Err(Error::Internal(
+            "unexpected bytes preceding cleared formula",
+        ));
+    }
+    let mut field = [0; 19];
+    field.copy_from_slice(&source[start..start + 19]);
+    results::clear_at(&mut field, 0);
+    if target[start..start + 19] != field {
+        return Err(Error::Internal("cleared formula failed readback"));
+    }
+    Ok(start + 19)
+}
+
 impl Caches {
     pub(in crate::cell_values) fn cleared(&self, sheet: usize, at: Reference) -> bool {
         self.entries.contains_key(&(sheet, at))
@@ -37,6 +57,18 @@ impl Caches {
 
     pub(in crate::cell_values) fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.tables.is_empty()
+    }
+
+    pub(in crate::cell_values) fn fits_in_place(&self) -> bool {
+        self.fixed.len() == self.entries.len() + self.tables.len()
+    }
+
+    pub(in crate::cell_values) fn offsets(&self) -> Vec<usize> {
+        self.fixed.clone()
+    }
+
+    pub(in crate::cell_values) fn into_fixed(self) -> Vec<usize> {
+        self.fixed
     }
 
     // Fixed-width writes retain the exact source offsets from the dependency
@@ -59,7 +91,8 @@ impl Caches {
         let limits = StreamSpliceLimits::default();
         let stream = &source.inner.workbook_stream;
         let path = &source.inner.workbook_path;
-        if self.fixed.len() == self.entries.len() + self.tables.len()
+        if !self.has_strings()
+            && self.fits_in_place()
             && self.fixed.len() + splices.len() <= limits.max_splices()
         {
             for &start in &self.fixed {
@@ -85,7 +118,7 @@ impl Caches {
             let value = splice.replacement();
             bytes[offset..offset + value.len()].copy_from_slice(value);
         }
-        if !self.clear_in_place(&mut bytes) {
+        if self.has_strings() || !self.clear_in_place(&mut bytes) {
             bytes = crate::cell_values::structural::apply(
                 bytes,
                 source,

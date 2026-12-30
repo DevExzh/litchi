@@ -2,12 +2,13 @@
 //! shift. Their semantic inverse also needs the old FormulaValue, calculation
 //! bit and any String records, since it normally just removes the inserted line.
 
+mod strings;
 mod writes;
 use super::*;
 use crate::cell_values::result_history;
 use crate::cell_values::{Snapshot, parse_reference, record_group};
 pub(crate) use writes::InputChange;
-pub(in crate::cell_values) use writes::formula_observer;
+pub(in crate::cell_values) use writes::{certify_cleared, formula_observer};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(in crate::cell_values) struct Caches {
@@ -16,6 +17,7 @@ pub(in crate::cell_values) struct Caches {
     entries: BTreeMap<(usize, Reference), Vec<u8>>,
     tables: Vec<(usize, Reference, bool)>,
     fixed: Vec<usize>,
+    strings: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]
@@ -45,6 +47,12 @@ pub(in crate::cell_values) fn updates<'a>(
         }
     })) {
         for (&(sheet, cell), bytes) in &caches.entries {
+            static CLEARED: [u8; 9] = [3, 0, 0, 0, 0, 0, 0xff, 0xff, 1];
+            let bytes = if bytes.is_empty() {
+                &CLEARED[..]
+            } else {
+                bytes
+            };
             updates.entry(sheet).or_default().cells.insert(cell, bytes);
         }
         for &(sheet, cell, flag) in &caches.tables {
@@ -355,12 +363,13 @@ impl Caches {
             let value = if !saved {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
                 save(&mut plan.inverse, key(to), &p[6..15], string);
-                if tab.is_none() && string.is_empty() {
+                if tab.is_none() {
                     plan.fixed.push(rec.start);
+                    if let Some(range) = results::string_records(records, i) {
+                        plan.strings.push(range);
+                    }
                 }
-                let mut value = results::empty().to_vec();
-                value.push(1);
-                value
+                Vec::new()
             } else {
                 let restored = restore_value(&mut input)?;
                 if !empty {
@@ -380,6 +389,7 @@ impl Caches {
         if !input.is_empty() {
             return Err(stale());
         }
+        plan.strings.sort_unstable_by_key(|r| r.start);
         Ok(plan)
     }
 }
@@ -489,4 +499,54 @@ fn numeric_writes_use_the_original_formula_offsets_without_rebuilding_rows() {
     let reader = changed.package().reader_ref().unwrap();
     assert!(reader.xls_worksheet(0).unwrap().data_tables()[1].always_calc());
     assert_eq!(ROW_PASSES.get(), 0);
+}
+
+#[test]
+fn clearing_a_text_result_carries_the_cell_index_and_relocates_later_fields() {
+    use std::sync::Arc;
+    let mut builder = crate::Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    let after = builder.add_worksheet("After").unwrap();
+    builder.write_number(data, 0, 0, 1.).unwrap();
+    builder.write_formula(data, 0, 1, "A1&1").unwrap();
+    builder.write_number(data, 1, 0, 7.).unwrap();
+    builder.write_number(after, 0, 0, 3.).unwrap();
+    let mut edit = builder.build().unwrap().edit().unwrap();
+    edit.set_value(
+        0,
+        Reference::new(0, 1).unwrap(),
+        Value::FormulaCache(crate::cell_values::FormulaCache::String("11".into())),
+    )
+    .unwrap();
+    let source = edit.commit().unwrap().into_package().cell_values().unwrap();
+    let mut edit = source.edit();
+    edit.set_number("Data".into(), Reference::new(0, 0).unwrap(), 2.)
+        .unwrap();
+    ROW_PASSES.set(0);
+    let changed = edit.commit().unwrap();
+    let current = changed.package();
+    assert_eq!(ROW_PASSES.get(), 0);
+    for (a, b) in source.inner.sheets.iter().zip(&current.inner.sheets) {
+        assert!(Arc::ptr_eq(&a.cell_index, &b.cell_index));
+    }
+    let mut edit = current.edit();
+    for (sheet, row) in [("Data", 1), ("After", 0)] {
+        edit.set_number(sheet.into(), Reference::new(row, 0).unwrap(), 9.)
+            .unwrap();
+    }
+    let next = edit.commit().unwrap();
+    let reopened = crate::Package::from_bytes(next.package().bytes())
+        .unwrap()
+        .cell_values()
+        .unwrap();
+    for (sheet, row) in [("Data", 1), ("After", 0)] {
+        let s = reopened.worksheet(sheet.into()).unwrap().unwrap();
+        assert_eq!(
+            s.cell(Reference::new(row, 0).unwrap())
+                .unwrap()
+                .unwrap()
+                .value(),
+            &Value::Number(9.)
+        );
+    }
 }

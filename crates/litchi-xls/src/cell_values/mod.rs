@@ -703,7 +703,12 @@ impl NumericTargetVerification<'_> {
         require_public_worksheet_coverage(workbook, &self.source.inner.sheets)?;
         require_unprotected_workbook(workbook)?;
         require_macro_free_workbook(workbook)?;
-        let _ = carry_fixed_numeric_inventory(self.source, target_workbook_stream, self.changes)?;
+        let _ = carry_fixed_numeric_inventory(
+            self.source,
+            target_workbook_stream,
+            self.changes,
+            Vec::new(),
+        )?;
         verify_public_numeric_readback(workbook, self.source, self.changes)
     }
 }
@@ -1062,11 +1067,18 @@ impl Snapshot {
         package: ObjectPackage,
         source_snapshot: &Self,
         changes: &[Change],
+        cleared: Vec<usize>,
+        carried: Option<Vec<SheetData>>,
     ) -> Result<Self> {
         let workbook_stream = package
             .stream_shared(&source_snapshot.inner.workbook_path)
             .ok_or_else(|| Error::InvalidData("selected XLS Workbook stream disappeared".into()))?;
-        let sheets = carry_fixed_numeric_inventory(source_snapshot, &workbook_stream, changes)?;
+        let sheets = match carried {
+            Some(sheets) => sheets,
+            None => {
+                carry_fixed_numeric_inventory(source_snapshot, &workbook_stream, changes, cleared)?
+            },
+        };
         let source = package.source_shared();
 
         // Keep the complete public reader as an independent validation owner.
@@ -4772,7 +4784,7 @@ impl Edit {
         if let Some(change) = self.tab_change {
             return commit_tab_change(self.source, *change);
         }
-        let caches = structural::Caches::for_writes(&self, None)?;
+        let mut caches = structural::Caches::for_writes(&self, None)?;
         self.finish_groups(&caches)?;
         let fixed_cells = self
             .changes
@@ -4855,8 +4867,8 @@ impl Edit {
         // A fixed numeric commit carries the source inventory and may only
         // change the number fields. Other edits can relocate the SST now
         // that the fixed fields have been written at their source offsets.
-        let fixed_numeric = fixed_cells != 0
-            && caches.is_empty()
+        let mut fixed_numeric = fixed_cells != 0
+            && caches.fits_in_place()
             && self.structural_changes.is_empty()
             && self.resource_changes.is_empty()
             && layout.is_empty()
@@ -4883,12 +4895,33 @@ impl Edit {
                     .map(|entry| entry.cell.storage);
                 before == Some(Storage::LabelSst) || change.storage == Storage::LabelSst
             });
+        let mut carried = None;
+        if fixed_numeric && caches.has_strings() {
+            caches.clear_in_place(&mut workbook_bytes);
+            let mut sheets = carry_fixed_numeric_inventory(
+                &self.source,
+                &workbook_bytes,
+                &self.changes,
+                caches.offsets(),
+            )?;
+            if caches
+                .compact(&self.source, &mut workbook_bytes, &mut sheets)
+                .is_some()
+            {
+                carried = Some(sheets);
+            } else {
+                fixed_numeric = false;
+            }
+        }
         if !self.structural_changes.is_empty()
             || !self.resource_changes.is_empty()
             || !layout.is_empty()
             || fixed_sst_change
-            || (!caches.is_empty()
-                && (repaired.is_some() || !caches.clear_in_place(&mut workbook_bytes)))
+            || (carried.is_none()
+                && !caches.is_empty()
+                && (repaired.is_some()
+                    || caches.has_strings()
+                    || !caches.clear_in_place(&mut workbook_bytes)))
         {
             workbook_bytes = structural::apply(
                 workbook_bytes,
@@ -4970,6 +5003,17 @@ impl Edit {
             return Err(Error::Signed);
         }
 
+        // Only a moved line is compared with its saved results below.
+        let cleared = if self.structural_changes.iter().any(|change| {
+            matches!(
+                change,
+                StructuralChange::Rows { .. } | StructuralChange::Columns { .. }
+            )
+        }) {
+            Vec::new()
+        } else {
+            std::mem::take(&mut caches).into_fixed()
+        };
         let workbook: Arc<[u8]> = Arc::from(workbook_bytes);
         // Candidate admission must retain both profiles accepted by the
         // immutable source owner.  The CFB profile is part of the source
@@ -4986,7 +5030,13 @@ impl Edit {
         editor.put_stream_shared(&self.source.inner.workbook_path, workbook)?;
         let package = editor.commit()?.into_package();
         let snapshot = if fixed_numeric {
-            Snapshot::from_fixed_numeric_package_editor(package, &self.source, &self.changes)?
+            Snapshot::from_fixed_numeric_package_editor(
+                package,
+                &self.source,
+                &self.changes,
+                cleared,
+                carried,
+            )?
         } else {
             Snapshot::open_package(package, None, self.source.inner.external_link_limits)?
         };
@@ -9233,6 +9283,7 @@ fn parse_worksheet(
     if !found_eof {
         return Err(Error::Eof("worksheet EOF"));
     }
+    entries.shrink_to_fit();
     Ok(entries)
 }
 
@@ -9757,6 +9808,7 @@ fn carry_fixed_numeric_inventory(
     snapshot: &Snapshot,
     workbook: &[u8],
     changes: &[Change],
+    mut cleared: Vec<usize>,
 ) -> Result<Vec<SheetData>> {
     if snapshot.inner.workbook_stream.len() != workbook.len() {
         return Err(Error::refused(
@@ -9830,11 +9882,15 @@ fn carry_fixed_numeric_inventory(
             change: change_index,
         });
     }
-    fields.sort_unstable_by_key(|field| field.start);
-
     let source = snapshot.inner.workbook_stream.as_ref();
+    cleared.sort_unstable();
+    fields.sort_unstable_by_key(|field| field.start);
     let mut cursor = 0;
+    let mut results = cleared.iter().copied().peekable();
     for field in &fields {
+        while let Some(start) = results.next_if(|&start| start < field.start) {
+            cursor = structural::certify_cleared(source, workbook, start, cursor)?;
+        }
         if field.start < cursor {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
@@ -9851,6 +9907,9 @@ fn carry_fixed_numeric_inventory(
         }
         cursor = field.end;
     }
+    for start in results {
+        cursor = structural::certify_cleared(source, workbook, start, cursor)?;
+    }
     if source.get(cursor..) != workbook.get(cursor..) {
         return Err(Error::refused(
             RefusalKind::UnsupportedOperation,
@@ -9860,6 +9919,29 @@ fn carry_fixed_numeric_inventory(
     }
 
     let mut sheets = snapshot.inner.sheets.clone();
+    for data in &mut sheets {
+        let (Some(first), Some(last)) = (data.entries.first(), data.entries.last()) else {
+            continue;
+        };
+        let from = cleared.partition_point(|&start| start < first.kind_offset);
+        let to = cleared.partition_point(|&start| start <= last.kind_offset);
+        if from == to {
+            continue;
+        }
+        let mut pending = cleared[from..to].iter().peekable();
+        for entry in Arc::make_mut(&mut data.entries) {
+            while pending
+                .next_if(|&&start| start < entry.kind_offset)
+                .is_some()
+            {}
+            if pending
+                .next_if(|&&start| start == entry.kind_offset)
+                .is_some()
+            {
+                entry.cell.value = Value::FormulaCache(FormulaCache::Empty);
+            }
+        }
+    }
     for field in fields {
         let change = &changes[field.change];
         let entries = Arc::make_mut(&mut sheets[change.sheet].entries);
