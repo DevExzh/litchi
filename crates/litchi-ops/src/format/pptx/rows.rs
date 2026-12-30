@@ -719,13 +719,7 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let resolved = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = resolved.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "tables require a slide parent",
-            ));
-        };
-        let slide = slide.position as usize;
+        let owner = super::node::TreeContainer::drawing_parent(resolved.item())?;
         drop(resolved);
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
@@ -778,9 +772,7 @@ impl Pptx {
             frame[2].unwrap_or(TABLE_WIDTH),
             frame[3].unwrap_or(TABLE_ROW_HEIGHT.saturating_mul(row_count as i64)),
         );
-        let scene = self
-            .slide_scene(slide)?
-            .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
+        let scene = owner.scene(self)?;
         let ordinal = scene
             .roots()
             .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Table))
@@ -790,6 +782,7 @@ impl Pptx {
             .get_or_insert_with(|| format!("Table {}", ordinal + 1));
         let source = self.editable_owner()?;
         let mut edit = self.native_edit(&source, limits)?;
+        let slide = owner.select(&mut edit)?;
         let id = edit.add_table(slide, &cells, bounds)?;
         let (position, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Table)?;
@@ -807,13 +800,7 @@ impl Pptx {
                 .max_staged_bytes(),
         )?;
         let commit = self.commit_native(source, edit)?;
-        let path = Path::parse(&format!(
-            "/slide[{}]/table[{}]",
-            slide + 1,
-            ordinal.get() + 1
-        ))
-        .map(Path::into_owned)
-        .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
+        let path = owner.drawing("table", ordinal)?;
         commit
             .after
             .verify_inserted_drawing(&path, Kind::Table, id, 0)?;
