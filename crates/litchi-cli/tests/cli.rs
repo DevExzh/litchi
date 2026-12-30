@@ -22,6 +22,8 @@ mod docx_review;
 mod docx_shapes;
 #[path = "cli/merge_onto_template.rs"]
 mod merge_onto_template;
+#[path = "cli/metadata.rs"]
+mod metadata;
 #[path = "cli/odp.rs"]
 mod odp;
 #[path = "cli/ppt_chart.rs"]
@@ -597,7 +599,10 @@ fn markdown_places_rtf_pictures_in_outer_and_nested_cells() {
     let md = expect(0, ["markdown", arg(&file)]).stdout;
     let (body, trailing) = md.split_once("|----------|----------|").unwrap();
     assert!(!body.contains("!["), "{md}");
-    assert_eq!(trailing.trim(), "![](<data:image/png;base64,iVBORwE=>)");
+    assert_eq!(
+        trailing.trim(),
+        "![](<data:image/png;base64,iVBORwE=>)\n\nafter"
+    );
 }
 
 #[test]

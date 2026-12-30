@@ -3083,11 +3083,6 @@ fn splice(
                 if index + 1 == items.len() && cut.unterminated_last {
                     output.extend_from_slice(br"\par");
                 }
-                if let Operation::RestoreParagraph { position, .. } = operation
-                    && insert::needs_table_break(package, *position, text)
-                {
-                    output.extend_from_slice(br"{\pard\par }");
-                }
                 // A group scopes the new paragraph's reset properties, so
                 // the blocks after it keep the state they had.
                 output.extend_from_slice(br"{\pard\plain ");

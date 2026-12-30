@@ -269,6 +269,11 @@ impl Serialize for FormatOut<'_, '_, '_> {
             }
             map.serialize_entry(prop.key(), &prop)
         })?;
+        if let Node::Metadata(node) = self.node {
+            for (key, value) in node.custom_properties() {
+                map.serialize_entry(key, value)?;
+            }
+        }
         map.end()
     }
 }
