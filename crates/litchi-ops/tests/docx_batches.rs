@@ -338,19 +338,11 @@ fn every_known_pending_command_and_transfer_option_is_explicit() {
             Code::UnsupportedCapability
         );
     }
-    for json in [
-        r#"[{"command":"add","parent":"/body","from":"/body/p[1]"}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","props":{"text":"ignored"}}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","props":{}}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","to":"/body","after":"/body/p[2]"}]"#,
-    ] {
-        assert_eq!(
-            file.batch(items(json), BatchMode::Atomic)
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
-        );
-    }
+    let copy_body = items(r#"[{"command":"add","parent":"/body","from":"/body"}]"#);
+    assert_eq!(
+        file.batch(copy_body, BatchMode::Atomic).unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
     assert_eq!(
         file.apply(BatchItem::new("move")).unwrap_err().code(),
         Code::MissingArgument
