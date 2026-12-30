@@ -361,3 +361,21 @@ fn a_shorter_section_representation_retains_its_boundary() {
         300
     );
 }
+
+#[test]
+fn promoted_paragraphs_cannot_retarget_later_fields_or_notes() {
+    let file = source(
+        r#"<text:section><text:p>lifted</text:p></text:section>
+        <text:p>info<text:page-number>7</text:page-number>end</text:p>
+        <text:p>host<text:note text:note-class="footnote"><text:note-body><text:section text:name="Note"><text:p>inside</text:p></text:section></text:note-body></text:note></text:p>"#,
+        "",
+    );
+    check(&file, |copy| {
+        assert_eq!(text(copy, "/body/p[1]"), "lifted");
+        assert_eq!(text(copy, "/body/p[2]"), "info7end");
+        assert_eq!(
+            text(copy, "/body/p[3]/footnote[1]/section[1]/p[1]"),
+            "inside"
+        );
+    });
+}

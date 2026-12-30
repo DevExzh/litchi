@@ -67,7 +67,7 @@ impl Blocks {
 }
 
 pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) -> Result<()> {
-    let pending = std::mem::take(&mut out.marks.blocks.pending);
+    let mut pending = std::mem::take(&mut out.marks.blocks.pending);
     if pending.is_empty() {
         return Ok(());
     }
@@ -80,8 +80,20 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
     out.marks.blocks.writing = true;
     let mut parents = std::collections::HashMap::<String, Blocks>::new();
     let mut compact = false;
-    let mut queue = pending.into_iter();
-    while let Some(extra) = queue.next() {
+    // Complete required paragraphs before adding new siblings that could
+    // shift them. A table promoted from a section can also shift a cell's
+    // path, so finish the cells before inserting blocks in the body.
+    let body: Vec<_> = pending
+        .extract_if(
+            ..,
+            |e| matches!(e, Extra::Block{parent,..} if parent == "/body"),
+        )
+        .collect();
+    let cells: Vec<_> = pending
+        .extract_if(.., |e| matches!(e, Extra::Block { .. }))
+        .collect();
+    let count = pending.len() + cells.len() + body.len();
+    for (index, extra) in pending.into_iter().chain(cells).chain(body).enumerate() {
         if !room || out.items.len() >= limit {
             skipped(out, &extra, source)?;
             continue;
@@ -155,7 +167,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
         if safe
             && out.items.len() <= limit
             && next.take(&out.items[start..])
-            && (section.is_none() || !compact && next.reserves(queue.len()))
+            && (section.is_none() || !compact && next.reserves(count - index - 1))
         {
             budget = next;
             continue;
