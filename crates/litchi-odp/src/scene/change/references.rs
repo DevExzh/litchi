@@ -28,6 +28,16 @@ fn notice(out: &mut Vec<&'static str>, value: &'static str) {
     }
 }
 
+/// An open element of the part.
+struct Open {
+    mark: usize,
+    unwrap: bool,
+    opening: Range<usize>,
+    /// Whether children were deleted, and whether any stays.
+    dropped: bool,
+    kept: bool,
+}
+
 impl<'a> Planner<'a> {
     pub(super) fn repair(
         &mut self,
@@ -133,7 +143,7 @@ impl<'a> Planner<'a> {
     ) -> Result<()> {
         let mut reader = Reader::from_str(self.xml);
         let mut scope = Bindings::default();
-        let mut stack = Vec::new();
+        let mut stack: Vec<Open> = Vec::new();
         let mut removed = deleted.iter().peekable();
         let mut selected = None;
         loop {
@@ -143,11 +153,28 @@ impl<'a> Planner<'a> {
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(t) | Event::Empty(t) => t,
-                Event::End(_) => {
-                    if let Some((mark, unwrap)) = stack.pop() {
-                        scope.0.truncate(mark);
-                        if unwrap {
+                Event::End(tag) => {
+                    if let Some(open) = stack.pop() {
+                        // An animation group without effects is invalid:
+                        // PowerPoint then drops every effect of the slide.
+                        let hollow = open.dropped
+                            && !open.kept
+                            && tag.name().prefix().is_some_and(|p| {
+                                std::str::from_utf8(p.as_ref())
+                                    .is_ok_and(|p| scope.uri(p) == Some(ANIMNS))
+                            });
+                        if hollow {
+                            // Remove just the wrapper tags. Producer comments
+                            // between the deleted effects keep their bytes.
+                            self.push(open.opening, Fragment::Delete);
                             self.push(start..end, Fragment::Delete);
+                        } else if open.unwrap {
+                            self.push(start..end, Fragment::Delete);
+                        }
+                        scope.0.truncate(open.mark);
+                        if let Some(parent) = stack.last_mut() {
+                            parent.dropped |= hollow;
+                            parent.kept |= !hollow;
                         }
                     }
                     continue;
@@ -333,8 +360,18 @@ impl<'a> Planner<'a> {
             }
             if empty || drop_element {
                 scope.0.truncate(mark);
+                if let Some(parent) = stack.last_mut() {
+                    parent.dropped |= drop_element;
+                    parent.kept |= !drop_element;
+                }
             } else {
-                stack.push((mark, unwrap));
+                stack.push(Open {
+                    mark,
+                    unwrap,
+                    opening: start..end,
+                    dropped: false,
+                    kept: false,
+                });
             }
         }
         Ok(())
