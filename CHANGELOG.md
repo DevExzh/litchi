@@ -980,7 +980,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX and XLSB edits keep unrelated formula results and ask Excel to recalculate outdated ones on open.
+- XLSX and XLSB edits clear affected formula results, keep unrelated results and ask Excel to recalculate on open.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
 - DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
 - PPTX single commands and batches can remove pictures, charts, SmartArt and embedded files without disturbing adjacent equations, embedded objects, zooms or shared media.
