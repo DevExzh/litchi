@@ -15,7 +15,9 @@
 //!   bucket offsets (2.4.107) that move with the rewritten globals.
 //!
 //! Sheet references retain their XTI slots, including deleted references.
+//! A surviving formula can still use a name scoped to the removed sheet.
 
+mod names;
 mod ranges;
 pub(super) use ranges::Movement;
 
@@ -307,6 +309,13 @@ pub(super) fn rewrite(
     let repaired = crate::sheet_features::repair_legacy_index(workbook);
     let workbook = repaired.as_deref().unwrap_or(workbook);
     let (globals_end, tabs) = parse(workbook)?;
+    let mut workbook = std::borrow::Cow::Borrowed(workbook);
+    let removed = if let TabChangeKind::Remove { position, .. } = kind {
+        names::detach(&mut workbook, &tabs, *position)?
+    } else {
+        Vec::new()
+    };
+    let workbook = workbook.as_ref();
     let old_count = tabs.len();
     let mut plan: Vec<Planned<'_>> = Vec::new();
     plan.try_reserve_exact(old_count + 1)
@@ -432,11 +441,22 @@ pub(super) fn rewrite(
     let mut sst_shift: Option<(usize, usize)> = None;
     let mut ext_sst_output = None;
     let internal_books = internal_sup_books(globals, &records)?;
+    let mut label = 0;
+    let mut omit = false;
     let movement = match kind {
         TabChangeKind::Reorder { movement, .. } => movement,
         _ => &mut movement,
     };
     for (ordinal, record) in records.iter().enumerate() {
+        if record.kind == LBL {
+            label += 1;
+            omit = removed.get(label).copied().unwrap_or(false);
+        } else if omit && !crate::sheet_features::edit::name_companion(record.kind) {
+            omit = false;
+        }
+        if omit {
+            continue;
+        }
         let original = &globals[record.start..record.end];
         let payload = record.payload(globals)?;
         let followed_by_continue = records
@@ -697,17 +717,11 @@ fn remap_lbl(payload: &mut [u8], old_to_new: &[Option<usize>]) -> Result<()> {
     }
     let new = old_to_new
         .get(scope - 1)
-        .copied()
-        .flatten()
-        .ok_or_else(|| {
-            Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit cells",
-                "the removed tab owns a sheet-scoped name",
-            )
-        })?;
-    let scope = u16::try_from(new + 1)
-        .map_err(|_error| Error::InvalidData("Lbl tab scope exceeds u16".into()))?;
+        .ok_or_else(|| Error::InvalidData("Lbl tab scope is out of range".into()))?;
+    // Unused local names were omitted. A local name that still has
+    // readers becomes a workbook name, retaining its original formula.
+    let scope = u16::try_from(new.map_or(0, |i| i + 1))
+        .map_err(|_| Error::InvalidData("Lbl tab scope exceeds u16".into()))?;
     payload[8..10].copy_from_slice(&scope.to_le_bytes());
     Ok(())
 }

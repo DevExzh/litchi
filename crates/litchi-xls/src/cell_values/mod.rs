@@ -4336,7 +4336,8 @@ impl Edit {
 
     /// Removes a worksheet tab and its complete substream.
     ///
-    /// Internal sheet references become #REF!. When the active tab is removed the
+    /// Internal sheet references become #REF! and hyperlinks keep their
+    /// destinations. When the active tab is removed the
     /// first remaining visible tab becomes active and selected.
     ///
     /// ```
@@ -4441,15 +4442,6 @@ impl Edit {
             stream = &cleared;
         }
         let mut workbook = tabs::rewrite(stream, &mut kind, template)?;
-        if let tabs::TabChangeKind::Remove { name, .. } = &kind {
-            crate::sheet_features::edit::sheet_links(
-                &mut workbook,
-                &self.source.raw_record_limits()?,
-                name,
-                None,
-                &mut LinkSpellings::default(),
-            )?;
-        }
         if let tabs::TabChangeKind::Remove { position, .. } = &kind {
             structural::discard::strings(&self.source, *position, &mut workbook)?;
         }

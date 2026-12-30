@@ -2017,7 +2017,7 @@ fn rename_sheet(
         workbook,
         &source.raw_record_limits()?,
         before,
-        Some(after),
+        after,
         links,
     )
 }
@@ -6997,7 +6997,7 @@ mod tests {
     }
 }
 
-mod name_refs;
+pub(super) mod name_refs;
 pub(crate) use name_refs::references_name_from;
 pub(crate) mod gutters;
 mod rules;

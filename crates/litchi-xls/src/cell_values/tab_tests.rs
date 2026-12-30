@@ -273,7 +273,7 @@ fn removal_keeps_shared_strings_and_remaps_later_slots_across_continue_records()
 }
 
 #[test]
-fn remove_refuses_the_last_tab_and_referenced_tabs() {
+fn removal_requires_a_tab_and_drops_unreferenced_local_names() {
     let source = Snapshot::from_bytes(
         crate::Package::new().unwrap().to_bytes().unwrap(),
         Limits::default(),
@@ -289,15 +289,19 @@ fn remove_refuses_the_last_tab_and_referenced_tabs() {
     let source =
         Snapshot::from_bytes(fixture("SimpleWithPrintArea.xls"), Limits::default()).unwrap();
     let mut edit = source.edit();
-    let refusal = edit.remove_sheet(Selector::Name("Sheet1"));
+    edit.remove_sheet(Selector::Name("Sheet1")).unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(names(&target), ["Sheet2", "Sheet3"]);
     assert!(
-        matches!(
-            refusal,
-            Err(Error::Refused(_) | Error::PatchConflict { .. } | Error::Internal(_))
-        ),
-        "{refusal:?}"
+        Reader::new(Cursor::new(target.bytes().to_vec()))
+            .unwrap()
+            .defined_names()
+            .is_empty()
     );
-    assert!(edit.tab_change.is_none());
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
     // Sheet2 is unreferenced; the name keeps its scope and target.
     let mut edit = source.edit();
     edit.remove_sheet(Selector::Name("Sheet2")).unwrap();
