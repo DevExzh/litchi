@@ -927,8 +927,9 @@ ODT replies as separate comments and discards the resolved state on save.
 
 Add a `picture` to a paragraph in the body, a table cell, a header, a footer
 or a note. Supply `src` as a file path or a base64 `data:` URI. PNG, JPEG
-and TIFF keep their encoding. Litchi stores 32-bit and top-down BMPs as
-PNG, and other BMPs as DIBs. A GIF contributes its first frame as PNG.
+and TIFF keep their encoding. Litchi embeds a bottom-up BMP with a 40-byte
+header and at most 24 bits per pixel as a DIB. It converts other BMPs and
+the first frame of a GIF to PNG so Word can display them.
 
 ```sh
 litchi add report.doc '/header[1]/p[1]' --type picture --prop src=logo.png --prop width=3cm --prop alt="Company logo"

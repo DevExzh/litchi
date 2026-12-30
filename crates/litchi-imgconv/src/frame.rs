@@ -1,5 +1,6 @@
 //! Frame checks and preparation of embedded raster pictures.
 
+mod bmp;
 mod jpeg;
 
 fn gif(data: &[u8]) -> bool {
@@ -79,9 +80,9 @@ fn gif_end(data: &[u8]) -> Option<()> {
 }
 
 /// Prepare a bitmap for an OfficeArt host. PNG and JPEG retain their
-/// encoding. A 32-bit or top-down DIB and the first frame of a GIF become
-/// PNG. Other BMP files lose their file header. PNG rows and TIFF strips
-/// must decode under the image limits.
+/// encoding. Word keeps bottom-up DIBs with a 40-byte header and at most
+/// 24 bits per pixel. Other BMPs and the first GIF frame become PNG.
+/// PNG rows and TIFF strips must decode under the image limits.
 /// Returns `None` for an unreadable image or a limit violation.
 #[must_use]
 pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
@@ -99,25 +100,7 @@ pub fn office_bitmap(data: &[u8], maximum: usize) -> Option<std::borrow::Cow<'_,
     } else if data.starts_with(b"\xff\xd8") {
         return (dimensions(data).is_some() && complete(data)).then_some(Cow::Borrowed(data));
     } else {
-        let bare = if data.starts_with(b"BM") {
-            data.get(14..)?
-        } else {
-            data
-        };
-        let dib = crate::dib::Dib::parse(bare, Default::default()).ok()?;
-        if bare.len() != data.len() {
-            let offset = u32::from_le_bytes(data.get(10..14)?.try_into().ok()?) as usize;
-            if offset != 14 + dib.bitmap_info().len() {
-                return None;
-            }
-        }
-        // Word loads these DIBs but draws an empty inline frame. The DIB
-        // decoder honours explicit alpha masks and ignores BI_RGB padding.
-        if dib.info().bit_count == 32 || dib.info().top_down {
-            let image = dib.to_dynamic_image().ok()?;
-            return as_png(&image, maximum);
-        }
-        return Some(Cow::Borrowed(bare));
+        return bmp::prepare(data, maximum);
     };
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
     let mut bound = image::Limits::default();
