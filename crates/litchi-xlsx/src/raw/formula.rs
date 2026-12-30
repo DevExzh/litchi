@@ -399,6 +399,35 @@ fn bracket_end(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
+/// A deleted sheet is a complete error operand. A sheet that still exists
+/// may qualify an error, and a colon may join it to another range endpoint.
+pub(crate) fn has_invalid_deleted_reference(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => at = quoted_string_end(bytes, at),
+            b'\'' => at = quoted_sheet_prefix_end(bytes, at).unwrap_or(bytes.len()),
+            b'[' => at = bracket_end(bytes, at),
+            b'#' if bytes[at..]
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"#REF!")) =>
+            {
+                at += 5;
+                if bytes[at..]
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b"#REF!"))
+                    || parse_reference_body(text, at).is_some()
+                {
+                    return true;
+                }
+            },
+            _ => at += 1,
+        }
+    }
+    false
+}
+
 fn parse_reference(formula: &str, start: usize) -> Option<ParsedReference<'_>> {
     let bytes = formula.as_bytes();
     if start != 0 && is_identifier_byte(bytes[start - 1]) {

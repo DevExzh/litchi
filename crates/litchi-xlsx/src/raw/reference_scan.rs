@@ -72,6 +72,19 @@ struct Frame {
 /// Scan one XML part without retaining its payload or allocating on the
 /// ordinary no-formula path.
 pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> {
+    scan_xml(content, sheets, &mut |_| {})
+}
+
+/// Visit the same modeled formula carriers without checking sheet dependencies.
+pub(crate) fn visit_formulas(content: &[u8], visit: &mut dyn FnMut(&str)) -> Result<()> {
+    scan_xml(content, &[], visit).map(|_| ())
+}
+
+fn scan_xml(
+    content: &[u8],
+    sheets: &[Sheet<'_>],
+    visit: &mut dyn FnMut(&str),
+) -> Result<Option<Hit>> {
     let mut reader = NsReader::from_reader(content);
     let mut stack = Vec::<Frame>::new();
     let mut captured_text_bytes = 0usize;
@@ -96,8 +109,10 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                 }
                 let alternate = stack.last().is_some_and(|frame| frame.alternate)
                     || is_mce_name(&namespace, &element, b"AlternateContent");
-                if let Some(dependency) =
-                    scan_attributes(&element, decoder, &resolver, &namespace, alternate, sheets)?
+                if !sheets.is_empty()
+                    && let Some(dependency) = scan_attributes(
+                        &element, decoder, &resolver, &namespace, alternate, sheets,
+                    )?
                 {
                     return Ok(Some(dependency));
                 }
@@ -114,8 +129,10 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                 }
                 let alternate = stack.last().is_some_and(|frame| frame.alternate)
                     || is_mce_name(&namespace, &element, b"AlternateContent");
-                if let Some(dependency) =
-                    scan_attributes(&element, decoder, &resolver, &namespace, alternate, sheets)?
+                if !sheets.is_empty()
+                    && let Some(dependency) = scan_attributes(
+                        &element, decoder, &resolver, &namespace, alternate, sheets,
+                    )?
                 {
                     return Ok(Some(dependency));
                 }
@@ -156,6 +173,9 @@ pub(crate) fn scan(content: &[u8], sheets: &[Sheet<'_>]) -> Result<Option<Hit>> 
                 captured_text_bytes = captured_text_bytes
                     .checked_sub(frame.text.len())
                     .ok_or_else(|| invalid("sheet-dependency text budget underflow"))?;
+                if frame.mode == Mode::Formula && !frame.alternate {
+                    visit(&frame.text);
+                }
                 if frame.mode != Mode::Other {
                     for (target, sheet) in sheets.iter().enumerate() {
                         if formula::depends_on_sheet(
