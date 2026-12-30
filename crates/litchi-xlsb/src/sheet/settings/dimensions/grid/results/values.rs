@@ -435,8 +435,13 @@ fn stretch(
     else {
         return false;
     };
-    target[1] = target[0].saturating_add(source[1].saturating_sub(source[0]));
-    target[3] = target[2].saturating_add(source[3].saturating_sub(source[2]));
+    [target[1], target[3]] = litchi_core::sheet::shift::result_end(
+        [target[0], target[2]],
+        [
+            source[1].saturating_sub(source[0]),
+            source[3].saturating_sub(source[2]),
+        ],
+    );
     target[1] < litchi_sheet::ROWS && target[3] < litchi_sheet::COLUMNS
 }
 
@@ -482,16 +487,21 @@ fn offset(graph: &mut Graph, prior: &[(Token, std::ops::Range<usize>)], count: u
         }
     }
     let [dr, dc, h, w] = args;
-    let (top, left) = (area[0].saturating_add(dr), area[2].saturating_add(dc));
-    if h == 0
-        || w == 0
-        || top.saturating_add(h) > litchi_sheet::ROWS
-        || left.saturating_add(w) > litchi_sheet::COLUMNS
-    {
+    let (Ok(dr), Ok(dc)) = (i32::try_from(dr), i32::try_from(dc)) else {
         return false;
-    }
+    };
+    let Some(range) =
+        litchi_sheet::formula::results::displaced([area[0], area[2]], [dr, dc], [h, w])
+    else {
+        return false;
+    };
     if let Some((_, _, target)) = graph.areas.last_mut() {
-        *target = [top, top + h - 1, left, left + w - 1];
+        *target = [
+            range.start().row().get(),
+            range.end().0 - 1,
+            range.start().column().get(),
+            range.end().1 - 1,
+        ];
     }
     true
 }

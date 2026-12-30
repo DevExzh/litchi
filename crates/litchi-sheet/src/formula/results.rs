@@ -3,7 +3,7 @@
 
 mod inputs;
 use crate::{Cell, Rect};
-pub use inputs::{Event, Sources, date_sensitive};
+pub use inputs::{Event, Sources, date_sensitive, displaced};
 use litchi_core::sheet::shift::readers::{Area, Readers};
 use std::collections::{HashMap, HashSet};
 

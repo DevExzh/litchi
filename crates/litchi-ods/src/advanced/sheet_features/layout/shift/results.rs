@@ -7,7 +7,7 @@ pub(crate) use changes::{Input, independent, refresh, stable_tabs};
 use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
 use crate::codec::formula::pieces::pieces;
 use litchi_core::sheet::shift::readers::{Area, Readers};
-use litchi_core::sheet::shift::{Sensitivity, sensitivity};
+use litchi_core::sheet::shift::{self, Sensitivity, sensitivity};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -440,14 +440,10 @@ impl Results<'_> {
                 {
                     let function = token.to_ascii_uppercase();
                     let short_name = function.rsplit('.').next();
-                    lookup = match short_name {
-                        Some("LOOKUP") => Some(Lookup::default()),
-                        Some("SUMIF" | "AVERAGEIF") => Some(Lookup {
-                            conditional: true,
-                            ..Lookup::default()
-                        }),
-                        _ => None,
-                    };
+                    lookup = short_name.and_then(shift::search_range).map(|arg| Lookup {
+                        conditional: arg == 0,
+                        ..Lookup::default()
+                    });
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
                     if matches!(scan, Scan::Sheets)
@@ -617,7 +613,7 @@ impl Results<'_> {
                             && change.rows().is_none()
                             && let Some(size) = lookup.search
                         {
-                            area.hi = [0, 1].map(|d| area.lo[d] + size[d]);
+                            area.hi = shift::result_end(area.lo, size);
                             lookup.result = Some(size);
                         }
                     }

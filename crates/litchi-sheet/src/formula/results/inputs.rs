@@ -5,7 +5,7 @@ use super::{Dependencies, Key, overlaps};
 use crate::Rect;
 use crate::formula::{BinaryOp, Expr, Function, SheetScope, Target, UnaryOp, text};
 use crate::names::NameScope;
-use litchi_core::sheet::shift::{Sensitivity, sensitivity};
+use litchi_core::sheet::shift::{self, Sensitivity, sensitivity};
 
 /// Workbook bindings, borrowed for one transaction.
 pub trait Sources {
@@ -312,34 +312,34 @@ impl Scan<'_> {
                         "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" | "INFO" => {
                             return true;
                         },
-                        "SUMIF" | "AVERAGEIF"
-                            if args.len() == 3
+                        _ if args.len() == 3
+                            && let Some(search) = shift::search_range(name) =>
+                        {
+                            if search == 0
                                 && matches!(
                                     self.event,
                                     Event::Values | Event::Sheets { rewrites: false }
                                 )
-                                && let Some(((_, criteria), (tab, result))) = self
-                                    .fixed(&args[0], named)
-                                    .zip(self.fixed(&args[2], named)) =>
-                        {
-                            // Excel sizes the sum range from the criteria range,
-                            // even if only its upper-left cell is written.
-                            let row = result.start().row().get();
-                            let col = result.start().column().get();
-                            let Ok(target) =
-                                Rect::at(row, col, row + criteria.rows(), col + criteria.columns())
-                            else {
+                                && let Some(((_, criteria), (tab, result))) =
+                                    self.fixed(&args[0], named).zip(self.fixed(&args[2], named))
+                            {
+                                let start = result.start();
+                                let Some(target) = displaced(
+                                    [start.row().get(), start.column().get()],
+                                    [0, 0],
+                                    [criteria.rows(), criteria.columns()],
+                                ) else {
+                                    return true;
+                                };
+                                return self.reference(tab, target, Usage::Value)
+                                    || args[..2]
+                                        .iter()
+                                        .any(|a| self.visit(a, scope, Usage::Value, depth, named));
+                            }
+                            if implied_range(&args[search], &args[2]) {
                                 return true;
-                            };
-                            return self.reference(tab, target, Usage::Value)
-                                || args[..2]
-                                    .iter()
-                                    .any(|a| self.visit(a, scope, Usage::Value, depth, named));
-                        },
-                        "SUMIF" | "AVERAGEIF" | "LOOKUP"
-                            if args.len() == 3 && implied_range(&args[0], &args[2]) =>
-                        {
-                            return true;
+                            }
+                            Usage::Value
                         },
                         _ => {
                             if matches!(self.event, Event::DateSystem)
@@ -503,27 +503,51 @@ impl Scan<'_> {
     }
 
     fn offset(&self, args: &[Expr], named: bool) -> Option<(usize, Rect)> {
-        let [base @ Expr::Reference(_), dr, dc, rest @ ..] = args else {
+        let [base, dr, dc, rest @ ..] = args else {
             return None;
         };
-        let (sheet, base) = self.fixed(base, named)?;
-        let row = base.start().row().get().checked_add_signed(integer(dr)?)?;
-        let col = base
-            .start()
-            .column()
-            .get()
-            .checked_add_signed(integer(dc)?)?;
+        let (sheet, base) = match base {
+            Expr::Name(n) => {
+                let mut scope = NameScope::Sheet(self.owner.0);
+                let mut name = n;
+                let mut definition;
+                // A chain of aliases can stand for one absolute reference.
+                let mut left = 32;
+                loop {
+                    if left == 0 {
+                        return None;
+                    }
+                    left -= 1;
+                    let global = match &name.scope {
+                        SheetScope::Local => true,
+                        SheetScope::Sheet(s) => {
+                            scope = NameScope::Sheet(self.source.sheet(s)?);
+                            false
+                        },
+                        _ => return None,
+                    };
+                    let (home, body) = self.source.definition(scope, &name.name, global)?;
+                    scope = home;
+                    definition = text::parse(body).ok()?;
+                    match &definition {
+                        Expr::Name(next) => name = next,
+                        direct @ Expr::Reference(_) => break self.fixed(direct, true)?,
+                        _ => return None,
+                    }
+                }
+            },
+            Expr::Reference(_) => self.fixed(base, named)?,
+            _ => return None,
+        };
         let size = |i, default| match rest.get(i) {
             None | Some(Expr::Missing) => Some(default),
             Some(v) => u32::try_from(integer(v)?).ok(),
         };
-        let target = Rect::at(
-            row,
-            col,
-            row.checked_add(size(0, base.rows())?)?,
-            col.checked_add(size(1, base.columns())?)?,
-        )
-        .ok()?;
+        let target = displaced(
+            [base.start().row().get(), base.start().column().get()],
+            [integer(dr)?, integer(dc)?],
+            [size(0, base.rows())?, size(1, base.columns())?],
+        )?;
         let translated = self.event.translation(sheet, base)?;
         (self.event.translation(sheet, target) == Some(translated)).then_some((sheet, target))
     }
@@ -607,4 +631,20 @@ fn arithmetic(formula: &str) -> Option<crate::Cell> {
         return None;
     }
     crate::Cell::from_a1(address).ok()
+}
+
+/// OFFSET and conditional sums project a rectangle from the top-left cell.
+pub fn displaced(origin: [u32; 2], delta: [i32; 2], size: [u32; 2]) -> Option<Rect> {
+    let start = [
+        origin[0].checked_add_signed(delta[0])?,
+        origin[1].checked_add_signed(delta[1])?,
+    ];
+    let end = shift::result_end(start, [size[0].checked_sub(1)?, size[1].checked_sub(1)?]);
+    Rect::at(
+        start[0],
+        start[1],
+        end[0].checked_add(1)?,
+        end[1].checked_add(1)?,
+    )
+    .ok()
 }

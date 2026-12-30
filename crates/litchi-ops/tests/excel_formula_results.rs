@@ -558,3 +558,6 @@ fn adding_a_sheet_keeps_unmodified_formula_text() {
 
 #[path = "excel_formula_results/positions.rs"]
 mod positions;
+
+#[path = "excel_formula_results/lookup.rs"]
+mod lookup;
