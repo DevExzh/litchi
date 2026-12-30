@@ -1,5 +1,6 @@
 //! Reserve identifiers once for an uninterrupted sequence of copies. A
 //! failed command drops its private cursor along with the unpublished edit.
+use super::super::transfer;
 use super::{Docx, Ids, Kind, Result, refusal};
 use crate::format::docx::marks::source_or;
 use litchi_docx::paragraph::extensions::WORD_2010_NAMESPACE;
@@ -13,8 +14,10 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
+
 const WPS: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 
+#[cold]
 fn incomplete() -> crate::Error {
     refusal("copy the entire linked text box chain together or unlink the boxes in Word")
 }
@@ -52,11 +55,14 @@ pub(in crate::format::docx) struct Reserved {
 }
 
 impl Reserved {
+    #[inline(never)]
     fn read(&mut self, xml: &[u8], main: bool) -> Result<()> {
-        let used = Arc::make_mut(&mut self.used);
+        // The inventory is built before the first successor shares it.
+        let used = Arc::get_mut(&mut self.used).expect("unpublished identifier inventory");
+        let chains = Arc::get_mut(&mut self.chains).expect("unpublished text box inventory");
         let mut reader = NsReader::from_reader(xml);
         loop {
-            let tag = match reader.read_event().map_err(litchi_docx::Error::from)? {
+            let tag = match transfer::event(&mut reader)? {
                 Event::Start(tag) | Event::Empty(tag) => tag,
                 Event::Eof => return Ok(()),
                 _ => continue,
@@ -64,10 +70,10 @@ impl Reserved {
             let (ns, local) = reader.resolver().resolve_element(tag.name());
             let linked = main
                 && local.as_ref() == b"linkedTxbx"
-                && matches!(&ns, ResolveResult::Bound(n) if n.as_ref()==WPS);
-            let vml = main && matches!(ns, ResolveResult::Bound(n) if n.as_ref()==VML);
-            for attr in tag.checked_attributes() {
-                let a = attr.map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
+                && matches!(&ns, ResolveResult::Bound(n) if n.as_ref() == WPS);
+            let vml = main && matches!(ns, ResolveResult::Bound(n) if n.as_ref() == VML);
+            let mut attrs = tag.checked_attributes();
+            while let Some(a) = transfer::attribute(&mut attrs)? {
                 let key = a.key.local_name();
                 let hex = match key.as_ref() {
                     b"paraId" | b"textId" | b"anchorId" | b"editId" | b"durableId" => true,
@@ -75,17 +81,10 @@ impl Reserved {
                     b"style" if vml => false,
                     _ => continue,
                 };
-                let value = a
-                    .decoded_and_normalized_value(
-                        quick_xml::XmlVersion::Explicit1_0,
-                        reader.decoder(),
-                    )
-                    .map_err(litchi_docx::Error::from)?;
+                let value = transfer::value(&a, &reader)?;
                 if key.as_ref() == b"style" {
                     if let Some(id) = next_box(&value) {
-                        *Arc::make_mut(&mut self.chains)
-                            .entry(id.to_owned())
-                            .or_insert(1) += 1;
+                        *chains.entry(id.to_owned()).or_insert(1) += 1;
                     }
                     continue;
                 }
@@ -93,7 +92,7 @@ impl Reserved {
                     && a.key.as_ref() == b"id"
                     && let Ok(id) = chain_id(&value)
                 {
-                    *Arc::make_mut(&mut self.chains).entry(id).or_insert(1) += 1;
+                    *chains.entry(id).or_insert(1) += 1;
                 }
                 let value = value
                     .trim()
@@ -143,6 +142,7 @@ pub(super) struct Copy {
 }
 
 impl Copy {
+    #[inline(never)]
     fn reserve(&mut self, doc: &Docx, xml: &[u8]) -> Result<&mut Reserved> {
         if self.ids.is_none() {
             let mut ids = Reserved::default();
@@ -167,6 +167,7 @@ impl Copy {
             .ok_or_else(|| refusal("missing identifier inventory"))
     }
 
+    #[inline(never)]
     pub(super) fn duplicate(
         &mut self,
         doc: &Docx,
@@ -198,7 +199,7 @@ impl Copy {
         let mut tables = 0;
         let mut notes = super::notes::Notes::default();
         loop {
-            let tag = match reader.read_event().map_err(litchi_docx::Error::from)? {
+            let tag = match transfer::event(&mut reader)? {
                 Event::Start(t) => {
                     if t.local_name().as_ref() == b"AlternateContent" {
                         alternate += 1;
@@ -246,8 +247,8 @@ impl Copy {
                     _ => {},
                 }
             }
-            for attr in tag.checked_attributes() {
-                let attr = attr.map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
+            let mut attrs = tag.checked_attributes();
+            while let Some(attr) = transfer::attribute(&mut attrs)? {
                 let (ns, key) = reader.resolver().resolve_attribute(attr.key);
                 let attr_uri = match ns {
                     ResolveResult::Bound(n) => n.into_inner(),
@@ -304,17 +305,13 @@ impl Copy {
                     },
                     _ => continue,
                 };
-                let value = attr
-                    .decoded_and_normalized_value(
-                        quick_xml::XmlVersion::Explicit1_0,
-                        reader.decoder(),
-                    )
-                    .map_err(litchi_docx::Error::from)?;
+                let value = transfer::value(&attr, &reader)?;
                 let pair = (alternate != 0
                     && !matches!(role, Role::Note | Role::Shape | Role::Chain | Role::Style))
                 .then(|| format!("{} {value}", role as u8));
-                let text = if let Some(previous) = pair.as_ref().and_then(|p| paired.get(p)) {
-                    previous.clone()
+                let text = if let Some(previous) = pair.as_ref().and_then(|p| recalled(&paired, p))
+                {
+                    previous
                 } else {
                     let text = match role {
                         Role::Note => notes.reference(name, &value, self.reserve(doc, xml)?)?,
@@ -339,52 +336,15 @@ impl Copy {
                             } else {
                                 None
                             };
-                            let chain = matches!(role, Role::Chain);
-                            let id = if chain {
-                                chain_id(&value)?
-                            } else {
-                                target.unwrap_or(&value).to_owned()
-                            };
-                            let ids = self.reserve(doc, xml)?;
-                            if chain
-                                || target.is_some()
-                                || (matches!(key, b"id" | b"spid") && ids.chains.contains_key(&id))
-                            {
-                                *members.entry(id.clone()).or_default() += 1;
-                            }
-                            let mapped = if let Some(v) = shapes.get(&id) {
-                                v.clone()
-                            } else {
-                                let fresh = if chain {
-                                    loop {
-                                        ids.box_id =
-                                            ids.box_id.checked_add(1).ok_or_else(incomplete)?;
-                                        if !ids.used.contains(&u32::from(ids.box_id)) {
-                                            break ids.box_id.to_string();
-                                        }
-                                    }
-                                } else {
-                                    let prefix = if key == b"ObjectID" {
-                                        "_"
-                                    } else if id.starts_with("_x0000_s") {
-                                        "_x0000_s"
-                                    } else {
-                                        "_x0000_i"
-                                    };
-                                    ids.next = ids.next.max(1024);
-                                    format!("{prefix}{}", ids.take()?)
-                                };
-                                shapes.insert(id, fresh.clone());
-                                fresh
-                            };
-                            if let Some(target) = target {
-                                let at = target.as_ptr() as usize - value.as_ptr() as usize;
-                                let mut style = value.to_string();
-                                style.replace_range(at..at + target.len(), &mapped);
-                                quick_xml::escape::escape(&style).into_owned()
-                            } else {
-                                mapped
-                            }
+                            shape_id(
+                                self.reserve(doc, xml)?,
+                                &mut shapes,
+                                &mut members,
+                                role,
+                                key,
+                                &value,
+                                target,
+                            )?
                         },
                         Role::Relationship => {
                             let owner = doc.property_package()?;
@@ -413,11 +373,11 @@ impl Copy {
                     return Err(incomplete());
                 }
                 if count > 1 {
-                    let new = shapes.get(&id).ok_or_else(incomplete)?;
+                    let new = recalled(&shapes, &id).ok_or_else(incomplete)?;
                     let key = if id.starts_with("\0wps:") {
-                        chain_id(new)?
+                        chain_id(&new)?
                     } else {
-                        new.clone()
+                        new
                     };
                     Arc::make_mut(&mut ids.chains).insert(key, count);
                 }
@@ -426,4 +386,66 @@ impl Copy {
         notes.apply(doc, self)?;
         Ok(copy)
     }
+}
+
+#[inline(never)]
+fn recalled(ids: &HashMap<String, String>, key: &str) -> Option<String> {
+    ids.get(key).cloned()
+}
+
+// Shape IDs can appear first in a reference, before their declaration.
+// WordprocessingShape and VML share the allocation pass across group members.
+#[inline(never)]
+fn shape_id(
+    ids: &mut Reserved,
+    shapes: &mut HashMap<String, String>,
+    members: &mut HashMap<String, usize>,
+    role: Role,
+    key: &[u8],
+    value: &str,
+    target: Option<&str>,
+) -> Result<String> {
+    let chain = matches!(role, Role::Chain);
+    let id = if chain {
+        chain_id(value)?
+    } else {
+        target.unwrap_or(value).to_owned()
+    };
+
+    if chain || target.is_some() || (matches!(key, b"id" | b"spid") && ids.chains.contains_key(&id))
+    {
+        *members.entry(id.clone()).or_default() += 1;
+    }
+    let mapped = if let Some(v) = recalled(shapes, &id) {
+        v
+    } else {
+        let fresh = if chain {
+            loop {
+                ids.box_id = ids.box_id.checked_add(1).ok_or_else(incomplete)?;
+                if !ids.used.contains(&u32::from(ids.box_id)) {
+                    break ids.box_id.to_string();
+                }
+            }
+        } else {
+            let prefix = if key == b"ObjectID" {
+                "_"
+            } else if id.starts_with("_x0000_s") {
+                "_x0000_s"
+            } else {
+                "_x0000_i"
+            };
+            ids.next = ids.next.max(1024);
+            format!("{prefix}{}", ids.take()?)
+        };
+        shapes.insert(id, fresh.clone());
+        fresh
+    };
+    Ok(if let Some(target) = target {
+        let at = target.as_ptr() as usize - value.as_ptr() as usize;
+        let mut style = value.to_string();
+        style.replace_range(at..at + target.len(), &mapped);
+        litchi_core::xml::escape_xml(&style)
+    } else {
+        mapped
+    })
 }

@@ -6,6 +6,7 @@ pub(super) use copy::Reserved;
 mod cut;
 mod fragments;
 mod overrides;
+mod transfer;
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};

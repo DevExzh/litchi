@@ -2,10 +2,12 @@
 //! a block enclose the block, including the paragraph mark after its text.
 use super::super::{
     Docx, DocxEditor, Kind, Node,
-    element::{element_path, refusal},
+    element::element_path,
     main_part::splice,
     write::{Commit, WorkEdit},
 };
+use super::transfer;
+use super::transfer::refusal;
 use super::{Placement, Result, Selection, body_insertion_limit, move_anchor, resolve_path};
 use crate::{Code, Error};
 use litchi_core::xml::ReaderOrigin;
@@ -16,6 +18,7 @@ use litchi_ooxml_common::{
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
+#[inline(never)]
 fn possible(xml: &[u8]) -> bool {
     [b"Start".as_slice(), b"End", b"commentReference"]
         .iter()
@@ -63,11 +66,7 @@ impl Cut {
         {
             return Ok(None);
         }
-        let source = match editor {
-            DocxEditor::Source(e) => e.source()?,
-            DocxEditor::Edit(e) => e.source()?,
-            DocxEditor::Unsigned(p) => p.edit()?.source()?,
-        };
+        let source = editor.transfer_source()?;
         if !possible(source.xml_bytes()) {
             return Ok(None);
         }
@@ -134,41 +133,38 @@ impl Cut {
             self.paths.swap(0, 1);
         }
         let doc = moved.file();
-        let result = doc.change_main(
-            doc.edit_with_snapshot_budget(budget)?,
-            budget,
-            1,
-            |xml, _, snapshot, _| {
-                let mut edits = Vec::new();
-                for (path, boundary) in self.paths.iter().zip(self.boundaries) {
-                    if path.steps().is_empty() {
-                        continue;
-                    }
-                    let span = snapshot.element_range(path)?;
-                    if !boundary.before.is_empty() {
-                        edits.push((span.start..span.start, boundary.before));
-                    }
-                    let n = boundary.temporary;
-                    if n != 0 {
-                        let at = span.start
-                            + memchr::memrchr(b'<', &xml[span.clone()]).ok_or_else(invalid)?;
-                        let start = at
-                            .checked_sub(n)
-                            .filter(|i| *i >= span.start)
-                            .ok_or_else(invalid)?;
-                        edits.push((start..at, Vec::new()));
-                        edits.push((span.end..span.end, xml[start..at].to_vec()));
-                    }
-                    if !boundary.after.is_empty() {
-                        edits.push((span.end..span.end, boundary.after));
-                    }
-                }
-                splice(xml, edits, budget)
-            },
-        )?;
+        let snapshot = doc.edit_with_snapshot_budget(budget)?.transfer_source()?;
+        let xml = snapshot.shared_xml()?;
+        let mut edits = Vec::new();
+        for (path, boundary) in self.paths.iter().zip(self.boundaries) {
+            if path.steps().is_empty() {
+                continue;
+            }
+            let span = snapshot.element_range(path)?;
+            if !boundary.before.is_empty() {
+                edits.push((span.start..span.start, boundary.before));
+            }
+            let n = boundary.temporary;
+            if n != 0 {
+                let at =
+                    span.start + memchr::memrchr(b'<', &xml[span.clone()]).ok_or_else(invalid)?;
+                let start = at
+                    .checked_sub(n)
+                    .filter(|i| *i >= span.start)
+                    .ok_or_else(invalid)?;
+                edits.push((start..at, Vec::new()));
+                edits.push((span.end..span.end, xml[start..at].to_vec()));
+            }
+            if !boundary.after.is_empty() {
+                edits.push((span.end..span.end, boundary.after));
+            }
+        }
+        let after = splice(&xml, edits, budget)?;
+        let result = doc.publish_parts((xml, after), 1, false, Vec::new(), budget, None)?;
         self.prepared.with_overrides(result)
     }
 
+    #[inline(never)]
     pub(super) fn move_block(
         self,
         doc: &Docx,
@@ -217,6 +213,7 @@ impl Cut {
     }
 }
 
+#[cold]
 fn invalid() -> Error {
     refusal("move the entire range in Word to keep its boundaries together")
 }
@@ -275,7 +272,7 @@ fn cut(
     loop {
         let offset = |n| origin.offset(n).ok_or_else(invalid);
         let at = offset(reader.buffer_position())?;
-        let event = reader.read_event().map_err(litchi_docx::Error::from)?;
+        let event = transfer::event(&mut reader)?;
         let end = offset(reader.buffer_position())?;
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
@@ -376,20 +373,12 @@ fn cut(
         }
         let mut id = None;
         let mut column = false;
-        for attr in tag.checked_attributes() {
-            let a = attr.map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
+        let mut attrs = tag.checked_attributes();
+        while let Some(a) = transfer::attribute(&mut attrs)? {
             let (ns, local) = reader.resolver().resolve_attribute(a.key);
             if matches!(ns, ResolveResult::Bound(n) if n.as_ref() == word) {
                 match local.as_ref() {
-                    b"id" => {
-                        id = Some(
-                            a.decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Explicit1_0,
-                                reader.decoder(),
-                            )
-                            .map_err(litchi_docx::Error::from)?,
-                        )
-                    },
+                    b"id" => id = Some(transfer::value(&a, &reader)?.into_owned()),
                     b"colFirst" | b"colLast" => column = true,
                     _ => {},
                 }
@@ -441,7 +430,7 @@ fn cut(
         }
     }
     let mut moves = Vec::new();
-    for (key, marks) in marks {
+    for (key, marks) in &marks {
         let [start, end, reference] = &marks.nodes;
         let owner = |m: &Option<Range<usize>>| {
             m.as_ref()

@@ -7,13 +7,14 @@ pub(in crate::format::docx) use identity::Reserved;
 use super::super::{
     Docx, DocxEditor, Kind, Node,
     control::Ids,
-    element::{path_with, refusal, run_locations, structural_path},
+    element::{path_with, run_locations, structural_path},
     main_part::splice,
     nav::Nav,
     nested::{block_anchor, parent_node, sibling_position, visible_child},
     node::Value,
-    write::{Commit, WorkEdit},
+    write::Commit,
 };
+use super::transfer::refusal;
 use super::{fragments::compatible_scopes, resolve_path};
 use crate::{IntoTarget as _, NewNode, PathArg, Result, transaction::SemanticLimits};
 use litchi_core::{Position, selector::Path};
@@ -35,11 +36,8 @@ impl Docx {
         let original = resolve_path(self, &PathArg::parse(source)?)?;
         let kind = original.kind;
         super::overrides::check(kind, node.props())?;
-        let edit = WorkEdit::from(editor)?;
-        let snapshot = match &edit {
-            WorkEdit::Source(e) => e.source()?,
-            WorkEdit::Eager(e) => e.source()?,
-        };
+        let snapshot = editor.transfer_source()?;
+        drop(editor);
         let drawing = matches!(kind, Kind::Picture | Kind::Chart | Kind::Ole);
         let direct = |run: Option<Position>| {
             run.ok_or_else(|| {
