@@ -498,7 +498,11 @@ fn group_and_picture_batches_discard_interleaved_shape_revisions() {
         .unwrap()
         .build()
         .unwrap();
-    for items in [vec![one.clone(), pic], vec![one.clone(), one, group]] {
+    for items in [
+        vec![one.clone(), pic],
+        vec![one.clone(), one.clone(), group.clone()],
+        vec![one.clone(), one.clone(), one, group],
+    ] {
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let result = source
                 .batch_with_options(
@@ -506,7 +510,13 @@ fn group_and_picture_batches_discard_interleaved_shape_revisions() {
                     mode,
                     litchi_ops::EditOptions::new().semantic_limits(limits),
                 )
-                .unwrap();
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "items {} mode {mode:?} index {:?} {e}",
+                        items.len(),
+                        e.item()
+                    )
+                });
             assert!(
                 result
                     .value()

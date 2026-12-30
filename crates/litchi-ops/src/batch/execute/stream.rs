@@ -296,10 +296,7 @@ impl File {
                     {
                         group.push(next);
                     }
-                    group.apply(edit, options, index, results)?;
-                    // Drawings interleaved with picture and group additions
-                    // also replace the latest full PPT publication.
-                    edit.batch_revision(&mut history)?;
+                    group.apply(edit, options, index, results, &mut history)?;
                     continue;
                 }
                 #[cfg(any(feature = "doc", feature = "pptx"))]
