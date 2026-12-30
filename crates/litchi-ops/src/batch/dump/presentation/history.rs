@@ -225,7 +225,7 @@ pub(super) fn weigh(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
 ) -> usize {
-    let slides = shares(items, mode, mode == BatchMode::Atomic, false);
+    let slides = shares(items, mode, mode == BatchMode::Atomic, false, false);
     let (mut history, mut fullest) = (0usize, 0);
     for slide in &slides {
         history = history.saturating_add(slide.history);
@@ -280,7 +280,7 @@ pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
 pub(super) fn bounds_for(items: &[BatchItem<'static>], mode: BatchMode, zooms: bool) -> Vec<Bound> {
     // Large decks retain at most what the measure says. The rest is a reserve.
     let above = |bytes: usize| bytes.saturating_add(bytes / 10);
-    let slides = shares(&mut items.iter(), mode, true, zooms).into_iter();
+    let slides = shares(&mut items.iter(), mode, true, zooms, false).into_iter();
     slides
         .map(|slide| Bound {
             history: above(
@@ -296,12 +296,52 @@ pub(super) fn bounds_for(items: &[BatchItem<'static>], mode: BatchMode, zooms: b
         .collect()
 }
 
+/// The plain projection appends a box and sets its multiline text
+/// immediately afterwards. The direct shape writer publishes consecutive
+/// pairs together in both modes. Only use this bound for complete runs
+/// of small pairs, so a barrier cannot split the estimated edit.
+pub(super) fn paired_tables_fit(items: &[BatchItem<'static>]) -> bool {
+    let mut paired = false;
+    for (i, item) in items.iter().enumerate() {
+        if joins(item) {
+            paired = true;
+            let Some(next) = items.get(i + 1) else {
+                return false;
+            };
+            if property(item, "text").is_some()
+                || next.kind.is_some()
+                || next.props.as_ref().is_none_or(|p| p.len() != 1)
+                || !property(next, "text")
+                    .and_then(crate::PropValue::as_text)
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 256)
+                || item.props.as_ref().is_some_and(|p| {
+                    p.len() > 16
+                        || p.iter()
+                            .any(|(_, v)| v.as_text().is_some_and(|s| s.len() > 256))
+                })
+            {
+                return false;
+            }
+        }
+    }
+    if !paired {
+        return false;
+    }
+    let mut room = crate::batch::dump::trial::Budget::history();
+    let slides = shares(&mut items.iter(), BatchMode::BestEffort, true, false, true);
+    slides.iter().all(|s| {
+        let bytes = s.history.saturating_add(s.placed).saturating_add(s.beside);
+        !large(s.size.strings) && room.take(bytes.saturating_add(bytes / 10))
+    })
+}
+
 /// `joins` tells whether consecutive items of a `group` share an edit.
 fn shares(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     mode: BatchMode,
     joins: bool,
     zooms: bool,
+    pairs: bool,
 ) -> Vec<Share> {
     let atomic = mode == BatchMode::Atomic;
     let mut repeated = Before::default();
@@ -310,9 +350,19 @@ fn shares(
     let mut animated = 0;
     let mut preview = false;
     let mut model_parts = 0;
+    let mut filling = false;
     for item in items {
-        let join = group(item).filter(|_| joins);
-        let before = if join.is_some() && joined == join {
+        let mut join = group(item).filter(|_| joins);
+        // The first pair can stand alone. Every further contiguous pair
+        // shares its slide images with the first.
+        let first = pairs && joined == Some(0) && !filling && join.is_none();
+        if pairs && joined == Some(0) && item.kind.is_none() && property(item, "text").is_some() {
+            join = Some(0);
+            filling = true;
+        } else if join != Some(0) {
+            filling = false;
+        }
+        let before = if !first && join.is_some() && joined == join {
             0
         } else {
             2
