@@ -222,7 +222,7 @@ impl Serialize for NodeOut<'_, '_, '_> {
             + usize::from(child_count.is_some());
 
         let mut out = serializer.serialize_struct("DocumentNode", members)?;
-        out.serialize_field("path", &Collect(node.path()))?;
+        out.serialize_field("path", &Collect(Address(node)))?;
         out.serialize_field("type", node.kind().as_str())?;
         match &text {
             Some(text) => out.serialize_field("text", text.as_ref())?,
@@ -316,6 +316,18 @@ impl Serialize for ChildrenOut<'_, '_, '_> {
             }
         }
         seq.end()
+    }
+}
+
+struct Address<'n, 'f>(&'n Node<'f>);
+
+impl fmt::Display for Address<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(feature = "rtf")]
+        if let Node::Rtf(node) = self.0 {
+            return node.write_path(f);
+        }
+        self.0.path().fmt(f)
     }
 }
 

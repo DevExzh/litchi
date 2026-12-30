@@ -63,7 +63,8 @@ impl<'a> CellParagraph<'a> {
     /// Whether both marks carry the same paragraph properties.
     #[must_use]
     pub fn same_format(self, other: CellParagraph<'_>) -> bool {
-        self.layout.raw() == other.layout.raw()
+        std::ptr::eq(self.layout.raw(), other.layout.raw())
+            || self.layout.raw() == other.layout.raw()
     }
 
     /// Number of addressable text runs.

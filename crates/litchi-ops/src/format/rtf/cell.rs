@@ -74,18 +74,32 @@ impl<'f> Node<'f> {
             });
             &others[p][i]
         };
-        let steps = slot.get_or_init(|| {
-            let at = |name, index| PathStep::at(name, Position::new(index));
-            Box::new([
-                PathStep::new("body"),
-                at("tbl", t),
-                at("tr", r),
-                at("tc", c),
-                at("p", p),
-                at("r", i),
-            ])
-        });
+        let steps = slot.get_or_init(|| Box::new(self.cell_steps(p, i)));
         NodePath::new(&steps[..if run.is_some() { 6 } else { 5 }])
+    }
+
+    fn cell_steps(&self, p: usize, i: usize) -> Address {
+        let [_, t, r, c] = self.steps.positions;
+        let at = |name, index| PathStep::at(name, Position::new(index));
+        [
+            PathStep::new("body"),
+            at("tbl", t),
+            at("tr", r),
+            at("tc", c),
+            at("p", p),
+            at("r", i),
+        ]
+    }
+
+    /// A serializer consumes the address immediately, so it can borrow
+    /// a local array instead of keeping the steps for the document's life.
+    pub(crate) fn write_path(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Display;
+        match self.item {
+            Item::CellParagraph(_, p) => NodePath::new(&self.cell_steps(p, 0)[..5]).fmt(f),
+            Item::CellRun(_, p, i) => NodePath::new(&self.cell_steps(p, i)).fmt(f),
+            _ => self.path().fmt(f),
+        }
     }
 
     pub(super) fn cell_text_count(&self) -> Option<usize> {

@@ -273,3 +273,26 @@ fn walking_cell_text_borrows_the_parser_runs() {
     assert_eq!(total, 2000);
     assert!(count < 32, "cell traversal allocated {count} times");
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn serializing_cell_descendants_does_not_retain_their_paths() {
+    let rows = r"\trowd\cellx1000\cellx2000\pard\intbl A\cell B\cell\row ".repeat(100);
+    let file = litchi_ops::open_bytes(format!(r"{{\rtf1\ansi {rows}}}").into_bytes()).unwrap();
+    let cells = file.query("tc").unwrap();
+    let mut sink = Vec::with_capacity(8192);
+    let count = allocations(|| {
+        for cell in cells {
+            sink.clear();
+            let node = cell.unwrap();
+            serde_json::to_writer(&mut sink, &node.view_with(ViewOptions::default().depth(2)))
+                .unwrap();
+        }
+    });
+    assert!(count < 32, "serializing cell paths allocated {count} times");
+    assert!(
+        std::str::from_utf8(&sink)
+            .unwrap()
+            .contains("/body/tbl[1]/tr[100]/tc[2]/p[1]/r[1]")
+    );
+}
