@@ -491,8 +491,12 @@ impl Parser<'_> {
                                     if let Some(link) = &link {
                                         deletion.format = link.format;
                                     }
-                                    let text = std::str::from_utf8(&result[before..])
-                                        .map_err(|_| parser_classification_error())?;
+                                    let text = std::str::from_utf8(
+                                        result
+                                            .get(before..)
+                                            .ok_or_else(parser_classification_error)?,
+                                    )
+                                    .map_err(|_| parser_classification_error())?;
                                     deletion.record(&mut deletions, before, events, text);
                                 }
                                 result.truncate(before);

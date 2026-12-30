@@ -475,7 +475,7 @@ fn rtf_deletions_keep_their_story_in_docx() {
         ("document", "OldLink"),
         ("document", "OldField"),
     ] {
-        let uri = litchi_opc::PackURI::new(&format!("/word/{part}.xml")).unwrap();
+        let uri = litchi_opc::PackURI::new(format!("/word/{part}.xml")).unwrap();
         let xml = std::str::from_utf8(zip.get_part(&uri).unwrap().blob()).unwrap();
         assert!(
             xml.contains(&format!("<w:delText>{old}</w:delText>")),
