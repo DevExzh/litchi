@@ -6002,60 +6002,6 @@
       "reason": "Reordering would split a 3-D reference, so keep the referenced sheets together."
     },
     {
-      "subject": "operation",
-      "verb": "set",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "edit",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "workbook",
-      "context": "unlocked-encrypted-owner",
-      "code": "document_protected",
-      "followUp": "XLSB encryption-profile-preserving native edits",
-      "reason": "Unlocking permits reading only, so edit a separate unencrypted copy."
-    },
-    {
-      "subject": "operation",
-      "verb": "save",
-      "element": "workbook",
-      "context": "encrypted-without-reencrypt",
-      "code": "document_protected",
-      "followUp": "SaveOptions::reencrypt",
-      "reason": "Saving as plaintext would remove protection, so supply a password to re-encrypt the output."
-    },
-    {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",

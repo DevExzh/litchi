@@ -600,3 +600,20 @@ pub(super) fn add(
     )?;
     Ok((super::finish(file, edit, 1, limits)?, path))
 }
+
+impl Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        let Some(child) = self.leaf() else {
+            return Ok(None);
+        };
+        let source = child.attribute(Attribute::Href);
+        let bytes = if let Some(href) = source.as_deref()
+            && let Ok(path) = litchi_odf_common::package::resolve_package_path(href)
+        {
+            self.odt.member(&path)?
+        } else {
+            child.inline_picture()
+        };
+        Ok(bytes.map(|b| crate::extract::Content::new(b, source.as_deref())))
+    }
+}

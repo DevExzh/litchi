@@ -471,6 +471,8 @@ impl DefaultsAction {
 pub(crate) enum WidthEffect {
     Set(Width),
     Reset,
+    /// No own width: the record states the default width of the sheet.
+    Default(Width),
 }
 
 /// Orthogonal effects on one effective column-property record.
@@ -510,6 +512,27 @@ impl ColumnAction {
             collapsed: None,
             phonetic: None,
         }
+    }
+
+    /// State the default width of the sheet where the record would be left
+    /// without a width, and where a column hidden by a width of zero is shown.
+    pub(crate) fn with_default_width(
+        mut self,
+        before: Option<&crate::column::Stored>,
+        default: Width,
+    ) -> Self {
+        let stored = before.and_then(|column| column.properties.width);
+        let missing = match self.width {
+            Some(WidthEffect::Set(_) | WidthEffect::Default(_)) => false,
+            Some(WidthEffect::Reset) => true,
+            None => stored.is_none_or(|width| self.hidden == Some(false) && width.get() == 0.0),
+        };
+        // A style asks the caller for a width of its own.
+        let styled = matches!(self.style, Some(StyleEffect::Set(_)));
+        if missing && !styled && (before.is_some() || self.materializes()) {
+            self.width = Some(WidthEffect::Default(default));
+        }
+        self
     }
 
     pub(crate) const fn materializes(self) -> bool {

@@ -214,6 +214,16 @@
           "set": false,
           "get": true
         },
+        "locale": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "docDefaults.font": {
           "type": "string",
           "constraint": {
@@ -3549,6 +3559,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "dirty": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         },
         "effective.size": {
           "type": "font-size",
@@ -15145,15 +15161,6 @@
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (DOCX core properties)",
       "reason": "Only core properties are accepted at creation, so omit other fields such as page count."
-    },
-    {
-      "subject": "operation",
-      "verb": "batch",
-      "element": "document",
-      "context": "read-and-extended-commands",
-      "code": "unsupported_capability",
-      "followUp": "batch command and transfer families",
-      "reason": "Read commands have no batch results, so run get, query or view separately."
     },
     {
       "subject": "operation",
