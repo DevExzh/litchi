@@ -165,6 +165,25 @@ a sheet that supplies data to a chart on another sheet. To duplicate a sheet
 that contains a chart, copy the cells and add a separate chart. Before
 removing a sheet, retarget any references to it on the remaining sheets.
 
+Inserting a blank row or column inside a merged range extends the merge.
+Removing a covered line shortens it. Unmerge the cells first if the edit
+would separate the top-left cell from the rest of the merge. Sheets padded
+to the grid limit use the trailing blank rows or columns to make room.
+If the last line contains data, clear or move that data first.
+
+Cell notes move with their cells. When a note has a saved position, litchi
+uses the visible row heights or column widths to shift its caption.
+Hidden and filtered lines take up no space when moved or removed.
+If a size cannot be determined, set an explicit height or width first.
+Removing a row or column also removes pictures, shapes and groups anchored
+in it. The CLI and batch results identify the removed drawings by path or
+anchor cell in a warning.
+
+When a row or column removal deletes the entire input of a cell formula,
+litchi replaces that reference with `#REF!`. For example, deleting row 2
+changes `IFERROR([.B2];0)` to `IFERROR([.#REF!];0)`. A range with surviving
+cells shrinks to cover those cells.
+
 Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
@@ -203,6 +222,26 @@ outer groups before their children and add `!` after a collapsed group.
 For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
+
+## Moving and removing XLS sheets
+
+A formula such as `SUM(Jan:Mar!A1)` includes the sheets between the two
+endpoints. Swapping sheets keeps both named endpoints. Moving Jan past
+Mar leaves Jan’s former neighbour at the start of the range. Removing an
+endpoint also shortens the range.
+
+Removing a sheet turns a reference to that sheet alone into `#REF!`.
+In a surviving chart, Excel replaces each lost value or category range
+with one point of value 1 and linked text with `#REF!`, keeping typed labels.
+Internal hyperlinks keep their destination text. Excel can follow them
+again if you recreate the sheet. A local name used by a surviving formula
+becomes a workbook name. If a workbook name already has that spelling,
+the formula uses its definition. Other local names disappear with the sheet.
+
+Use Excel for removals involving pivot connections, embedded objects,
+shared drawing resources or a VBA project. Unlock the workbook structure
+before changing the tab order. If Excel is tracking changes, stop sharing
+the workbook in Excel before removing a sheet.
 
 ## XLS worksheet tables
 

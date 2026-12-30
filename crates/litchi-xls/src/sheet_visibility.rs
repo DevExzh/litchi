@@ -17,6 +17,7 @@
 )]
 
 mod window;
+pub(crate) use window::windows as window_offsets;
 
 /// The sheet-visibility family error: the workbook error of the source or
 /// republished package.
