@@ -276,11 +276,9 @@ pub(super) const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
 /// one request. `bgcolor` and `bg` are the OfficeCLI aliases for `fill`.
 /// Border setters use the shared read names. `border` and `border.all` fan
 /// out a line style to the four physical sides, while `border.color` and
-/// `border.all.color` fan out a color. Side colors preserve an existing line;
-/// a color-only request on a side without a line is refused rather than
-/// authoring an invisible color. `none` clears a side's line while preserving
-/// an authored color unless that color is also explicitly cleared with null;
-/// null clears an authored color or direction flag.
+/// `border.all.color` fan out a color. A color preserves each existing line
+/// and creates a thin line on a missing side. For a line or color, `none`
+/// clears only that field. A null can also clear a direction flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
     Value,
@@ -341,7 +339,7 @@ pub(crate) enum CellSetter {
     Ref,
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 55, 42> = Table::new(
+pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 55, 48> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -863,8 +861,32 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 55, 42> = Table::new(
             entry: 39,
         },
         Alias {
+            name: "border.start",
+            entry: 39,
+        },
+        Alias {
+            name: "border.start.style",
+            entry: 39,
+        },
+        Alias {
+            name: "border.start.color",
+            entry: 40,
+        },
+        Alias {
             name: "border.right.style",
             entry: 41,
+        },
+        Alias {
+            name: "border.end",
+            entry: 41,
+        },
+        Alias {
+            name: "border.end.style",
+            entry: 41,
+        },
+        Alias {
+            name: "border.end.color",
+            entry: 42,
         },
         Alias {
             name: "border.top.style",

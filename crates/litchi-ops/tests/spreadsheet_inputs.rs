@@ -154,11 +154,16 @@ fn repair_only_a_literal_suffix_and_preserve_other_properties_in_warning_mode() 
     let file = create(FileFormat::Xlsx).unwrap();
     let path = "/Sheet1/A1";
     let warn = Options::new().unsupported(Unsupported::Warn);
-    for key in ["Border.All.Color", "border.left.COLOR"] {
+    for key in [
+        "Border.All.Color",
+        "border.left.COLOR",
+        "border.start.COLOR",
+    ] {
         for mut props in [
             Props::from_wire([(key, "#102030"), ("numfmt", "0.00\" kg")]),
             Props::from_wire([("numfmt", "0.00\" kg"), (key, "#102030")]),
         ] {
+            props.push(Key::wire("border.left"), "none");
             props.push(Key::wire("value"), 3);
             let mut item = set(path, "value", "3");
             item.props = Some(props);
@@ -186,12 +191,20 @@ fn repair_only_a_literal_suffix_and_preserve_other_properties_in_warning_mode() 
             }
         }
     }
-    for value in ["0\"", "0\" kg;0", "0\" kg0", "0\\", "[Red"] {
-        let error = file
-            .apply_with(set(path, "NumFmt", value), &warn)
-            .unwrap_err();
+    for (value, reason) in [
+        ("0\"", "closing quote"),
+        ("0\" kg;0", "closing quote"),
+        ("0\" kg0", "closing quote"),
+        ("0\\", "missing character"),
+        ("[Red", "closing bracket"),
+        ("0;0;0;0;0", "four sections"),
+    ] {
+        let mut item = set(path, "NumFmt", value);
+        item.props.as_mut().unwrap().push(Key::wire("value"), 3);
+        let error = file.apply_with(&item, &warn).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property_wire(), Some("NumFmt"));
+        assert!(error.to_string().contains(reason), "{error}");
     }
 }
 
@@ -388,5 +401,75 @@ fn a_space_before_the_formula_marker_preserves_the_expression() {
                 .unwrap()
         };
         assert!(write(" =A1+1") == write("=A1+1"), "{format:?}");
+    }
+}
+
+#[test]
+fn border_colors_keep_each_cells_line_and_replay_on_both_excel_dialects() {
+    let strict = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-visual-analytics-strict.xlsx"
+    );
+    for file in [
+        create(FileFormat::Xlsx).unwrap(),
+        open_bytes(strict.to_vec()).unwrap(),
+    ] {
+        let path = "/sheet[1]/J42";
+        let range = "/sheet[1]/J42:K42";
+        let original = file.apply(set(path, "border.start", "double")).unwrap();
+        assert_eq!(property(original.file(), path, "border.left"), "double");
+        let populated = original
+            .file()
+            .apply(set(range, "value", "sample"))
+            .unwrap();
+        let file = populated.file();
+        let before = file.to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let color = set(range, "border.start.color", "#112233");
+            let other = set(range, "border.left.color", "#abcdef");
+            let batch = file
+                .batch([color.clone(), other, color.clone()], mode)
+                .unwrap();
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+            let bytes = batch.file().to_bytes().unwrap();
+            let book = open_bytes(bytes.clone()).unwrap();
+            assert_eq!(book.apply(color).unwrap().file().to_bytes().unwrap(), bytes);
+            let dump = book.dump().unwrap();
+            let replay = create(FileFormat::Xlsx)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            for f in [&book, replay.file()] {
+                for (at, line) in [(path, "double"), ("/sheet[1]/K42", "thin")] {
+                    assert_eq!(property(f, at, "border.left"), line);
+                    assert_eq!(property(f, at, "border.left.color"), "#112233");
+                }
+            }
+        }
+        for pair in [
+            [("border.end", "thick"), ("border.end.color", "#112233")],
+            [("border.end.color", "#112233"), ("border.end", "thick")],
+        ] {
+            let book = file.set(path, Props::from_wire(pair)).unwrap();
+            assert_eq!(property(&book, path, "border.right"), "thick");
+            assert_eq!(property(&book, path, "border.right.color"), "#112233");
+        }
+        for pair in [
+            [("border.start", "thin"), ("border.left", "thick")],
+            [("border.left", "thick"), ("border.start", "thin")],
+        ] {
+            assert_eq!(
+                file.set(path, Props::from_wire(pair)).unwrap_err().code(),
+                Code::InvalidArgument
+            );
+        }
     }
 }
