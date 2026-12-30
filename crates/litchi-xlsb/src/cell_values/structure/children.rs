@@ -4,6 +4,7 @@ use super::{
     Error, HashSet, PackURI, Records, Result, Workbook, canonical_sheet_removal_target, kind,
 };
 use crate::package::connections::{self, ParameterType, ParameterValue};
+use litchi_drawingml::chart::chartex;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
@@ -64,8 +65,24 @@ pub(super) fn collect(
             },
             _ => false,
         };
-        if !known || !child.rels().is_empty() {
+        if !known {
             return Ok(false);
+        }
+        for companion in child.rels().iter() {
+            if child.content_type() != ct::DML_CHART || companion.is_external() {
+                return Ok(false);
+            }
+            let ty = match companion.reltype() {
+                chartex::STYLE_RELATIONSHIP_TYPE => chartex::STYLE_CONTENT_TYPE,
+                chartex::COLORS_RELATIONSHIP_TYPE => chartex::COLORS_CONTENT_TYPE,
+                _ => return Ok(false),
+            };
+            let name = canonical_sheet_removal_target(package, companion)?;
+            let style = package.get_part(&name)?;
+            if !style.content_type().eq_ignore_ascii_case(ty) || !style.rels().is_empty() {
+                return Ok(false);
+            }
+            removed.insert(name);
         }
         removed.insert(uri);
     }
@@ -203,7 +220,7 @@ fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
     Ok(())
 }
 
-fn unsupported(reason: &'static str) -> Error {
+pub(super) fn unsupported(reason: &'static str) -> Error {
     Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,
         "remove_sheet",

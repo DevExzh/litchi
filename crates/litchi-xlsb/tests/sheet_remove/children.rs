@@ -166,3 +166,15 @@ fn surviving_table_formulas_follow_the_sheet_and_name_indexes() {
         source.to_bytes().unwrap()
     );
 }
+
+pub(super) fn check_broken_chart(package: &Package) {
+    let uri = PackURI::new("/xl/charts/chart1.xml").unwrap();
+    let chart = package.opc_package().get_part(&uri).unwrap();
+    let xml = std::str::from_utf8(chart.blob()).unwrap();
+    assert!(
+        xml.contains("<c:strRef><c:f>#REF!</c:f></c:strRef>"),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<c:numRef><c:f>#REF!</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef>"#));
+    assert!(!xml.contains("North"));
+}

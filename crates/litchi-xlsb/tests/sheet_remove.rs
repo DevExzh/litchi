@@ -882,13 +882,11 @@ fn removes_complete_catalog_tabs_and_updates_app_metadata() {
     let source = chart_first_package();
     let before = source.to_bytes().expect("source bytes");
     let mut edit = source.edit().expect("edit");
-    assert!(matches!(
-        edit.remove_sheet("Data"),
-        Err(PackageError::Refused(_))
-    ));
-    let commit = edit.commit().expect("guarded commit");
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.package().to_bytes().unwrap(), before);
+    edit.remove_sheet("Data").unwrap();
+    let commit = edit.commit().unwrap();
+    children::check_broken_chart(commit.package());
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(undo.package().to_bytes().unwrap(), before);
 
     let source = plain_chart_package();
     let mut edit = source.edit().expect("edit");

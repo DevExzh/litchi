@@ -46,6 +46,7 @@
 )]
 
 mod catalog;
+mod charts;
 mod children;
 mod legacy;
 mod merges;
@@ -3810,7 +3811,7 @@ fn removal_candidate(
         workbook.raw_limits_value(),
         &mut names,
     )?;
-    reject_sheet_xml_dependencies(
+    let mut replacements = sheet_xml_replacements(
         workbook,
         &modeled_parts,
         &bundle_records,
@@ -3859,7 +3860,6 @@ fn removal_candidate(
         .collect::<Vec<_>>();
     let title_refs = titles.iter().map(String::as_str).collect::<Vec<_>>();
     let volatile = crate::volatile_dependencies::reorder_owner(&workbook.package, catalog_len)?;
-    let mut replacements = Vec::new();
     replacements
         .try_reserve(workbook.package.part_count().saturating_add(2))
         .map_err(|source| Error::Allocation {
@@ -4305,14 +4305,15 @@ fn remove_modeled_sheet_parts(
     Ok(())
 }
 
-fn reject_sheet_xml_dependencies(
+fn sheet_xml_replacements(
     workbook: &Workbook,
     removed_parts: &HashSet<PackURI>,
     records: &[crate::package::records::BundleSheetRecord],
     removed: &[bool],
     dropped_tables: &HashSet<u32>,
-) -> Result<()> {
+) -> Result<Vec<(PackURI, Vec<u8>)>> {
     let package = &workbook.package;
+    let mut replacements = Vec::new();
     let mut replacement_name = "__litchi_removed_sheet__".to_string();
     let mut suffix = 0usize;
     while records
@@ -4334,7 +4335,7 @@ fn reject_sheet_xml_dependencies(
         }
     }
     if renames.is_empty() {
-        return Ok(());
+        return Ok(replacements);
     }
     for part in package.iter_parts() {
         if removed_parts.contains(part.partname())
@@ -4361,17 +4362,27 @@ fn reject_sheet_xml_dependencies(
             &content_type,
             package.get_part(part.partname())?.blob(),
         )?;
-        if litchi_ooxml_common::xml::sheet_name::rewrite(&xml, &renames, &[], excel_name_eq)?
-            .is_some()
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet removal is unsupported while a surviving XML/VML part references a removed sheet",
-            ));
+        let refers = |bytes: &[u8]| {
+            litchi_ooxml_common::xml::sheet_name::rewrite(bytes, &renames, &[], excel_name_eq)
+                .map(|change| change.is_some())
+        };
+        if !refers(&xml)? {
+            continue;
         }
+        if content_type == litchi_opc::constants::content_type::DML_CHART
+            && matches!(xml, std::borrow::Cow::Borrowed(_))
+        {
+            let output = charts::remove_sources(&xml, &renames)?;
+            if !refers(&output)? {
+                replacements.push((part.partname().clone(), output));
+                continue;
+            }
+        }
+        return Err(children::unsupported(
+            "a chart or other XML reference still points to this sheet. Redirect it in Excel before deleting the sheet",
+        ));
     }
-    Ok(())
+    Ok(replacements)
 }
 
 fn rewrite_workbook_remove(
