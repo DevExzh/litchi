@@ -241,6 +241,8 @@ impl Formats {
             self.omitted.emit(out);
             return false;
         }
+        // Every split costs len - 1 extra slots. A standalone group also
+        // needs its first slot because there is no width command to replace.
         let extra = self.standalone.len()
             + self
                 .replacements
@@ -335,6 +337,7 @@ impl Formats {
                 .retain(&mut |k, _| k != "numberformat");
         }
         // Restore whole bands without splicing the grid once per column.
+        // Count every visited command, including those already discarded.
         let mut index = 0;
         let mut until = 0;
         let mut old = old.into_iter().peekable();
@@ -670,4 +673,48 @@ fn independent_format_assignments_share_one_verification() {
     trial::REPLAYS.set(0);
     assert!(verify_formats(&out, history::estimate(&out.items)));
     assert_eq!(trial::REPLAYS.get(), 2);
+}
+
+#[cfg(test)]
+#[test]
+fn rollback_drops_standalone_formats_and_restores_a_later_split_band() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.items.push(super::super::meta());
+    let mut formats = Formats::default();
+    let band = |first, last, width: Option<f64>, code: Option<&str>| Band {
+        sheet: 1,
+        first: Column::new(first).unwrap(),
+        last: Column::new(last).unwrap(),
+        width: width.map(|w| litchi_xlsx::Width::new(w).unwrap()),
+        format: code.map(Into::into),
+        level: 0,
+        hidden: false,
+        collapsed: false,
+    };
+    let end = Column::LAST.get();
+    for (first, last, width) in [(0, 1, None), (2, end, Some(12.0))] {
+        let layout = band(first, last, width, None);
+        let stored = width.or(Some(9.140625));
+        formats.record(
+            &layout,
+            vec![
+                band(first, first, stored, Some("0%")),
+                band(first + 1, last, stored, Some("0.0%")),
+            ],
+        );
+        if !layout.is_empty() {
+            out.items.push(layout.command());
+        }
+    }
+    for row in 1..=125 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), row),
+        );
+    }
+    let before = out.items.clone();
+    COMMANDS.set(0);
+    assert!(!formats.apply(&mut out, 0, false));
+    assert_eq!(COMMANDS.get(), 4);
+    assert_eq!(out.items, before);
 }
