@@ -49,18 +49,18 @@ pub(crate) struct TableSource {
     pub(crate) offset: Option<usize>,
     pub(crate) body: Option<usize>,
     pub(crate) separator: Option<usize>,
-    /// A manual break before the row definition belongs to the first cell,
+    /// Text or a manual break before the row definition belongs to the first cell,
     /// but its source is disjoint from the rest of that cell's text.
-    pub(crate) leading_line: Option<LeadingLine>,
+    pub(crate) leading_text: Option<LeadingText>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LeadingLine {
+pub(crate) struct LeadingText {
     pub(crate) token: usize,
     pub(crate) separates_tables: bool,
 }
 
-impl LeadingLine {
+impl LeadingText {
     /// Keep adjacent tables distinct when moving or replacing the break.
     pub(crate) fn replacement(self) -> Vec<u8> {
         if self.separates_tables {
@@ -224,7 +224,7 @@ impl TextProvenance {
             offset: None,
             body,
             separator: None,
-            leading_line: None,
+            leading_text: None,
         };
         // An empty provisional table has no semantic table record. Reuse
         // its slot when the next table begins at the same index.

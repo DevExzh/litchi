@@ -181,3 +181,34 @@ fn deleted_table_mark_is_tracked_but_does_not_advance_a_body_path() {
         check(&file, item, expected);
     }
 }
+
+#[test]
+fn text_before_a_row_is_in_its_first_cell_and_keeps_a_separate_source_range() {
+    let input =
+        br"{\rtf1\ansi Before\par Lead \trowd\cellx1000\pard\intbl A\cell\row\pard After\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(file.view(Mode::Text).unwrap(), "Before\nLead A\nAfter\n");
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let set = |text| {
+        file.set(cell, Props::new().with(Key::wire("text"), text))
+            .unwrap()
+    };
+    assert_eq!(set("Lead A").to_bytes().unwrap(), input);
+    assert_eq!(set("New").view(Mode::Text).unwrap(), "Before\nNew\nAfter\n");
+    let run = file
+        .set(
+            "/body/p[2]/r[1]",
+            Props::new().with(Key::wire("text"), "End"),
+        )
+        .unwrap();
+    assert_eq!(run.view(Mode::Text).unwrap(), "Before\nLead A\nEnd\n");
+    let separate = MIXED.replace(r"{\pard\v\par }", r"\pard\sect\sectd ");
+    assert_eq!(
+        open_bytes(separate.as_bytes())
+            .unwrap()
+            .query("tbl")
+            .unwrap()
+            .count(),
+        2
+    );
+}

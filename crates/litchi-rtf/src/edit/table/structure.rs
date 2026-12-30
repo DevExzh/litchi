@@ -313,7 +313,7 @@ impl TableChange<'_> {
                 let line = provenance
                     .table_starts
                     .get(t)
-                    .and_then(|s| s.leading_line)
+                    .and_then(|s| s.leading_text)
                     .filter(|_| r == 0);
                 match *self {
                     Self::Rows(_, at, counts) => {
@@ -323,16 +323,28 @@ impl TableChange<'_> {
                         if at == 0
                             && let Some(line) = line
                         {
-                            // Keep the break with the old first cell, past the new rows.
+                            // Keep the prefix with the old first cell, past the new rows.
                             let span = spans.get(line.token).ok_or_else(unsafe_row)?;
                             let text = provenance
                                 .cell((t, 0, 0))
                                 .and_then(|s| s.text.as_ref())
                                 .map_or(first, |s| s.start);
+                            let prefix = if matches!(
+                                tokens.get(line.token),
+                                Some(Token::Control(C::Line))
+                            ) {
+                                br"\line ".to_vec()
+                            } else {
+                                input
+                                    .as_bytes()
+                                    .get(span.clone())
+                                    .ok_or_else(unsafe_row)?
+                                    .to_vec()
+                            };
                             return Ok(vec![
                                 (span.clone(), line.replacement()),
                                 (pos..pos, out),
-                                (text..text, br"\line ".to_vec()),
+                                (text..text, prefix),
                             ]);
                         }
                         return Ok(vec![(pos..pos, out)]);

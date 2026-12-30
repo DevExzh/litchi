@@ -8377,6 +8377,11 @@ fn scan_run_sources(
     let root_end = spans.pop().ok_or(Error::PatchConflict)?.start;
     let provenance = source.model().text_provenance();
     let mut deleted = provenance.deleted_table_marks.iter().copied().peekable();
+    let mut prefixes = provenance
+        .table_starts
+        .iter()
+        .filter_map(|t| t.leading_text.map(|s| s.token))
+        .peekable();
     let mut separators = provenance
         .table_starts
         .iter()
@@ -8449,6 +8454,7 @@ fn scan_run_sources(
             || ignored_group_depth != 0
             || separators.next_if_eq(&token_index).is_some()
             || deleted.next_if_eq(&token_index).is_some()
+            || prefixes.next_if_eq(&token_index).is_some()
             || cell.skip(token)
         {
             token_index = token_index.saturating_add(1);

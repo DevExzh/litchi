@@ -20,6 +20,34 @@ impl<'a> Parser<'a> {
         Ok(false)
     }
 
+    /// A row definition may follow the first cell's text. Preserve the
+    /// disjoint token so replacing the text cannot erase the definition.
+    pub(super) fn leads_row(&self, closed: bool) -> bool {
+        matches!(
+            self.tokens.get(self.pos),
+            Some(super::Token::Control(super::ControlWord::TableRowDefaults))
+        ) && self.current_table.is_none()
+            && (closed || self.body_text_len <= self.body_after_last_paragraph_break)
+            && self.current_state().is_ok_and(|s| {
+                s.destination == Destination::DocumentBody
+                    && !s.in_table
+                    && s.revision_type.is_none()
+            })
+    }
+
+    pub(super) fn start_cell_text(&mut self, text: &[u8], closed: bool) -> crate::Result<()> {
+        self.start_table_if_needed();
+        self.append_table_text(text, 1)?;
+        self.current_cell_text_tokens = None;
+        if let Some(table) = self.text_provenance.table_starts.last_mut() {
+            table.leading_text = Some(crate::model::provenance::LeadingText {
+                token: self.pos - 1,
+                separates_tables: closed,
+            });
+        }
+        Ok(())
+    }
+
     fn preceding_body_paragraphs(&self) -> usize {
         self.body_paragraph_breaks
             + usize::from(self.body_text_len > self.body_after_last_paragraph_break)
