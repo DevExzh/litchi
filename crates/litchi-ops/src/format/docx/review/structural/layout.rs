@@ -138,3 +138,72 @@ impl Index<'_> {
         Ok(())
     }
 }
+
+// Row changes can split a vertical merge in two. On acceptance Word
+// promotes the first surviving continuation in each group and drops
+// isolated markers. Rejection leaves the original chain intact.
+impl Index<'_> {
+    pub(super) fn vertical_merges(
+        &self,
+        table: usize,
+        removed: &HashSet<usize>,
+        inserted: &HashSet<usize>,
+        edits: &mut Edits,
+    ) -> Result<()> {
+        let mut columns = std::collections::HashMap::<(usize, usize), Vec<(usize, usize)>>::new();
+        let mut edges = HashSet::new();
+        let mut n = 0;
+        for row in self.members(table, "tr") {
+            if removed.contains(&row) || inserted.contains(&row) {
+                edges.insert(n);
+            }
+            if removed.contains(&row) {
+                continue;
+            }
+            let mut col = self
+                .child(row, "trPr")
+                .and_then(|p| self.child(p, "gridBefore"))
+                .map(|g| self.count(g))
+                .transpose()?
+                .unwrap_or(0);
+            for cell in self.members(row, "tc") {
+                let span = self.span(cell)?;
+                if let Some(m) = self.cell_prop(cell, "vMerge") {
+                    columns.entry((col, span)).or_default().push((n, m));
+                }
+                col += span;
+            }
+            n += 1;
+            if inserted.contains(&row) {
+                edges.insert(n);
+            }
+        }
+        for marks in columns.values() {
+            for group in
+                marks.chunk_by(|a, b| a.0 + 1 == b.0 && self.attr(b.1, b"val") != Some("restart"))
+            {
+                let (at, i) = group[0];
+                if !edges.contains(&at) && !edges.contains(&(at + group.len())) {
+                    continue;
+                }
+                let node = &self.elements[i];
+                if group.len() == 1 {
+                    edits.push((node.range(), Vec::new()));
+                } else if self.attr(i, b"val") != Some("restart") {
+                    if self.attr(i, b"val").is_some() {
+                        let slot = word_attribute(self.xml, node.start, node.namespace(), b"val")?;
+                        edits.push((slot, b"restart".to_vec()));
+                    } else {
+                        let at = node.name.end;
+                        let ns = node.namespace();
+                        edits.push((
+                            at..at,
+                            format!(r#" xmlns:merge="{ns}" merge:val="restart""#).into_bytes(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

@@ -393,3 +393,33 @@ fn accepting_a_cell_deletion_gives_the_vacated_columns_to_the_surviving_neighbor
         assert!(!xml(&review(changed.file(), "reject")).contains("gridSpan"));
     }
 }
+#[test]
+fn accepted_row_changes_repair_vertical_merge_boundaries() {
+    let body = TABLE
+        .replacen(
+            "<w:tc>",
+            r#"<w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr>"#,
+            1,
+        )
+        .replace(
+            "<w:tc><w:p><w:r><w:t>C",
+            "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>C",
+        );
+    let file = open(&body);
+    for cmd in items(
+        r#"[
+        {"command":"remove","path":"/body/tbl[1]/tr[1]","props":{"revision.author":"Mira"}},
+        {"command":"remove","path":"/body/tbl[1]/tr[2]","props":{"revision.author":"Mira"}},
+        {"command":"add","parent":"/body/tbl[1]","type":"row","index":1,"props":{"revision.author":"Mira"}}
+    ]"#,
+    ) {
+        let result = file.apply(cmd).unwrap();
+        assert_eq!(
+            xml(&review(result.file(), "reject"))
+                .matches("vMerge")
+                .count(),
+            2
+        );
+        assert!(!xml(&review(result.file(), "accept")).contains("vMerge"));
+    }
+}

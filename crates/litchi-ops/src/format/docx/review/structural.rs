@@ -356,6 +356,7 @@ pub(super) fn apply(
     let mut historical_merges = HashMap::new();
     let mut removed_cells = HashSet::new();
     let mut removed_rows = HashSet::new();
+    let mut inserted_rows = HashSet::new();
     if index.positions.len() != selected.len()
         && let Some((_, &revision)) = selected
             .iter()
@@ -388,6 +389,9 @@ pub(super) fn apply(
                 if accept == (revision == R::RowDelete) {
                     removed_rows.insert(row);
                 } else {
+                    if accept {
+                        inserted_rows.insert(row);
+                    }
                     drops.push(node.range());
                 }
             },
@@ -470,7 +474,13 @@ pub(super) fn apply(
         accept,
         &historical_merges,
     )?);
-    index.drop_members(&removed_cells, &mut removed_rows, &mut drops, &mut edits)?;
+    index.drop_members(
+        &removed_cells,
+        &mut removed_rows,
+        &inserted_rows,
+        &mut drops,
+        &mut edits,
+    )?;
     // Content, cell and paragraph property changes can overlap a discarded
     // row, cell, numbering override, or inline wrapper.
     let mut remaining = Vec::new();

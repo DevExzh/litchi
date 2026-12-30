@@ -32,6 +32,7 @@ impl Index<'_> {
         &self,
         cells: &HashSet<usize>,
         rows: &mut HashSet<usize>,
+        inserted: &HashSet<usize>,
         drops: &mut Vec<Range<usize>>,
         edits: &mut super::Edits,
     ) -> Result<()> {
@@ -52,11 +53,22 @@ impl Index<'_> {
             tables.insert(self.parent(row, "tbl", R::RowDelete)?);
             drops.push(self.elements[row].range());
         }
+        for &row in inserted {
+            tables.insert(self.parent(row, "tbl", R::RowInsert)?);
+        }
         for table in tables {
             if self.members(table, "tr").all(|i| rows.contains(&i)) {
                 drops.push(self.elements[table].range());
-            } else if !cells.is_empty() {
-                self.settle_cells(table, &touched, rows, cells, edits)?;
+            } else {
+                if !cells.is_empty() {
+                    self.settle_cells(table, &touched, rows, cells, edits)?;
+                }
+                if (!rows.is_empty() || !inserted.is_empty())
+                    && memchr::memmem::find(&self.xml[self.elements[table].range()], b"vMerge")
+                        .is_some()
+                {
+                    self.vertical_merges(table, rows, inserted, edits)?;
+                }
             }
         }
         Ok(())
