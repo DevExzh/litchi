@@ -14,6 +14,7 @@ mod comments;
 pub(crate) use comments::comment_too_long;
 mod connector;
 mod fill;
+mod grid;
 mod group;
 mod plan;
 pub(crate) use plan::plan_set;
@@ -708,6 +709,11 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.package()?;
     let nodes = resolve_nodes(file, &target, limits)?;
+    if let [node] = nodes.as_slice()
+        && matches!(node.item(), Item::Row(..) | Item::Cell(..) | Item::Column(..))
+    {
+        return commit_changes(file, &[grid::remove(node)?], limits);
+    }
     let scene = file.scene()?;
     let mut changes = Vec::new();
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
@@ -871,6 +877,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
         (Item::Paragraph(..), Item::Paragraph(..)) | (Item::Run(..), Item::Run(..)) => {
             story::swap(&left, &right)?
         },
+        (Item::Row(..) | Item::Cell(..) | Item::Column(..), _) => grid::swap(&left, &right)?,
         (Item::Slide(first), Item::Slide(second)) => Change::SwapPages {
             first: *first,
             second: *second,

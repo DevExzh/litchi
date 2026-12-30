@@ -1728,11 +1728,11 @@
         "row"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1762,11 +1762,11 @@
         "cell"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1990,7 +1990,7 @@
         },
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -3742,11 +3742,11 @@
         "column"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3922,15 +3922,6 @@
       "code": "unsupported_capability",
       "followUp": "ODP rich text boxes",
       "reason": "Edit individual paragraphs or runs because replacing all the text can discard list structure and is refused when the text box contains drawings."
-    },
-    {
-      "subject": "operation",
-      "verb": "move",
-      "element": "paragraph",
-      "context": "story-reorder",
-      "code": "unsupported_capability",
-      "followUp": "ODP paragraph ordering",
-      "reason": "paragraphs, runs, rows and cells are not moved or swapped; slides and top-level slide objects are"
     },
     {
       "subject": "operation",

@@ -24,6 +24,7 @@ pub(crate) fn add_with_limits(
     let kind = node.kind_name().to_ascii_lowercase();
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
+        (_, "tr" | "row" | "col" | "column" | "tc" | "cell") => super::grid::add(&parent,&node,&kind,limits),
         (Item::Presentation, "slide") => {
             let values = admit(file,None, Kind::Slide, node.props(), limits)?;
             let mut new_page = NewPage { name: values.name, ..Default::default() };

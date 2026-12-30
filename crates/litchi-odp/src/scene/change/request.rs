@@ -51,6 +51,17 @@ pub enum Change {
         /// Changes to its endpoints or label.
         connector: Box<Connector>,
     },
+    /// Insert, delete or reorder elements of a framed table.
+    EditGrid {
+        /// Table frame.
+        table: ObjectRef,
+        /// Ordered siblings to change.
+        axis: super::GridAxis,
+        /// Zero-based source or insertion index.
+        index: usize,
+        /// The structural change.
+        edit: super::GridEdit,
+    },
     /// Combine a rectangular region without discarding the covered cells' content.
     MergeCells {
         /// Upper left cell.
@@ -480,6 +491,12 @@ impl<'a> Planner<'a> {
                 Ok(())
             },
             Change::InsertNotes { page, text } => self.insert_notes(*page, text),
+            Change::EditGrid {
+                table,
+                axis,
+                index,
+                edit,
+            } => self.edit_grid(table, *axis, *index, edit),
             Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,

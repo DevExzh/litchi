@@ -143,3 +143,61 @@ fn move_swap_and_copy_preserve_list_slots_and_inline_markup() {
         assert_eq!(result.matches("xml:id=\"one\"").count(), 1);
     }
 }
+
+#[test]
+fn table_edits_keep_a_rectangular_grid_and_resize_merges() {
+    let table = "/slide[1]/table[1]";
+    let row = "/slide[1]/table[1]/tr[1]";
+    let grid = r#"<d:frame><t:table xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><t:table-column t:number-columns-repeated="3"/>
+<t:table-row><t:table-cell t:number-columns-spanned="2"><text:p>A</text:p></t:table-cell><t:covered-table-cell/><t:table-cell><text:p>B</text:p></t:table-cell></t:table-row>
+<t:table-row><t:table-cell><text:p>C</text:p></t:table-cell><t:table-cell><text:p>D</text:p></t:table-cell><t:table-cell><text:p>E</text:p></t:table-cell></t:table-row>
+</t:table></d:frame>"#;
+    let source = FLAT.replace("<p:notes>", &format!("{grid}<p:notes>"));
+    let add = |parent: &'static str, kind: &'static str, index| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some(parent.into());
+        item.kind = Some(kind.into());
+        item.index = Some(index);
+        item
+    };
+    let op = |verb: &'static str, path: &'static str, index| {
+        let mut item = BatchItem::new(verb);
+        item.path = Some(path.into());
+        item.index = index;
+        item
+    };
+    for file in presentations(&source) {
+        let wider = exercise(&file, &[add(table, "col", 1)]);
+        assert!(xml(&wider).contains("number-columns-spanned=\"3\""));
+        let moved = exercise(
+            &wider,
+            &[
+                op("remove", "/slide[1]/table[1]/col[2]", None),
+                op("move", "/slide[1]/table[1]/col[3]", Some(0)),
+                add(table, "tr", 1),
+                op("move", "/slide[1]/table[1]/tr[3]", Some(0)),
+                op("remove", "/slide[1]/table[1]/tr[3]", None),
+            ],
+        );
+        assert_eq!(text(&moved, &format!("{row}/tc[1]")), "E");
+        assert_eq!(text(&moved, &format!("{table}/tr[2]/tc[2]")), "A");
+        assert!(xml(&moved).contains("number-columns-spanned=\"2\""));
+        let mut cell = add(row, "tc", 1);
+        cell.props = Some(litchi_ops::Props::from_wire([("text", "New")]));
+        let changed = exercise(
+            &moved,
+            &[
+                cell,
+                op("move", "/slide[1]/table[1]/tr[1]/tc[2]", Some(0)),
+                op("remove", "/slide[1]/table[1]/tr[1]/tc[3]", None),
+            ],
+        );
+        assert_eq!(text(&changed, &format!("{row}/tc[1]")), "New");
+        assert_eq!(text(&changed, &format!("{row}/tc[3]")), "D");
+        assert!(changed.get("/slide[1]/table[1]/tr[2]/tc[4]").is_ok());
+        assert!(
+            file.move_to("/slide[1]/table[1]/col[1]", Placement::End)
+                .is_err()
+        );
+    }
+}

@@ -6,6 +6,8 @@ mod connector;
 pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
+mod grid;
+pub use grid::{GridAxis, GridEdit};
 mod group;
 mod request;
 mod stack;
