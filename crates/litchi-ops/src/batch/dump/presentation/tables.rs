@@ -94,6 +94,12 @@ impl Tables {
         self.0.iter().any(|entry| entry.formatted)
     }
 
+    /// Only later slides reuse the grid XML. Release it before any trials
+    /// or a second walk of the deck with different formatting choices.
+    pub(super) fn clear_cache(&mut self) {
+        self.1.clear();
+    }
+
     /// Number the tables and leave out those that a replay does not take.
     pub(super) fn finish(&mut self, out: &mut Out) {
         // Even without grids a long sequence of blank slides (add and
@@ -873,6 +879,22 @@ fn attributes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_frames_do_not_survive_the_slide_walk() {
+        let format = FileFormat::Pptx;
+        let slide = crate::NewNode::wire("slide").prop(Key::wire("layout"), "Blank");
+        let table =
+            crate::NewNode::wire("table").prop(Key::wire("data"), ["a,b,c,d"; 100].join(";"));
+        let file = crate::create(format).unwrap().add("/", slide).unwrap().file;
+        let file = file.add("/slide[1]", table).unwrap().file;
+        let mut out = Out::new(format);
+        let written =
+            super::super::slides(&mut out, &file.root().unwrap(), format, &Default::default())
+                .unwrap();
+        assert_eq!(written.tables.0.len(), 1);
+        assert!(written.tables.1.is_empty());
+    }
 
     #[test]
     fn many_large_tables_need_few_replays() {
