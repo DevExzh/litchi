@@ -293,30 +293,22 @@ impl<'a> Planner<'a> {
             return Ok(());
         }
         let moving = matches!(action, TextAction::Move | TextAction::MoveBefore);
-        if moving && from.story == to.story && from.paragraph == to.paragraph {
-            let mut dest = from.clone();
-            let mut next = from.clone();
-            while dest.index != to.index {
-                if dest.index < to.index {
-                    next.index += 1;
-                } else {
-                    next.index -= 1;
-                }
-                self.push(self.text_range(&dest)?.0, self.text_fragment(&next, &dest)?);
-                dest.index = next.index;
-            }
-            if from != to {
-                self.push(self.text_range(to)?.0, source);
-            }
+        let same = moving && from.story == to.story && from.paragraph == to.paragraph;
+        if same && from.index == to.index {
             return Ok(());
         }
+        // The destination is a final index, but the splice anchors are
+        // original offsets. Leave all intervening runs in their own slots.
+        let gap = to
+            .index
+            .checked_add(usize::from(same && from.index < to.index))
+            .ok_or_else(|| missing("text position"))?;
         let mut markup = source.bytes(self.xml).to_owned();
         if moving {
             let removal = if let Some(p) = from.paragraph {
                 self.separate_runs(&from.story, p, from.index)?;
                 self.text_range(from)?.0
             } else {
-                self.keep_restart(&from.story, from.index, &Default::default())?;
                 self.paragraph(&from.story, from.index)?.removal.clone()
             };
             self.push(removal, Fragment::Delete);
@@ -325,22 +317,19 @@ impl<'a> Planner<'a> {
         }
         if let Some(index) = to.paragraph {
             let p = self.paragraph(&to.story, index)?;
-            if to.index > p.runs.len() {
+            if gap > p.runs.len() {
                 return Err(missing("run"));
             }
             if p.empty {
                 return self.expand(p.range(), &markup);
             }
-            let at = p
-                .runs
-                .get(to.index)
-                .map_or(p.content.end, |r| r.range.start);
+            let at = p.runs.get(gap).map_or(p.content.end, |r| r.range.start);
             self.push(at..at, Fragment::Markup(markup));
             Ok(())
         } else {
             self.insert_paragraph(
                 &to.story,
-                to.index,
+                gap,
                 matches!(action, TextAction::CopyBefore | TextAction::MoveBefore),
                 "",
                 Some(markup),

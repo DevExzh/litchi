@@ -133,3 +133,20 @@ fn effects_on_a_moved_item_do_not_follow_it_to_another_slide() {
         );
     }
 }
+
+#[test]
+fn moving_a_run_leaves_intervening_plain_text_in_place() {
+    let body = "<text:span>A</text:span>B<text:span>C</text:span>";
+    for file in presentations(&FLAT.replace("Title", body)) {
+        let moved = file
+            .move_to(
+                "/slide[1]/shape[1]/paragraph[1]/run[1]",
+                litchi_ops::Placement::End,
+            )
+            .unwrap();
+        assert!(
+            xml(&moved)
+                .contains("<text:p>B<text:span>C</text:span><text:span>A</text:span></text:p>")
+        );
+    }
+}
