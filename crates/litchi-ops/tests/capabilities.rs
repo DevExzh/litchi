@@ -251,7 +251,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             "revision" => (true, false, false),
             "section" | "shape" | "textbox" => (true, true, false),
             // The root sets the core document properties.
-            "document" => (true, false, false),
+            "document" | "metadata" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
             "style" | "abstractNum" | "num" | "level" | "header" | "footer" | "footnote"
             | "endnote" => (true, true, true),
@@ -277,6 +277,8 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "{}",
                     property.name()
                 );
+            } else if element.name() == "metadata" {
+                assert!(property.get() && property.set() && !property.add());
             } else if writable_element {
                 let paragraph_initial_run = element.name() == "paragraph"
                     && matches!(
@@ -862,7 +864,7 @@ fn docx_write_context_gaps_are_explicit() {
         Subject::OperationWire {
             verb: "create",
             element: "document",
-            context: "noncore-initial-metadata",
+            context: "unrepresentable-initial-metadata",
         },
     ] {
         assert!(subjects.contains(&expected), "missing {expected:?}");
@@ -877,7 +879,7 @@ fn docx_write_context_gaps_are_explicit() {
     }));
     for (verb, context) in [
         ("create", "strict-conformance"),
-        ("create", "noncore-initial-metadata"),
+        ("create", "unrepresentable-initial-metadata"),
     ] {
         assert!(
             json_gaps.iter().any(|gap| {
@@ -1113,7 +1115,9 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 );
             assert_eq!(
                 property.set(),
-                sort || cell_write
+                element.name() == "metadata"
+                    || sort
+                    || cell_write
                     || sheet_write
                     || dimension_write
                     || (element.name() == "column" && property.name() == "numberformat")
@@ -1701,7 +1705,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 && matches!(property.name(), "x" | "y" | "width" | "height");
             assert_eq!(
                 property.set(),
-                text_write
+                element.name() == "metadata" || text_write
                     || shape_geometry_write
                     || animation
                     || (element.name() == "zoom" && property.name() != "type")

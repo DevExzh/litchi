@@ -91,6 +91,7 @@ pub struct Matches<'f, 'q> {
               allocation to every query, and the other variant is uninhabited"
 )]
 enum Inner<'f, 'q> {
+    Metadata(Option<&'f crate::File>, super::walk::PlanRef<'q>),
     #[cfg(feature = "docx")]
     Docx(Walk<'q, 'f, crate::format::docx::Nav<'f>>),
     #[cfg(feature = "doc")]
@@ -123,6 +124,22 @@ enum Inner<'f, 'q> {
 }
 
 impl<'f, 'q> Matches<'f, 'q> {
+    pub(crate) fn metadata(
+        file: &'f crate::File,
+        arg: &super::QueryArg<'q>,
+    ) -> Result<Option<Self>> {
+        if matches!(file, crate::File::Locked(_) | crate::File::Signed(_)) {
+            return Ok(None);
+        }
+        let Some(format) = file.format() else {
+            return Ok(None);
+        };
+        Ok(super::metadata::prepare(format, arg)?.map(|plan| Self {
+            inner: Inner::Metadata(Some(file), plan),
+            fast: false,
+        }))
+    }
+
     /// The matches of a DOC walk.
     #[cfg(feature = "doc")]
     pub(crate) fn doc(walk: Walk<'q, 'f, crate::format::doc::Nav<'f>>) -> Self {
@@ -236,6 +253,10 @@ impl<'f, 'q> Matches<'f, 'q> {
     #[must_use]
     pub fn limit(self, n: usize) -> Self {
         match self.inner {
+            Inner::Metadata(file, plan) => Self {
+                inner: Inner::Metadata(file.filter(|_| n != 0), plan),
+                fast: false,
+            },
             #[cfg(feature = "doc")]
             Inner::Doc(walk) => Self {
                 inner: Inner::Doc(walk.limit(n)),
@@ -319,6 +340,7 @@ impl<'f, 'q> Matches<'f, 'q> {
     #[must_use]
     pub fn plan(&self) -> &Plan<'q> {
         match &self.inner {
+            Inner::Metadata(_, plan) => plan,
             #[cfg(feature = "doc")]
             Inner::Doc(walk) => walk.plan(),
             #[cfg(feature = "docx")]
@@ -365,6 +387,7 @@ impl<'f> Iterator for Matches<'f, '_> {
             return self.next_fast();
         }
         match &mut self.inner {
+            Inner::Metadata(file, plan) => super::metadata::read(file.take()?, plan).transpose(),
             #[cfg(feature = "doc")]
             Inner::Doc(walk) => walk.next_map(Node::Doc),
             #[cfg(feature = "docx")]
@@ -400,6 +423,7 @@ impl<'f> Matches<'f, '_> {
     /// [`Iterator::next`] for a walk on its plan's fast step.
     fn next_fast(&mut self) -> Option<Result<Node<'f>>> {
         match &mut self.inner {
+            Inner::Metadata(file, plan) => super::metadata::read(file.take()?, plan).transpose(),
             #[cfg(feature = "doc")]
             Inner::Doc(walk) => walk.next_fast_map(Node::Doc),
             #[cfg(feature = "docx")]
