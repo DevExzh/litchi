@@ -551,7 +551,7 @@ impl super::Transaction {
             return self.set_shape_text(target, breaks(value, '\r').into_owned());
         }
         ph.position = -1;
-        let bounds = placement::below_text(bounds, &text_boxes)?;
+        let bounds = placement::below_text(bounds, &mut text_boxes)?;
         self.append_to_drawing(position, 1, true, &|next| {
             slot.shape(
                 next,

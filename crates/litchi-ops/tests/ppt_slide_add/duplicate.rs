@@ -196,3 +196,21 @@ fn an_extra_body_on_a_copy_stays_below_the_title_and_existing_text() {
         assert_eq!(page.shapes().unwrap()[2].paragraph_text(), Some("New body"));
     }
 }
+
+#[test]
+fn text_lower_on_the_slide_does_not_squeeze_an_extra_body_against_the_footer() {
+    use litchi_ppt::{Package, odraw};
+    let source = eager(&fixture("ole/ppt/text_shapes.ppt"));
+    let node = NewNode::wire("slide")
+        .prop(Key::wire("duplicateFrom"), 1)
+        .prop(Key::wire("text"), "One\nTwo");
+    let added = source.add("/", node).unwrap().file;
+    let package = Package::from_bytes(&added.to_bytes().unwrap()).unwrap();
+    let reader = package.presentation().unwrap();
+    let page = reader.slide_at(1).unwrap().unwrap();
+    let drawing = page.officeart_drawing().unwrap().unwrap();
+    let body = odraw::anchor(drawing.shapes().last().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!((body.top(), body.bottom()), (1008, 3859));
+}

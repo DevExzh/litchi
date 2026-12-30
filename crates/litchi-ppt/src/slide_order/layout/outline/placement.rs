@@ -19,12 +19,15 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> Result<Anchor> {
 }
 
 /// A layout without a body slot may put the master's body over the title.
-/// Use the unused lower part of that rectangle for the extra text.
-pub(super) fn below_text(area: Anchor, boxes: &[Anchor]) -> Result<Anchor> {
+/// Clear only boxes covering the first line, regardless of stacking order.
+pub(super) fn below_text(area: Anchor, boxes: &mut [Anchor]) -> Result<Anchor> {
     let mut top = area.top();
+    boxes.sort_unstable_by_key(|frame| frame.top());
     for frame in boxes {
-        if frame.left() < area.right() && frame.right() > area.left() && frame.top() < area.bottom()
-        {
+        if frame.top() > top {
+            break;
+        }
+        if frame.left() < area.right() && frame.right() > area.left() {
             top = top.max(frame.bottom());
         }
     }
