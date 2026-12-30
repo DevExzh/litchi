@@ -479,11 +479,16 @@ const WRITE_ENTRY_OVERHEAD: usize = 64;
 /// The XLSB one-shot setter entry point.
 pub(crate) fn set_with_limits<'p, 'v>(
     file: &Xlsb,
-    target: TargetArg<'p>,
+    mut target: TargetArg<'p>,
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit_for_write()?;
+    if target.is_selector()
+        && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(file), &target)?
+    {
+        target = tab;
+    }
     let props = Props::from_props(props)?;
     let result = (|| {
         if let Some(commit) = file.try_set_workbook(&target, &props, limits)? {
@@ -807,7 +812,7 @@ fn sheet_path(position: usize) -> Path<'static> {
 /// or column shifting is attempted.
 pub(crate) fn remove_with_limits(
     file: &Xlsb,
-    target: TargetArg<'_>,
+    mut target: TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     // The facade performs the signed admission fence and rejects changed
@@ -815,6 +820,11 @@ pub(crate) fn remove_with_limits(
     // prove a real identity patch for signed no-op removals (for example an
     // unstored cell or an identity sheet selector).
     file.admit_edit_for_write()?;
+    if target.is_selector()
+        && let Some(tab) = crate::path::resolve::sheet_target(&Nav::new(file), &target)?
+    {
+        target = tab;
+    }
     if let Some(path) = target.path()
         && let Some(commit) = file.change_line(path, None, limits)?
     {

@@ -1,4 +1,4 @@
-//! Slide links are checked against the order an atomic batch publishes.
+//! Jumps and custom shows follow the published slide order.
 use super::{arg, expect, json, scratch};
 
 const NAV: &str = "microsoft-office/powerpoint/powerpoint-navigation-review.ppt";
@@ -19,7 +19,7 @@ fn remove_both_ends_in_either_order_or_selector() {
             .map(|p| json!({"command":"remove","path":p}))
             .collect();
         let report = expect(
-            0,
+            9,
             [
                 "batch",
                 arg(&path),
@@ -36,7 +36,7 @@ fn remove_both_ends_in_either_order_or_selector() {
 }
 
 #[test]
-fn only_surviving_inbound_links_block_atomic_removals() {
+fn removals_report_the_affected_link_and_custom_show_per_item() {
     let dir = tempfile::tempdir().unwrap();
     let path = scratch(dir.path(), "deck.ppt", Some(NAV));
     let before = std::fs::read(&path).unwrap();
@@ -44,34 +44,41 @@ fn only_surviving_inbound_links_block_atomic_removals() {
     let unrelated = json!({"command":"remove","path":"/slide[6]"});
     let edit = json!({"command":"set","path":"/slide[1]","props":{"hidden":true}});
     let source = json!({"command":"remove","path":"/slide[2]"});
-    let bad = json!([unrelated, remove, edit]).to_string();
-    let report = expect(5, ["batch", arg(&path), "--commands", &bad, "--json"]).json();
-    assert_eq!(report["results"][0]["index"], 1);
-    assert_eq!(report["results"][0]["code"], "unsupported_capability");
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-    let both = json!([remove, edit, source]).to_string();
-    expect(0, ["batch", arg(&path), "--commands", &both, "--json"]);
-    std::fs::write(&path, before).unwrap();
-    let report = expect(
-        9,
-        [
-            "batch",
-            arg(&path),
-            "--commands",
-            &both,
-            "--best-effort",
-            "--unsupported",
-            "warn",
-            "--json",
-        ],
-    )
-    .json();
-    assert_eq!(report["results"][0]["success"], false);
-    assert_eq!(report["summary"]["succeeded"], 2);
-    assert_eq!(
-        expect(0, ["query", arg(&path), "slide", "--json"]).json()["matches"],
-        5
-    );
+    for mode in ["--atomic", "--best-effort"] {
+        for (steps, index, action) in [
+            (json!([unrelated, remove, edit]), 1, "Disabled"),
+            (json!([remove, edit, source]), 0, "Redirected"),
+        ] {
+            std::fs::write(&path, &before).unwrap();
+            let report = expect(
+                9,
+                [
+                    "batch",
+                    arg(&path),
+                    "--commands",
+                    &steps.to_string(),
+                    mode,
+                    "--unsupported",
+                    "warn",
+                    "--json",
+                ],
+            )
+            .json();
+            assert_eq!(report["summary"]["succeeded"], 3);
+            let messages = report["results"][index]["warnings"].to_string();
+            assert!(
+                messages.contains(action)
+                    && messages.contains("Content Placeholder 2")
+                    && messages.contains("slide 2"),
+                "{messages}"
+            );
+            assert!(messages.contains("SHOW_ALPHA_003"), "{messages}");
+            assert_eq!(
+                expect(0, ["query", arg(&path), "slide", "--json"]).json()["matches"],
+                4
+            );
+        }
+    }
 }
 
 #[test]
@@ -91,13 +98,13 @@ fn a_new_link_can_reuse_a_released_definition_number() {
         link
     ])
     .to_string();
-    expect(0, ["batch", arg(&path), "--commands", &commands, "--json"]);
+    expect(9, ["batch", arg(&path), "--commands", &commands, "--json"]);
     let result = expect(0, ["query", arg(&path), "hyperlink", "--json"]).json();
     assert_eq!(result["results"][0]["format"]["link"], "slide[2]");
 }
 
 #[test]
-fn a_later_tooltip_error_does_not_mask_the_blocking_removal() {
+fn a_redirected_jump_can_still_receive_a_tooltip() {
     let dir = tempfile::tempdir().unwrap();
     let path = scratch(
         dir.path(),
@@ -111,7 +118,7 @@ fn a_later_tooltip_error_does_not_mask_the_blocking_removal() {
     ])
     .to_string();
     let report = expect(
-        5,
+        9,
         [
             "batch",
             arg(&path),
@@ -123,8 +130,14 @@ fn a_later_tooltip_error_does_not_mask_the_blocking_removal() {
         ],
     )
     .json();
-    assert_eq!(report["results"][0]["index"], 1);
-    assert_eq!(report["results"][0]["code"], "unsupported_capability");
+    assert_eq!(report["summary"]["succeeded"], 3);
+    let link = expect(
+        0,
+        ["get", arg(&path), "/slide[1]/shape[1]/hyperlink", "--json"],
+    )
+    .json();
+    assert_eq!(link["format"]["tooltip"], "After");
+    assert_eq!(link["format"]["link"], "slide[2]");
 }
 
 const RUN: &str = "/slide[2]/shape[2]/paragraph[2]/run[1]";
@@ -170,7 +183,7 @@ fn remove_or_replace_a_link_and_its_destination_in_either_order() {
                     steps.push(json!({"command":"remove","path":format!("{RUN}/hyperlink")}));
                 }
                 expect(
-                    0,
+                    9,
                     [
                         "batch",
                         arg(&path),
@@ -206,7 +219,7 @@ fn retargeting_an_ordinal_to_the_new_slide_at_the_same_position_is_an_edit() {
         {"command":"move","path":"/slide[5]","index":0}
     ])
     .to_string();
-    expect(0, ["batch", arg(&path), "--commands", &commands, "--json"]);
+    expect(9, ["batch", arg(&path), "--commands", &commands, "--json"]);
     let links = expect(0, ["query", arg(&path), "hyperlink", "--json"]).json();
     assert_eq!(links["results"][1]["format"]["link"], "slide[1]");
 }
@@ -270,7 +283,7 @@ fn a_write_selector_excludes_existing_dangling_links_but_can_finish_a_deletion()
             command
         ]);
         expect(
-            0,
+            9,
             ["batch", file, "--commands", &steps.to_string(), "--json"],
         );
         assert_eq!(

@@ -16,6 +16,29 @@ use super::report::{self, MAX_COLUMN, MAX_ROW, Spot};
 use super::vocabulary::{self, Bare, ElementRule, IndexRule, Named};
 use crate::{Family, Result};
 
+/// A bare root step such as `/Sheet 2023` can also parse as a descendant
+/// selector. Give the same existing tab that `get` resolves precedence for
+/// workbook mutations. Leave other queries and typed selectors alone.
+pub(crate) fn sheet_target<'p, 'f, N: Navigate<'f>>(
+    nav: &N,
+    target: &crate::target::TargetArg<'p>,
+) -> Result<Option<crate::target::TargetArg<'p>>> {
+    use crate::target::IntoTarget;
+    let Some(text) = target.query().and_then(|arg| arg.text()) else {
+        return Ok(None);
+    };
+    if !crate::target::spaced_root_name(text) {
+        return Ok(None);
+    }
+    let Ok(path) = PathArg::parse(text) else {
+        return Ok(None);
+    };
+    if find(nav, &path)?.is_some() {
+        return path.into_target().map(Some);
+    }
+    Ok(None)
+}
+
 /// Resolves an absolute path from the document root; a miss is
 /// `path_not_found`.
 pub(crate) fn get<'f, N: Navigate<'f>>(nav: &N, path: &PathArg<'_>) -> Result<N::Node> {
