@@ -4,6 +4,7 @@ use super::media::{validate_bounded_xml_value, validate_href, validate_ncname};
 use super::transition::KnownOrUnknown;
 use super::{Sound, Speed};
 use litchi_core::{Error, Result, xml::escape_xml};
+use std::sync::Arc;
 
 const PRESENTATION_ACTIONS: &[&str] = &[
     "none",
@@ -478,17 +479,18 @@ impl HyperlinkShow {
     }
 }
 
-/// Hyperlink metadata wrapping exactly one drawing shape.
+/// Hyperlink metadata attached to a drawing. The same wrapper can
+/// supply the target for multiple drawings on a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawingHyperlink {
-    href: String,
+    href: Arc<str>,
     actuate_on_request: bool,
     show: Option<HyperlinkShow>,
-    target_frame_name: Option<String>,
-    name: Option<String>,
-    title: Option<String>,
+    target_frame_name: Option<Arc<str>>,
+    name: Option<Arc<str>>,
+    title: Option<Arc<str>>,
     server_map: Option<bool>,
-    xml_id: Option<String>,
+    xml_id: Option<Arc<str>>,
 }
 
 impl DrawingHyperlink {
@@ -500,7 +502,7 @@ impl DrawingHyperlink {
         let target = href.into();
         validate_href(&target)?;
         Ok(Self {
-            href: target,
+            href: target.into(),
             actuate_on_request: false,
             show: None,
             target_frame_name: None,
@@ -521,7 +523,7 @@ impl DrawingHyperlink {
     pub fn set_href(&mut self, href: impl Into<String>) -> Result<()> {
         let target = href.into();
         validate_href(&target)?;
-        self.href = target;
+        self.href = target.into();
         Ok(())
     }
 
@@ -552,7 +554,7 @@ impl DrawingHyperlink {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn set_target_frame_name(&mut self, value: Option<String>) -> Result<()> {
         validate_optional(value.as_deref(), "hyperlink target frame name")?;
-        self.target_frame_name = value;
+        self.target_frame_name = value.map(Into::into);
         Ok(())
     }
 
@@ -565,7 +567,7 @@ impl DrawingHyperlink {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn set_name(&mut self, value: Option<String>) -> Result<()> {
         validate_optional(value.as_deref(), "hyperlink name")?;
-        self.name = value;
+        self.name = value.map(Into::into);
         Ok(())
     }
 
@@ -578,7 +580,7 @@ impl DrawingHyperlink {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn set_title(&mut self, value: Option<String>) -> Result<()> {
         validate_optional(value.as_deref(), "hyperlink title")?;
-        self.title = value;
+        self.title = value.map(Into::into);
         Ok(())
     }
 
@@ -602,8 +604,18 @@ impl DrawingHyperlink {
         if let Some(xml_id) = &value {
             validate_ncname(xml_id, "hyperlink XML ID")?;
         }
-        self.xml_id = value;
+        self.xml_id = value.map(Into::into);
         Ok(())
+    }
+
+    // Share potentially large attributes. A projection that writes the
+    // shapes separately may emit the wrapper's XML ID only once.
+    pub(crate) fn for_shape(&self, repeated: bool) -> Self {
+        let mut link = self.clone();
+        if repeated {
+            link.xml_id = None;
+        }
+        link
     }
 
     pub(crate) fn validate(&self) -> Result<()> {

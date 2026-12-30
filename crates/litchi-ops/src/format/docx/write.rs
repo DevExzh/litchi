@@ -191,6 +191,18 @@ impl Commit {
         self
     }
 
+    /// A copy with overrides retains the original and final main XML.
+    /// The intermediate insertion must not determine the history charge.
+    pub(super) fn with_overrides(mut self, next: Self) -> Result<Self> {
+        if let StepPatch::Main { after, .. } = &mut self.patch {
+            *after = match &next.patch {
+                StepPatch::Native(patch, _) => patch.target().shared_xml()?,
+                StepPatch::Main { after, .. } => after.clone(),
+            };
+        }
+        Ok(self.with_parts(next))
+    }
+
     /// A mixed root set publishes both graph and layout changes. An
     /// unchanged layout returns the original parts commit intact.
     pub(super) fn with_parts(mut self, next: Self) -> Self {
