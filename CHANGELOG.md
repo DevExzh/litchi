@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In DOCX tables, `litchi add` and `litchi remove` can track row and cell insertions and deletions that Word can reverse within the existing grid.
+- In DOCX tables, pass `--prop revision.author=NAME` to `litchi add` or `litchi remove` to track row and cell changes that Word can reverse within the existing grid.
 - XLS supports editing shared formulas with more than 255 cells, shifting cells through shared formulas and deleting complete array or what-if table outputs while closing the gap.
 - Removing a PPTX slide updates jumps on slides, layouts, masters and notes pages, and reports affected drawings, zooms, shows and sections. Moving or swapping slides preserves numbered ranges and presentation extensions.
 - ODT supports creating, editing, refreshing and replaying outline tables of contents and setting footnote and endnote numbering.
