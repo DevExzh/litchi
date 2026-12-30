@@ -4237,12 +4237,21 @@
     },
     {
       "subject": "operation",
+      "verb": "remove",
+      "element": "sheet",
+      "context": "tracked-changes",
+      "code": "document_protected",
+      "followUp": "Stop sharing the workbook in Excel.",
+      "reason": "Excel cannot remove a sheet while tracking changes, so stop sharing the workbook in Excel first."
+    },
+    {
+      "subject": "operation",
       "verb": "move",
       "element": "sheet",
       "context": "native-dependency-closure",
       "code": "document_protected",
-      "followUp": "Unlock the workbook structure or stop sharing the workbook.",
-      "reason": "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first."
+      "followUp": "Unlock the workbook in Excel.",
+      "reason": "Unlock workbook protection before reordering sheets."
     },
     {
       "subject": "operation",

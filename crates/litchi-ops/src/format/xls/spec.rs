@@ -601,7 +601,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
@@ -646,11 +646,19 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     ),
     operation_gap(
         Code::DocumentProtected,
+        "remove",
+        "sheet",
+        "tracked-changes",
+        "Stop sharing the workbook in Excel.",
+        "Excel cannot remove a sheet while tracking changes, so stop sharing the workbook in Excel first.",
+    ),
+    operation_gap(
+        Code::DocumentProtected,
         "move",
         "sheet",
         "native-dependency-closure",
-        "Unlock the workbook structure or stop sharing the workbook.",
-        "A protected or shared workbook cannot be reordered, so unlock its structure or stop sharing it first.",
+        "Unlock the workbook in Excel.",
+        "Unlock workbook protection before reordering sheets.",
     ),
     operation_gap(
         Code::UnsupportedCapability,
