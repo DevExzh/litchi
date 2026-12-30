@@ -789,8 +789,8 @@ impl Edit {
             .map_err(Error::from)
     }
 
-    /// Write a formula into an absent cell or replace a scalar or independent
-    /// formula, retaining the XF of an existing cell.
+    /// Write a formula, retaining an existing cell’s XF. Other shared cells keep
+    /// their formulas. Replace every output of an array or data table together.
     ///
     /// # Errors
     ///
@@ -824,7 +824,8 @@ impl Edit {
             .map_err(Error::from)
     }
 
-    /// Remove one supported cell record.
+    /// Remove a stored cell without shifting its neighbours. Replace or remove
+    /// all outputs of an array or data table in the same edit.
     pub fn remove_cell<'a>(
         &mut self,
         selector: impl Into<cell_values::Selector<'a>>,

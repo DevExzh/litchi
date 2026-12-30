@@ -22,6 +22,7 @@
 
 mod format;
 mod formula_links;
+mod groups;
 mod layout;
 mod patch_size;
 mod rename;
@@ -3088,8 +3089,8 @@ impl Edit {
     /// authored with the cell's existing XF. The authored record carries an
     /// empty cached result and `fAlwaysCalc`, so a spreadsheet application
     /// recalculates it; this crate does not evaluate the expression.
-    /// Independent formulas can be replaced, including their string caches.
-    /// Shared, array and data-table formulas retain their owner records.
+    /// Shared formulas retain the template on the remaining cells. Arrays
+    /// and data tables must be replaced in full within the same edit.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -3347,9 +3348,8 @@ impl Edit {
     /// Members of `MulRk` and `MulBlank` can be removed at either edge or
     /// interior position. Interior removal splits the packed record while
     /// preserving every neighboring cell's coordinate and XF; a final pair
-    /// reduces to the corresponding standalone record. Formula ownership
-    /// groups remain refused because their dependency closure is wider than a
-    /// cell record.
+    /// reduces to the corresponding standalone record. An array or data
+    /// table must be removed or replaced as a whole before committing.
     ///
     /// # Errors
     ///
@@ -3401,13 +3401,6 @@ impl Edit {
                 )
             })?;
         let cell = &self.source.inner.sheets[sheet].entries[entry].cell;
-        if cell.storage == Storage::Formula {
-            return Err(Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit cells",
-                "formula records require a wider dependency rewrite",
-            ));
-        }
         self.stage_structural(StructuralChange::Cell {
             records: None,
             sheet,
@@ -4797,6 +4790,7 @@ impl Edit {
             return commit_tab_change(self.source, *change);
         }
         let caches = structural::Caches::for_writes(&self, None)?;
+        self.finish_groups(&caches)?;
         let fixed_cells = self
             .changes
             .iter()
