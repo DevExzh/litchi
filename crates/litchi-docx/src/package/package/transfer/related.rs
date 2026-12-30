@@ -1,6 +1,6 @@
 //! Same-document copies reuse image parts. Editable objects and hyperlinks
 //! get independent targets, even when another relationship is equivalent.
-use super::{Package, TransactionError, TransferRefusal, copy_relationship_closure};
+use super::{Package, TransactionError, TransferRefusal, copy_internal_target};
 use litchi_opc::OpcPackage;
 
 impl Package {
@@ -22,33 +22,35 @@ impl Package {
         })?;
         let kind = edge.reltype().rsplit('/').next().unwrap_or_default();
         // A link points at an existing resource. Never open or copy its target.
-        if edge.is_external() || matches!(kind, "hyperlink" | "subDocument" | "image") {
-            let rels = candidate
-                .get_part_mut(main.partname())
-                .map_err(crate::Error::from)?
-                .rels_mut();
-            let mut n = rels.len() + 1;
-            while rels.get(&format!("rId{n}")).is_some() {
-                n += 1;
-            }
-            let fresh = format!("rId{n}");
-            rels.try_add_relationship(
-                edge.reltype().to_owned(),
-                edge.target_ref().to_owned(),
-                fresh.clone(),
-                edge.target_mode(),
-            )
-            .map_err(crate::Error::from)?;
-            return Ok(fresh);
-        }
-        if !matches!(kind, "chart" | "chartEx" | "package" | "oleObject") {
+        let target = if edge.is_external() || matches!(kind, "hyperlink" | "subDocument" | "image")
+        {
+            edge.target_ref().to_owned()
+        } else if matches!(kind, "chart" | "chartEx" | "package" | "oleObject") {
+            copy_internal_target(&self.opc, candidate, main.partname(), edge)?
+        } else {
             return Err(crate::Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "copy relationship",
                 "copy this content in Word to preserve its related parts",
             )
             .into());
+        };
+        let rels = candidate
+            .get_part_mut(main.partname())
+            .map_err(crate::Error::from)?
+            .rels_mut();
+        let mut n = rels.len() + 1;
+        while rels.get(&format!("rId{n}")).is_some() {
+            n += 1;
         }
-        copy_relationship_closure(&self.opc, candidate, main.partname(), edge)
+        let fresh = format!("rId{n}");
+        rels.try_add_relationship(
+            edge.reltype().to_owned(),
+            target,
+            fresh.clone(),
+            edge.target_mode(),
+        )
+        .map_err(crate::Error::from)?;
+        Ok(fresh)
     }
 }

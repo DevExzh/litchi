@@ -2,7 +2,7 @@
 
 mod related;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use litchi_core::Position;
@@ -236,6 +236,19 @@ fn copy_relationship_closure(
             .map_err(crate::Error::from)?
             .relate_to_ext(dependency.target_ref(), dependency.reltype()));
     }
+    let target = copy_internal_target(donor, receiver, receiver_main_name, dependency)?;
+    Ok(receiver
+        .get_part_mut(receiver_main_name)
+        .map_err(crate::Error::from)?
+        .relate_to(&target, dependency.reltype()))
+}
+
+fn copy_internal_target(
+    donor: &OpcPackage,
+    receiver: &mut OpcPackage,
+    receiver_main_name: &PackURI,
+    dependency: &litchi_opc::Relationship,
+) -> Result<String, TransactionError> {
     let root = dependency.target_partname().map_err(crate::Error::from)?;
     let mapping = plan_part_closure(donor, receiver, &root)?;
     publish_part_closure(donor, receiver, &mapping)?;
@@ -244,11 +257,7 @@ fn copy_relationship_closure(
             dependency.r_id().to_owned(),
         ))
     })?;
-    let target = copied_root.relative_ref(receiver_main_name.base_uri());
-    Ok(receiver
-        .get_part_mut(receiver_main_name)
-        .map_err(crate::Error::from)?
-        .relate_to(&target, dependency.reltype()))
+    Ok(copied_root.relative_ref(receiver_main_name.base_uri()))
 }
 
 #[inline(never)]
@@ -257,21 +266,14 @@ fn plan_part_closure(
     receiver: &OpcPackage,
     root: &PackURI,
 ) -> Result<Vec<(PackURI, PackURI)>, TransactionError> {
-    let mut queue = VecDeque::from([root.clone()]);
-    let mut seen = HashSet::new();
+    // The queue doubles as the visited list. At most 256 names are
+    // admitted, even if many edges lead to the same workbook.
+    let mut seen = vec![root.clone()];
+    let mut cursor = 0;
     let mut total_bytes = 0usize;
-    while let Some(name) = queue.pop_front() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        if seen.len() > MAX_TRANSFER_PARTS {
-            return Err(TransactionError::Limit {
-                kind: crate::document::LimitKind::TransferDependencyParts,
-                maximum: MAX_TRANSFER_PARTS,
-                observed: seen.len(),
-            });
-        }
-        let part = donor.get_part(&name).map_err(crate::Error::from)?;
+    while let Some(name) = seen.get(cursor) {
+        let part = donor.get_part(name).map_err(crate::Error::from)?;
+        cursor += 1;
         total_bytes =
             total_bytes
                 .checked_add(part.blob().len())
@@ -293,20 +295,25 @@ fn plan_part_closure(
                     TransferRefusal::InvalidParagraphXml,
                 ));
             }
-            queue.push_back(relationship.target_partname().map_err(crate::Error::from)?);
+            let child = relationship.target_partname().map_err(crate::Error::from)?;
+            if !seen.contains(&child) {
+                if seen.len() == MAX_TRANSFER_PARTS {
+                    return Err(TransactionError::Limit {
+                        kind: crate::document::LimitKind::TransferDependencyParts,
+                        maximum: MAX_TRANSFER_PARTS,
+                        observed: seen.len() + 1,
+                    });
+                }
+                seen.push(child);
+            }
         }
     }
     let mut names = seen.iter().map(PackURI::as_str).collect::<Vec<_>>();
     names.sort_unstable();
-    let mut reserved = receiver
-        .iter_parts()
-        .map(|part| part.partname().clone())
-        .collect::<HashSet<_>>();
     let mut mapping = Vec::with_capacity(names.len());
     for name in names {
         let source_name = PackURI::new(name).map_err(crate::Error::Uri)?;
-        let target_name = available_transfer_name(&source_name, &reserved)?;
-        reserved.insert(target_name.clone());
+        let target_name = available_transfer_name(&source_name, receiver, &mapping)?;
         mapping.push((source_name, target_name));
     }
     Ok(mapping)
@@ -322,9 +329,12 @@ fn copied_name<'a>(mapping: &'a [(PackURI, PackURI)], source: &PackURI) -> Optio
 
 fn available_transfer_name(
     source: &PackURI,
-    reserved: &HashSet<PackURI>,
+    receiver: &OpcPackage,
+    pending: &[(PackURI, PackURI)],
 ) -> Result<PackURI, TransactionError> {
-    if !reserved.contains(source) {
+    let used =
+        |name: &PackURI| receiver.contains_part(name) || pending.iter().any(|(_, p)| p == name);
+    if !used(source) {
         return Ok(source.clone());
     }
     let value = source.as_str();
@@ -334,7 +344,7 @@ fn available_transfer_name(
     for index in 1..=u32::MAX {
         let candidate = PackURI::new(format!("{stem}-transfer{index}{extension}"))
             .map_err(crate::Error::Uri)?;
-        if !reserved.contains(&candidate) {
+        if !used(&candidate) {
             return Ok(candidate);
         }
     }
