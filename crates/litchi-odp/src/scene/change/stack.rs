@@ -14,7 +14,7 @@ impl super::Scene {
 impl<'a> Planner<'a> {
     // The two splice ranges must have the same boundary convention. If
     // the list was unsafe to normalize, keep the original native slots
-    // for both the source and its anchor, including on a swap.
+    // for both the source and its anchor.
     fn pair(
         &self,
         objects: &[Object],
@@ -31,19 +31,21 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// The bytes of a drawing with the complete link around it.
+    fn slot(&self, object: &Object) -> Result<std::ops::Range<usize>> {
+        object
+            .page_link
+            .as_ref()
+            .map(|link| link.bytes.clone())
+            .or_else(|| object.drawing_range(self.xml))
+            .ok_or_else(|| unsupported("cannot move part of a drawing link"))
+    }
+
     pub(super) fn reorder(&mut self, source: &[Object], order: &[usize]) -> Result<()> {
         let mut used = vec![false; source.len()];
         if source.len() != order.len() {
             return Err(invalid("incomplete slide stacking order"));
         }
-        let range = |object: &Object| {
-            object
-                .page_link
-                .as_ref()
-                .map(|link| link.bytes.clone())
-                .or_else(|| object.drawing_range(self.xml))
-                .ok_or_else(|| unsupported("cannot move part of a drawing link"))
-        };
         // A link can cover several drawing positions but occupies just
         // one XML slot. Keep its children together in their original order.
         let mut slots = source.iter().enumerate().filter(|(i, object)| {
@@ -71,7 +73,7 @@ impl<'a> Planner<'a> {
                 .next()
                 .ok_or_else(|| invalid("invalid slide stacking order"))?;
             if slot != j {
-                edits.push((range(old)?, Fragment::Relocated(range(&source[j])?)));
+                edits.push((self.slot(old)?, Fragment::Relocated(self.slot(&source[j])?)));
             }
         }
         self.edits.extend(edits);
@@ -156,14 +158,13 @@ impl<'a> Planner<'a> {
         if a.shared_link_members() != b.shared_link_members() {
             return Err(unsupported("cannot exchange drawings across a shared link"));
         }
-        let (left, right) = self.pair(self.objects(first)?, a, b);
-        // Inside one shared link the drawings change places on their own.
-        // Any other link has to travel with its drawing.
-        if a.shared_link_members().is_none()
-            && ((a.wrapped && left == a.range()) || (b.wrapped && right == b.range()))
-        {
-            return Err(unsupported("cannot move part of a drawing link"));
-        }
+        // Drawings in one shared link change places inside it. Any other
+        // link travels with its drawing, together with what else it holds.
+        let (left, right) = if a.shared_link_members().is_some() {
+            (a.range(), b.range())
+        } else {
+            (self.slot(a)?, self.slot(b)?)
+        };
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())

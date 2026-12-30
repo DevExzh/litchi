@@ -352,34 +352,32 @@ fn a_placement_cannot_split_a_shared_link_even_with_warnings() {
 }
 
 #[test]
-fn a_swap_never_hands_a_link_with_a_comment_to_the_other_drawing() {
+fn a_swap_keeps_every_link_with_its_drawing() {
     let link = |inner: &str| {
         format!(r#"<d:a xlink:type="simple" xlink:href="https://example.org/">{inner}</d:a>"#)
     };
-    let single = link(&format!("<!--x-->{}", drawing("A", None)));
-    let shared = link(&(drawing("C", None) + &drawing("D", None)));
-    for rest in [drawing("B", None), drawing("B", None) + &shared] {
-        let body = single.clone() + &rest;
-        let deck = page(&body);
-        for (left, right) in [(1, 2), (2, 1)] {
-            let paths = [left, right].map(|i| format!("/slide[2]/shape[{i}]"));
-            let err = deck.swap(&*paths[0], &*paths[1]).unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedCapability);
-            assert!(err.to_string().contains("link"));
+    let (b, shared) = (
+        drawing("B", None),
+        link(&(drawing("C", None) + &drawing("D", None))),
+    );
+    for comment in ["", "<!--x-->"] {
+        let single = link(&(comment.to_owned() + &drawing("A", None)));
+        for rest in ["", &*shared] {
+            let deck = page(&format!("{single}{b}{rest}"));
+            for (left, right) in [(1, 2), (2, 1)] {
+                let paths = [left, right].map(|i| format!("/slide[2]/shape[{i}]"));
+                let swapped = deck.swap(&*paths[0], &*paths[1]).unwrap();
+                assert!(xml(&swapped).contains(&format!("{b}{single}{rest}")));
+            }
         }
+        // The members of one shared link change places inside it.
+        let deck = page(&format!("{single}{b}{shared}"));
+        let swapped = deck
+            .swap("/slide[2]/shape[3]", "/slide[2]/shape[4]")
+            .unwrap();
+        assert_eq!(tree(&swapped), "A,B,D,C");
+        assert!(xml(&swapped).contains(&single));
     }
-    // Without the comment the link moves with its drawing, and the members
-    // of one shared link still change places.
-    let deck = page(&(link(&drawing("A", None)) + &drawing("B", None) + &shared));
-    let edit = deck
-        .swap("/slide[2]/shape[1]", "/slide[2]/shape[2]")
-        .unwrap();
-    assert_eq!(tree(edit.file()), "B,A,C,D");
-    assert!(xml(edit.file()).contains(&link(&drawing("A", None))));
-    let edit = deck
-        .swap("/slide[2]/shape[3]", "/slide[2]/shape[4]")
-        .unwrap();
-    assert_eq!(tree(edit.file()), "A,B,D,C");
 }
 
 #[test]
