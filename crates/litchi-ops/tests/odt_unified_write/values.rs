@@ -511,3 +511,20 @@ fn writer_preserves_decimal_and_date_patterns() {
         assert_eq!(same.to_bytes().unwrap(), result.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn writer_dump_keeps_large_typed_grids_within_the_item_limit() {
+    let row = r#"<table:table-row><table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p></table:table-cell></table:table-row>"#;
+    let src = super::flat_table("", "<table:table-column/>", &row.repeat(1500));
+    let dump = src.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire("value")).is_some()))
+            .count(),
+        1500
+    );
+}

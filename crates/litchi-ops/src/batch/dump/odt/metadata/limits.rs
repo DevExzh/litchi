@@ -92,6 +92,7 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut file = EMPTY;
     let mut total = 0usize;
     let mut blank = false;
+    let mut group = 0;
     for item in items {
         let kind = item.kind.as_deref();
         let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
@@ -160,6 +161,20 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             payload.saturating_add(payload / 4)
         };
         file = file.saturating_add(overhead).saturating_add(bytes);
+        // Replay batches consecutive typed cells in both modes. Charge
+        // each completed group and the final partial group once.
+        if kind.is_none() && props.iter().any(|(key, _)| key.as_str() == "value") {
+            group += 1;
+            if group < crate::format::odt::write::coalesce::VALUE_GROUP {
+                continue;
+            }
+        } else if group != 0 {
+            total = total.saturating_add(file.saturating_mul(2));
+        }
+        group = 0;
+        total = total.saturating_add(file.saturating_mul(2));
+    }
+    if group != 0 {
         total = total.saturating_add(file.saturating_mul(2));
     }
     if file > SemanticLimits::default().max_staged_bytes() {

@@ -2229,9 +2229,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             };
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
             #[cfg(feature = "odt")]
-            if out.format == FileFormat::Odt {
-                odt::values::collect(out, cell, &cell_path, merged_odt)?;
-            }
+            let first_item = out.items.len();
             #[cfg(feature = "docx")]
             if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
@@ -2260,6 +2258,10 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     paragraphs == 1,
                     doc,
                 )?;
+            }
+            #[cfg(feature = "odt")]
+            if out.format == FileFormat::Odt {
+                odt::values::collect(out, cell, &cell_path, merged_odt, first_item)?;
             }
         }
         // A repeated covered cell can make the stored row shorter than

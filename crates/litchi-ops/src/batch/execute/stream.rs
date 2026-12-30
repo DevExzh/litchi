@@ -1,5 +1,5 @@
 //! Stream commands through format-specific grouping and shared admission.
-#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf", feature = "odt"))]
 use super::best_effort;
 #[cfg(any(feature = "pptx", feature = "rtf"))]
 use super::buffer;
@@ -299,7 +299,7 @@ impl File {
                     group.apply(edit, options, index, results)?;
                     continue;
                 }
-                #[cfg(any(feature = "doc", feature = "pptx"))]
+                #[cfg(any(feature = "doc", feature = "pptx", feature = "odt"))]
                 if mode == BatchMode::BestEffort
                     && best_effort::starts(self, edit, &item)
                     && {

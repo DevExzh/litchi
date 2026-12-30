@@ -36,6 +36,9 @@ pub(crate) const MAX_RUN_AUTHORED: usize = 8 * 1024 * 1024;
 /// limit by itself, and the refusal must name its own item.
 pub(crate) const MAX_APPEND_AUTHORED: usize = 2 * 1024 * 1024;
 
+/// Keep typed Writer cells within the XML, staging and patch budgets.
+pub(crate) const VALUE_GROUP: usize = 1024;
+
 /// A run of planned sets sharing one leaf edit.
 pub(crate) struct Run {
     base: Odt,
@@ -452,6 +455,13 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        if staged.value.is_some()
+            && (self.operations >= VALUE_GROUP
+                || self.staged_bytes.saturating_add(plan.staged_bytes())
+                    > self.limits.max_staged_bytes())
+        {
+            return true;
+        }
         if plan.operations() == 0
             && (!self.styles.is_empty()
                 || self.touched.range(range.clone()).next().is_some()

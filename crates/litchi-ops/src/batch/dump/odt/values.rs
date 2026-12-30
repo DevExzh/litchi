@@ -7,6 +7,7 @@ use litchi_odt::body::CellValue;
 pub(in crate::batch::dump) struct Values {
     sets: Vec<(String, Props<'static>)>,
     omitted: bool,
+    direct: usize,
 }
 
 pub(in crate::batch::dump) fn collect(
@@ -14,6 +15,7 @@ pub(in crate::batch::dump) fn collect(
     node: &Node<'_>,
     path: &str,
     flattened: bool,
+    first: usize,
 ) -> Result<()> {
     let Some(cell) = node
         .as_odt()
@@ -47,7 +49,21 @@ pub(in crate::batch::dump) fn collect(
             out.values.omitted = true;
         }
     }
-    out.values.sets.push((path.to_owned(), props));
+    // A plain run and its typed value can share the one command. The
+    // existing paragraph and the value carry exactly the same text.
+    if let [item] = &out.items[first..]
+        && item.kind.as_deref() == Some("run")
+        && item.props.as_ref().is_some_and(|p| {
+            p.len() == 1
+                && p.get(Key::wire("text")).and_then(crate::PropValue::as_text) == Some(&text)
+        })
+    {
+        out.items.pop();
+        out.set(path, props);
+        out.values.direct += 1;
+    } else {
+        out.values.sets.push((path.to_owned(), props));
+    }
     Ok(())
 }
 
@@ -60,21 +76,44 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         );
     }
     let sets = std::mem::take(&mut out.values.sets);
-    if sets.is_empty() {
+    if sets.is_empty() && out.values.direct == 0 {
         return;
     }
+    // Publish adjacent values together after creating all the grids. Put
+    // input values before formulas even for a reference to a later row.
+    let mut direct = Vec::new();
+    if out.values.direct != 0 {
+        direct.extend(out.items.extract_if(.., |item| {
+            item.command == "set"
+                && item.path.as_deref().is_some_and(|p| p.contains("/tc["))
+                && item
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("value")).is_some())
+        }));
+    }
+    let mut omitted = false;
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    let room = limit.saturating_sub(out.items.len());
+    if direct.len() > room {
+        direct.truncate(room);
+        omitted = true;
+    }
+    direct.sort_by_key(|item| {
+        item.props
+            .as_ref()
+            .is_some_and(|p| p.get(Key::wire("formula")).is_some())
+    });
+    out.items.extend(direct);
     let before = out.items.len();
     let count = sets.len();
-    // Earlier optional edits have already settled. If they exhausted the
-    // history estimate, keep their replay instead of trying the whole body
-    // a second time just to add cached values.
-    if metadata::limits::certainly_fits(&out.items) {
+    if count != 0 {
         for (path, props) in sets {
             out.set(&path, props);
         }
         metadata::limits::settle_tail(out, before);
     }
-    if out.items.len() - before < count {
+    if omitted || out.items.len() - before < count {
         metadata::warn(
             out,
             "dump skipped Writer cell values to stay within the replay limits",
@@ -100,4 +139,31 @@ fn values_do_not_force_trial_replay_beside_ordinary_paragraphs() {
             .is_some_and(|p| p.get(Key::wire("value")).is_some())
     }));
     assert_eq!(REPLAYS.get(), 0);
+}
+
+#[test]
+fn a_thousand_numbers_need_one_command_per_cell_and_no_trial() {
+    use super::super::trial::REPLAYS;
+    let row = r#"<table:table-row><table:table-cell office:value-type="float" office:value="35"><text:p>35</text:p></table:table-cell></table:table-row>"#;
+    let rows = row.repeat(1000);
+    let file=crate::open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+    <office:body><office:text><table:table table:name="T"><table:table-column/>{rows}</table:table></office:text></office:body></office:document>"#).into_bytes()).unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(dump.items().len(), 1003);
+    for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+        let copy = crate::create(litchi_core::FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(
+            copy.value()
+                .iter()
+                .all(|r| matches!(r, crate::ItemResult::Applied(_)))
+        );
+        assert_eq!(copy.file().dump().unwrap().items(), dump.items());
+    }
 }
