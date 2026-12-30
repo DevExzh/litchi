@@ -4240,8 +4240,8 @@
       "element": "equation",
       "key": "eqField",
       "code": "unsupported_capability",
-      "followUp": "RTF EQ fields as equation nodes",
-      "reason": "legacy EQ field equations are read as fields"
+      "followUp": "List legacy EQ fields as equations.",
+      "reason": "Read legacy RTF equations stored in EQ fields with /field[N]."
     },
     {
       "subject": "element",

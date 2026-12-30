@@ -1511,8 +1511,8 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     key: "eqField",
                 },
                 code: crate::Code::UnsupportedCapability,
-                follow_up: "RTF EQ fields as equation nodes",
-                reason: "legacy EQ field equations are read as fields",
+                follow_up: "List legacy EQ fields as equations.",
+                reason: "Read legacy RTF equations stored in EQ fields with /field[N].",
             },
             GapSpec {
                 subject: Subject::ElementWire("revision"),
