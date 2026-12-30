@@ -719,7 +719,7 @@ impl Fields<'_> {
     }
 }
 
-fn rewrite(
+pub(super) fn rewrite(
     shape: &[u8],
     changes: &[DrawingChange],
     limits: Limits,

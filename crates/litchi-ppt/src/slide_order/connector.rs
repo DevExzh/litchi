@@ -6,6 +6,7 @@ use litchi_odraw::rule::{self, Connector, Rule};
 use std::collections::{BTreeSet, HashMap};
 
 mod geometry;
+mod group;
 
 const DRAWING: &[u16] = &[RecordType::PPDrawing as u16, 0xf002];
 const SOLVER: u16 = 0xf005;
@@ -256,6 +257,14 @@ impl Transaction {
     }
 
     pub(crate) fn remove_drawing(&mut self, slide: Position, id: u32) -> Result<()> {
+        self.remove_frame(slide, id, false)
+    }
+
+    pub(crate) fn ungroup(&mut self, slide: Position, id: u32) -> Result<()> {
+        self.remove_frame(slide, id, true)
+    }
+
+    fn remove_frame(&mut self, slide: Position, id: u32, promote: bool) -> Result<()> {
         let (reader, pos) = self.located(slide)?;
         let page = reader.slide_at(pos)?.ok_or_else(unsupported)?;
         use crate::shapes::ShapeEnum;
@@ -267,6 +276,24 @@ impl Transaction {
             return Err(unsupported());
         };
         let grouped = matches!(shape, ShapeEnum::Group(_) | ShapeEnum::Table(_));
+        if promote && shape.as_group().is_none() {
+            return Err(fixed("select a group directly on the slide"));
+        }
+        let art = if promote {
+            page.officeart_drawing()?
+        } else {
+            None
+        };
+        let parent = if promote {
+            Some(
+                art
+                    .as_ref()
+                    .and_then(|d| d.shapes().iter().find(|s| s.id() == id))
+                    .ok_or_else(unsupported)?,
+            )
+        } else {
+            None
+        };
         let picture = shape
             .as_picture()
             .is_some_and(|p| p.frame_kind() == crate::shapes::PictureFrameKind::Picture);
@@ -287,7 +314,7 @@ impl Transaction {
             let old = without_playback.as_deref().unwrap_or(old);
             let mut removed = BTreeSet::new();
             let next = if grouped {
-                without_group(old, id, view.snapshot.limits, &mut removed)?
+                without_group(old, id, view.snapshot.limits, &mut removed, parent)?
             } else {
                 removed.insert(id);
                 crate::hyperlink::edit::rewrite_slide_shape(old, id, &mut |_| Ok(Vec::new()))?
@@ -482,6 +509,7 @@ fn without_group(
     id: u32,
     limits: crate::SourceLimits,
     removed: &mut BTreeSet<u32>,
+    promote: Option<&odraw::Shape<'_>>,
 ) -> Result<Vec<u8>> {
     let path = &[DRAWING[0], DRAWING[1], 0xf003];
     let root = blank::find_nested(slide, path)?.ok_or_else(unsupported)?;
@@ -489,6 +517,11 @@ fn without_group(
     for record in wire::children(root)? {
         let record = record?;
         if wire::record_type(record)? == 0xf003 && super::stacking::identity(record)?.0 == id {
+            if let Some(group) = promote {
+                removed.insert(id);
+                group::promote(record, group, &mut out)?;
+                continue;
+            }
             records::inspect_shape_atoms(record, limits, |sp| {
                 if !removed.insert(super::read_payload_u32(sp, 8)?) {
                     return Err(fixed("the group contains duplicate drawing IDs"));

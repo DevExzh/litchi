@@ -156,6 +156,54 @@ impl Frame {
         [self.center[0] + u, self.center[1] + v]
     }
 
+    /// Carry a member into slide coordinates as PowerPoint does when
+    /// ungrouping. A single member reflection reverses the parent turn.
+    /// The drawing writer will transpose the box from the old angle to
+    /// the new one when it replaces the rotation property.
+    pub(super) fn promote(
+        &self,
+        space: &odraw::Bounds,
+        child: &Shape<'_>,
+    ) -> Result<(Anchor, i32, Flags)> {
+        let member = Self::read(child)?;
+        let origin = [space.left, space.top].map(f64::from);
+        let extent = [
+            f64::from(space.right) - origin[0],
+            f64::from(space.bottom) - origin[1],
+        ];
+        if extent.iter().any(|n| *n <= 0.) {
+            return Err(unsupported());
+        }
+        // PPT mirrors after rotating. Frame::point mirrors before
+        // rotating, so reverse the turn for an odd number of mirrors.
+        let mirrors = self.flags & (Flags::FLIP_H | Flags::FLIP_V);
+        let odd = |flags: Flags| flags.contains(Flags::FLIP_H) != flags.contains(Flags::FLIP_V);
+        let turn = self.angle % (360 << 16);
+        let mut parent = *self;
+        if odd(mirrors) {
+            parent.angle = -turn;
+        }
+        let center =
+            parent.point([0, 1].map(|i| (member.center[i] - origin[i]) * 2. / extent[i] - 1.));
+        let angle = (member.angle % (360 << 16) + if odd(member.flags) { -turn } else { turn })
+            % (360 << 16);
+        // PowerPoint scales the stored box before applying the new turn.
+        let size = [0, 1].map(|i| member.size[i] * self.size[i] / extent[i]);
+        let mut bounds = [0, 1].map(|i| [center[i] - size[i] / 2., center[i] + size[i] / 2.]);
+        if Anchor::is_transposed(member.angle) != Anchor::is_transposed(angle) {
+            bounds = transposable(bounds);
+        }
+        if bounds
+            .iter()
+            .flatten()
+            .any(|v| !(i32::MIN as f64..=i32::MAX as f64).contains(&v.round()))
+        {
+            return Err(unsupported());
+        }
+        let [[l, r], [t, b]] = bounds.map(|pair| pair.map(|v| v.round() as i32));
+        Ok((Anchor::full(l, t, r, b)?, angle, mirrors))
+    }
+
     pub(super) fn ends(&self) -> [Point; 2] {
         [self.point([-1., -1.]), self.point([1., 1.])]
     }
