@@ -17,6 +17,9 @@ impl BodyEdits {
         index: &crate::metadata::defaults::Index,
         update: &DefaultsUpdate,
     ) -> Result<()> {
+        if update.notes != [crate::metadata::NoteNumbering::default(); 2] {
+            self.note_numbering(body, &held, &update.notes)?;
+        }
         let p = held.prefixes.as_ref().unwrap_or(&body.tree.style_prefixes);
         update.text.validate()?;
         update.paragraph.validate()?;
@@ -85,6 +88,9 @@ impl BodyEdits {
                 .find(|(_, name, _)| *name == "text-align")
         {
             *v = align.as_str().into();
+        }
+        if paragraph.is_empty() && text_attrs.is_empty() && declarations.is_empty() {
+            return Ok(());
         }
         let [style, para, text] = held.tags;
         let mut insert = String::new();
