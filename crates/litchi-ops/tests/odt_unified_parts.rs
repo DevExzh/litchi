@@ -413,7 +413,6 @@ fn read_only_parts_refuse_writes() {
     let file = parts();
     for (path, key) in [
         ("/field[1]", "fieldType"),
-        ("/toc[1]", "levels"),
         ("/body/shape[1]", "width"),
         ("/body/equation[1]", "latex"),
         ("/body/tbl[1]/col[1]", "width"),

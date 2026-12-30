@@ -14,6 +14,7 @@ pub(crate) struct Staged {
     staged: litchi_opc::patch::Staged,
     max_retained_bytes: Option<usize>,
     recount_strings: bool,
+    removed_links: bool,
 }
 
 impl Staged {
@@ -34,6 +35,7 @@ impl Staged {
             source: package.clone(),
             staged: Default::default(),
             recount_strings: false,
+            removed_links: false,
             max_retained_bytes: options.max_retained_bytes_value(),
         })
     }
@@ -52,6 +54,11 @@ impl Staged {
 
     pub(crate) fn touch(&mut self, name: &PackURI) {
         self.staged.touch(self.source.opc(), name);
+    }
+
+    /// Schedule one ownership check even if a later addition reuses a name.
+    pub(crate) fn removed_links(&mut self) {
+        self.removed_links = true;
     }
 
     /// Run one whole-graph operation on a copy of the staged graph; the copy
@@ -95,6 +102,7 @@ impl Staged {
     pub(crate) fn reset(&mut self) {
         self.staged = Default::default();
         self.recount_strings = false;
+        self.removed_links = false;
     }
 
     pub(crate) fn request_string_census(&mut self) {
@@ -160,12 +168,27 @@ impl Staged {
         if self.recount_strings {
             self.source.workbook().reconcile_staged_strings(&mut self)?;
         }
-        let Some((staged, names)) = self.staged.finish() else {
+        let Some((mut staged, names)) = self.staged.finish() else {
             return Ok((self.source, PartPatch::default()));
         };
         let source = self.source;
         let all = names.is_none();
-        let touched = names.unwrap_or_default();
+        let mut touched = names.unwrap_or_default();
+        // A removed object may own more than its direct targets. Collect
+        // once after all links are final so a reused part stays in the file.
+        if self.removed_links
+            || (self.operation == "edit_attachment"
+                && staged.part_count() < source.opc().part_count())
+        {
+            let before = source
+                .opc()
+                .reachable_parts(litchi_opc::BrokenTarget::Skip)?;
+            let (_, removed) =
+                staged.remove_detached_parts(before, litchi_opc::BrokenTarget::Skip)?;
+            for name in removed {
+                touched.insert(name.to_string());
+            }
+        }
         let mut endpoint_charge = None;
         let mut estimated_names = None;
         let target = if let Some(maximum) = self.max_retained_bytes {
