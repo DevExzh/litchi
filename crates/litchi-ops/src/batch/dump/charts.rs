@@ -75,6 +75,7 @@ impl Charts {
                         }
                         !props.iter().any(|(k, _)| {
                             crate::format::chart::layout::is_layout_key(k.as_str())
+                                || k.as_str() == "referenceline"
                                 || k.as_str().starts_with("point")
                                 || k.as_str().ends_with(".marker")
                         })
@@ -372,4 +373,40 @@ fn a_shortened_series_list_does_not_retry_the_workbook() {
     assert_eq!(out.items.len(), 1);
     assert_eq!(trial::REPLAYS.get(), 1);
     assert!(trial::accepts(out.format, &out.items));
+}
+
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn a_reference_line_beside_formatted_cells_needs_no_trial() {
+    use super::trial;
+    use crate::{Key, Props};
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=1600 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new()
+                .with(Key::wire("font.bold"), true)
+                .with(Key::wire("value"), row),
+        );
+    }
+    let mut charts = Charts {
+        ordinary: 1,
+        ..Default::default()
+    };
+    charts.groups.push(Group {
+        sheet: 1,
+        total: 1,
+        commands: vec![(
+            1,
+            Props::from_wire([
+                ("series1.name", "A"),
+                ("series1.values", "1,2,3"),
+                ("referenceline", "2:FF0000:Target:dash"),
+            ]),
+        )],
+    });
+    trial::REPLAYS.set(0);
+    charts.emit(&mut out, 0);
+    assert_eq!(out.items.len(), 1601);
+    assert_eq!(trial::REPLAYS.get(), 0);
 }

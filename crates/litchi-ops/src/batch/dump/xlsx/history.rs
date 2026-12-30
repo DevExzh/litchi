@@ -545,6 +545,24 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                             .filter(|(k, _)| k.as_str().ends_with(".values"))
                             .count();
                         more += 12 * 1024 + 1024 * series + 32 * len;
+                        // The target value occurs once in the command and
+                        // once per category in the literal line series.
+                        if let Some(line) = props
+                            .get(Key::wire("referenceline"))
+                            .and_then(PropValue::as_text)
+                        {
+                            let width = line.split(':').next().unwrap_or_default().len();
+                            let count = delta
+                                .iter()
+                                .filter(|(k, _)| {
+                                    k.as_str().ends_with(".values") || k.as_str() == "categories"
+                                })
+                                .filter_map(|(_, v)| v.as_text())
+                                .map(|s| 1 + memchr::memchr_iter(b',', s.as_bytes()).count())
+                                .max()
+                                .unwrap_or_default();
+                            more += 1024 + (48 + width) * count;
+                        }
                         // The worksheet is already included in edit. Even
                         // replacing every existing drawing and relationship
                         // would retain at most the rest of the book twice.
