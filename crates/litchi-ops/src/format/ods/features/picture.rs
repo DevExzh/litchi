@@ -230,3 +230,41 @@ impl super::Node<'_> {
         Ok(resource.map(|r| crate::extract::Content::new(r.as_bytes().to_vec(), Some(&path))))
     }
 }
+
+// Use the pre-edit drawing list. Several frames can share one image, so
+// checking the image parts that disappear would miss some deleted frames.
+impl Ods {
+    pub(in crate::format::ods) fn lost_drawings(
+        &self,
+        sheet: u32,
+        row: bool,
+        at: u32,
+    ) -> Vec<String> {
+        use super::{Data, Kind, drawings};
+        let mut lost = Vec::new();
+        if self.format_xml().is_ok_and(|xml| {
+            ![":image", ":custom-shape", ":rect", ":ellipse"]
+                .iter()
+                .any(|tag| xml.contains(tag))
+        }) {
+            return lost;
+        }
+        for (kind, label) in [(Kind::Picture, "picture"), (Kind::Shape, "shape")] {
+            let Ok(frames) = drawings(self, sheet, kind) else {
+                lost.push("Could not identify drawings removed with the ODS line".to_owned());
+                break;
+            };
+            for (index, data) in frames.iter().enumerate() {
+                let Data::Drawing(frame) = data else { continue };
+                let Some((r, c)) = frame.drawing.cell else {
+                    continue;
+                };
+                if (if row { r } else { c }) == at {
+                    let name = frame.drawing.name.as_deref().unwrap_or_default();
+                    lost.push(format!("Removing the anchor cell also removed {label} '{name}' (/sheet[{}]/{label}[{}])", sheet+1,index+1));
+                }
+            }
+        }
+        lost
+    }
+}

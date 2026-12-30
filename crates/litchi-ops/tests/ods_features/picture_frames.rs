@@ -886,3 +886,48 @@ fn alternative_images_share_one_position_in_dump_warnings() {
     assert_eq!(file.query("picture").must().count(), 1);
     assert_eq!(index.layout_index().drawing_counts(0).0, 1);
 }
+
+#[test]
+fn removing_the_anchor_names_only_the_lost_picture() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult};
+    let mut file = workbook();
+    for (name, anchor) in [("Blue", "B2:D4"), ("Green", "A1:D4")] {
+        file = file
+            .add(
+                "/Sheet1",
+                picture()
+                    .prop(Key::wire("anchor"), anchor)
+                    .prop(Key::wire("name"), name),
+            )
+            .must()
+            .file;
+    }
+    for path in ["/Sheet1/row[2]", "/Sheet1/col[B]"] {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.into());
+        let single = file.apply(item.clone()).must();
+        let warnings = &single.value().warnings;
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message().contains("Blue"));
+        assert!(!warnings[0].message().contains("Green"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch([item.clone(), item.clone()], mode).must();
+            for (i, result) in batch.value().iter().enumerate() {
+                let ItemResult::Applied(applied) = result else {
+                    panic!("line removal failed")
+                };
+                assert_eq!(applied.warnings.len(), usize::from(i == 0));
+            }
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}

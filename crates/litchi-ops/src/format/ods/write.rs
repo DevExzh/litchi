@@ -963,7 +963,18 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 )
             }
             .map_err(|error| file.structural_error(error, None))?;
-            finish(file, edit, 1, limits)
+            let commit = finish(file, edit, 1, limits)?;
+            if !commit.patch.is_noop() {
+                let lost = file.lost_drawings(sheet, first.element() == Kind::Row, index);
+                if !lost.is_empty() {
+                    let _ = commit
+                        .after
+                        .cache()
+                        .lost_drawings
+                        .set(lost.into_boxed_slice());
+                }
+            }
+            Ok(commit)
         },
         Kind::NamedRange => {
             let index = single(
