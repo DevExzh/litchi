@@ -350,3 +350,33 @@ fn picture_defaults_fit_the_page_on_both_sides_of_the_picf_limit() {
     assert_eq!(value(&file, PATHS[0], "height"), "22.86cm");
     assert_eq!(value(&file, PATHS[0], "width"), "11.43cm");
 }
+
+#[test]
+fn cell_pictures_use_the_addressed_column_and_padding() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let table = blank
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([
+                    ("data", "A,B"),
+                    ("colWidths", "2880,4320"),
+                    ("padding", "180"),
+                ]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let second = "/body/tbl[1]/tr[1]/tc[2]/p[1]";
+    let items = [PATHS[1], second]
+        .map(|path| add(path, Props::from_wire([("src", monochrome_bmp(800, 400))])));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let f = apply(&table, &items, mode);
+        let replay = apply(&blank, f.dump().unwrap().items(), mode);
+        for file in [&f, &replay] {
+            assert_eq!(value(file, PATHS[1], "width"), "126pt");
+            assert_eq!(value(file, second, "width"), "198pt");
+            assert_eq!(value(file, second, "height"), "99pt");
+        }
+    }
+}

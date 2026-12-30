@@ -35,8 +35,8 @@ fn percent(raw: &str, signed: bool) -> Option<i32> {
 
 // Never enlarge a smaller bitmap. An auxiliary story can use several
 // page layouts, so leave its size alone when the section is ambiguous.
-fn fit(doc: &Doc, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
-    let sections = doc.parsed().sections();
+fn fit(parent: &Node<'_>, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
+    let sections = parent.doc.parsed().sections();
     let section = match sections {
         [only] => only,
         _ => sections.get(sections.partition_point(|s| s.end_cp <= at))?,
@@ -53,6 +53,13 @@ fn fit(doc: &Doc, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
         .checked_sub(m.top.distance_twips())?
         .checked_sub(m.bottom.distance_twips())?;
     let (x, y) = (u32::from(x).min(32767), u32::from(y).min(32767));
+    let x = if let Item::CellParagraph(cell, _, Some(width)) = parent.item() {
+        let padding = |value: Option<i16>| i32::from(value.unwrap_or(0).max(0));
+        let available = width - padding(cell.padding_left()) - padding(cell.padding_right());
+        x.min(u32::try_from(available).ok()?)
+    } else {
+        x
+    };
     if x == 0 || y == 0 {
         return None;
     }
@@ -93,7 +100,7 @@ fn source_error(data: &[u8], key: &str) -> Error {
 }
 
 fn parse<'a>(
-    doc: &Doc,
+    parent: &Node<'_>,
     at: u32,
     props: &'a Props<'_>,
     maximum: usize,
@@ -221,7 +228,7 @@ fn parse<'a>(
     };
     let picture = if size_key.is_none() {
         let (w, h) = Picture::bitmap_dimensions(&data).map_err(|_| source_error(&data, name))?;
-        let (w, h) = fit(doc, at, w, h).unwrap_or((w, h));
+        let (w, h) = fit(parent, at, w, h).unwrap_or((w, h));
         Picture::from_parts(data, w, h).map_err(|_| size_error())?
     } else {
         Picture::sized(data, extent).map_err(|_| size_error())?
@@ -249,7 +256,7 @@ impl Doc {
         }
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         let at = story_text::run_place(self, parent, node.placement())?;
-        let (picture, alt, crop) = parse(self, at, node.props(), limits.max_staged_bytes())?;
+        let (picture, alt, crop) = parse(parent, at, node.props(), limits.max_staged_bytes())?;
         let mut edit = self.native_edit(limits)?;
         edit.insert_inline_picture(at, &picture, alt, crop).map_err(|err| {
             use litchi_doc::body_text::{Error as Body, Refusal};

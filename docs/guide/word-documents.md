@@ -938,7 +938,8 @@ litchi add report.doc '/header[1]/p[1]' --type picture --prop src=logo.png --pro
 Set both `width` and `height` to choose the display size, or one to keep the
 aspect ratio. Each dimension must fit in 1 to 32,767 twips. Without a size,
 Litchi uses 96 pixels per inch and shrinks the picture to fit inside the page
-margins. Supply a size when a header or note has no single page layout. Use `crop=5` to trim 5% on every side or
+margins and the available width of a table cell. Supply a size when a header
+or note has no single page layout. Use `crop=5` to trim 5% on every side or
 `crop=10,0,5,0` for separate left, top, right and bottom percentages.
 You can also specify individual edges with `cropLeft`, `cropTop`,
 `cropRight` and `cropBottom`. Read the result at a path such as
