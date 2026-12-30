@@ -10,9 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- You can insert or remove rows and columns across merged cells in top-level native PPT tables and replay their spans and text from a dump.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
+- You can insert or remove rows and columns across merged cells in top-level native PPT tables and replay their spans and text from a dump.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.
 - DOCX users can add, edit, remove, move and swap paragraphs and runs inside custom XML and wrapped table rows and cells. Removing or moving the last block out of a content control leaves a paragraph inside it. This also fixes a bug in the document body that prevented Word from opening the file. Moved tables keep their namespace bindings, and tables added or moved to the end of a cell get a trailing paragraph.
 - In DOCX files, `litchi set` can track text and formatting edits on runs and paragraphs, including changes made with find and replace.
