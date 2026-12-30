@@ -669,6 +669,8 @@ pub enum Error {
         property: &'static str,
         /// Why this resource cannot be used.
         reason: String,
+        /// A well-formed resource that PowerPoint cannot display or export.
+        unsupported: bool,
     },
 
     /// A background color or gradient value failed its typed domain check.

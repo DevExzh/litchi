@@ -279,18 +279,21 @@ fn only_incompatible_vertex_encodings_prevent_export() {
             accessor["type"] = json!("VEC2");
         }
         let data = source(&serde_json::to_vec(&doc).unwrap(), &b);
-        for result in [
-            add_glb(&blank, &data),
-            file.set(
-                FIRST,
-                Props::from_wire([("PaTh", data.as_str()), ("name", "Changed")]),
+        for (result, code) in [
+            (add_glb(&blank, &data), Code::InvalidValue),
+            (
+                file.set(
+                    FIRST,
+                    Props::from_wire([("PaTh", data.as_str()), ("name", "Changed")]),
+                ),
+                Code::UnsupportedProperty,
             ),
         ] {
             if allowed {
                 result.unwrap();
             } else {
                 let err = result.expect_err(semantic);
-                assert_eq!(err.code(), Code::InvalidValue);
+                assert_eq!(err.code(), code);
                 assert!(
                     err.message().contains(semantic)
                         && err.message().contains("without mesh quantisation"),
@@ -489,5 +492,33 @@ fn broken_viewport_warns_only_for_the_resize() {
             assert_eq!(edited.value().warnings.len(), 1);
             assert_eq!(get(edited.file(), path, other), "12cm");
         }
+    }
+}
+
+#[test]
+fn warning_skips_an_incompatible_replacement_but_keeps_the_existing_model() {
+    let file = add_glb(&new(), GLB).unwrap();
+    let (model, b) = triangle();
+    for case in ["quantised", "Draco", "points", "too far"] {
+        let mut j = model.clone();
+        match case {
+            "quantised" => j["accessors"][0]["componentType"] = json!(5122),
+            "Draco" => {
+                j["extensionsRequired"] = json!(["KHR_draco_mesh_compression"]);
+                j["meshes"][0]["primitives"][0]["extensions"] = json!({"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}});
+            },
+            "points" => j["meshes"][0]["primitives"][0]["mode"] = json!(0),
+            _ => j["nodes"][0]["translation"] = json!([200000, 0, 0]),
+        }
+        let data = source(&serde_json::to_vec(&j).unwrap(), &b);
+        let mut item = BatchItem::new("set");
+        item.path = Some(FIRST.into());
+        item.props = Some(Props::from_wire([("name", "Kept"), ("PaTh", &data)]));
+        let options = Options::new().unsupported(Unsupported::Warn);
+        let edited = file.apply_with(&item, &options).unwrap();
+        let warning = &edited.value().warnings[0];
+        assert_eq!(warning.property_wire(), Some("PaTh"));
+        assert_eq!(get(edited.file(), FIRST, "name"), "Kept");
+        assert_eq!(viewport(edited.file(), 1), viewport(&file, 1));
     }
 }

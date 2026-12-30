@@ -1,5 +1,5 @@
 //! Fit the transformed bounds of a glTF scene to the PowerPoint camera.
-use super::glb::{document, index, invalid, list};
+use super::glb::{document, index, invalid, list, unsupported};
 use crate::Result;
 use serde_json::Value;
 
@@ -224,7 +224,7 @@ impl Fit {
             }
         }
         if !bounds.min[0].is_finite() {
-            return Err(invalid(
+            return Err(unsupported(
                 "GLB scene has no visible triangles. Export surfaces instead of only points or lines.",
             ));
         }
@@ -259,7 +259,7 @@ impl Fit {
         let distance = (radius / std::f64::consts::FRAC_PI_8.sin()).ceil() as i64;
         // PowerPoint clips geometry within about one millimetre of the camera.
         if distance as f64 - radius < EMU_PER_METRE / 1000. {
-            return Err(invalid(
+            return Err(unsupported(
                 "GLB origin is too far from its mesh to fit the camera. Recenter the model before exporting.",
             ));
         }

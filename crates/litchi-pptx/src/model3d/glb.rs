@@ -7,6 +7,15 @@ pub(super) fn invalid(message: impl Into<String>) -> Error {
     Error::ModelInput {
         property: "src",
         reason: message.into(),
+        unsupported: false,
+    }
+}
+
+pub(super) fn unsupported(message: impl Into<String>) -> Error {
+    Error::ModelInput {
+        property: "src",
+        reason: message.into(),
+        unsupported: true,
     }
 }
 
@@ -70,7 +79,7 @@ fn vertex_attributes(doc: &Value) -> Result<()> {
                         .is_none_or(|attrs| attrs.values().any(missing))
                     || primitive.get("indices").is_some_and(missing))
             {
-                return Err(invalid(
+                return Err(unsupported(
                     "PowerPoint needs uncompressed vertex data. Export the GLB without Draco compression.",
                 ));
             }
@@ -95,7 +104,7 @@ fn vertex_attributes(doc: &Value) -> Result<()> {
                     }
                 }
                 if let Some(name) = rejected {
-                    return Err(invalid(format!(
+                    return Err(unsupported(format!(
                         "PowerPoint cannot render quantised {name} vertices. Export the GLB without mesh quantisation."
                     )));
                 }

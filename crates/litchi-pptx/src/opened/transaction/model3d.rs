@@ -93,6 +93,7 @@ pub(super) fn attach(
         Source::Part(name) => {
             let bad_reference = || Error::ModelInput {
                 property: if model { "src" } else { "preview" },
+                unsupported: false,
                 reason: "the media reference must name an existing resource of the correct type"
                     .into(),
             };
@@ -119,6 +120,7 @@ pub(super) fn attach(
             if !valid(&data.content_type) || data.data.is_empty() {
                 return Err(Error::ModelInput {
                     property: if model { "src" } else { "preview" },
+                    unsupported: false,
                     reason: "expected a nonempty model resource of the correct type".into(),
                 });
             }
