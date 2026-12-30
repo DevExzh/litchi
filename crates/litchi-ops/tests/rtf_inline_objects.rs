@@ -327,7 +327,7 @@ fn a_refused_story_rewrite_names_the_text_key_and_keeps_the_author_edit() {
     ] {
         let mut item = BatchItem::new("set");
         item.path = Some("/comments/comment[1]".into());
-        item.props = Some(props);
+        item.props = Some(props.into_iter().collect());
         let once = file.apply_with(&item, &warn).unwrap();
         assert_eq!(once.value().warnings[0].property_wire(), Some("TeXt"));
         let expected = std::str::from_utf8(source).unwrap().replace("Ada", "Mia");
