@@ -356,8 +356,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-slide-dependencies",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT dependency-preserving slide removal",
-        reason: "A slide with unresolved dependencies cannot be removed, so remove references to it in PowerPoint first.",
+        follow_up: "Resolve review history or change the active slide show range in PowerPoint",
+        reason: "Review history or a numbered show range can prevent slide removal. Resolve the reviews or change the range in PowerPoint first.",
     },
     GapSpec {
         subject: Subject::OperationWire {

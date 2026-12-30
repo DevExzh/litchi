@@ -343,8 +343,8 @@ impl Patch {
         }
     }
 
-    /// Warnings for effects removed by this edit because the animated
-    /// text did not survive. These messages are not part of the undo data.
+    /// Warnings for deleted animation targets and changes to slide
+    /// navigation. These messages are not part of the undo data.
     #[must_use]
     pub fn animation_warnings(&self) -> &[String] {
         &self.animation_warnings

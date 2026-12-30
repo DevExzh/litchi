@@ -197,9 +197,21 @@ impl Transaction {
         let mut editor = None;
         let mut cleanup = self.without_orphaned_notes(&mut editor)?;
         let mut navigation = self.navigation()?;
-        if let Some((checks, item)) = removals {
-            checks.defer(&mut navigation, item);
-        }
+        let updates = match removals {
+            Some((checks, item)) if checks.follow => {
+                super::navigation::removal::warn_shows(
+                    doc,
+                    &self.structural,
+                    &mut self.animation_warnings,
+                )?;
+                Some((checks, item))
+            },
+            Some((checks, item)) => {
+                checks.defer(&mut navigation, item);
+                None
+            },
+            None => None,
+        };
         if !doc
             .record()
             .children
@@ -347,6 +359,10 @@ impl Transaction {
                 return self.publish_cleanup(cleanup);
             }
             live.scan(page, depth)?;
+        }
+        if let Some((checks, item)) = updates {
+            live.navigation
+                .redirect(doc, &kept, checks, item, &mut self.animation_warnings);
         }
         live.navigation.finish(doc, &mut cleanup)?;
         gone.objects.retain(|id| !live.objects.contains(id));

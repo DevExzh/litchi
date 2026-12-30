@@ -113,6 +113,11 @@ subtitle. The source keeps its content. Choose a self-contained slide
 without notes, pictures or embedded objects. Set the name, timing, visibility
 or background separately on the copy.
 
+Removing a slide also removes its entries from custom shows. A jump to a
+deleted slide goes to the next surviving slide. If there is no next slide,
+the jump becomes inactive. Warnings identify the show or hyperlink and
+the affected slides.
+
 PPT dumps restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
 uniform text formatting. Shapes, text boxes and connectors that stand
