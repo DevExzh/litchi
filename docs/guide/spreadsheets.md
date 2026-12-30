@@ -843,6 +843,14 @@ By default, a duplicate name fails (`ifExists=error`). With
 `ifExists=skip`, a matching name returns the existing tab’s path and
 leaves the entire workbook unchanged. Use `set` to change that tab.
 
+Removing an XLSX worksheet also removes the parts only that sheet used,
+including its drawings, charts and their cached values. Shared parts and
+parts that were already unlinked stay in the file. The shared string
+table can retain cell text, and `docProps/app.xml` can retain the sheet
+name. Before sharing the file, also check for pictures from cells in
+`xl/richData`, connection details in `xl/connections.xml` and Power Query
+data in `customXml`. These can outlive the sheet.
+
 Set these properties together on a worksheet such as `/sheet[1]`.
 For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
 --prop paperSize=9 --prop fitToPage=1x0 --prop margin.left=0.5in` prints
