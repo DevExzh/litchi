@@ -303,10 +303,10 @@ where
             |group| group.range,
         )?;
         let group = match role {
-            GroupRole::Definition(frame) => {
+            GroupRole::Definition(anchor, frame) => {
                 let group = Arc::new(frame.into_owned());
                 self.iter.next_record()?;
-                self.formula_groups.push(Arc::clone(&group));
+                self.formula_groups.push((anchor, Arc::clone(&group)));
                 Some(group)
             },
             GroupRole::Member(group) => Some(group),
