@@ -44,10 +44,33 @@ impl OpcPackage {
     /// discarding any parts.
     pub fn remove_detached_parts(
         &mut self,
-        before: HashSet<PackURI>,
+        mut before: HashSet<PackURI>,
         broken: BrokenTarget,
     ) -> Result<(HashSet<PackURI>, Vec<PackURI>)> {
         let live = self.reachable_parts(broken)?;
+        // An owner that was already unlinked stays byte-for-byte intact.
+        // Protect its dependencies without treating it as a live part when
+        // the caller checks references in the remaining document.
+        let mut pending = Vec::new();
+        for part in self.iter_parts() {
+            if !part.rels().is_empty()
+                && !live.contains(part.partname())
+                && !before.contains(part.partname())
+            {
+                pending.push(part.rels());
+            }
+        }
+        while let Some(links) = pending.pop() {
+            for link in links.iter().filter(|link| !link.is_external()) {
+                if let Ok(name) = link.target_partname()
+                    && let Some(part) = self.part_metadata(&name)
+                    && !live.contains(part.partname())
+                    && before.remove(part.partname())
+                {
+                    pending.push(part.rels());
+                }
+            }
+        }
         let mut removed = Vec::new();
         for part in self.iter_parts() {
             let name = part.partname();

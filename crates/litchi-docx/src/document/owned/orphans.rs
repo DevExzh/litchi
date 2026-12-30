@@ -405,6 +405,17 @@ impl Edit<Package> {
         // The same spelling must be used to remove the ZIP member and undo it.
         let mut reachable = HashSet::new();
         let mut pending = internal_targets(package.rels(), false, None);
+        // Preserve the dependencies of every pre-existing unlinked story.
+        let original = package
+            .reachable_parts(litchi_opc::BrokenTarget::Skip)
+            .map_err(crate::Error::from)?;
+        if original.len() != package.part_count() {
+            for part in package.iter_parts() {
+                if !original.contains(part.partname()) && !part.rels().is_empty() {
+                    pending.push(part.partname().clone());
+                }
+            }
+        }
         pending.extend(
             staged
                 .kept

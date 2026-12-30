@@ -222,3 +222,42 @@ fn replacing_a_note_in_one_edit_releases_its_old_dependencies() {
         .unwrap();
     assert!(restored.package().same_content(&book).unwrap());
 }
+
+#[test]
+fn a_previously_unlinked_drawing_keeps_its_entire_dependency_chain() {
+    let book = Package::new().unwrap();
+    let mut add = book.edit().unwrap();
+    add.add("Keep").unwrap();
+    let bytes = add.commit().unwrap().package().to_bytes().unwrap();
+    let mut graph = OpcPackage::from_vec(bytes, Default::default()).unwrap();
+    for name in ["/orphan.bin", "/chart.bin", "/style.bin", "/private.bin"] {
+        graph.add_part(Box::new(BlobPart::new(
+            uri(name),
+            "application/octet-stream".into(),
+            name.as_bytes().to_vec(),
+        )));
+    }
+    link(&mut graph, "/orphan.bin", "/CHART.bin", "old");
+    link(&mut graph, "/chart.bin", "/style.bin", "style");
+    link(
+        &mut graph,
+        "/xl/worksheets/sheet1.xml",
+        "/chart.bin",
+        "shared",
+    );
+    link(
+        &mut graph,
+        "/xl/worksheets/sheet1.xml",
+        "/private.bin",
+        "private",
+    );
+    let book = Package::from_opc(graph).unwrap();
+    let mut edit = book.edit().unwrap();
+    edit.remove("Sheet1").unwrap().unwrap();
+    let saved = edit.commit().unwrap().package().to_bytes().unwrap();
+    let after = OpcPackage::from_vec(saved, Default::default()).unwrap();
+    assert!(after.part_metadata(&uri("/private.bin")).is_none());
+    for name in ["/orphan.bin", "/chart.bin", "/style.bin"] {
+        assert_eq!(after.get_part(&uri(name)).unwrap().blob(), name.as_bytes());
+    }
+}
