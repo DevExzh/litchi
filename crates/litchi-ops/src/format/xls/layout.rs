@@ -716,6 +716,7 @@ impl super::Node<'_> {
                     .row_layouts()
                     .filter(|row| {
                         row.first_cell_column() == row.last_cell_column_exclusive()
+                            && row.has_custom_height()
                             && row.height_twips() != default_height
                             && (2..=8180).contains(&row.height_twips())
                             && row.outline_level() == 0
@@ -728,13 +729,16 @@ impl super::Node<'_> {
             for row in worksheet.row_layouts() {
                 let mut props = flags(row.is_hidden(), row.outline_level(), row.is_collapsed());
                 let height = row.height_twips();
-                // Populated rows carry their heights in the dump. An empty
-                // summary row needs only its outline unless it was resized.
+                // A fitted height is an estimate. Replaying it in points
+                // would switch off Excel's automatic sizing.
                 let populated = row.first_cell_column() < row.last_cell_column_exclusive();
                 if !populated && skip_heights && props.is_empty() {
                     continue;
                 }
-                if (populated || height != default_height) && (2..=8180).contains(&height) {
+                if row.has_custom_height()
+                    && (populated || height != default_height)
+                    && (2..=8180).contains(&height)
+                {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
                 }
