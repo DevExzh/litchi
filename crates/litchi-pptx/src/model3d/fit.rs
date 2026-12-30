@@ -96,6 +96,41 @@ fn compose(parent: Matrix, local: Matrix) -> Matrix {
     })
 }
 
+// A skin maps the mesh into joint space before the joint's world
+// transform. The accessor range was checked against the BIN chunk.
+fn inverse_bind(doc: &Value, bin: &[u8], skin: &Value, count: usize, i: usize) -> Result<Matrix> {
+    use super::glb::offset;
+    let Some(id) = skin.get("inverseBindMatrices") else {
+        return Ok(IDENTITY);
+    };
+    let bad = || invalid("invalid GLB skin inverse bind matrices");
+    let a = list(doc, "accessors")?.get(index(id)?).ok_or_else(bad)?;
+    if a["type"] != "MAT4" || a["componentType"] != 5126 || index(&a["count"])? < count {
+        return Err(bad());
+    }
+    if a.get("sparse").is_some() {
+        return Err(unsupported(
+            "Export the GLB skin with dense inverse bind matrices.",
+        ));
+    }
+    let view = list(doc, "bufferViews")?
+        .get(index(&a["bufferView"])?)
+        .ok_or_else(bad)?;
+    let stride = view.get("byteStride").map(index).transpose()?.unwrap_or(64);
+    let start = offset(view)? + offset(a)? + i * stride;
+    let bytes = bin.get(start..start + 64).ok_or_else(bad)?;
+    let mut m = [0.; 16];
+    for (slot, raw) in m.iter_mut().zip(bytes.as_chunks::<4>().0) {
+        *slot = f64::from(f32::from_le_bytes(*raw));
+    }
+    if [m[3], m[7], m[11], m[15]] != [0., 0., 0., 1.] || !m.iter().all(|v| v.is_finite()) {
+        return Err(bad());
+    }
+    Ok(std::array::from_fn(|r| {
+        std::array::from_fn(|c| m[c * 4 + r])
+    }))
+}
+
 struct Bounds {
     min: Point,
     max: Point,
@@ -169,6 +204,9 @@ impl Fit {
         let accessors = list(&doc, "accessors")?;
         let materials = list(&doc, "materials")?;
         let mut checked = vec![false; materials.len()];
+        let skins = list(&doc, "skins")?;
+        let mut worlds = vec![None; if skins.is_empty() { 0 } else { nodes.len() }];
+        let mut skinned = Vec::new();
         let mut stack = Vec::new();
         let scene = match doc.get("scene") {
             Some(n) => scenes.get(index(n)?),
@@ -204,6 +242,9 @@ impl Fit {
                 return Err(invalid("cyclic or repeated GLB node"));
             }
             let world = compose(parent, transform(node)?);
+            if !worlds.is_empty() {
+                worlds[id] = Some(world);
+            }
             for child in list(node, "children")? {
                 stack.push((index(child)?, world));
             }
@@ -239,8 +280,35 @@ impl Fit {
                         .and_then(|n| usize::try_from(n).ok())
                         .and_then(|n| accessors.get(n))
                         .ok_or_else(|| invalid("missing GLB POSITION accessor"))?;
-                    bounds.include(accessor, world)?;
+                    if let Some(skin) = node.get("skin") {
+                        skinned.push((skin, accessor));
+                    } else {
+                        bounds.include(accessor, world)?;
+                    }
                 }
+            }
+        }
+        // A joint can occur after its mesh. The union encloses every
+        // weighted combination without decoding a vertex or weight stream.
+        for (id, accessor) in skinned {
+            let skin = skins
+                .get(index(id)?)
+                .ok_or_else(|| invalid("missing GLB skin"))?;
+            let joints = list(skin, "joints")?;
+            if joints.is_empty() {
+                return Err(invalid("GLB skin has no joints"));
+            }
+            remaining = remaining
+                .checked_sub(joints.len())
+                .ok_or_else(|| invalid("too many GLB skin joint instances"))?;
+            for (i, joint) in joints.iter().enumerate() {
+                let world = worlds
+                    .get(index(joint)?)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| invalid("GLB skin joint is outside the scene"))?;
+                let bind = inverse_bind(&doc, bin, skin, joints.len(), i)?;
+                bounds.include(accessor, compose(world, bind))?;
             }
         }
         if !bounds.min[0].is_finite() {

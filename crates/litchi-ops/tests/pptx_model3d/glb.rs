@@ -610,3 +610,34 @@ fn glb_diagnostics_identify_the_export_problem() {
         assert!(error.message().contains(reason), "{error}");
     }
 }
+
+#[test]
+fn skinned_bounds_use_joint_world_and_inverse_bind_transforms() {
+    let (mut j, mut b) = triangle();
+    j["nodes"] = json!([{"mesh":0,"skin":0,"scale":[100,100,100]}, {"translation":[1,0,0]}, {"children":[1],"scale":[2,2,2]}]);
+    j["scenes"][0]["nodes"] = json!([0, 2]);
+    j["skins"] = json!([{"joints":[1],"inverseBindMatrices":3}]);
+    j["accessors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"bufferView":3,"byteOffset":4,"type":"MAT4","componentType":5126,"count":1}));
+    j["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":92,"byteLength":68}));
+    j["buffers"][0]["byteLength"] = json!(160);
+    b[..4].copy_from_slice(&160u32.to_le_bytes());
+    b.extend([0; 4]);
+    for v in [
+        0.5_f32, 0., 0., 0., 0., 0.5, 0., 0., 0., 0., 0.5, 0., -1., 0., 0., 1.,
+    ] {
+        b.extend(v.to_le_bytes());
+    }
+    let f = new();
+    let expected = fit(&xml(&add_glb(&f, GLB).unwrap(), 1));
+    let actual = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap();
+    assert_eq!(fit(&xml(&actual, 1)), expected);
+    j["skins"][0]["joints"] = json!([1, 2]);
+    let err = add_glb(&f, &source(&serde_json::to_vec(&j).unwrap(), &b)).unwrap_err();
+    assert!(err.message().contains("skin"), "{err}");
+}

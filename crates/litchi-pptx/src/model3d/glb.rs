@@ -51,7 +51,7 @@ pub(super) fn list<'a>(obj: &'a Value, key: &str) -> Result<&'a [Value]> {
     }
 }
 
-fn offset(obj: &Value) -> Result<usize> {
+pub(super) fn offset(obj: &Value) -> Result<usize> {
     obj.get("byteOffset")
         .map(index)
         .transpose()
