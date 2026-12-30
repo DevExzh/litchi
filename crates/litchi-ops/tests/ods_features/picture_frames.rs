@@ -931,3 +931,6 @@ fn removing_the_anchor_names_only_the_lost_picture() {
         }
     }
 }
+
+#[path = "picture_frames/removal.rs"]
+mod removal;

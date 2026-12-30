@@ -237,33 +237,24 @@ impl Ods {
     pub(in crate::format::ods) fn lost_drawings(
         &self,
         sheet: u32,
+        name: &str,
         row: bool,
         at: u32,
     ) -> Vec<String> {
-        use super::{Data, Kind, drawings};
         let mut lost = Vec::new();
-        if self.format_xml().is_ok_and(|xml| {
-            ![":image", ":custom-shape", ":rect", ":ellipse"]
-                .iter()
-                .any(|tag| xml.contains(tag))
-        }) {
-            return lost;
-        }
-        for (kind, label) in [(Kind::Picture, "picture"), (Kind::Shape, "shape")] {
-            let Ok(frames) = drawings(self, sheet, kind) else {
-                lost.push("Could not identify drawings removed with the ODS line".to_owned());
-                break;
+        let mut warn = |label: &str, drawing: &str, index: Option<usize>, (r, c)| {
+            let target = match index {
+                Some(index) => format!("/sheet[{}]/{label}[{index}]", sheet + 1),
+                None => sf::address(name, (r, c, r, c)),
             };
-            for (index, data) in frames.iter().enumerate() {
-                let Data::Drawing(frame) = data else { continue };
-                let Some((r, c)) = frame.drawing.cell else {
-                    continue;
-                };
-                if (if row { r } else { c }) == at {
-                    let name = frame.drawing.name.as_deref().unwrap_or_default();
-                    lost.push(format!("Removing the anchor cell also removed {label} '{name}' (/sheet[{}]/{label}[{}])", sheet+1,index+1));
-                }
-            }
+            lost.push(format!(
+                "Removing the anchor cell also removed {label} '{drawing}' ({target})"
+            ));
+        };
+        if !self.format_xml().is_ok_and(|xml| {
+            sf::drawing::visit_line_drawings(xml, name, row, at, &mut warn).is_ok()
+        }) {
+            lost.push("Could not identify all drawings removed with the ODS line".to_owned());
         }
         lost
     }
