@@ -6091,6 +6091,7 @@ impl Edit {
                 content_types,
                 svg_parts: svg_parts.into_boxed_slice(),
                 graph: graph.into_boxed_slice(),
+                sheet_parts: None,
                 web: web_patch,
                 style_guard,
                 string_guard,

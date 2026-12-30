@@ -160,12 +160,34 @@ impl Staged {
         if self.recount_strings {
             self.source.workbook().reconcile_staged_strings(&mut self)?;
         }
-        let Some((staged, names)) = self.staged.finish() else {
+        let Some((mut staged, names)) = self.staged.finish() else {
             return Ok((self.source, PartPatch::default()));
         };
         let source = self.source;
         let all = names.is_none();
-        let touched = names.unwrap_or_default();
+        let mut touched = names.unwrap_or_default();
+        // A removed object may own more than its direct targets. Collect
+        // once after all links are final so a reused part stays in the file.
+        if staged.part_count() < source.opc().part_count()
+            && matches!(
+                self.operation,
+                "remove_pivot"
+                    | "remove_sheet_pivots"
+                    | "edit_comments"
+                    | "edit_drawings"
+                    | "edit_attachment"
+                    | "edit_worksheet_settings"
+            )
+        {
+            let before = source
+                .opc()
+                .reachable_parts(litchi_opc::BrokenTarget::Skip)?;
+            let (_, removed) =
+                staged.remove_detached_parts(before, litchi_opc::BrokenTarget::Skip)?;
+            for name in removed {
+                touched.insert(name.to_string());
+            }
+        }
         let mut endpoint_charge = None;
         let mut estimated_names = None;
         let target = if let Some(maximum) = self.max_retained_bytes {
