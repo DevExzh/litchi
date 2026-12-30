@@ -704,7 +704,7 @@ fn override_a_numbered_word_paragraph_then_detach_it() {
 
 #[test]
 fn escaped_semicolons_survive_style_rename_and_replay() {
-    let input = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1 A\'3bB;}}\s1 Body}";
+    let input = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1 A\'3bB;}}\s1 Body\par}";
     let file = open_bytes(input.as_slice()).unwrap();
     assert_eq!(value(&file, "/body/p[1]", "style"), "A;B");
     let updated = file
