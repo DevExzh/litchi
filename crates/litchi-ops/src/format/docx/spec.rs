@@ -533,6 +533,19 @@ const fn read_add(
     }
 }
 
+/// Revision metadata is supplied alongside a change. It has no stored value to clear.
+const fn revision(
+    name: &'static str,
+    ty: ValueType,
+    setter: Setter,
+    constraint: Constraint,
+) -> crate::registry::Entry<Setter> {
+    crate::registry::Entry {
+        clear: false,
+        ..write_set_add(name, ty, setter, constraint)
+    }
+}
+
 /// A property accepted only while adding an element.
 const fn add_only(
     name: &'static str,
@@ -749,7 +762,7 @@ macro_rules! mark {
     }};
 }
 
-static INSERTION: Tokens = Tokens::new("revision type on add", &["ins"], &[]);
+static REVISION: Tokens = Tokens::new("revision type on add or set", &["ins", "format"], &[]);
 
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
@@ -919,10 +932,10 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 159, { alia
     write_set_add("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     write_set_add("border", ValueType::Text, Setter::StyleBorder(None), Constraint::NotEmpty),
-    add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
-    add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
-    add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
-    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
+    revision("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
+    revision("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
+    revision("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    revision("revision.type", ValueType::Token(&REVISION), Setter::Insertion(3), Constraint::None),
     ], aliases::CHARACTER, aliases::PARAGRAPH);
 
 // Keep the empty mark alias outside the write registry. Paragraph add
@@ -998,10 +1011,10 @@ pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 63, { aliases::CH
     crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
     crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
-    add_only("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
-    add_only("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
-    add_only("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
-    add_only("revision.type", ValueType::Token(&INSERTION), Setter::Insertion(3), Constraint::None),
+    revision("revision.author", ValueType::Text, Setter::Insertion(0), Constraint::Chars { max: 255 }),
+    revision("revision.date", ValueType::Text, Setter::Insertion(1), Constraint::None),
+    revision("revision.id", ValueType::Int, Setter::Insertion(2), Constraint::Int { min: 0, max: i32::MAX as i64 }),
+    revision("revision.type", ValueType::Token(&REVISION), Setter::Insertion(3), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("dirty", ValueType::Bool)),
     ], aliases::CHARACTER, aliases::RUN);
 pub(super) const RUN_LOCAL: &[PropSpec] = &RUN_REGISTRY.readable();

@@ -191,7 +191,11 @@ fn paragraph_of(target: &Target) -> Option<ElementPath> {
     }
 }
 fn plan(target: Target, props: &Props<'_>) -> Result<Option<Plan>> {
-    if matches!(target.selection, Selection::Wrapped(..)) {
+    if matches!(target.selection, Selection::Wrapped(..))
+        || props
+            .iter()
+            .any(|(k, _)| super::super::structure::tracked::revision(k.as_str()))
+    {
         return Ok(None);
     }
     let assignments = admit_assignments(target.kind, props)?;
