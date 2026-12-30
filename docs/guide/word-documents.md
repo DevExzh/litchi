@@ -470,9 +470,9 @@ With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
 Litchi's acceptance removes picture and note references from the document
-body. The package can still contain their data. Before converting a DOCX
-to binary DOC, settle its deletions. That conversion can expose deleted
-text as ordinary text.
+body. The package can still contain their data. Review pending table edits
+before converting a DOCX to binary DOC if you want to choose which rows
+and cells to keep.
 
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change. The unfiltered `/revision` command also reviews
