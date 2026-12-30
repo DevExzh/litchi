@@ -603,12 +603,17 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
 
     fn name(&mut self, s: &str) -> Result<()> {
         // Semicolon terminates an RTF table name even inside an escaped run.
-        if s.contains(';') {
+        let sanitized;
+        let name = if s.contains(';') {
             self.loss(Category::Styles)?;
-            self.text(&s.replace(';', ","))
+            sanitized = s.replace(';', ",");
+            &sanitized
         } else {
-            self.text(s)
-        }
+            s
+        };
+        litchi_rtf::write::Writer::new(&mut *self.out)
+            .write_table_name(name)
+            .map_err(io_error)
     }
 
     fn lists(&mut self) -> Result<()> {

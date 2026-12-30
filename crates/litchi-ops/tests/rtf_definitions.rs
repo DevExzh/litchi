@@ -351,3 +351,45 @@ fn switching_styles_in_one_batch_restores_the_first_style() {
         assert_eq!(value(&edited, path, "bold"), "false");
     }
 }
+
+#[test]
+fn unicode_style_names_use_word_style_escapes() {
+    for page in [1251, 1252] {
+        let f = open_bytes(format!(r"{{\rtf1\ansi\ansicpg{page}\uc2\pard Body\par}}").as_bytes())
+            .unwrap();
+        let f = f
+            .add(
+                "/styles",
+                NewNode::wire("style").prop(Key::wire("name"), "Überschrift 日本"),
+            )
+            .unwrap()
+            .file;
+        let bytes = f.to_bytes().unwrap();
+        assert!(
+            String::from_utf8_lossy(&bytes).contains(r"\uc0 \u220 berschrift \u26085 \u26412 ;")
+        );
+        let edit = f
+            .edit(|e| {
+                e.set(
+                    "/styles/Überschrift 日本",
+                    Props::from_wire([("name", "Стиль é😀")]),
+                )
+            })
+            .unwrap();
+        let bytes = edit.file().to_bytes().unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(r"\u233 \u-10179 \u-8704 ;"));
+        assert_eq!(
+            value(&open_bytes(bytes).unwrap(), "/styles/Стиль é😀", "name"),
+            "Стиль é😀"
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}

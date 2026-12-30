@@ -87,7 +87,7 @@ impl<W: Write + ?Sized> Writer<W> {
                 self.write_str("{\\*")?;
                 self.write_control_word("fname", None)?;
                 self.write_str(" ")?;
-                self.write_text(name)?;
+                self.write_table_name(name)?;
                 self.write_str("}")?;
             }
             if let Some(embedded) = &font.embedded {
@@ -107,7 +107,7 @@ impl<W: Write + ?Sized> Writer<W> {
                         self.write_control_word("cpg", Some(i32::from(code_page.id())))?;
                     }
                     self.write_str(" ")?;
-                    self.write_text(name)?;
+                    self.write_table_name(name)?;
                     self.write_str("}")?;
                 }
                 if let Some(data) = &embedded.data {
@@ -121,12 +121,12 @@ impl<W: Write + ?Sized> Writer<W> {
 
             // Write font name
             self.write_str(" ")?;
-            self.write_text(font.name.as_ref())?;
+            self.write_table_name(font.name.as_ref())?;
             if let Some(name) = font.alternate_name.as_deref() {
                 self.write_str("{\\*")?;
                 self.write_control_word("falt", None)?;
                 self.write_str(" ")?;
-                self.write_text(name)?;
+                self.write_table_name(name)?;
                 self.write_str("}")?;
             }
             self.write_str(";")?;
@@ -181,7 +181,7 @@ impl<W: Write + ?Sized> Writer<W> {
                 },
             }
             self.write_str(" ")?;
-            self.write_text(entry.name.as_ref())?;
+            self.write_table_name(entry.name.as_ref())?;
             self.write_str(";}")?;
         }
         self.write_str("}")?;
@@ -406,14 +406,14 @@ impl<W: Write + ?Sized> Writer<W> {
             self.write_str("{")?;
             self.write_control_word("listname", None)?;
             self.write_str(" ")?;
-            self.write_text(list.name.as_ref())?;
+            self.write_table_name(list.name.as_ref())?;
             self.write_str(";}")?;
         }
         if !list.style_name.is_empty() {
             self.write_str("{\\*")?;
             self.write_control_word("liststylename", None)?;
             self.write_str(" ")?;
-            self.write_text(list.style_name.as_ref())?;
+            self.write_table_name(list.style_name.as_ref())?;
             self.write_str(";}")?;
         }
         if let Some(priority) = list.style_priority {
@@ -974,7 +974,7 @@ impl<W: Write + ?Sized> Writer<W> {
         self.write_str("{\\*\\revtbl")?;
         for author in authors {
             self.write_str("{")?;
-            self.write_text(author.name.as_ref())?;
+            self.write_table_name(author.name.as_ref())?;
             self.write_str(";}")?;
         }
         self.write_str("}")?;
@@ -1513,7 +1513,7 @@ impl<W: Write + ?Sized> Writer<W> {
             }
         }
         self.write_str(" ")?;
-        self.write_text(style.name.as_ref())?;
+        self.write_table_name(style.name.as_ref())?;
         self.write_str(";}")?;
         Ok(())
     }

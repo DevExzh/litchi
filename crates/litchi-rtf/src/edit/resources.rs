@@ -175,10 +175,13 @@ impl RunTables {
         let number = layout.next_font;
         let id = index(number)?;
         layout.next_font += 1;
-        let _ = write!(self.names, "{{\\f{number}\\fnil\\uc1 ");
+        let _ = write!(self.names, "{{\\f{number}\\fnil");
+        if name.is_ascii() {
+            self.names.extend_from_slice(br"\uc1 ");
+        }
         super::Writer::new(&mut self.names)
             .shared()
-            .write_text(name)
+            .write_table_name(name)
             .map_err(|error| Error::Write(error.to_string()))?;
         self.names.extend_from_slice(b";}");
         self.fonts.insert(name.to_owned(), Some(id));

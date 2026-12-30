@@ -135,8 +135,7 @@ impl Package {
                 .ok_or(Error::unsupported_source(
                     "the RTF style name contains nested data, rename it in Word",
                 ))?;
-            controls.extend_from_slice(br"\uc1 ");
-            controls.extend(super::escape(name).as_bytes());
+            write_name(&mut controls, name)?;
         }
         let mut edits = Vec::new();
         if let (Some(old), Some(new)) = (&style.paragraph, &expected.paragraph)
@@ -429,6 +428,16 @@ fn check_style_name_encoding(
     Ok(())
 }
 
+fn write_name(out: &mut Vec<u8>, name: &str) -> Result<(), Error> {
+    if name.is_ascii() {
+        out.extend_from_slice(br"\uc1 ");
+    }
+    crate::write::Writer::new(out)
+        .shared()
+        .write_table_name(name)
+        .map_err(|e| Error::Write(e.to_string()))
+}
+
 impl RunTables {
     /// Append a named paragraph or additive character style to the stylesheet.
     ///
@@ -466,7 +475,8 @@ impl RunTables {
         patch.apply_to(&mut format);
         self.styles
             .extend(edit::encoded_run_format_controls(patch, source.limits())?);
-        let _ = write!(self.styles, r"\uc1 {};}}", super::escape(name));
+        write_name(&mut self.styles, name)?;
+        self.styles.extend_from_slice(b";}");
         let next = self.extend()?;
         if next.styles().len() != source.styles().len() + 1
             || next.styles().last().is_none_or(|s| {
