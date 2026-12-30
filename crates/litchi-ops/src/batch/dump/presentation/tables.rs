@@ -13,9 +13,9 @@ use std::collections::HashSet;
 mod budget;
 
 #[derive(Default)]
-pub(super) struct Tables(Vec<Entry>, Option<PlainGrid>);
+pub(super) struct Tables(Vec<Entry>, Vec<PlainGrid>);
 
-/// One previous, unformatted frame. Repeated slides can share the
+/// A previous, unformatted frame. Repeated slides can share the
 /// projection, but inherited namespace bindings must agree as well.
 struct PlainGrid {
     xml: Vec<u8>,
@@ -363,7 +363,7 @@ fn write(
     index: usize,
     full: bool,
     flags: &mut Loss,
-    previous: &mut Option<PlainGrid>,
+    previous: &mut Vec<PlainGrid>,
 ) -> Result<bool> {
     let Some(table) = node.as_pptx() else {
         return Ok(false);
@@ -373,18 +373,28 @@ fn write(
     let source = table.shape().and_then(|shape| {
         let frame = shape.view();
         let xml = frame.xml().ok()?;
-        let offset = frame.span().ok()?.start() as usize;
-        if !(64 * 1024..=1024 * 1024).contains(&xml.len()) || offset > 64 * 1024 {
+        if !(32 * 1024..=1024 * 1024).contains(&xml.len()) {
             return None;
         }
         let scene = shape.scene();
+        // Direct children inherit the shape tree's bindings, even when
+        // the first frame spans most of the slide. A group can rebind them.
+        let offset = if shape.parent().is_none() {
+            scene.roots().next()?.view().span().ok()?.start()
+        } else {
+            frame.span().ok()?.start()
+        } as usize;
+        if offset > 64 * 1024 {
+            return None;
+        }
         let owner = litchi_pptx::shape::owned::raw::xml(&scene);
         let scope = InScopeNamespaces::at_offset(owner, offset, &Default::default()).ok()?;
         Some((xml, scope))
     });
-    if let (Some(last), Some((xml, scope))) = (previous.as_ref(), source.as_ref())
-        && last.xml == *xml
-        && last.scope == *scope
+    if let Some((xml, scope)) = source.as_ref()
+        && let Some(last) = previous
+            .iter()
+            .find(|last| last.xml == *xml && last.scope == *scope)
     {
         out.add(slide, ElementKind::Table, last.props.clone());
         return Ok(true);
@@ -470,7 +480,11 @@ fn write(
             && !flags.alt
             && !flags.style
         {
-            *previous = Some(PlainGrid {
+            // Multiple frames and alternating grids recur across slides.
+            if previous.len() == 3 {
+                previous.remove(0);
+            }
+            previous.push(PlainGrid {
                 xml: xml.to_vec(),
                 scope,
                 props: add.clone(),
