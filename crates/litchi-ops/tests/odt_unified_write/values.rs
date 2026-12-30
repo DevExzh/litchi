@@ -255,9 +255,8 @@ fn writer_rounds_decimal_digits_and_shares_equal_precision_styles() {
         .unwrap();
     let xml = super::list_regressions::part(&file, "content.xml");
     assert_eq!(xml.matches(r#"number:decimal-places="3""#).count(), 1);
-    let changed = src
-        .set(SECOND, props! {Key::wire("value")=>3.14159265})
-        .unwrap();
+    let changed = src.set(SECOND, cli([("value", "3.14159265")])).unwrap();
+    check(&changed, SECOND, &[("text", "3.14159265")]);
     assert!(
         super::list_regressions::part(&changed, "content.xml")
             .contains(r#"number:decimal-places="8""#)
