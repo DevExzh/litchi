@@ -171,7 +171,9 @@ impl<'f> Children<'f> {
         match self.kind {
             // Views list a story's paragraphs; the query walker does not
             // descend into header/footer stories.
-            Kind::Header | Kind::Footer if self.view => &[Kind::Paragraph],
+            Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote if self.view => {
+                &[Kind::Paragraph, Kind::Table]
+            },
             // Views list the structural kinds only.
             Kind::Document if self.view => &[
                 Kind::Body,
@@ -385,6 +387,11 @@ impl<'f> Children<'f> {
                         position,
                     )
                 })
+            },
+            (Kind::Footnote | Kind::Endnote, Kind::Paragraph)
+            | (Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote, Kind::Table) => {
+                let (story, _) = parent.content_document(kind)?;
+                parent.content_child(story, kind, position)
             },
             (Kind::Header | Kind::Footer, Kind::Paragraph) => {
                 let Item::Story {

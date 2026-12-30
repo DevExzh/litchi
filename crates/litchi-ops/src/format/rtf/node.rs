@@ -1223,7 +1223,13 @@ impl<'f> Project<'f> for Node<'f> {
             // Counting the runs here would parse a separate document for
             // the entire story even when the caller only reads its text.
             (Kind::Paragraph, None) => return Ok(None),
+            (Kind::Footnote | Kind::Endnote, _) => return Ok(None),
             (Kind::Header | Kind::Footer, _) => match self.item {
+                Item::Story { section, story, .. }
+                    if litchi_rtf::edit::StoryPlaces::has_table(package, section, story) =>
+                {
+                    return Ok(None);
+                },
                 Item::Story { value, .. } => value.paragraphs.len(),
                 _ => 0,
             },

@@ -3,6 +3,9 @@
 //! The paragraphs of a story take every edit that the body takes. Commands
 //! on one story share its document, and all documents one publication.
 
+mod placement;
+pub(super) use placement::Order;
+
 use super::super::node::Item;
 use super::append::Appends;
 use super::{
@@ -133,6 +136,10 @@ pub(super) fn joins(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
 /// Whether a `set` can share a publication with other commands.
 pub(super) fn sets_join(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
     sets(target, props)
+        // A whole-story text assignment needs the source ranges of the
+        // preceding publication, including any earlier additions.
+        && !(target.path().is_some_and(|p| p.path().steps().len() == 1)
+            && formatting::text_key(props).is_some())
         && target.path().is_some_and(|path| {
             !path.raw
                 && path
@@ -144,7 +151,7 @@ pub(super) fn sets_join(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
 }
 
 /// Whether a path leads to a header, footer or note, or into one.
-fn within(path: &PathArg<'_>) -> bool {
+pub(super) fn within(path: &PathArg<'_>) -> bool {
     path.is_absolute()
         && path
             .path()
@@ -159,10 +166,35 @@ pub(super) fn sets(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
         within(path)
             && !props.is_empty()
             && (path.path().steps().len() > 2
+                || path.path().steps().len() == 1 && props.len() > 1
+                || matches!(path.path().steps(), [story, _] if matches!(named(story), Some(2 | 3)))
                 || props
                     .iter()
                     .any(|(key, _)| !key.eq_ignore_ascii_case("text")))
     })
+}
+
+/// Single-paragraph headers can share the ordinary destination transaction.
+/// A change of paragraph boundaries needs the whole story.
+pub(super) fn whole(file: &Rtf, target: &TargetArg<'_>, props: &Props<'_>) -> bool {
+    let Some(path) = target.path() else {
+        return false;
+    };
+    let [step] = path.path().steps() else {
+        return false;
+    };
+    let Some(kind @ (0 | 1)) = named(step) else {
+        return false;
+    };
+    props.len() > 1
+        || props
+            .iter()
+            .any(|(_, value)| value.as_text().is_some_and(|s| s.contains('\n')))
+        || step.index().is_none_or(|at| {
+            super::super::stories::header_footers(file, kind == 0)
+                .nth(at.get())
+                .is_some_and(|s| s.value.paragraphs.len() != 1)
+        })
 }
 
 /// Whether an element goes to a story, or is one.
@@ -414,12 +446,26 @@ impl Stories {
         let is = |names: &[&str]| names.iter().any(|held| name.eq_ignore_ascii_case(held));
         let field = super::objects::field::shortcut(name).is_some() || is(&["field"]);
         if !match steps {
-            1 => is(&["p", "paragraph"]),
-            _ => field || is(&["r", "run", "hyperlink", "picture", "image", "img"]),
+            1 => is(&["p", "paragraph", "table", "tbl"]),
+            _ => {
+                field
+                    || is(&[
+                        "r",
+                        "run",
+                        "hyperlink",
+                        "picture",
+                        "image",
+                        "img",
+                        "row",
+                        "tr",
+                        "cell",
+                        "tc",
+                    ])
+            },
         } {
             return Err(refuse(
                 Code::UnsupportedType,
-                "an RTF header, footer or note takes paragraphs, and its paragraphs take runs, fields, links and pictures",
+                "an RTF header, footer or note takes tables and paragraphs, and its paragraphs take runs, fields, links and pictures",
             ));
         }
         let path = self.change(index, parent, Change::Add(node, replay), limits, command)?;
@@ -485,26 +531,10 @@ impl Stories {
         let mut added = None;
         let commit = match change {
             Change::Add(node, replay) => {
-                let place = |path: &PathArg<'_>| -> Result<PathArg<'static>> {
-                    if !within(path) || self.find(path)? != index {
-                        return Err(refuse(
-                            Code::UnsupportedType,
-                            "an RTF placement must stay within the header, footer or note",
-                        ));
-                    }
-                    Ok(PathArg::from(inner(path)))
-                };
                 let mut inside =
                     NewNode::wire(node.kind_name()).with_props(node.props().clone())?;
                 if let Some(placement) = node.placement() {
-                    inside = inside.at(match placement {
-                        Placement::Before(path) => Placement::Before(place(path)?),
-                        Placement::After(path) => Placement::After(place(path)?),
-                        Placement::Into(path, at) => Placement::Into(place(path)?, *at),
-                        Placement::Start => Placement::Start,
-                        Placement::End => Placement::End,
-                        Placement::Position(at) => Placement::Position(*at),
-                    });
+                    inside = inside.at(self.placement(index, placement)?);
                 }
                 if let Some((_, draft)) = &mut self.draft {
                     if let Some(path) = draft.push(&target, &inside, limits, command)? {
@@ -685,43 +715,68 @@ impl Stories {
             layout.retain(&mut |key, _| paragraph(key));
             let mut look = rest;
             look.retain(&mut |key, _| !paragraph(key));
-            let current = self.document(index)?;
-            let mut paragraphs = current.0.package.body().paragraphs();
-            if layout.get(crate::Key::wire("text")).is_some()
-                && paragraphs
-                    .by_ref()
-                    .filter(|p| !p.is_empty())
-                    .nth(1)
-                    .is_some()
-            {
-                return Err(unsupported(
-                    "text",
-                    "this RTF header, footer or note contains several paragraphs. Edit the text in Word or remove and recreate the whole header, footer or note",
-                ));
-            }
-            let mut commits = Vec::new();
-            for target in ["/body/p[1]", "/body > p > run"] {
-                let props = std::mem::replace(&mut layout, std::mem::take(&mut look));
-                let Some((key, _)) = props.iter().next() else {
-                    continue;
+            let mut replaced = false;
+            if let Some(key) = formatting::text_key(&layout) {
+                let text = layout
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+                    .and_then(|(_, v)| v.as_text())
+                    .ok_or_else(|| {
+                        refuse(Code::InvalidValue, "RTF story text requires a text value")
+                            .with_property_wire(key)
+                    })?;
+                let Some(id) = self.entries[index].id else {
+                    return Err(refuse(Code::PathNotFound, "the RTF story has no source"));
                 };
-                let current = commits
-                    .last()
-                    .map_or_else(|| current.clone(), |commit: &Commit| commit.after.clone());
-                if target.ends_with("run") && current.0.package.body().runs().next().is_none() {
-                    return Err(unsupported(
-                        key.as_str(),
-                        "the RTF header, footer or note has no text to format",
-                    ));
+
+                if let Some(content) = self.places.replaced_text(id, text).map_err(|e| {
+                    let err = Error::from(e);
+                    if err.code() == Code::UnsupportedCapability {
+                        unsupported(
+                            key,
+                            "the story text has no safe source boundary. Edit its runs separately",
+                        )
+                    } else {
+                        err
+                    }
+                })? {
+                    bound(
+                        LimitKind::StagedBytes,
+                        content.len(),
+                        limits.max_staged_bytes(),
+                    )?;
+                    self.entries[index].fresh = Some((content, text.to_owned()));
+                    self.entries[index].changed = true;
+                    replaced = true;
                 }
-                let target = IntoTarget::into_target(target)?;
-                let commit = super::set_properties(&current, target, props.clone(), limits);
-                commits.push(commit.map_err(|error| advise(error, &props))?);
+                layout.retain(&mut |key, _| !key.eq_ignore_ascii_case("text"));
             }
-            let mut altered = false;
-            for commit in commits {
-                self.keep(index, commit, limits)?;
-                altered |= self.altered;
+            let mut altered = replaced;
+            if !layout.is_empty() || !look.is_empty() {
+                let current = self.document(index)?;
+                let mut commits = Vec::new();
+                for target in ["/body/p[1]", "/body > p > run"] {
+                    let props = std::mem::replace(&mut layout, std::mem::take(&mut look));
+                    let Some((key, _)) = props.iter().next() else {
+                        continue;
+                    };
+                    let current = commits
+                        .last()
+                        .map_or_else(|| current.clone(), |commit: &Commit| commit.after.clone());
+                    if target.ends_with("run") && current.0.package.body().runs().next().is_none() {
+                        return Err(unsupported(
+                            key.as_str(),
+                            "the RTF header, footer or note has no text to format",
+                        ));
+                    }
+                    let target = IntoTarget::into_target(target)?;
+                    let commit = super::set_properties(&current, target, props.clone(), limits);
+                    commits.push(commit.map_err(|error| advise(error, &props))?);
+                }
+                for commit in commits {
+                    self.keep(index, commit, limits)?;
+                    altered |= self.altered;
+                }
             }
             self.altered = altered;
         }
@@ -821,12 +876,12 @@ pub(super) fn split<'a>(
                 "RTF headers, footers and notes do not have this property",
             ));
         };
-        if kind >= 2 {
+        if !add || kind >= 2 {
             let bit = 1 << index;
             if seen & bit != 0 {
                 return Err(unsupported(
                     name,
-                    "a note property can only be assigned once",
+                    "a story property can only be assigned once",
                 ));
             }
             seen |= bit;

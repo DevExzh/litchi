@@ -187,24 +187,12 @@ fn refusals_name_the_item_and_change_nothing() {
             Code::UnsupportedProperty,
         ),
         (
-            r#"{"command":"set","path":"/header[1]","props":{"text":"one"}}"#,
-            Code::UnsupportedCapability,
-        ),
-        (
-            r#"{"command":"set","path":"/header[1]","props":{"text":"one","bold":true}}"#,
-            Code::UnsupportedProperty,
-        ),
-        (
             r#"{"command":"set","path":"/header[1]","props":{"field":"page"}}"#,
             Code::UnsupportedProperty,
         ),
         (
             r#"{"command":"add","parent":"/body/p[1]","type":"header","props":{"text":"x"}}"#,
             Code::UnsupportedCapability,
-        ),
-        (
-            r#"{"command":"add","parent":"/header[1]","type":"table","props":{"rows":1,"cols":1}}"#,
-            Code::UnsupportedType,
         ),
         (
             r#"{"command":"remove","path":"/footer[1]"}"#,
@@ -700,3 +688,5 @@ fn replacing_mixed_text_keeps_the_next_run_at_its_returned_path() {
 
 #[path = "rtf_story_edits/replay.rs"]
 mod replay;
+#[path = "rtf_story_edits/rich.rs"]
+mod rich;

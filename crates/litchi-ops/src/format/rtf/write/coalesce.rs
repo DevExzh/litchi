@@ -444,6 +444,9 @@ impl Run {
         if self.pictures.is_some() {
             return Ok(None);
         }
+        if super::story::whole(&self.base, target, props) {
+            return Ok(None);
+        }
         let Some(target) = target
             .path()
             .and_then(|p| text_or_body_target(p.path(), props))
