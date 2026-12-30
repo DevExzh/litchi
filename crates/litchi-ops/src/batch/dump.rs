@@ -324,7 +324,7 @@ impl File {
                 result => result?,
             }
             doc::settings(&mut out, doc);
-            if !doc::marks::finish(&mut out) {
+            if !doc::marks::finish(&mut out, doc) {
                 return self.dump_with(doc_styles, None);
             }
             if let Some(key) = out.doc_border_effect {
@@ -339,8 +339,14 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        if let Some(keep_anchors) = docx::publish(&mut out) {
-            return self.dump_with(doc_styles, keep_anchors.then_some(0));
+        {
+            let stories = out.docx_stories.as_ref().map(|s| s.bytes());
+            if let Some(keep_anchors) = docx::publish(&mut out) {
+                return self.dump_with(doc_styles, keep_anchors.then_some(0));
+            }
+            if let File::Docx(doc) = self {
+                docx::locale(&mut out, doc, stories)?;
+            }
         }
         Ok(Dump {
             items: out.items,
@@ -2517,22 +2523,28 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // A workbook without slicers uses the original grid replay.
         // Controls follow the complete worksheet plan and its charts.
         extras.omit_pivot_merges(&pivots.ordinary(out, file));
-        let room = extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
-            let mut core = Out::new(format);
-            core.xlsx_core = true;
-            core.items.push(meta());
-            self::workbook(&mut core, root, file, format).ok()?;
-            Some(core)
-        });
-        if !out.xlsx_core {
+        let (room, formats) =
+            extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
+                let mut core = Out::new(format);
+                core.xlsx_core = true;
+                core.items.push(meta());
+                self::workbook(&mut core, root, file, format).ok()?;
+                Some(core)
+            });
+        let growth = if out.xlsx_core {
+            0
+        } else {
             std::mem::take(&mut out.charts).emit(out, 0);
-            pivots.emit(out, file, room);
-        }
-        if !out.arrays.is_empty() {
-            xlsx::arrays::finish(out, file);
-        }
+            pivots.emit(out, file, room)
+        };
+        let arrays = !out.arrays.is_empty() && xlsx::arrays::finish(out, file);
         if !out.xlsx_core {
             xlsx::Drawings::emit_attachments(out);
+        }
+        if arrays {
+            formats.keep_array_results(out);
+        } else if !out.xlsx_core {
+            formats.apply(out, growth, false);
         }
     }
     Ok(())

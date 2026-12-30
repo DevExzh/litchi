@@ -468,17 +468,22 @@ fn encrypted_publication_retains_profile_origin_and_plaintext_refusal() {
             panic!("encrypted fixture")
         };
         let source = locked.unlock(Password::new("old".to_owned())).unwrap();
-        assert_eq!(
-            source.to_bytes().unwrap_err().code(),
-            Code::DocumentProtected
-        );
-        assert_eq!(source.save().unwrap_err().code(), Code::DocumentProtected);
-        assert_eq!(
-            source
-                .set(FIRST, props! { litchi_ops::Key::wire("text") => "refused" })
-                .unwrap_err()
-                .code(),
-            Code::DocumentProtected
+        assert_eq!(source.to_bytes().unwrap(), encrypted);
+        source.save().unwrap();
+        let edited = source
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "edited" })
+            .unwrap();
+        let File::Locked(locked) = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap()
+        else {
+            panic!("expected encrypted output")
+        };
+        assert!(
+            locked
+                .unlock(Password::new("old".to_owned()))
+                .unwrap()
+                .text()
+                .unwrap()
+                .contains("edited")
         );
         for durability in [Durability::Full, Durability::FileOnly, Durability::NoSync] {
             let target = dir.path().join("output.pptx");
@@ -540,10 +545,7 @@ fn encrypted_publication_retains_profile_origin_and_plaintext_refusal() {
             clear
         );
         assert_eq!(text(&source, FIRST), "first");
-        assert_eq!(
-            source.to_bytes().unwrap_err().code(),
-            Code::DocumentProtected
-        );
+        assert_eq!(source.to_bytes().unwrap(), encrypted);
     }
 }
 
@@ -591,19 +593,22 @@ fn reencryption_rejects_plain_input_and_preserves_signed_encrypted_content() {
         .into_bytes(),
         signed
     );
-    let before = std::fs::read(&target).unwrap();
     let File::Signed(wrapper) = source else {
         panic!("signed")
     };
-    let unsigned = wrapper.unsign();
-    assert_eq!(
-        unsigned
-            .save_with(SaveTo::Path(&target), &options())
-            .unwrap_err()
-            .code(),
-        Code::DocumentProtected
+    wrapper
+        .unsign()
+        .save_with(SaveTo::Path(&target), &options())
+        .unwrap();
+    let File::Locked(locked) = litchi_ops::open(&target).unwrap() else {
+        panic!("expected locked presentation")
+    };
+    assert!(
+        !locked
+            .unlock(Password::new("new".into()))
+            .unwrap()
+            .is_signed()
     );
-    assert_eq!(std::fs::read(&target).unwrap(), before);
 }
 
 #[test]

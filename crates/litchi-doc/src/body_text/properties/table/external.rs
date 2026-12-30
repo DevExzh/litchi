@@ -169,6 +169,23 @@ impl RowProperties {
         })
     }
 
+    pub(super) fn resize(
+        self,
+        data: &mut Data<'_>,
+        change: &super::resize::Resize,
+        normal_style: bool,
+    ) -> Result<Vec<u8>> {
+        let mut body = change.apply(&self.primary)?;
+        if let Some((old, at)) = self.compatibility {
+            let mut inline = change.apply(&old)?;
+            inline[at..at + 4].copy_from_slice(&data.append(&body)?);
+            body = inline;
+        }
+        // sprmPHugePapx needs a zero style index on the inline mark.
+        let overflow = normal_style && body.len() + 2 > super::super::MAX_PAPX_BYTES;
+        Self::store(self.huge || overflow, data, body)
+    }
+
     pub(super) fn uses_style(&self) -> Result<bool> {
         let styled = |body: &[u8]| -> Result<bool> {
             Ok(records_of(body)?
@@ -241,7 +258,11 @@ impl RowProperties {
             inline[at..at + 4].copy_from_slice(&data.append(&formatted)?);
             formatted = inline;
         }
-        if self.huge {
+        Self::store(self.huge, data, formatted)
+    }
+
+    fn store(huge: bool, data: &mut Data<'_>, mut formatted: Vec<u8>) -> Result<Vec<u8>> {
+        if huge {
             let mut pointer = op::SPRM_P_HUGE_PAPX.to_le_bytes().to_vec();
             pointer.extend(data.append(&formatted)?);
             formatted = pointer;

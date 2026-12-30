@@ -970,3 +970,9 @@ fn a_single_empty_control_does_not_take_ownership_of_the_joined_text() {
         );
     }
 }
+
+#[path = "bulk_tests.rs"]
+mod bulk;
+
+#[path = "story_tests.rs"]
+mod stories;

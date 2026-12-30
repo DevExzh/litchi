@@ -8,6 +8,7 @@ mod codec;
 mod content;
 mod info;
 mod model;
+mod office;
 
 #[cfg(test)]
 mod tests;
@@ -19,3 +20,4 @@ pub use model::{
     Entry, Kind, Limits, Payload, SourceEntry, SourcePayload, SourcePayloadData, SourceTarget,
     Target,
 };
+pub use office::{OFFICE, Office};

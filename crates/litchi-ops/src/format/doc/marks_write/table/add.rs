@@ -1,4 +1,4 @@
-//! One DOC table per insertion, with the same grid and properties on each row.
+//! One DOC table per insertion, with shared properties and optional per-row widths.
 use super::edit::unsupported_property as refused;
 use super::{
     Doc, Kind, Props, SemanticLimits, V, int, invalid, limit, parse, spec, text, unsupported,
@@ -18,6 +18,7 @@ pub(in crate::format::doc::marks_write) fn add(
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     let mut shape = [None; 2];
     let mut data = None;
+    let mut grids = None;
     let mut formatting = Props::new();
     let mut seen = 0u32;
     for (key, value) in node.props().iter() {
@@ -43,6 +44,30 @@ pub(in crate::format::doc::marks_write) fn add(
                 }
                 shape[index] = Some(usize::try_from(n).unwrap_or(usize::MAX));
             },
+            5 if value.as_text().is_some_and(|v| v.contains(';')) => {
+                let raw = text(value, name)?;
+                limit(LimitKind::StagedBytes, raw.len(), limits.max_staged_bytes())?;
+                limit(
+                    LimitKind::ExpandedTargets,
+                    raw.matches([';', ',']).count() + 1,
+                    limits.max_expanded_targets(),
+                )?;
+                let mut widths = Vec::new();
+                for row in raw.split(';') {
+                    let mut cells = Vec::new();
+                    for w in row.split(',') {
+                        if cells.len() == 63 {
+                            return Err(refused(name, "a DOC row has at most 63 cells"));
+                        }
+                        cells.push(
+                            super::distance(&w.trim().into(), "colWidths")
+                                .map_err(|e| e.with_property_wire(name.to_owned()))?,
+                        );
+                    }
+                    widths.push(cells);
+                }
+                grids = Some((name, widths));
+            },
             16 => {
                 let s = text(value, name)?;
                 limit(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
@@ -58,7 +83,7 @@ pub(in crate::format::doc::marks_write) fn add(
             },
         }
     }
-    let values = parse(doc, Kind::Table, &formatting)?;
+    let mut values = parse(doc, Kind::Table, &formatting)?;
     let mut total_width = 9360;
     let mut indent = 0;
     let mut widths = None;
@@ -82,10 +107,16 @@ pub(in crate::format::doc::marks_write) fn add(
             .with_format(FileFormat::Doc)
     };
     let rows = shape[0]
+        .or_else(|| grids.as_ref().map(|(_, g)| g.len()))
         .or(data.map(|_| height))
         .ok_or_else(|| missing("rows"))?;
     let cols = shape[1]
         .or(widths.map(Vec::len))
+        .or_else(|| {
+            grids
+                .as_ref()
+                .and_then(|(_, g)| g.iter().map(Vec::len).max())
+        })
         .or(data.map(|_| width))
         .ok_or_else(|| missing("cols"))?;
     limit(
@@ -135,6 +166,28 @@ pub(in crate::format::doc::marks_write) fn add(
             "indent",
             "DOC table edges must stay within 31680 twips",
         ));
+    }
+    if let Some((name, grids)) = grids {
+        if grids.len() != rows || grids.iter().map(Vec::len).max() != Some(cols) {
+            return Err(named(
+                name,
+                "supply one width list per row and set cols to the widest row's cell count",
+            ));
+        }
+        for row in &grids {
+            if row.iter().map(|&w| i32::from(w)).sum::<i32>() + indent.max(0) > 31680 {
+                return Err(named(name, "DOC row widths exceed 31680 twips"));
+            }
+        }
+        if data
+            .into_iter()
+            .flat_map(|s| s.split(';'))
+            .zip(&grids)
+            .any(|(s, g)| s.split(',').count() > g.len())
+        {
+            return Err(named("data", "DOC row data exceeds its width list"));
+        }
+        values.push(V::RowWidths(grids));
     }
     let cells = data
         .into_iter()
