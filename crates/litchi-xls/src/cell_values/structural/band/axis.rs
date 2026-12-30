@@ -237,6 +237,23 @@ impl Caches {
             };
             target.workbook_index
         });
+        // Older writers also invalidated coordinate-only readers such as
+        // ROWS. Include their saved cells even if today's graph skips them.
+        if !plan.forward.is_empty() {
+            let mut saved = plan.forward.as_slice();
+            while !saved.is_empty() {
+                let header = saved.first_chunk::<8>().ok_or_else(stale)?;
+                if header[7] == 0x92 {
+                    saved = &saved[8..];
+                    continue;
+                }
+                let tab = u32::from_le_bytes([header[3], header[4], header[5], header[6]]);
+                let sheet = bounds.get(tab as usize).ok_or_else(stale)?;
+                let row = u16::from_le_bytes([header[1], header[2]]);
+                results.restore(sheet.position as usize, row, header[0]);
+                restore_value(&mut saved)?;
+            }
+        }
         let order = std::mem::take(&mut results.tab_order);
         let invalid = results.affected(band);
         if plan.forward.is_empty() && invalid.is_empty() {
@@ -315,7 +332,7 @@ impl Caches {
             // Earlier inverses without this tag leave the owner untouched.
             const TABLE_FLAG: u64 = 0x92 << 56;
             if rec.kind == TABLE {
-                if plan.forward.is_empty() {
+                if !empty {
                     plan.inverse
                         .extend_from_slice(&(key(to) | TABLE_FLAG).to_le_bytes());
                     plan.tables.push((sheet, cell, true));
@@ -333,7 +350,9 @@ impl Caches {
             if !saved && (empty || restoring_edges) {
                 continue;
             }
-            let value = if plan.forward.is_empty() {
+            // Older inverses may have saved only a subset of the results
+            // we now follow. Clear the others just as for a forward edit.
+            let value = if !saved {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
                 save(&mut plan.inverse, key(to), &p[6..15], string);
                 if tab.is_none() && string.is_empty() {
@@ -343,10 +362,18 @@ impl Caches {
                 value.push(1);
                 value
             } else {
-                if !saved || !empty {
+                let restored = restore_value(&mut input)?;
+                if !empty {
+                    let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
+                    if restored[..8] == p[6..14]
+                        && restored[8] == p[14] & 1
+                        && restored[9..] == *string
+                    {
+                        continue;
+                    }
                     return Err(stale());
                 }
-                restore_value(&mut input)?
+                restored
             };
             plan.entries.insert((sheet, cell), value);
         }

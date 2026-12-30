@@ -251,3 +251,44 @@ fn relative_names_use_each_callers_row() {
         &Value::FormulaCache(FormulaCache::Empty)
     );
 }
+
+#[test]
+fn older_inverse_restores_its_saved_results_and_expires_other_dependents() {
+    use litchi_xls::cell_values::SemanticPatch;
+    let mut builder = Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    builder.write_number(data, 0, 0, 3.).unwrap();
+    builder.write_formula(data, 0, 1, "A1*2").unwrap();
+    builder.write_formula(data, 0, 2, "B1+1").unwrap();
+    let mut edit = builder.build().unwrap().edit().unwrap();
+    for (col, n) in [(1, 6.), (2, 7.)] {
+        edit.set_value(
+            "Data",
+            at(col),
+            Value::FormulaCache(FormulaCache::Number(n)),
+        )
+        .unwrap();
+    }
+    let mut edit = edit.commit().unwrap().into_package().edit().unwrap();
+    edit.set_value("Data", at(0), Value::Number(9.)).unwrap();
+    let (updated, patch) = edit.commit().unwrap().into_parts();
+    // An earlier producer saved only B1 and left C1 populated.
+    let mut wire: serde_json::Value =
+        serde_json::from_slice(&patch.semantic().inverse().to_deterministic_json().unwrap())
+            .unwrap();
+    let field = &mut wire["operations"][0]["forward"]["preconditions"]["formula_results"];
+    let encoded = field.as_str().unwrap();
+    *field = encoded[..encoded.len() / 2].into();
+    let undo = SemanticPatch::from_deterministic_json(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    let mut edit = updated.edit().unwrap();
+    edit.set_value(
+        "Data",
+        at(2),
+        Value::FormulaCache(FormulaCache::Number(19.)),
+    )
+    .unwrap();
+    let older = edit.commit().unwrap().into_package();
+    let restored = older.apply_semantic(&undo).unwrap().into_package();
+    assert_eq!(cache(&restored, "Data", 1), FormulaCache::Number(6.));
+    assert_eq!(cache(&restored, "Data", 2), FormulaCache::Empty);
+}

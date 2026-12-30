@@ -140,6 +140,10 @@ impl Results {
         }
     }
 
+    pub(super) fn restore(&mut self, sheet: usize, row: u16, col: u8) {
+        self.pending.push(Source::Cell(sheet, row, col.into()));
+    }
+
     pub(super) fn change_name(&mut self, definition: Option<u32>, renamed: Option<u32>) {
         // INDIRECT can resolve a new spelling even without a PtgName.
         self.name_changed = true;
