@@ -68,7 +68,17 @@ impl Drawings {
             &mut self.media,
             &mut self.bytes,
             &mut ids,
-            &mut |number, props, omitted| {
+            &mut |number, item| {
+                let (props, omitted) = match item {
+                    Ok(value) => value,
+                    Err(reason) => {
+                        warnings.push(crate::Error::new(
+                            crate::Code::UnsupportedElement,
+                            format!("dump skipped embedded object /sheet[{index}]/ole[{number}] because {reason}"),
+                        ));
+                        return;
+                    },
+                };
                 if self.attachments.len() < SemanticLimits::default().max_operations() {
                     if !omitted.is_empty() {
                         warnings.push(crate::Error::new(
@@ -158,6 +168,14 @@ pub(super) struct Sheets {
     panes: bool,
     breaks: bool,
     warnings: Vec<super::Error>,
+}
+
+pub(super) fn metadata_near(items: &[BatchItem<'static>], reserve: usize) -> bool {
+    let mut bound = history::estimate(items);
+    let extra = reserve.saturating_add(bound.endpoint.saturating_mul(2));
+    bound.atomic = bound.atomic.saturating_add(extra);
+    bound.best = bound.best.saturating_add(extra);
+    !bound.fits()
 }
 
 /// Whether the history bound proves that both modes replay the items.

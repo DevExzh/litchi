@@ -115,6 +115,38 @@ impl Fragment {
     }
 }
 
+impl WorkEdit {
+    // A nested move can cross an invisible wrapper boundary. The returned
+    // physical path identifies the destination even after sibling shifts.
+    pub(in super::super) fn check_moved_scope(
+        &self,
+        source: &ElementPath,
+        moved: &ElementPath,
+    ) -> Result<()> {
+        let (before, after) = match self {
+            Self::Eager(edit) => (edit.source()?, edit.projected()?),
+            Self::Source(edit) => (edit.source()?, edit.projected()?),
+        };
+        let from = before.element_range(source)?;
+        let to = after.element_range(moved)?;
+        let scope = |snapshot: &Snapshot, at| {
+            InScopeNamespaces::at_offset(snapshot.xml_bytes(), at, &Default::default())
+                .map_err(litchi_docx::Error::from)
+        };
+        if !compatible_scopes(
+            &scope(&before, from.start)?,
+            &scope(&after, to.start)?,
+            &before.xml_bytes()[from],
+            &[],
+        ) {
+            return Err(refusal(
+                "the moved content inherits different namespaces. Choose positions with the same bindings",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Docx {
     pub(in super::super) fn exchange_fragments(
         &self,

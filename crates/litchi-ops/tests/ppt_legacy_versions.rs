@@ -202,7 +202,23 @@ fn capabilities_report_the_read_only_surface() {
         assert!(capabilities.verb(Verb::View).is_supported());
         assert!(capabilities.view(Mode::Text).is_supported());
         assert!(!capabilities.view(Mode::Annotated).is_supported());
-        assert_eq!(capabilities.elements().count(), 7);
+        assert_eq!(capabilities.elements().count(), 8);
+        let metadata = capabilities.element_named("metadata").unwrap();
+        assert!(metadata.operations().get && metadata.operations().query);
+        assert!(!metadata.operations().set);
+        assert!(
+            metadata
+                .properties()
+                .all(|field| field.get() && !field.set())
+        );
+        let title = file.get("/metadata/title").unwrap();
+        assert_eq!(
+            title
+                .get(litchi_ops::keys::metadata::TITLE)
+                .unwrap()
+                .as_deref(),
+            Some("eRA Operations")
+        );
         #[cfg(feature = "conversion")]
         assert!(capabilities.verb(Verb::Export).is_supported());
     }

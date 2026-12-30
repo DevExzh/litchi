@@ -186,7 +186,7 @@ impl crate::Package {
                     }
                     if !edits.is_empty() {
                         let mut out = xml.to_vec();
-                        out.splice(span, markup::splice(fragment, edits));
+                        out.splice(span, markup::splice(fragment, edits)?);
                         opc.get_part_mut(&worksheet)?.set_blob(out);
                     }
                 }
@@ -258,7 +258,7 @@ pub fn valid_program(p: &str) -> bool {
     litchi_ooxml_common::embedded::is_prog_id(p) && p.len() < 39 && !p.contains(['-', '_'])
 }
 
-fn markers(
+pub(super) fn markers(
     fragment: &[u8],
     anchor: &markup::Anchor,
 ) -> Result<Vec<(std::ops::Range<usize>, String)>> {
@@ -302,16 +302,16 @@ fn position(
     }
     if !same || bounds(&legacy) != Some(area) {
         let mut out = xml.to_vec();
-        out.splice(span, markup::resize_vml_shape(shape, &frame, true));
+        out.splice(span, markup::resize_vml_shape(shape, &frame, true)?);
         opc.get_part_mut(&name)?.set_blob(out);
     }
     if let Some(drawing) = objects::drawing_of(opc.get_part(sheet)?.rels())? {
         let xml = opc.get_part(&drawing)?.blob();
-        if let Some(span) = markup::scan_drawing(xml, Some(&format!("_x0000_s{id}")))?.object {
+        if let Some(span) = markup::scan_drawing(xml)?.object(id) {
             let fragment = &xml[span.clone()];
             let edits = markers(fragment, &frame.anchor)?;
             let mut out = xml.to_vec();
-            out.splice(span, markup::splice(fragment, edits));
+            out.splice(span, markup::splice(fragment, edits)?);
             if out != xml {
                 opc.get_part_mut(&drawing)?.set_blob(out);
             }
