@@ -13,6 +13,7 @@ pub struct ReferenceSlot {
     index: u32,
     order: u32,
     separate: bool,
+    follows_data: bool,
 }
 
 /// The original plot (or a single series in a combined line plot).
@@ -117,6 +118,14 @@ impl ReferenceSlot {
                     index: s.index,
                     order: s.order,
                     separate,
+                    follows_data: separate
+                        && group + 1 == groups.len()
+                        && s.index == s.order
+                        && groups[..group]
+                            .iter()
+                            .map(|g| g.common().series.len())
+                            .sum::<usize>()
+                            == s.index as usize,
                 };
                 if (separate && groups.len() == 1) || result.replace(slot).is_some() {
                     return Err(unsupported());
@@ -223,7 +232,10 @@ impl SavedLine<'_> {
             .iter()
             .flat_map(|g| &g.common().series)
             .any(|s| s.index == index || s.order == self.slot.order);
-        if collides {
+        // A target at the end of a dense sequence keeps that position
+        // after either adding or removing data series. Otherwise keep
+        // Office's original identifiers unless another series took them.
+        if collides || (self.slot.follows_data && index != next) {
             patches.push((self.index, next.to_string()));
             patches.push((self.order, next.to_string()));
         }
@@ -237,8 +249,9 @@ impl SavedLine<'_> {
                     patches.push((r, String::from_utf8(id).map_err(|_| unsupported())?));
                 }
             }
-            let mut groups = plots(&doc, plot);
-            if let Some(next) = groups.nth(self.slot.group) {
+            if !self.slot.follows_data
+                && let Some(next) = plots(&doc, plot).nth(self.slot.group)
+            {
                 doc.node(next).start
             } else {
                 doc.node(plots(&doc, plot).last().ok_or_else(unsupported)?)

@@ -642,3 +642,38 @@ fn officecli_line_is_replaced_and_removed_without_touching_data() {
         assert!(!data.apply(&remove).unwrap().value().changed);
     }
 }
+
+#[test]
+fn fewer_series_keep_a_replayable_target() {
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let book = create(format).unwrap();
+        let source = book
+            .add(
+                "/Sheet1",
+                NewNode::wire("chart")
+                    .prop(Key::wire("data"), "Sales:3,5,4;Plan:4,4,4")
+                    .prop(Key::wire("categories"), "A,B,C")
+                    .prop(Key::wire("refline"), "6:FF0000:2:dash:Goal"),
+            )
+            .unwrap();
+        let trimmed = source
+            .file
+            .apply(set(
+                "/Sheet1/chart[1]",
+                &[("data", "Sales:1,2"), ("categories", "A,B")],
+            ))
+            .unwrap();
+        let dump = trimmed.file().dump().unwrap();
+        assert!(
+            dump.warnings().is_empty(),
+            "{format:?} {:?}",
+            dump.warnings()
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            assert_eq!(
+                xml(book.batch(dump.items(), mode).unwrap().file()),
+                xml(trimmed.file())
+            );
+        }
+    }
+}
