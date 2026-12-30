@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - In XLS, moving or swapping sheets updates ranges across tabs, and removing a sheet leaves `#REF!` in formulas and defined names that referred to it alone while keeping hyperlinks intact.
+- In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
+- XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
 - PPT drawings can change stacking order alongside other edits, including inside groups. Presentation settings and metadata can be set together, and partial print settings use PowerPoint defaults.
 - Read document properties with `query metadata` or `/metadata/title`, supply them with `create --prop`, and replay descriptive and custom properties without hiding sheets named `metadata`.

@@ -53,10 +53,6 @@ fn patch_document(input: &[u8], mut patch: impl FnMut(&mut [u8])) -> Vec<u8> {
 }
 
 fn rejected(bytes: Vec<u8>) {
-    rejected_with(bytes, Code::UnsupportedCapability);
-}
-
-fn rejected_with(bytes: Vec<u8>, expected: Code) {
     let package = Package::from_bytes(&bytes).unwrap();
     let mut edit = package.edit().unwrap();
     let result = edit.set_slide_title(Position::new(0), TITLE);
@@ -76,7 +72,10 @@ fn rejected_with(bytes: Vec<u8>, expected: Code) {
             litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
                 .unwrap();
         let props = || wire_entries(&["title=One title only"][..]);
-        assert_eq!(file.set(PATH, props()).unwrap_err().code(), expected);
+        assert_eq!(
+            file.set(PATH, props()).unwrap_err().code(),
+            Code::UnsupportedProperty
+        );
         assert!(file.edit(|tx| tx.set(PATH, props())).is_err());
         assert!(file.to_bytes().unwrap() == bytes);
     }
@@ -328,28 +327,18 @@ fn master_reassignment_uses_the_new_master_for_color_and_title() {
 }
 
 #[test]
-fn an_inline_heading_has_no_outline_to_edit() {
+fn an_inline_heading_requires_matching_role_and_position() {
     const TEXT: &[u8] =
         include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
     for bytes in [
-        TEXT.to_vec(),
-        patched(TEXT, &[(57204, 6, 1)]), // inconsistent inline role
+        patched(TEXT, &[(57204, 6, 1)]),        // inconsistent inline role
         patched(TEXT, &[(57102, u32::MAX, 0)]), // assigned slot on a blank layout
     ] {
-        rejected_with(bytes, Code::UnsupportedProperty);
+        rejected(bytes);
     }
-    let package = Package::from_bytes(TEXT).unwrap();
-    let mut edit = package.edit().unwrap();
-    assert!(
-        edit.set_slide_title(Position::new(0), "Native PowerPoint feature fixture")
-            .is_err()
-    );
-    assert_eq!(edit.operation_count(), 0);
-    assert!(edit.commit().unwrap().patch().is_noop());
     let file = litchi_ops::open_bytes(TEXT.to_vec()).unwrap();
     for fields in [
-        &["title=Native PowerPoint feature fixture"][..],
-        &["title=Replacement", "hidden=true"],
+        &["title=Replacement", "hidden=true"][..],
         &["hidden=true", "Title=Replacement"],
     ] {
         let err = file.set(PATH, wire_entries(fields)).unwrap_err();
@@ -941,4 +930,34 @@ fn a_missing_master_title_keeps_its_empty_header_before_an_editable_body() {
             assert_eq!(body.text_header_instance() as usize, i);
         }
     }
+}
+
+#[test]
+fn restoring_the_outline_title_preserves_the_slide_flags_and_subtitle() {
+    use litchi_ppt::RecordType;
+    let png = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
+    // The live slide list has two vacant text headers with their styles.
+    // A body in the title's place must never be overwritten.
+    rejected(patched(png, &[(8462, 6, 1)]));
+    let before = patched(png, &[(8438, 4, 0)]);
+    let file = litchi_ops::open_bytes(before.clone()).unwrap();
+    let edited = file.set(PATH, wire_entries(&["title=New"][..])).unwrap();
+    let owners = |bytes: &[u8]| {
+        let package = Package::from_bytes(bytes).unwrap();
+        let reader = package.presentation().unwrap();
+        let list = reader
+            .live_document_ref()
+            .unwrap()
+            .children
+            .iter()
+            .find(|r| r.record_type == RecordType::SlideListWithText && r.instance == 0)
+            .unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        (
+            list.children[0].clone(),
+            slide.outline_text_bodies()[1].records().to_vec(),
+            slide.shapes().unwrap()[0].id(),
+        )
+    };
+    assert_eq!(owners(&before), owners(&edited.to_bytes().unwrap()));
 }
