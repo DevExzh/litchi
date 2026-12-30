@@ -24,10 +24,29 @@ fn invalid() -> crate::package::Error {
 impl RevisionEditor {
     pub(crate) fn has_block_anchor(&self, range: CpRange) -> bool {
         self.cp_tables.iter().any(|t| {
-            matches!(t.index, PLCFBKF | PLCFATNBKF | 2 | PLCFANDREF | 46 | 40)
-                && t.cps[..t.cps.len() - 1]
-                    .iter()
-                    .any(|&cp| range.contains(cp))
+            if !matches!(t.index, PLCFBKF | PLCFATNBKF | 2 | PLCFANDREF | 46 | 40) {
+                return false;
+            }
+            let marks = &t.cps[..t.cps.len() - 1];
+            let first = marks.partition_point(|&cp| cp < range.start);
+            marks[first..]
+                .iter()
+                .take_while(|&&cp| cp < range.end)
+                .enumerate()
+                .any(|(i, &cp)| {
+                    // A bookmark spanning several paragraphs can begin exactly
+                    // here. The ordinary splice leaves that boundary in place.
+                    t.index != PLCFBKF
+                        || cp != range.start
+                        || u16_at(&t.records, (first + i) * 4)
+                            .ok()
+                            .and_then(|j| {
+                                let (_, ends) =
+                                    self.anchor_table(PLCFBKL).ok()?.cps.split_last()?;
+                                ends.get(usize::from(j))
+                            })
+                            .is_none_or(|&end| end <= range.end)
+                })
         })
     }
 

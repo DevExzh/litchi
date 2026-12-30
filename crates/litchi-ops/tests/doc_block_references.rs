@@ -278,3 +278,35 @@ fn removing_the_last_note_and_comment_keeps_the_required_mark() {
     assert_eq!(saved.comment_count(), 0);
     assert_eq!(saved.footnote_count(), 0);
 }
+
+#[test]
+fn plain_paragraphs_can_still_move_beside_long_bookmarks_and_fields() {
+    let bytes = include_bytes!("../../../test-data/ole/doc/watermark.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    for (changed, end) in [
+        (file.swap("/body/p[1]", "/body/p[2]").unwrap(), 415),
+        (file.move_to("/body/p[1]", 1usize).unwrap(), 415),
+        (file.remove("/body/p[1]").unwrap(), 367),
+    ] {
+        let document = Package::from_bytes(&changed.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        let names = document.bookmarks().unwrap();
+        assert_eq!((names[0].start, names[0].end), (0, end));
+    }
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-math-navigation.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let swapped = file.swap("/body/p[7]", "/body/p[8]").unwrap();
+    let doc = Package::from_bytes(&swapped.to_bytes().unwrap())
+        .unwrap()
+        .document();
+    assert_eq!(
+        doc.fields().unwrap().len(),
+        Package::from_bytes(bytes)
+            .unwrap()
+            .document()
+            .fields()
+            .unwrap()
+            .len()
+    );
+}

@@ -120,8 +120,31 @@ impl Edit {
             })
         };
         let (a_range, b_range) = (own_text(a)?, own_text(b)?);
-        if self.anchored_paragraph(a)?.is_some() || self.anchored_paragraph(b)?.is_some() {
-            return self.transfer_paragraphs(a_range, Some(b_range));
+        let anchored_a = self.anchored_paragraph(a)?.is_some();
+        let anchored_b = self.anchored_paragraph(b)?.is_some();
+        if anchored_a || anchored_b {
+            let result = self.transfer_paragraphs(a_range, Some(b_range));
+            if a_range.end != b_range.start
+                || anchored_a == anchored_b
+                || !matches!(
+                    result,
+                    Err(Error::Refused(
+                        Refusal::ComplexField | Refusal::TransferDependency { .. }
+                    ))
+                )
+            {
+                return result;
+            }
+            // A spanning field or bookmark can stay in place when just
+            // its ordinary neighbour is moved across it.
+            let single = if anchored_a {
+                [None, Some(b_range)]
+            } else {
+                [Some(a_range), None]
+            };
+            return self
+                .exchange(single, a_range.start, b_range.end, [first, second])
+                .or(result);
         }
         let both = [Some(a_range), Some(b_range)];
         if a_range.end == b_range.start {
