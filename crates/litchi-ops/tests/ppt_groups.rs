@@ -351,3 +351,63 @@ fn grouping_errors_identify_the_member_or_missing_drawing() {
         .unwrap_err();
     assert!(e.message().contains("no drawing with this number"), "{e}");
 }
+
+#[test]
+fn a_turned_member_reports_the_logical_box_after_group_scaling() {
+    let items = [
+        add(
+            "shape",
+            &[
+                ("width", "180pt"),
+                ("height", "60pt"),
+                ("x", "100pt"),
+                ("y", "100pt"),
+                ("rotation", "90"),
+                ("geometry", "rightArrow"),
+            ],
+        ),
+        add(
+            "shape",
+            &[
+                ("width", "180pt"),
+                ("height", "60pt"),
+                ("x", "300pt"),
+                ("y", "100pt"),
+            ],
+        ),
+        add("group", &[("shapes", "1,2")]),
+    ];
+    let file = blank().batch(items, BatchMode::Atomic).unwrap().into_file();
+    let child = "/slide[1]/group[1]/shape[1]";
+    for (deck, expected) in [
+        (file.clone(), [100, 100, 180, 60]),
+        (
+            file.set("/slide[1]/group[1]", Props::from_wire([("width", "160pt")]))
+                .unwrap(),
+            [85, 115, 180, 30],
+        ),
+    ] {
+        for source in [
+            &deck,
+            &litchi_ops::create(FileFormat::Ppt)
+                .unwrap()
+                .batch(deck.dump().unwrap().items(), BatchMode::Atomic)
+                .unwrap()
+                .into_file(),
+        ] {
+            let node = source.get(child).unwrap();
+            for (axis, points) in ["x", "y", "width", "height"].into_iter().zip(expected) {
+                let val = node
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == axis)
+                    .unwrap();
+                assert!(
+                    matches!(val.value(),litchi_ops::node::Value::Length(l) if l.emu()==points*12700),
+                    "{axis}: {val}"
+                );
+            }
+        }
+    }
+}

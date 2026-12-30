@@ -62,10 +62,10 @@ impl Frame {
             f64::from(a.top()) + size[1] / 2.,
         ];
         let angle = shape.props().get_int(Id::Rotation).unwrap_or_default();
-        // The stored box of a direct shape is transposed in the two vertical
+        // The stored box of a shape is transposed in the two vertical
         // sectors. The rounded box of another producer can have a centre
         // between two half units.
-        if shape.anchor().is_none() && Anchor::is_transposed(angle) {
+        if Anchor::is_transposed(angle) {
             size.swap(0, 1);
         }
         Ok(Self {
@@ -165,7 +165,10 @@ impl Frame {
         space: &odraw::Bounds,
         child: &Shape<'_>,
     ) -> Result<(Anchor, i32, Flags)> {
-        let member = Self::read(child)?;
+        let mut member = Self::read(child)?;
+        if Anchor::is_transposed(member.angle) {
+            member.size.swap(0, 1);
+        }
         let origin = [space.left, space.top].map(f64::from);
         let extent = [
             f64::from(space.right) - origin[0],
