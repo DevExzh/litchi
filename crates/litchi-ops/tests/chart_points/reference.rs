@@ -729,3 +729,28 @@ fn hidden_plot_markers_and_linked_values_are_distinct() {
         (Code::UnsupportedProperty, Some("RefLine"))
     );
 }
+
+#[test]
+fn resizing_preserves_the_remaining_target_point_attributes() {
+    let (plain, path) = column(FileFormat::Xlsx);
+    let chart = plain.apply(set(&path, &[("refline", "6")])).unwrap();
+    let styled = replace_xml(chart.file(), |s| {
+        let (base, line) = s.split_once("<c:lineChart").unwrap();
+        let line = line
+            .replace("General", "0.00%")
+            .replace(r#"<c:pt idx="0">"#, r#"<c:pt idx="0" formatCode="0.0%">"#);
+        format!("{base}<c:lineChart{line}")
+    });
+    for (labels, values, n) in [("A,B,C,D", "Sales:1,2,3,4", 4), ("A,B", "Sales:1,2", 2)] {
+        let edited = styled
+            .apply(set(&path, &[("categories", labels), ("data", values)]))
+            .unwrap();
+        let part = xml(edited.file());
+        let target = part.split_once("<c:lineChart").unwrap().1;
+        assert_eq!(target.matches("<c:v>6</c:v>").count(), n);
+        assert!(
+            target.contains("0.00%") && target.contains("0.0%"),
+            "{target}"
+        );
+    }
+}

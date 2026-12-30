@@ -23,8 +23,8 @@ pub struct SavedLine<'a> {
     index: Range<usize>,
     order: Range<usize>,
     axes: Vec<Range<usize>>,
-    points: usize,
-    cache: Range<usize>,
+    points: Vec<Range<usize>>,
+    count: Option<Range<usize>>,
     prefix: Vec<u8>,
 }
 
@@ -189,17 +189,13 @@ impl ReferenceSlot {
         }
         let values = doc.child(ser, b"val", C)?.ok_or_else(unsupported)?;
         let literal = doc.child(values, b"numLit", C)?.ok_or_else(unsupported)?;
-        let items = doc.children(literal, b"pt", C);
-        let points = items.len();
-        let start = doc
-            .child(literal, b"ptCount", C)?
-            .or_else(|| items.first().copied())
-            .ok_or_else(unsupported)?;
-        let end = *items.last().ok_or_else(unsupported)?;
-        let cache = doc.node(start).start - node.start..doc.node(end).end - node.start;
-        if cache.is_empty() {
-            return Err(unsupported());
-        }
+        let count = doc.child(literal, b"ptCount", C)?.map(range).transpose()?;
+        let points = doc
+            .direct(literal)
+            .map(|i| doc.node(i))
+            .filter(|n| n.local == b"pt" && doc.matches_namespace(n, C))
+            .map(|n| n.start - node.start..n.end - node.start)
+            .collect();
         let saved = SavedLine {
             source: &xml[node.start..node.end],
             slot: self.clone(),
@@ -207,7 +203,7 @@ impl ReferenceSlot {
             order: id(b"order", self.order)?,
             axes,
             points,
-            cache,
+            count,
             prefix: doc.prefix(literal),
         };
         Ok((remove_node(xml, &doc, owner)?, saved))
@@ -277,12 +273,30 @@ impl SavedLine<'_> {
                 doc.node(*members.last().ok_or_else(unsupported)?).end
             }
         };
-        if size != self.points {
-            // Leave the format code, extension list and any producer-specific
-            // attributes on numLit as Office saved them.
-            let values = vec![value.to_string(); size];
-            let points = super::super::cache_body(&self.prefix, &values, false, None, None);
-            patches.push((self.cache, points));
+        if size != self.points.len() {
+            // Keep surviving points, including their individual format codes.
+            if let Some(count) = self.count {
+                patches.push((count, size.to_string()));
+            }
+            if size < self.points.len() {
+                for r in self.points.into_iter().skip(size) {
+                    patches.push((r, String::new()));
+                }
+            } else {
+                use std::fmt::Write;
+                let at = self.points.last().ok_or_else(unsupported)?.end;
+                let pt = super::super::qname(&self.prefix, "pt");
+                let v = super::super::qname(&self.prefix, "v");
+                let mut extra = String::new();
+                for i in self.points.len()..size {
+                    write!(extra, r#"<{pt} idx="{i}"><{v}>{value}</{v}></{pt}>"#)
+                        .map_err(|_| unsupported())?;
+                    if extra.len() > super::validation::MAX_XML_BYTES {
+                        return Err(unsupported());
+                    }
+                }
+                patches.push((at..at, extra));
+            }
         }
         let part = if patches.is_empty() {
             None
