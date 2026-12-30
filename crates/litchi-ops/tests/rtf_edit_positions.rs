@@ -229,3 +229,25 @@ fn field_table_text_stays_inside_its_result() {
     assert_eq!(json["elements"][0]["text"], expected);
     assert_eq!(file.to_bytes().unwrap(), src.as_bytes());
 }
+
+#[test]
+fn moving_the_only_paragraph_between_tables_keeps_two_grids() {
+    let src = MIXED.replace(r"{\pard\v\par }", r"\pard Between\par ");
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let moved = file.move_to("/body/p[2]", Placement::Start).unwrap();
+    assert_eq!(moved.query("tbl").unwrap().count(), 2);
+    assert_eq!(
+        moved.view(Mode::Text).unwrap(),
+        "Between\nFirst\nA\nB\nSecond\nThird\n"
+    );
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("p".into());
+    item.props = Some(Props::new().with(Key::wire("text"), "Middle"));
+    item.index = Some(2);
+    check(
+        &moved,
+        item,
+        "Between\nFirst\nMiddle\nA\nB\nSecond\nThird\n",
+    );
+}

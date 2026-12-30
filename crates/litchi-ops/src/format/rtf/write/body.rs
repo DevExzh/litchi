@@ -13,6 +13,7 @@ use super::{
 use crate::Code;
 use litchi_rtf::edit::{BodyChange, TableTarget};
 
+#[derive(Default)]
 pub(super) struct Place {
     pub index: usize,
     pub paragraph: usize,
@@ -28,7 +29,7 @@ fn matches(block: &Block<'_>, node: Node<'_>) -> bool {
                 && node.paragraph_position().is_some_and(|p| p.get() == *i)
                 && node.element_kind() == Kind::Paragraph
         },
-        Block::Table(i, _) => matches!(node.item,Item::Table{table,..} if table==*i),
+        Block::Table(i, _) => matches!(node.item, Item::Table { table, .. } if table == *i),
     }
 }
 
@@ -73,17 +74,10 @@ pub(super) fn place(file: &Rtf, at: Option<&Placement<'_>>, from: Option<usize>)
             index: count + tables,
             paragraph: count,
             table: tables,
-            before_table: None,
-            after_table: false,
+            ..Place::default()
         });
     }
-    let mut place = Place {
-        index: 0,
-        paragraph: 0,
-        table: 0,
-        before_table: None,
-        after_table: false,
-    };
+    let mut place = Place::default();
     if tables == 0 {
         place.index = offset.unwrap_or(count - usize::from(from.is_some()));
         place.paragraph = place.index;
@@ -123,7 +117,7 @@ fn publish(
     change: BodyChange<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let swap = matches!(change,BodyChange::Swap(p) if p.get()!=to);
+    let swap = matches!(change, BodyChange::Swap(p) if p.get() != to);
     bound(
         LimitKind::ExpandedTargets,
         1 + usize::from(swap),
@@ -193,7 +187,12 @@ pub(super) fn move_block(
     {
         let mut edit = native_edit(file, limits)?;
         edit.move_paragraph(p, Position::new(dest.paragraph))?;
-        return publish_format(file, edit.commit()?, limits);
+        match edit.commit() {
+            // Detaching the only paragraph between two tables may have
+            // joined their rows. The block splice separates them again.
+            Err(litchi_rtf::edit::Error::Refused(_)) if file.package().tables().len() >= 2 => {},
+            result => return publish_format(file, result?, limits),
+        }
     }
     publish(
         file,

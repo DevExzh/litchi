@@ -205,40 +205,52 @@ impl Edit {
         }
         let splice = |restore: bool| {
             let mut output = part(&bytes, 0..start)?.to_vec();
-            let mut previous = start;
+            let mut previous = Some(start);
             let mut row = false;
             for (i, p) in items.iter().enumerate() {
                 let grid = matches!(p.kind, Kind::Table(_) | Kind::Insert);
-                if grid && row {
+                if grid && row && previous != Some(p.range.start) {
                     output.extend_from_slice(br"{\pard\v\par }");
                 }
                 if p.kind == Kind::Insert {
                     output.extend_from_slice(&inserted);
+                    previous = None;
                 } else {
-                    if restore && p.range.start != previous && p.kind != Kind::Fixed {
+                    if restore && Some(p.range.start) != previous && p.kind != Kind::Fixed {
                         output.extend_from_slice(br"\pard\plain ");
                         replay(&bytes, &cut, p.range.start, &mut output)?;
+                    } else if Some(p.range.start) != previous
+                        && (output.ends_with(br"\par") || output.ends_with(br"\row"))
+                        && (super::needs_delimiter(&bytes, p.range.start)
+                            || bytes.get(p.range.start) == Some(&b' '))
+                    {
+                        output.push(b' ');
                     }
                     output.extend_from_slice(part(&bytes, p.range.clone())?);
                     if cut.unterminated_last && p.range.end == end && i + 1 < items.len() {
                         output.extend_from_slice(br"\par ");
                     }
-                    previous = p.range.end;
+                    previous = Some(p.range.end);
                 }
                 row = grid && !p.separated;
             }
             output.extend_from_slice(part(&bytes, end..bytes.len())?);
             let next = Package::from_owned_bytes_with_options(output, source.options())?;
             let next = labels::after_structure(source, next, &paragraphs)?;
-            let same_tables = tables.len()==next.tables().len() && tables.iter().zip(next.tables()).enumerate().all(|(i,(&(kind,p),table))|{
-                next.table_replay_position(i).is_some_and(|x|x.0==p) && match kind {
-                    Kind::Table(t)=>super::same_table(&source.tables()[t],table),
-                    Kind::Insert=>matches!(change,BodyChange::Table(seed,pos) if seed.matches_inserted(table,pos)),
-                    _=>false
-                }
-            });
-            if !same_tables {
+            if tables.len() != next.tables().len() {
                 return Err(boundary());
+            }
+            for (i, (&(kind, p), table)) in tables.iter().zip(next.tables()).enumerate() {
+                let same = match kind {
+                    Kind::Table(t) => super::same_table(&source.tables()[t], table),
+                    Kind::Insert => {
+                        matches!(change, BodyChange::Table(seed, pos) if seed.matches_inserted(table, pos))
+                    },
+                    _ => false,
+                };
+                if !same || next.table_replay_position(i).map(|at| at.0) != Some(p) {
+                    return Err(boundary());
+                }
             }
             super::verify_with_copies(source, &next, &paragraphs, None, copied, true)?;
             edit::run_fields::verify_revisions(source, &next)?;

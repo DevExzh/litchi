@@ -10,7 +10,9 @@ impl<'a> Parser<'a> {
     pub(super) fn table_mark(&mut self) -> crate::Result<bool> {
         let state = self.current_state()?;
         if state.revision_type == Some(crate::RevisionType::Deletion) {
-            self.text_provenance.deleted_table_marks.push(self.pos);
+            let marks = &mut self.text_provenance.deleted_table_marks;
+            crate::error::try_reserve_one(marks, "deleted paragraph marks after tables")?;
+            marks.push(self.pos);
         } else if state.formatting.hidden {
             if let Some(table) = self.text_provenance.table_starts.last_mut() {
                 table.separator = Some(self.pos);
