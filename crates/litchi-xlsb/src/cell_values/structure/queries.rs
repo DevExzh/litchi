@@ -1,0 +1,188 @@
+//! Connections owned by standalone worksheet queries.
+
+use super::{Error, HashSet, PackURI, Records, Result, Workbook, children, kind};
+use crate::package::connections::{Properties, SourceType, package};
+use litchi_opc::OpcPackage;
+use std::collections::HashMap;
+
+pub(super) const QUERY_TYPE: &str = "application/vnd.ms-excel.queryTable";
+
+fn unresolved() -> Error {
+    children::unsupported(
+        "a query's connection cannot be updated safely. Delete the query in Excel before removing the sheet",
+    )
+}
+
+fn field(payload: &[u8], at: usize) -> Result<u32> {
+    payload
+        .get(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
+        .ok_or_else(unresolved)
+}
+
+// The connection ID is six bytes into BrtBeginQsi, or sixty bytes into
+// BrtBeginList for a table bound directly to an external connection.
+fn binding(data: &[u8], table: bool, limits: crate::raw::Limits) -> Result<(u32, usize)> {
+    let (record, offset) = if table {
+        (kind::BEGIN_LIST.get(), 60)
+    } else {
+        (0x01bf, 6)
+    };
+    let mut records = Records::new(data, limits);
+    while let Some(item) = records.next() {
+        let item = item?;
+        if item.kind().get() == record {
+            let id = field(item.payload(), offset)?;
+            return Ok((id, records.offset() - item.len() + offset));
+        }
+        if item.kind() != kind::AC_BEGIN || !children::layout(&mut records)? {
+            break;
+        }
+    }
+    Err(unresolved())
+}
+
+/// A standalone import loses its connection after the last use. Power
+/// Query keeps its workbook connection even after the output disappears.
+pub(super) fn prune(
+    book: &Workbook,
+    package: &mut OpcPackage,
+    workbook: &PackURI,
+    roots: &[PackURI],
+) -> Result<()> {
+    let limits = book.raw_limits_value();
+    let mut deleted = HashSet::new();
+    for root in roots {
+        for edge in book.package.get_part(root)?.rels().iter() {
+            if edge.is_external()
+                || !matches!(edge.reltype(), children::QUERY | children::STRICT_QUERY)
+            {
+                continue;
+            }
+            let uri = super::canonical_sheet_removal_target(&book.package, edge)?;
+            if package.part_metadata(&uri).is_none() {
+                let (id, _) = binding(book.package.get_part(&uri)?.blob(), false, limits)?;
+                deleted.insert(id);
+            }
+        }
+    }
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    let sources = book.connections().ok_or_else(unresolved)?;
+    let mut map = HashMap::new();
+    for source in &sources.connections {
+        if map
+            .insert(source.connection_id, source.connection_id)
+            .is_some()
+        {
+            return Err(unresolved());
+        }
+        if let Properties::Database(db) = &source.properties
+            && db.connection_string.split(';').any(|part| {
+                part.split_once('=').is_some_and(|(key, value)| {
+                    key.trim().eq_ignore_ascii_case("Provider")
+                        && value
+                            .trim()
+                            .trim_matches('"')
+                            .eq_ignore_ascii_case("Microsoft.Mashup.OleDb.1")
+                })
+            })
+        {
+            deleted.remove(&source.connection_id);
+        }
+    }
+    if !deleted.iter().all(|id| map.contains_key(id)) {
+        return Err(unresolved());
+    }
+    let mut uses = Vec::new();
+    let mut connections = None;
+    for part in package.iter_parts() {
+        let ty = part.content_type();
+        if ty.eq_ignore_ascii_case(package::CONNECTIONS_CONTENT_TYPE) {
+            connections = Some(part.partname().clone());
+        }
+        let table = ty.eq_ignore_ascii_case(children::TABLE);
+        if table || ty.eq_ignore_ascii_case(QUERY_TYPE) {
+            let (id, at) = binding(package.get_part(part.partname())?.blob(), table, limits)?;
+            if table && id == 0 {
+                continue;
+            }
+            deleted.remove(&id);
+            uses.push((part.partname().clone(), id, at));
+        }
+    }
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    if sources.connections.iter().any(|c| {
+        deleted.contains(&c.connection_id)
+            && !matches!(
+                c.source_type,
+                SourceType::Text | SourceType::Odbc | SourceType::OleDb | SourceType::Web
+            )
+    }) {
+        return Err(unresolved());
+    }
+    if deleted.len() == map.len() && uses.is_empty() {
+        package::remove_from_workbook(package, workbook)?;
+        return Ok(());
+    }
+    let name = connections.ok_or_else(unresolved)?;
+    let output = compact(package.get_part(&name)?.blob(), limits, &deleted, &mut map)?;
+    package.get_part_mut(&name)?.set_blob(output);
+    for (uri, old, at) in uses {
+        let new = *map.get(&old).ok_or_else(unresolved)?;
+        if new != old {
+            let part = package.get_part_mut(&uri)?;
+            let mut bytes = part.blob().to_vec();
+            bytes[at..at + 4].copy_from_slice(&new.to_le_bytes());
+            part.set_blob(bytes);
+        }
+    }
+    Ok(())
+}
+
+fn compact(
+    bytes: &[u8],
+    limits: crate::raw::Limits,
+    deleted: &HashSet<u32>,
+    map: &mut HashMap<u32, u32>,
+) -> Result<Vec<u8>> {
+    let mut records = Records::new(bytes, limits);
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut start = 0;
+    let mut next = 0u32;
+    let mut id = None;
+    // Each connection includes its preceding optional BrtUid collection.
+    // Keep every byte except the rebased ID and the discarded collection.
+    while let Some(item) = records.next() {
+        let item = item?;
+        match item.kind() {
+            kind::BEGIN_EXT_CONNECTIONS => {
+                start = records.offset();
+                output.extend_from_slice(&bytes[..start]);
+            },
+            kind::BEGIN_EXT_CONNECTION => {
+                let at = records.offset() - item.len() + 18;
+                let old = field(item.payload(), 18)?;
+                id = Some((old, at));
+            },
+            kind::END_EXT_CONNECTION => {
+                let (old, at) = id.take().ok_or_else(unresolved)?;
+                if !deleted.contains(&old) {
+                    next += 1;
+                    *map.get_mut(&old).ok_or_else(unresolved)? = next;
+                    output.extend_from_slice(&bytes[start..at]);
+                    output.extend_from_slice(&next.to_le_bytes());
+                    output.extend_from_slice(&bytes[at + 4..records.offset()]);
+                }
+                start = records.offset();
+            },
+            _ => {},
+        }
+    }
+    output.extend_from_slice(&bytes[start..]);
+    Ok(output)
+}

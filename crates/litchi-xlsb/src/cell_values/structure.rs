@@ -51,6 +51,7 @@ mod children;
 mod legacy;
 mod merges;
 mod order;
+mod queries;
 
 use super::names::Target as NameTarget;
 use order::Order;
@@ -3912,6 +3913,7 @@ fn removal_candidate(
         &roots,
         &modeled_parts,
     )?;
+    queries::prune(workbook, &mut package, &workbook_uri, &roots)?;
     let redirected = names.prune(workbook, &mut package)?;
     Ok((package, redirected))
 }

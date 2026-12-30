@@ -9,10 +9,11 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Relationship};
 use std::borrow::Cow;
 
-const TABLE: &str = "application/vnd.ms-excel.table";
-const QUERY: &str =
+pub(super) const TABLE: &str = "application/vnd.ms-excel.table";
+pub(super) const QUERY: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
-const STRICT_QUERY: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
+pub(super) const STRICT_QUERY: &str =
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
 
 /// Follow only known edges. The caller checks all incoming relationships
 /// against the complete set before publishing any deletion.
@@ -32,11 +33,7 @@ pub(super) fn collect(
         },
         rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
         rt::TABLE | rt::STRICT_TABLE => TABLE,
-        QUERY | STRICT_QUERY => {
-            return Err(unsupported(
-                "a standalone query may own a connection. Delete the query in Excel before removing its sheet",
-            ));
-        },
+        QUERY | STRICT_QUERY => super::queries::QUERY_TYPE,
         _ => return Ok(false),
     };
     // An empty, relationship-free drawing is also safe to discard when
@@ -54,9 +51,7 @@ pub(super) fn collect(
         let known = match (expected, edge.reltype()) {
             // A ListObject owns its query part. A query linked directly
             // from a worksheet can also require deleting a connection.
-            (TABLE, QUERY | STRICT_QUERY) => {
-                child.content_type() == "application/vnd.ms-excel.queryTable"
-            },
+            (TABLE, QUERY | STRICT_QUERY) => child.content_type() == super::queries::QUERY_TYPE,
             (ct::OFC_DRAWING, rt::CHART | rt::STRICT_CHART) => {
                 child.content_type() == ct::DML_CHART
             },

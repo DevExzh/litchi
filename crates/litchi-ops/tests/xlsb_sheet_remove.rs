@@ -629,3 +629,60 @@ fn deleting_a_query_backed_table_sheet_keeps_the_other_query_and_connections() {
         }
     }
 }
+
+#[test]
+fn deleting_a_standalone_text_query_rebinds_the_surviving_table_query() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-connections.xlsb");
+    let source = litchi_xlsb::Package::from_bytes(bytes).unwrap();
+    let binding = litchi_opc::PackURI::new("/xl/queryTables/queryTable1.bin").unwrap();
+    let mut expected = source
+        .opc_package()
+        .get_part(&binding)
+        .unwrap()
+        .blob()
+        .to_vec();
+    // BrtBeginQsi follows the query's identifier. Only dwConnID changes.
+    let mut records = Records::new(&expected, Default::default());
+    while let Some(item) = records.next() {
+        let record = item.unwrap();
+        if record.kind().get() == 0x01bf {
+            let offset = records.offset() - record.len() + 6;
+            assert_eq!(expected[offset], 2);
+            expected[offset] = 1;
+            break;
+        }
+    }
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        let single = file.remove(SECOND).unwrap().to_bytes().unwrap();
+        let after = litchi_xlsb::Package::from_bytes(&single).unwrap();
+        let opc = after.opc_package();
+        assert_eq!(opc.get_part(&binding).unwrap().blob(), expected);
+        assert!(
+            opc.part_metadata(
+                &litchi_opc::PackURI::new("/xl/queryTables/queryTable2.bin").unwrap()
+            )
+            .is_none()
+        );
+        let connections = after.workbook().unwrap().connections().unwrap();
+        assert_eq!(connections.connections.len(), 1);
+        assert_eq!(connections.connections[0].connection_id, 1);
+        assert_eq!(
+            connections.connections[0].name,
+            source
+                .workbook()
+                .unwrap()
+                .connections()
+                .unwrap()
+                .by_id(2)
+                .unwrap()
+                .name
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch([remove_batch(SECOND)], mode).unwrap();
+            assert_eq!(commit.file().to_bytes().unwrap(), single);
+            let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), bytes);
+        }
+    }
+}
