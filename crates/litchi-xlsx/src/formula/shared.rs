@@ -117,7 +117,10 @@ pub fn resolve(
     }
 
     for cell in shared_cells {
-        if !masters.contains_key(&cell.index) {
+        if masters
+            .get(&cell.index)
+            .is_none_or(|master| (master.row, master.column) > (cell.row, cell.column))
+        {
             return Err(invalid(format!(
                 "shared formula at row {}, column {} has no master for si={}",
                 cell.row, cell.column, cell.index

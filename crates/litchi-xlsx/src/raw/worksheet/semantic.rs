@@ -286,7 +286,7 @@ fn parse_shared_string_index(value: &str) -> Result<usize> {
 ///   (first wins) — keeps its own expression verbatim as an ordinary
 ///   formula when it has one, and otherwise reads as a plain cell holding
 ///   its cached value;
-/// * a member whose group has no usable master, or which lies outside the
+/// * a member whose group has no usable preceding master, or which lies outside the
 ///   master's range, reads as a plain cell holding its cached value: the
 ///   expression is never translated from a master that does not cover it,
 ///   so no formula is invented.
@@ -361,7 +361,12 @@ pub(super) fn resolve_shared_formulas(
             continue;
         }
         let is_master_record = member.range.is_some() || !member.text.is_empty();
-        let master = match masters.get(&member.index) {
+        // A valid follower can lie to the left in a later row, but Excel
+        // rejects followers preceding the expression in worksheet order.
+        let master = match masters
+            .get(&member.index)
+            .filter(|master| (master.row, master.column) <= (member.row, member.column))
+        {
             Some(master) if master.range.contains(member.row, member.column) => master,
             Some(_) => {
                 repair(

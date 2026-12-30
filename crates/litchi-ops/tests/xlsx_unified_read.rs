@@ -225,3 +225,37 @@ fn text_marks_only_formulas_that_have_no_stored_result() {
         serde_json::json!({"A1": "=1+1", "B1": "1+1", "C1": "2", "D1": ""})
     );
 }
+
+#[test]
+fn followers_before_the_master_keep_their_caches_without_inventing_a_formula() {
+    let rows = r#"<row r="3"><c r="B3"><f t="shared" si="0"/><v>31</v></c></row>
+        <row r="4"><c r="B4"><f t="shared" si="0"/><v>32</v></c>
+        <c r="C4"><f t="shared" ref="B3:D5" si="0">A1+1</f><v>30</v></c></row>
+        <row r="5"><c r="B5"><f t="shared" si="0"/><v>1</v></c></row>"#;
+    let book = litchi_ops::open_bytes(fixture("", Some(rows))).unwrap();
+    for (at, saved) in [("B3", "31"), ("B4", "32")] {
+        let node = book.get(&format!("/Data/{at}")).unwrap();
+        let view = serde_json::to_value(node.view()).unwrap();
+        assert_eq!(view["text"], saved);
+        assert!(view["format"].get("formula").is_none(), "{at}: {view}");
+    }
+    assert_eq!(book.query("cell[formula]").unwrap().count(), 2);
+    #[cfg(all(feature = "conversion", feature = "xls"))]
+    {
+        use litchi_ops::conversion::{Category, Location, Reason};
+        let converted = book.convert_to(litchi_core::FileFormat::Xls).unwrap();
+        for row in [2, 3] {
+            let at = Location::Cell {
+                sheet: 0,
+                row,
+                column: 1,
+            };
+            assert!(
+                converted
+                    .report
+                    .findings_in(Category::Formulas)
+                    .any(|f| f.location == at && f.reason == Reason::CachedValueOnly)
+            );
+        }
+    }
+}
