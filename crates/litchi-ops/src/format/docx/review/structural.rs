@@ -159,7 +159,9 @@ impl<'a> Index<'a> {
                         if selected.contains_key(&at)
                             || matches!(
                                 kind,
-                                "gridBefore"
+                                "gridCol"
+                                    | "tcW"
+                                    | "gridBefore"
                                     | "gridAfter"
                                     | "gridSpan"
                                     | "vMerge"
@@ -186,6 +188,8 @@ impl<'a> Index<'a> {
                                             | b"original"
                                             | b"vMerge"
                                             | b"vMergeOrig"
+                                            | b"w"
+                                            | b"type"
                                             | b"val"
                                     )
                                 {

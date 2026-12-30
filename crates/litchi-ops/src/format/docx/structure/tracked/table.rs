@@ -138,10 +138,11 @@ pub(in crate::format::docx) fn add(
         };
         let mut grid = Grid::read(&projected)?;
         let range = grid.range(&projected, &parent.child(step))?;
-        // A normal cell addition may also extend the grid and pad other
-        // rows. Only the inserted cell belongs to this pending change.
         let container = grid.range(&projected, parent)?;
-        let original = Grid::read(doc)?.range(doc, parent)?;
+        let mut source = Grid::read(doc)?;
+        let original = source.range(doc, parent)?;
+        let mut edits = Vec::new();
+        source.insert_slot(original.start, &grid, range.start, &mut edits)?;
         let at = original.start + (range.start - container.start);
         let xml = projected.xml_bytes();
         if doc.xml_bytes().get(original.start..at) != Some(&xml[container.start..range.start])
@@ -161,7 +162,8 @@ pub(in crate::format::docx) fn add(
         let (slot, tag) = member.mark(true, &writer.attributes, (writer.allocate)()?)?;
         let mut added = member.xml.to_vec();
         added.splice(slot, tag);
-        Ok(vec![(at..at, added)])
+        edits.push((at..at, added));
+        Ok(edits)
     })
 }
 

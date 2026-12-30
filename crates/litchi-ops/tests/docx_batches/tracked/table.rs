@@ -4,15 +4,30 @@ use litchi_ops::{BatchMode, Code, Props};
 
 const TABLE: &str = r#"<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:tcPr/><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
 
+// Word leaves this span and preferred width after deleting the last
+// cell of a two-column row. Its second position can be filled again.
+fn restorable() -> String {
+    TABLE
+        .replacen(
+            "<w:tc>",
+            r#"<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="2400"/><w:gridSpan w:val="2"/></w:tcPr>"#,
+            1,
+        )
+        .replace(
+            "<w:tc><w:tcPr/><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>",
+            "",
+        )
+}
+
 #[test]
 fn table_changes_preserve_positions_review_replay_and_exact_undo() {
-    let file = open(TABLE);
+    let file = open(&restorable());
     let commands = items(
         r#"[
         {"command":"add","parent":"/body/tbl[1]","type":"row","index":1,"props":{"revision.author":"Ada","revision.id":17,"header":true}},
         {"command":"remove","path":"/body/tbl[1]/tr[3]","props":{"revision.type":"del","revision.author":"Ada"}},
         {"command":"add","parent":"/body/tbl[1]/tr[1]","type":"cell","index":1,"props":{"revision.author":"Ada","revision.type":"ins","text":"new"}},
-        {"command":"remove","path":"/body/tbl[1]/tr[1]/tc[3]","props":{"revision.author":"Ada"}}
+        {"command":"remove","path":"/body/tbl[1]/tr[2]/tc[1]","props":{"revision.author":"Ada"}}
     ]"#,
     );
     let mut single = file.clone();
@@ -52,7 +67,7 @@ fn table_changes_preserve_positions_review_replay_and_exact_undo() {
                 .unwrap();
             assert_eq!(accepted.query("revision").unwrap().count(), 0);
             assert_eq!(accepted.query("tr").unwrap().count(), 2);
-            assert_eq!(accepted.query("tc").unwrap().count(), 4);
+            assert_eq!(accepted.query("tc").unwrap().count(), 3);
             assert_eq!(
                 accepted
                     .text()
@@ -104,9 +119,16 @@ fn cancelling_a_table_insertion_restores_the_grid_and_every_sibling_byte() {
         include_bytes!("../../../../../test-data/ooxml/docx/table-alignment.docx").to_vec(),
     )
     .unwrap();
-    for (parent, kind, target) in [
-        ("/body/tbl[1]", "row", "/body/tbl[1]/tr[4]"),
-        ("/body/tbl[2]/tr[2]", "cell", "/body/tbl[2]/tr[2]/tc[4]"),
+    let deleted = source.apply(remove("/body/tbl[2]/tr[2]/tc[3]")).unwrap();
+    let vacant = review(deleted.file(), "accept");
+    for (source, parent, kind, target) in [
+        (source, "/body/tbl[1]", "row", "/body/tbl[1]/tr[4]"),
+        (
+            vacant,
+            "/body/tbl[2]/tr[2]",
+            "cell",
+            "/body/tbl[2]/tr[2]/tc[3]",
+        ),
     ] {
         let json = format!(
             r#"[
@@ -170,11 +192,11 @@ fn conflicting_tracked_row_and_cell_properties_are_atomic() {
 
 #[test]
 fn a_cell_selector_can_cancel_an_insertion_and_delete_a_matching_sibling() {
-    let file = open(TABLE);
+    let file = open(&restorable());
     let commands = items(
         r#"[
-        {"command":"add","parent":"/body/tbl[1]/tr[2]","type":"cell","props":{"text":"B","revision.author":"Ada"}},
-        {"command":"remove","path":"/body/tbl[1]/tc[text=B]","props":{"revision.author":"Ada"}}
+        {"command":"add","parent":"/body/tbl[1]/tr[1]","type":"cell","props":{"text":"D","revision.author":"Ada"}},
+        {"command":"remove","path":"/body/tbl[1]/tc[text=D]","props":{"revision.author":"Ada"}}
     ]"#,
     );
     let changed = file.batch(&commands, BatchMode::Atomic).unwrap();
@@ -187,8 +209,8 @@ fn a_cell_selector_can_cancel_an_insertion_and_delete_a_matching_sibling() {
         .file()
         .set("/revision", Props::from_wire([("action", "accept")]))
         .unwrap();
-    assert_eq!(accepted.query("tc").unwrap().count(), 3);
-    assert!(!accepted.text().unwrap().contains('B'));
+    assert_eq!(accepted.query("tc").unwrap().count(), 2);
+    assert!(!accepted.text().unwrap().contains('D'));
 }
 
 #[test]
@@ -436,5 +458,21 @@ fn merged_cells_are_checked_in_their_own_table() {
         assert_eq!(error.code(), Code::UnsupportedProperty);
         assert!(error.message().contains("merge"), "{error}");
         file.apply(remove("/body/tbl[1]/tr[1]/tc[2]")).unwrap();
+    }
+}
+
+#[test]
+fn tracked_insertions_cannot_expand_the_grid_or_pad_another_row() {
+    let file = open(TABLE);
+    for cmd in items(
+        r#"[
+      {"command":"add","parent":"/body/tbl[1]/tr[1]","type":"cell","index":1,"props":{"text":"New","width":"1200","Revision.Author":"Mira"}},
+      {"command":"add","parent":"/body/tbl[1]","type":"row","props":{"cols":3,"Revision.Author":"Mira"}}
+    ]"#,
+    ) {
+        let error = file.apply(cmd).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("Revision.Author"));
+        assert!(error.message().contains("grid"), "{error}");
     }
 }

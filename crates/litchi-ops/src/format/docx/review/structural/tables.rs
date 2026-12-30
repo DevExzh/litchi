@@ -255,3 +255,79 @@ impl Grid<'_> {
         Ok(())
     }
 }
+
+impl Grid<'_> {
+    pub(in crate::format::docx) fn insert_slot(
+        &self,
+        owner: usize,
+        projected: &Self,
+        added: usize,
+        edits: &mut super::Edits,
+    ) -> Result<()> {
+        let i = self.member(owner)?;
+        let new = projected.member(added)?;
+        let ix = &self.index;
+        let row = ix.elements[i].kind == "tbl";
+        let table = if row {
+            i
+        } else {
+            ix.parent(i, "tbl", R::CellInsert)?
+        };
+        let grid = ix.child(table, "tblGrid");
+        let columns = grid
+            .into_iter()
+            .flat_map(|g| ix.children(g))
+            .filter(|&i| ix.elements[i].kind == "gridCol")
+            .collect::<Vec<_>>();
+        if row {
+            let count = projected.index.members(new, "tc").count();
+            if !columns.is_empty() && count > columns.len() {
+                return Err(unsupported(
+                    "the new row would widen the table grid. Use the existing column count or add the row without tracking",
+                ));
+            }
+            return Ok(());
+        }
+        self.check_row(i)?;
+        // On rejection Word gives the extra column back to the preceding
+        // cell. Only reuse a trailing position that is already covered by
+        // that cell and whose existing preferred width can stay unchanged.
+        let blocked = || {
+            unsupported(
+                "Word cannot restore the table grid after this cell insertion. Add the cell without tracking or track a whole row instead",
+            )
+        };
+        let mut occupied = 0;
+        let mut last = None;
+        for c in ix.members(i, "tc") {
+            occupied += ix.span(c)?;
+            last = Some(c);
+        }
+        let prev = last.ok_or_else(blocked)?;
+        let next = &projected.index;
+        let new_row = next.parent(new, "tr", R::CellInsert)?;
+        if occupied != columns.len()
+            || ix.span(prev)? != 2
+            || next.members(new_row, "tc").last() != Some(new)
+            || ix.members(table, "tr").count() < 2
+        {
+            return Err(blocked());
+        }
+        let matches = |index: &Index<'_>, cell: usize, col: usize| {
+            let Some(width) = index.cell_prop(cell, "tcW") else {
+                return false;
+            };
+            index.attr(width, b"type") == Some("dxa")
+                && ix.attr(col, b"w").is_some()
+                && index.attr(width, b"w") == ix.attr(col, b"w")
+        };
+        if !matches(ix, prev, columns[occupied - 2])
+            || next.cell_prop(new, "tcW").is_some() && !matches(next, new, columns[occupied - 1])
+            || ix.cell_prop(prev, "deletion").is_some()
+            || ix.cell_prop(prev, "tcPrChange").is_some()
+        {
+            return Err(blocked());
+        }
+        ix.set_span(prev, 1, edits)
+    }
+}
