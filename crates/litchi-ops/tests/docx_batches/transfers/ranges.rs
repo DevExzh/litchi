@@ -22,6 +22,16 @@ fn split_bookmarks_and_permissions_stay_at_the_cut() {
                 "<w:p><w:r><w:t>last</w:t></w:r></w:p><w:sectPr/>",
             );
         let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        for placement in [
+            r#""index":0"#,
+            r#""before":"/body/p[2]""#,
+            r#""after":"/body/p[1]""#,
+        ] {
+            let json = format!(r#"[{{"command":"move","path":"/body/p[1]",{placement}}}]"#);
+            let edit = source.apply(&items(&json)[0]).unwrap();
+            assert!(!edit.value().changed);
+            assert_eq!(source.to_bytes().unwrap(), edit.file().to_bytes().unwrap());
+        }
         for command in [
             r#"[{"command":"move","path":"/body/p[1]","after":"/body/p[3]"}]"#,
             r#"[{"command":"swap","path":"/body/p[1]","path2":"/body/p[3]"}]"#,
@@ -30,6 +40,7 @@ fn split_bookmarks_and_permissions_stay_at_the_cut() {
             let copy = check(&source, command);
             let xml = main_document_xml(&copy);
             let pos = |s| xml.find(s).unwrap();
+            assert!(pos("last") < pos("FIRST_PRIVATE"), "{xml}");
             assert!(
                 pos(start) < pos("second")
                     && pos("second") < pos(end)

@@ -480,9 +480,7 @@ impl Docx {
                 if !cut::partial(&error) {
                     return Err(error);
                 }
-                let cut = self.cut_boundaries(&path, None, budget)?;
-                let moved = cut.file().move_inner(path, placement, budget)?;
-                cut.with_overrides(moved)
+                self.move_cut(path, placement, budget)
             });
         self.owner().finish(result)
     }

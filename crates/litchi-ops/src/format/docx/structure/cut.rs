@@ -5,7 +5,10 @@ use super::super::{
     main_part::splice,
     write::Commit,
 };
-use super::{Docx, PathArg, Result, resolve_path};
+use super::{
+    Docx, PathArg, Placement, Result, Selection, WorkEdit, body_insertion_limit, move_anchor,
+    resolve_path,
+};
 use crate::{Code, Error};
 use litchi_core::xml::ReaderOrigin;
 use litchi_docx::document::{ElementPath, Error as Leaf, Refusal, Snapshot};
@@ -26,6 +29,46 @@ pub(super) fn partial(error: &Error) -> bool {
 }
 
 impl Docx {
+    pub(super) fn move_cut(
+        &self,
+        path: PathArg<'_>,
+        placement: Placement<'_>,
+        budget: usize,
+    ) -> Result<Commit> {
+        let cut = self.cut_boundaries(&path, None, budget)?;
+        // A marker left between paragraphs occupies a physical body slot.
+        // Resolve the destination against the original body before that shift.
+        let node = resolve_path(self, &path)?;
+        let moved = if let Ok(Selection::Paragraph(pos)) = Selection::from_node(&node)
+            && let Ok(anchor) = move_anchor(self, &node, pos, &placement)
+            && let Some(block) = node.block()?
+        {
+            let from = block.position().get();
+            let unchanged = match &placement {
+                Placement::Start => from == 0,
+                Placement::Position(at) | Placement::Into(_, Some(at)) => at.get() == from,
+                Placement::Before(p) | Placement::After(p) => {
+                    let after = usize::from(matches!(placement, Placement::After(_)));
+                    resolve_path(self, p)?
+                        .block()?
+                        .is_some_and(|b| (from..=from + 1).contains(&(b.position().get() + after)))
+                },
+                Placement::End | Placement::Into(_, None) => {
+                    body_insertion_limit(&super::super::nav::load_body(self)?) == from + 1
+                },
+            };
+            if unchanged {
+                return WorkEdit::from(self.edit_with_snapshot_budget(budget)?)?.commit(self);
+            }
+            let mut edit = WorkEdit::from(cut.file().edit_with_snapshot_budget(budget)?)?;
+            edit.move_paragraph(pos, anchor)?;
+            edit.commit(cut.file())?
+        } else {
+            cut.file().move_inner(path, placement, budget)?
+        };
+        cut.with_overrides(moved)
+    }
+
     pub(super) fn cut_boundaries(
         &self,
         a: &PathArg<'_>,
