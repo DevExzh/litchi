@@ -110,7 +110,35 @@ directly on a slide keep their place in the stacking order, and connectors
 stay attached to the shapes a replay has. A plain line becomes a straight
 connector. A typeface that a new presentation does not have falls back to
 the default one. The dump's warnings name the kinds of content that a replay
-leaves out, such as pictures, charts and groups.
+leaves out, such as charts and groups.
+
+To add a `picture` to a binary PPT slide, give `src` a local file path or
+a base64 data URI. PNG, JPEG, BMP, TIFF, EMF and WMF are supported. The CLI and Rust builds
+with the `images` feature render QuickDraw PICT pictures as PNG for Windows.
+Set `x`, `y`, `width` and `height` with units, such as `width=2in`. Each
+side defaults to one inch and the default position is the top left.
+Use `alt` for a description and `cropLeft=12.5` to crop 12.5 percent from
+the left. The other sides use `cropRight`, `cropTop` and `cropBottom`.
+Identical pictures share the image data. A dump emits the data once
+and can reuse it with `src=ppt:/slide[1]/picture[1]`. Replay preserves
+rotation, horizontal and vertical flips, brightness, contrast and simple
+offset shadows. Picture commands follow the other drawings and use
+`zorder` to put pictures behind them when needed. A warning gives the
+slide and picture number of each frame that cannot be restored or would
+exceed the replay budget.
+
+Remove a whole picture, table or group by its slide path, such as
+`/slide[2]/picture[1]` or `/slide[5]/group[1]`. Removing a group removes
+all its members. Other frames that share an image keep their copy.
+If an animation still targets a member, remove the animation in
+PowerPoint before removing the drawing.
+
+Within a paragraph of a top-level PPT shape, add a `linebreak` (also
+`br`) for a soft line break. Place it at the start or end, or before or
+after a run or another break in the same paragraph. Runs and breaks
+have separate positions. For example, removing
+`/slide[1]/shape[1]/paragraph[1]/run[2]` keeps the first break, which
+you can remove separately at `/slide[1]/shape[1]/paragraph[1]/linebreak[1]`.
 
 To add a table to a binary PPT slide, use `table` under `/slide[1]`.
 For example, `data=Item,Total;Tea,12` creates two rows and two columns.

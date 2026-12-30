@@ -982,7 +982,7 @@ fn splice_body(
         .get(range.clone())
         .ok_or(Error::Refused(Refusal::DependencyClosure))?;
     if selected.contains(&13)
-        || selected.contains(&11)
+        || selected.contains(&11) && !(selected == [11] && value.is_empty())
         || !body
             .runs
             .iter()

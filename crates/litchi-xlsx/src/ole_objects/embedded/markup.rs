@@ -142,13 +142,26 @@ impl Grid {
     /// Read the grid of a worksheet part for an object whose top row is
     /// `top_row`.
     pub(crate) fn read(xml: &[u8], top_row: u32) -> Result<Self> {
+        Self::read_rows(xml, top_row..=top_row.saturating_add(ROW_SPAN))
+    }
+
+    /// Excel lays out each row in whole pixels before adding the heights.
+    pub(super) fn for_relocation(xml: &[u8]) -> Result<Self> {
+        const PT_PER_PIXEL: f64 = EMU_PER_PIXEL as f64 / EMU_PER_POINT;
+        let mut grid = Self::read_rows(xml, 0..=LAST_ROW)?;
+        for height in std::iter::once(&mut grid.default_row_pt).chain(grid.rows.values_mut()) {
+            *height = (*height / PT_PER_PIXEL).floor() * PT_PER_PIXEL;
+        }
+        Ok(grid)
+    }
+
+    fn read_rows(xml: &[u8], rows: std::ops::RangeInclusive<u32>) -> Result<Self> {
         let mut grid = Self {
             default_column_px: 64.0,
             columns: Vec::new(),
             default_row_pt: 15.0,
             rows: BTreeMap::new(),
         };
-        let last_row = top_row.saturating_add(ROW_SPAN);
         let mut reader = quick_xml::Reader::from_reader(xml);
         let mut depth = 0usize;
         let mut in_cols = false;
@@ -171,13 +184,11 @@ impl Grid {
             };
             match (depth, element.local_name().as_ref()) {
                 (1, b"sheetFormatPr") => {
-                    let base = number(element, b"baseColWidth").unwrap_or(8.0);
-                    grid.default_column_px = match number(element, b"defaultColWidth") {
-                        Some(width) => column_pixels(width),
-                        // `baseColWidth` digits and 5 pixels of padding,
-                        // rounded up to a multiple of 8 pixels.
-                        None => ((base * 7.0 + 5.0) / 8.0).ceil() * 8.0,
-                    };
+                    let width = crate::Width::sheet_default(
+                        attribute(element, b"baseColWidth").and_then(|value| value.parse().ok()),
+                        number(element, b"defaultColWidth"),
+                    );
+                    grid.default_column_px = column_pixels(width.get());
                     if let Some(height) = number(element, b"defaultRowHeight") {
                         grid.default_row_pt = height.max(0.0);
                     }
@@ -202,7 +213,7 @@ impl Grid {
                 (2, b"row") => {
                     if let Some(row) = number(element, b"r") {
                         let row = index(row - 1.0, LAST_ROW);
-                        if (top_row..=last_row).contains(&row) {
+                        if rows.contains(&row) {
                             if flag(element, b"hidden") {
                                 grid.rows.insert(row, 0.0);
                             } else if let Some(height) = number(element, b"ht") {
@@ -220,7 +231,7 @@ impl Grid {
         Ok(grid)
     }
 
-    fn column_emu(&self, column: u32) -> i64 {
+    pub(super) fn column_emu(&self, column: u32) -> i64 {
         let px = self
             .columns
             .iter()
@@ -229,13 +240,12 @@ impl Grid {
         (px * EMU_PER_PIXEL as f64).round() as i64
     }
 
-    fn row_emu(&self, row: u32) -> i64 {
+    pub(super) fn row_emu(&self, row: u32) -> i64 {
         let height = self.rows.get(&row).copied().unwrap_or(self.default_row_pt);
         (height * EMU_PER_POINT).round() as i64
     }
 
     /// The cell and offset `length` EMUs after the start of `start`.
-    #[cfg(any(feature = "equation", test))]
     fn reach(start: u32, length: i64, last: u32, size: impl Fn(u32) -> i64) -> (u32, i64) {
         let mut index = start;
         let mut remaining = length.max(0);
@@ -251,14 +261,18 @@ impl Grid {
 
     /// The position in points of the start of `column` (`row`), summed over
     /// at most the columns (rows) before it.
-    fn offset_pt(&self, column: u32, row: u32) -> (f64, f64) {
-        let left = (0..column).map(|index| self.column_emu(index)).sum::<i64>();
-        let top = if row > ROW_SPAN {
-            // Far rows: the default height, without walking every row.
-            (f64::from(row) * self.default_row_pt * EMU_PER_POINT) as i64
-        } else {
-            (0..row).map(|index| self.row_emu(index)).sum::<i64>()
-        };
+    pub(super) fn offset_pt(&self, column: u32, row: u32) -> (f64, f64) {
+        let left = (0..column)
+            .map(|index| self.column_emu(index))
+            .fold(0i64, i64::saturating_add);
+        // Count default-height rows in one step, even for far-away anchors.
+        let default = (self.default_row_pt * EMU_PER_POINT).round() as i64;
+        let top = self.rows.range(..row).fold(
+            i64::from(row).saturating_mul(default),
+            |total, (_, height)| {
+                total.saturating_add((height * EMU_PER_POINT).round() as i64 - default)
+            },
+        );
         (left as f64 / EMU_PER_POINT, top as f64 / EMU_PER_POINT)
     }
 
@@ -313,13 +327,12 @@ impl Grid {
         )
     }
 
-    /// [`Self::frame`] from an existing top-left marker, keeping its offsets.
-    #[cfg(any(feature = "equation", test))]
+    /// Place a fixed-size frame from the existing top-left marker and offsets.
     pub(super) fn frame_from(&self, from: OleObjectMarker, size_pt: (f64, f64)) -> Frame {
         let start_x = from.column_offset.max(0);
         let start_y = from.row_offset.max(0);
-        let width = (size_pt.0 * EMU_PER_POINT).round() as i64 + start_x;
-        let height = (size_pt.1 * EMU_PER_POINT).round() as i64 + start_y;
+        let width = ((size_pt.0 * EMU_PER_POINT).round() as i64).saturating_add(start_x);
+        let height = ((size_pt.1 * EMU_PER_POINT).round() as i64).saturating_add(start_y);
         let column = from.column.min(LAST_COLUMN);
         let row = from.row.min(LAST_ROW);
         let (to_column, column_offset) =
@@ -382,8 +395,7 @@ fn index(value: f64, last: u32) -> u32 {
 // ---------------------------------------------------------------------------
 // Worksheet `<oleObjects>`
 
-/// One direct child of `<oleObjects>`: an `mc:AlternateContent` or a bare
-/// `oleObject`, with the shape id of the first `oleObject` it holds.
+/// A worksheet object or drawing child and its VML shape id, if present.
 #[derive(Debug, Clone)]
 pub(super) struct Entry {
     pub(super) span: Range<usize>,
@@ -607,22 +619,29 @@ fn object_number(shape_id: u32) -> u32 {
     (shape_id.saturating_sub(1) % 1024) + 1
 }
 
-/// The top-level children of a drawing part: their spans, the span holding
-/// the `a14:compatExt` of `spid`, and every `cNvPr` id in use.
+/// The drawing children, their optional VML identities and every shape id in use.
 #[derive(Debug, Clone, Default)]
 pub(super) struct DrawingScan {
-    pub(super) children: usize,
-    pub(super) object: Option<Range<usize>>,
+    pub(super) entries: Vec<Entry>,
     pub(super) ids: HashSet<u32>,
 }
 
-/// Scan a drawing part for the anchor of the VML shape `spid`.
-pub(super) fn scan_drawing(xml: &[u8], spid: Option<&str>) -> Result<DrawingScan> {
+impl DrawingScan {
+    pub(super) fn object(&self, id: u32) -> Option<Range<usize>> {
+        self.entries
+            .iter()
+            .find(|entry| entry.shape_id == Some(id))
+            .map(|entry| entry.span.clone())
+    }
+}
+
+/// Record the VML identity while the containing drawing child is open.
+pub(super) fn scan_drawing(xml: &[u8]) -> Result<DrawingScan> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut depth = 0usize;
     let mut scan = DrawingScan::default();
     let mut child_start = 0usize;
-    let mut matched = false;
+    let mut shape_id = None;
     loop {
         let start = offset(&reader)?;
         let event = reader
@@ -634,8 +653,7 @@ pub(super) fn scan_drawing(xml: &[u8], spid: Option<&str>) -> Result<DrawingScan
                 let empty = matches!(event, Event::Empty(_));
                 if depth == 1 {
                     child_start = start;
-                    matched = false;
-                    scan.children += 1;
+                    shape_id = None;
                 }
                 match element.local_name().as_ref() {
                     b"cNvPr" => {
@@ -646,16 +664,16 @@ pub(super) fn scan_drawing(xml: &[u8], spid: Option<&str>) -> Result<DrawingScan
                         }
                     },
                     b"compatExt" if depth >= 2 => {
-                        if spid.is_some_and(|spid| {
-                            attribute(element, b"spid").is_some_and(|value| value == spid)
-                        }) {
-                            matched = true;
-                        }
+                        shape_id = attribute(element, b"spid")
+                            .and_then(|id| id.strip_prefix("_x0000_s")?.parse().ok());
                     },
                     _ => {},
                 }
-                if depth == 1 && empty && matched && scan.object.is_none() {
-                    scan.object = Some(child_start..end);
+                if depth == 1 && empty {
+                    scan.entries.push(Entry {
+                        span: child_start..end,
+                        shape_id,
+                    });
                 }
                 if !empty {
                     depth += 1;
@@ -663,8 +681,11 @@ pub(super) fn scan_drawing(xml: &[u8], spid: Option<&str>) -> Result<DrawingScan
             },
             Event::End(_) => {
                 depth = depth.saturating_sub(1);
-                if depth == 1 && matched && scan.object.is_none() {
-                    scan.object = Some(child_start..end);
+                if depth == 1 {
+                    scan.entries.push(Entry {
+                        span: child_start..end,
+                        shape_id,
+                    });
                 }
             },
             Event::Eof => break,
@@ -763,7 +784,7 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize>
 
 /// `shape` (a VML object shape) resized to `frame`: the `width` and
 /// `height` of its style and its `x:Anchor`. Other bytes are kept.
-pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) -> Vec<u8> {
+pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) -> Result<Vec<u8>> {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     if let Some((span, style)) = tag_attribute(shape, b"style") {
         let mut seen = (false, false);
@@ -802,21 +823,11 @@ pub(super) fn resize_vml_shape(shape: &[u8], frame: &Frame, reposition: bool) ->
     splice(shape, edits)
 }
 
-/// `bytes` with each span replaced; spans must not overlap.
-pub(super) fn splice(bytes: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Vec<u8> {
-    edits.sort_by_key(|(span, _)| span.start);
-    let mut out = Vec::with_capacity(bytes.len() + 64);
-    let mut at = 0;
-    for (span, text) in edits {
-        if span.start < at || span.end > bytes.len() {
-            continue;
-        }
-        out.extend_from_slice(&bytes[at..span.start]);
-        out.extend_from_slice(text.as_bytes());
-        at = span.end;
+pub(super) fn splice(bytes: &[u8], edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
+    if edits.iter().any(|(range, _)| range.end > bytes.len()) {
+        return Err(invalid("object markup span exceeds the part"));
     }
-    out.extend_from_slice(&bytes[at..]);
-    out
+    crate::workbook::settings::splice(bytes, edits)
 }
 
 /// The text spans of the `col`, `colOff`, `row` and `rowOff` children of
@@ -923,7 +934,7 @@ mod tests {
         assert_eq!(vml_shape_id(shape), Some(1027));
         assert_eq!(vml_image_relationship(shape).unwrap().1, "rId1");
         let frame = Grid::read(b"<w/>", 0).unwrap().frame(0, 0, (10.0, 10.0));
-        let resized = String::from_utf8(resize_vml_shape(shape, &frame, false)).unwrap();
+        let resized = String::from_utf8(resize_vml_shape(shape, &frame, false).unwrap()).unwrap();
         assert!(resized.contains("width:10pt;height:10pt;z-index:2'"));
         assert!(resized.contains("<x:Anchor>0, 0, 0, 0, 0, 13, 0, 13</x:Anchor>"));
     }
@@ -938,7 +949,7 @@ mod tests {
             row_offset: 10,
         };
         let edits = marker_edits(fragment, b"to", &to).unwrap();
-        let out = String::from_utf8(splice(fragment, edits)).unwrap();
+        let out = String::from_utf8(splice(fragment, edits).unwrap()).unwrap();
         assert!(out.contains("<from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>"));
         assert!(out.contains("<to><xdr:col>7</xdr:col><xdr:colOff>8</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>10</xdr:rowOff></to>"));
     }
