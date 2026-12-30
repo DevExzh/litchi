@@ -8253,6 +8253,7 @@ impl Seek for ComposedPositionalReader {
 }
 
 fn commit_source_backed_numeric_plan(transaction: Edit) -> Result<SourceBackedPlanCommit> {
+    let caches = structural::Caches::for_writes(&transaction, None)?;
     let Edit {
         source,
         changes,
@@ -8323,6 +8324,10 @@ fn commit_source_backed_numeric_plan(transaction: Edit) -> Result<SourceBackedPl
         splices.push(splice);
     }
 
+    if !caches.is_empty() {
+        caches.clear_overlay(&source, &mut splices)?;
+        replacement_bytes = splices.iter().map(|s| s.replacement().len() as u64).sum();
+    }
     let splice_count = splices.len();
     let (plan, validated_target_version) =
         publisher.plan_splices_with_owner(splices, StreamSpliceLimits::default(), |candidate| {

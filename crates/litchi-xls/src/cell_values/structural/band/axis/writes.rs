@@ -4,7 +4,9 @@ use super::*;
 use crate::cell_values::{
     Edit, ResourceChange, change_is_effective, tabs::TabChangeKind, values_equal,
 };
+use litchi_cfb::{SameLengthStreamSplice, StreamSpliceLimits};
 use litchi_core::patch::ReversibleOperation;
+use std::sync::Arc;
 
 pub(in crate::cell_values) fn formula_observer(p: &[u8]) -> Option<bool> {
     // GET.CELL is a macro function in a defined name. Look for its
@@ -47,6 +49,68 @@ impl Caches {
             results::clear_at(bytes, start);
         }
         true
+    }
+
+    pub(in crate::cell_values) fn clear_overlay(
+        &self,
+        source: &Snapshot,
+        splices: &mut Vec<SameLengthStreamSplice>,
+    ) -> Result<()> {
+        let stream = &source.inner.workbook_stream;
+        let path = &source.inner.workbook_path;
+        if self.fixed.len() == self.entries.len() + self.tables.len()
+            && self.fixed.len() + splices.len() <= StreamSpliceLimits::default().max_splices()
+        {
+            for &start in &self.fixed {
+                // Through the low option byte of Formula or TABLE.
+                let before = &stream[start..start + 19];
+                let mut after = before.to_vec();
+                results::clear_at(&mut after, 0);
+                splices.push(SameLengthStreamSplice::new(
+                    path.clone(),
+                    (start + 10) as u64,
+                    Arc::from(&before[10..]),
+                    Arc::from(&after[10..]),
+                ));
+            }
+            return Ok(());
+        }
+        // Removing String records relocates later fields. Apply the input
+        // splices at their original offsets and keep the CFB stream length
+        // with zero padding after the last worksheet EOF.
+        let mut bytes = stream.to_vec();
+        for splice in splices.drain(..) {
+            let offset = splice.offset() as usize;
+            let value = splice.replacement();
+            bytes[offset..offset + value.len()].copy_from_slice(value);
+        }
+        if !self.clear_in_place(&mut bytes) {
+            bytes = crate::cell_values::structural::apply(
+                bytes,
+                source,
+                &mut [],
+                &[],
+                &[],
+                &[],
+                &[],
+                self,
+            )?;
+            if bytes.len() > stream.len() {
+                return Err(Error::refused(
+                    RefusalKind::UnsupportedOperation,
+                    "edit cells",
+                    "clearing formula results grows the Workbook stream, use a package edit",
+                ));
+            }
+            bytes.resize(stream.len(), 0);
+        }
+        splices.push(SameLengthStreamSplice::new(
+            path.clone(),
+            0,
+            Arc::clone(stream),
+            bytes.into(),
+        ));
+        Ok(())
     }
 
     // The saved results belong to the same atomic change as their inputs.

@@ -177,3 +177,35 @@ fn changes_inside_a_sheet_span_affect_only_the_intersecting_range() {
     assert_eq!(result(10), &Value::FormulaCache(FormulaCache::Empty));
     assert_eq!(result(11), &Value::FormulaCache(FormulaCache::Number(60.)));
 }
+
+#[test]
+fn source_backed_number_edits_clear_results_and_replay_in_both_directions() {
+    let original = workbook().to_bytes().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.xls");
+    std::fs::write(&path, &original).unwrap();
+    let book = litchi_xls::SourceBackedWorkbook::open(&path).unwrap();
+    for col in [0, 1] {
+        let mut edit = book.edit_cells().unwrap();
+        edit.set_numeric("Data", at(col), 7.).unwrap();
+        let (updated, patch) = edit.commit().unwrap().into_parts();
+        let mut bytes = Vec::new();
+        updated.write_to(&mut bytes).unwrap();
+        let changed = Package::from_bytes(&bytes).unwrap();
+        for index in if col == 0 {
+            &[2, 3, 5, 6][..]
+        } else {
+            &[4][..]
+        } {
+            assert_eq!(cache(&changed, "Data", *index), FormulaCache::Empty);
+        }
+        let mut restored = Vec::new();
+        updated
+            .apply_cells(&patch.inverse())
+            .unwrap()
+            .package()
+            .write_to(&mut restored)
+            .unwrap();
+        assert_eq!(restored, original);
+    }
+}
