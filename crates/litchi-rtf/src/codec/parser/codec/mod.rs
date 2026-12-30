@@ -2907,6 +2907,8 @@ mod section;
 mod shapes;
 mod stories;
 mod styles;
+mod table_text;
+pub(crate) use table_text::unicode_text_group;
 mod tables;
 mod unicode;
 

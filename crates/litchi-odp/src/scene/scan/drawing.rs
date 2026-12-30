@@ -4,6 +4,25 @@ use super::{
     Result, SVG_NS, Scanner, StoryBuilder, XML_NS, XmlVersion, invalid, namespace,
 };
 impl Scanner<'_> {
+    pub(super) fn close_page_link(&mut self, end: usize) {
+        let Some(page) = &mut self.page else { return };
+        let Some((start, first)) = page.link.take() else {
+            return;
+        };
+        if first < page.objects.len() {
+            // Keep the outer byte range, including any comments around the
+            // drawings. Appends must land outside the click target.
+            page.insertion = end;
+            let link = std::sync::Arc::new(super::super::PageLink {
+                bytes: start..end,
+                members: first..page.objects.len(),
+            });
+            for object in &mut page.objects[first..] {
+                object.page_link = Some(link.clone());
+            }
+        }
+    }
+
     pub(super) fn open_object(
         &mut self,
         kind: ObjectKind,
@@ -60,6 +79,7 @@ impl Scanner<'_> {
         let placeholder = attribute(PRESENTATION_NS, b"placeholder")?.map(|value| value == "true");
         let object = Object {
             wrapped: self.parent() == Some(super::Frame::Link),
+            page_link: None,
             kind,
             content: FrameContent::None,
             range: start..end,
