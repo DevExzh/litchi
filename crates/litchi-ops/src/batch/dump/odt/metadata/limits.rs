@@ -94,7 +94,11 @@ pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
 /// their own, so most of them would go to keep that mode. Give it up then, as
 /// for a text that never shares.
 fn near(out: &mut Out, ranks: &[u32]) -> Uncertain {
-    if !out.marks.atomic_only && out.items.iter().any(starts_outline) {
+    let required = ranks.iter().filter(|rank| **rank == 0).count();
+    if !out.marks.atomic_only
+        && required < SemanticLimits::default().max_operations()
+        && out.items.iter().any(starts_outline)
+    {
         let blank = crate::create(out.format);
         // Only a declaration in front lets commands share a publication.
         let required = out.items.iter().zip(ranks).skip(1);
