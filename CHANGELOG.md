@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX commands and batches can copy paragraphs, runs, tables, rows and unbound block controls with `add --from`, set properties during a move and place an element beside a sibling under a specified parent.
 - In binary PPT files, setting `title` edits inline and outline titles, restores missing title placeholders from the slide master, and preserves outer spaces and line breaks.
 - XLSB sheet edits adjust 3-D formula ranges, keep surviving names bound to their targets and show `#REF!` for references to deleted sheets. Previously saved XLSB patches still reproduce the original workbook bytes.
 - XLS users can edit individual shared formulas, remove formula cells and replace or remove entire array and what-if results. Excel recalculates affected formulas on open.
@@ -1004,6 +1005,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - RTF text views and Markdown now show tables between the surrounding paragraphs and keep blank paragraphs and line breaks beside tables.
 - RTF files saved by Word with Unicode style names now open and keep their names and list labels through edits. Numbered paragraphs follow both list indents, and Markdown shows saved `QUOTE` field results.
 - XLSX columns stay visible in Excel after you insert, group or unhide them without setting a width, or reset their width. Litchi now writes the default width of the sheet, and `get`, `query` and `dump` no longer report the standard width as one that was set.
+- ODP and FODP slides accept new drawings before or after a hyperlink, including a link shared by several drawings, without extending the link to the new drawing.
 - XLSX workbooks saved by Excel accept new sheets and sheet removals. The folder that Excel stores in the workbook no longer blocks them.
 - ODS cell and sheet edits clear outdated results while preserving unrelated conditional sums, averages, matrix results and external references. Atomic cell batches report the failing command.
 - DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
