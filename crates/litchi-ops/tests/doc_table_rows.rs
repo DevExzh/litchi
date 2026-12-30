@@ -567,6 +567,31 @@ fn row_moves_refuse_bad_shapes_anchors_and_vertical_merges() {
     );
     let merged = include_bytes!("../../../test-data/ole/doc/table-merged-cells.doc");
     let file = open_bytes(merged.to_vec()).unwrap();
+    for unchanged in [
+        file.swap(FIRST, FIRST),
+        file.move_to(FIRST, Placement::Start),
+    ] {
+        assert!(unchanged.unwrap().to_bytes().unwrap() == merged.as_slice());
+    }
     let err = file.swap(FIRST, SECOND).unwrap_err();
     assert!(err.message().contains("vertical merge"), "{err}");
+}
+
+#[test]
+fn moving_the_only_row_removes_its_table_and_nested_prefixes_stay_attached() {
+    let doc = two_tables().remove(DRINK).unwrap();
+    let moved = doc
+        .move_to(DRINK, Placement::before(FIRST).unwrap())
+        .unwrap();
+    assert_eq!(cell(&moved, 1), "Tea🍵");
+    assert!(moved.get(OTHER).is_err());
+    for row in [0, 1] {
+        let doc = open_bytes(nested_at_start(row, 0, 1, 13)).unwrap();
+        for err in [
+            doc.move_to(FIRST, Placement::End).unwrap_err(),
+            doc.swap(FIRST, SECOND).unwrap_err(),
+        ] {
+            assert!(err.message().contains("nested table"), "{err}");
+        }
+    }
 }

@@ -9,25 +9,30 @@ use litchi_core::Position;
 impl Edit {
     pub(crate) fn move_table_row(&mut self, row: &Row, table: &Table, gap: Position) -> Result<()> {
         let source = self.row_range(row)?;
+        if table
+            .iter_rows()
+            .as_slice()
+            .get(gap.get())
+            .and_then(Row::cp_range)
+            == Some(source)
+        {
+            return Ok(());
+        }
         let (_, at) = self.row_insertion(table, gap)?;
-        if at == source.start || at == source.end {
+        if at == source.end {
             return Ok(());
         }
         rows::check_merge(row)?;
-        if self
-            .editor
-            .exposes_nested_table(source)
-            .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::NestedTable));
-        }
         self.exchange_rows(source, CpRange { start: at, end: at })
     }
 
     pub(crate) fn swap_table_rows(&mut self, a: &Row, b: &Row) -> Result<()> {
-        rows::check_merge(a)?;
-        rows::check_merge(b)?;
-        self.exchange_rows(self.row_range(a)?, self.row_range(b)?)
+        let (left, right) = (self.row_range(a)?, self.row_range(b)?);
+        if left != right {
+            rows::check_merge(a)?;
+            rows::check_merge(b)?;
+        }
+        self.exchange_rows(left, right)
     }
 
     // An empty range denotes an insertion. Capture both sides in the
@@ -39,6 +44,20 @@ impl Edit {
         let (left, right) = (a.min(b), a.max(b));
         if left.end > right.start {
             return Err(COMPLEX);
+        }
+        for (target, incoming) in [(a, b), (b, a)] {
+            let next = if incoming.is_empty() {
+                target.end
+            } else {
+                incoming.start
+            };
+            if self
+                .editor
+                .exposes_nested_table(target.start, next)
+                .map_err(Error::Invalid)?
+            {
+                return Err(Error::Refused(Refusal::NestedTable));
+            }
         }
         self.ensure_structural_capacity()?;
         let added = left.len() as usize + right.len() as usize;

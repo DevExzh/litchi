@@ -127,7 +127,7 @@ impl Edit {
         };
         if self
             .editor
-            .exposes_nested_table(range)
+            .exposes_nested_table(range.start, range.end)
             .map_err(Error::Invalid)?
         {
             return Err(Error::Refused(Refusal::NestedTable));

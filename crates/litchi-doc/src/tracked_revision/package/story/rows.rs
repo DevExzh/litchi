@@ -42,13 +42,13 @@ impl RevisionEditor {
         Ok(ParagraphProperties::direct_table_marks(direct, papx_grpprl(&[])?)?.table_depth())
     }
 
-    /// Removing the first row can leave an inner paragraph before the
-    /// first visible outer row. Resolve its depth at its own paragraph mark.
-    pub(crate) fn exposes_nested_table(&self, range: CpRange) -> Result<bool> {
-        if range.start != 0 && self.table_depth_at_mark(range.start - 1)? != 0 {
+    /// Determine whether the paragraph coming to `at` from `next` would
+    /// leave a nested table before the first visible outer row.
+    pub(crate) fn exposes_nested_table(&self, at: u32, next: u32) -> Result<bool> {
+        if at != 0 && self.table_depth_at_mark(at - 1)? != 0 {
             return Ok(false);
         }
-        let Some(mark) = self.story_mark_after(range.end)? else {
+        let Some(mark) = self.story_mark_after(next)? else {
             return Ok(false);
         };
         Ok(self.table_depth_at_mark(mark)? > 1)
