@@ -10,7 +10,7 @@
 //! call succeeds keeps the canonical transaction failure-atomic.
 
 mod connector;
-mod slides;
+pub(crate) mod slides;
 pub use slides::PictureSource;
 
 #[doc(hidden)]
