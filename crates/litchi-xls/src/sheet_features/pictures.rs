@@ -93,7 +93,9 @@ pub struct PictureFrame {
     pub drawing: Drawing,
     /// Effective picture properties.
     pub format: PictureFormat,
-    /// One-based picture store entry for an embedded image.
+    /// One-based picture store entry, including object and control previews.
+    pub source_picture_id: Option<u32>,
+    /// Image suitable for replay as a standalone picture.
     pub picture_id: Option<u32>,
     /// The frame carries OfficeArt properties beyond the drawing and format projections.
     pub extra_properties: bool,
@@ -174,7 +176,8 @@ impl Reader<'_> {
                 read::drawing_of(object, store.map_or(&[], |s| s.info.as_slice()))
                 && drawing.kind == DrawingKind::Picture
             {
-                let picture_id = object.prop(0x0104).map(|p| p.value).filter(|_| {
+                let source_picture_id = object.prop(0x0104).map(|p| p.value);
+                let picture_id = source_picture_id.filter(|_| {
                     object.ole.is_none()
                         && object.flags & 0x10 == 0
                         && object.shape_type == 75
@@ -189,6 +192,7 @@ impl Reader<'_> {
                 });
                 frames.push(PictureFrame {
                     drawing,
+                    source_picture_id,
                     picture_id,
                     format,
                     extra_properties,

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - XLSX supports editing table totals while preserving user-entered values. Column number formats apply to existing and new values. Dumps preserve General cells, array results and column widths when replaying formatted columns. Reads report matching tables, picture anchors and workbook statistics. DOCX supports editing the default language and reports field update flags.
 - DOC users can add, edit, remove and replay comments on paragraphs, runs and text ranges. DOCX-to-DOC conversion preserves comment dates to the minute.
 - In DOC tables, you can add and remove cells and columns and specify text and width when adding them.
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODT tables keep merged cells intact when rows are added or removed. Rows with horizontal merges can move within their table.
 - ODS sheet renames and moves keep chart series linked to their source cells, including when the chart is on another sheet.
 - DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
+- In ordinary XLSX, XLSB, DOCX and PPTX charts, you can format the first six points of the first series without losing their other styling and choose marker symbols for the first three series.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.

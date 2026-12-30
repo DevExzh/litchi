@@ -73,6 +73,17 @@ impl<'a> Reference<'a> {
         Some(Self { id, clip: None })
     }
 
+    /// The native picture, preferring its SVG over a raster fallback.
+    #[must_use]
+    pub fn original_picture(shape: crate::shape::Shape<'a>) -> Option<Self> {
+        svg_image(shape)
+            .map(|id| Self {
+                id: id.into(),
+                clip: None,
+            })
+            .or_else(|| Self::picture(shape))
+    }
+
     /// Detach this reference from the picture fragment.
     #[must_use]
     pub fn into_owned(self) -> Reference<'static> {
