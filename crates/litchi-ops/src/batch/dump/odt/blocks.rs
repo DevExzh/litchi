@@ -129,6 +129,17 @@ impl Blocks {
                 let target = format!("{path}/p[{}]", self.paragraphs);
                 let at = out.items.len();
                 paragraph(out, node, path, &target, blank, doc)?;
+                // A typed value can replace a cell's sole plain run. Keep
+                // its source for the text-only fallback, including the
+                // original currency or percentage formatting.
+                if blank
+                    && out.marks.blocks.writing
+                    && leaf.parent().is_some_and(|p| p.kind() == Kind::Cell)
+                    && out.items.len() == at + 1
+                    && out.items[at].kind.as_deref() == Some("run")
+                {
+                    out.marks.blocks.cells.push((at, leaf.id()));
+                }
                 if !blank && out.marks.blocks.writing {
                     super::pack_text(out, at, false);
                 }

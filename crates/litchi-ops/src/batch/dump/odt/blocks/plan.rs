@@ -10,6 +10,7 @@ pub(in crate::batch::dump::odt) struct Plan {
     pub(super) oversized: bool,
     pub(in crate::batch::dump::odt) styles: Vec<u32>,
     pub(in crate::batch::dump::odt) outline: Range<usize>,
+    pub(super) cells: Vec<(usize, litchi_odt::body::NodeId)>,
     pending: Vec<Extra>,
 }
 
@@ -124,6 +125,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             continue;
         }
         let start = out.items.len();
+        out.marks.blocks.cells.clear();
         let mut section = None;
         let mut wrap = None;
         let marks = out.marks.checkpoint();
@@ -164,8 +166,13 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
                     at = Blocks::default();
                 }
                 let (paragraphs, tables) = (*paragraphs, *tables);
-                if node.kind() == K::Section {
-                    section = Some(format!("{parent}/section[{}]", at.sections + 1));
+                if node.kind() == K::Section
+                    && let Some(leaf) = node.as_odt().and_then(|n| n.leaf())
+                {
+                    section = Some((
+                        format!("{parent}/section[{}]", at.sections + 1),
+                        leaf.body(),
+                    ));
                 }
                 if parent != "/body" && paragraphs == 0 && before.is_none() && first {
                     out.remove(&format!("{parent}/p[1]"));
@@ -237,7 +244,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, root: &Node<'_>, doc: &Doc) 
             out.marks.rollback(marks);
             out.frames.rollback(frames, &mut out.items);
             if !safe
-                || !section.is_some_and(|path| simplify(out, start, &path))
+                || !section.is_some_and(|(path, body)| simplify(out, start, &path, body))
                 || out.items.len() > limit
                 || !budget.take(&out.items[start..])
             {
@@ -343,7 +350,7 @@ fn skipped(out: &mut Out, extra: &Extra, root: &crate::format::odt::Node<'_>) ->
 
 /// Keep the section, text and outline when the individual edits would
 /// consume too much history. Use the already emitted runs, never a replay.
-fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
+fn simplify(out: &mut Out, start: usize, path: &str, body: litchi_odt::body::Body<'_>) -> bool {
     use super::super::BatchItem;
     use crate::PropValue;
     let Some(header) = out
@@ -361,6 +368,15 @@ fn simplify(out: &mut Out, start: usize, path: &str) -> bool {
         .unwrap_or_default();
     out.warnings.push(Error::new(Code::UnsupportedProperty,format!(
         "dump combined paragraphs of ODT section {name:?} without formatting, tables, list structure, drawings, notes or marks to stay within replay limits")));
+    for &(at, id) in &out.marks.blocks.cells {
+        let item = &mut out.items[at];
+        if item.command == "set" {
+            let Some(text) = body.node(id).and_then(|p| p.text().ok()) else {
+                return false;
+            };
+            item.props = Some(Props::new().with(Key::wire("text"), text.into_owned()));
+        }
+    }
     let mut original = out.items.split_off(start + 1);
     let flags = if original
         .last()

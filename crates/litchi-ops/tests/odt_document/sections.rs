@@ -584,3 +584,18 @@ fn typed_cells_are_published_after_their_section_tables() {
         }
     });
 }
+
+#[test]
+fn compact_section_preserves_the_displayed_text_of_typed_cells() {
+    let table = r#"<table:table table:name="T"><table:table-column/><table:table-row><table:table-cell office:value-type="percentage" office:value="0.35"><text:p>35.00%</text:p></table:table-cell></table:table-row></table:table>"#;
+    let section = format!(
+        r#"<text:section text:name="S">{table}{}<text:h text:outline-level="2">End</text:h></text:section>"#,
+        "<text:p>Body</text:p>".repeat(10_005)
+    );
+    let file = source(&section, "");
+    check(&file, |copy| {
+        let words = copy.text().unwrap();
+        assert_eq!(words.matches("35.00%").count(), 1);
+        assert_eq!(text(copy, "/body/section[1]/h[1]"), "End");
+    });
+}
