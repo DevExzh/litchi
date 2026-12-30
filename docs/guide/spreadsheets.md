@@ -1124,8 +1124,10 @@ files as well.
 In XLSX and XLSB, `src` accepts SVG files and base64 SVG data URIs.
 Setting `src` replaces the image Excel displays and keeps the anchor, crop,
 alt text and link. A raster source removes the old SVG from the picture.
-An SVG source includes a transparent PNG for readers without SVG support.
-Other pictures that use the old image keep it.
+A new SVG includes a transparent PNG for readers without SVG support.
+Setting the same SVG again keeps its existing preview. Other pictures that
+use the old image keep it. When the images would exceed the replay limit,
+an XLSX dump keeps the PNG preview and warns that it omitted the SVG.
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical

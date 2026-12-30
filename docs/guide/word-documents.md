@@ -1089,7 +1089,8 @@ For SVG pictures, `contentType` and `fileSize` describe the raster fallback.
 An SVG picture without a `fallback` is transparent in readers that do not
 support SVG. Setting `src` to a raster image removes the SVG. Setting it to
 a new SVG replaces both the vector and the fallback with the new SVG and
-a transparent PNG. The picture keeps its size, crop, alt text and link.
+a transparent PNG. Setting the same SVG again keeps its existing preview.
+The picture keeps its size, crop, alt text and link.
 
 ## DOCX breaks and list levels
 
