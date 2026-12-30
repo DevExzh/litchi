@@ -1,5 +1,5 @@
-//! An independent table at the end of a blank slide changes just that
-//! slide. Later slide additions retain the catalog but never the grid.
+//! An independent drawing changes just its slide. Later slide additions
+//! retain the catalog but never the drawings.
 use super::{BatchItem, Key, Props};
 use crate::value::{Length, LengthContext};
 
@@ -17,7 +17,12 @@ fn slide_bytes(n: usize) -> usize {
     bytes
 }
 
-/// A slide retains the catalog twice. Each table retains its slide twice,
+enum Step {
+    Slide { catalog: usize, patch: usize },
+    Drawing { rank: usize, bytes: usize },
+}
+
+/// A slide retains the catalog twice. Each drawing retains its slide twice,
 /// including earlier tables on the same slide, and its own frame once.
 /// Price the XML just once; only the lengths participate in the rank search.
 pub(super) fn prefix(
@@ -27,8 +32,7 @@ pub(super) fn prefix(
 ) -> Option<(usize, bool, usize)> {
     let mut steps = Vec::with_capacity(items.len());
     let mut slides = 0;
-    let mut skipped = 0;
-    let mut catalog = 0;
+    let mut has_box = false;
     let mut separate = 0;
     let mut bytes = 0;
     let mut source = true;
@@ -54,10 +58,7 @@ pub(super) fn prefix(
                 slides += 1;
                 let len = escaped(name);
                 let charge = slide_bytes(slides) - "Slide 256".len() + len;
-                catalog += charge;
-                if super::history::over(catalog) {
-                    skipped += 1;
-                }
+                has_box = false;
                 // Price the additional name assignment separately. Until
                 // promotion it can retain another copy of the catalog.
                 let patch = 497 + digits(slides) + 2 * (463 + len);
@@ -68,50 +69,98 @@ pub(super) fn prefix(
                 } else {
                     patch + 2 * "Slide 256".len()
                 };
-                steps.push((0, patch));
+                steps.push(Step::Slide {
+                    catalog: charge,
+                    patch,
+                });
                 bytes = 0;
             },
-            Some("table") if rank != 0 && slides > 0 => {
+            Some("table" | "shape") if slides > 0 => {
                 source = false;
-                let frame = grid(props)?;
+                let frame = if rank != 0 {
+                    grid(props)?
+                } else if !has_box && item.kind.as_deref() == Some("shape") {
+                    // The box remains even if every optional grid is cut.
+                    // Consecutive boxes can share a different native patch.
+                    has_box = true;
+                    rectangle(props)?
+                } else {
+                    return None;
+                };
                 // Leave space for the slide's decoded names and namespaces.
                 bytes += frame;
                 if bytes > 1024 * 1024 {
                     return None;
                 }
-                steps.push((rank as usize, frame));
+                steps.push(Step::Drawing {
+                    rank: rank as usize,
+                    bytes: frame,
+                });
             },
             _ => return None,
         }
     }
-    if skipped != 0 {
-        return Some((0, true, skipped));
-    }
     let history = |kept| {
-        let mut total = catalog;
+        let mut total = 0;
         let mut before = 0;
         let mut id = 1;
-        for &(rank, bytes) in &steps {
-            if rank == 0 {
-                before = bytes;
-                id = 1;
-            } else if rank <= kept {
-                id += 1;
-                let frame = bytes + digits(id);
-                total += before + frame;
-                before += 2 * frame;
+        let mut slide = 0;
+        for step in &steps {
+            match *step {
+                Step::Slide { catalog, patch } => {
+                    total += catalog;
+                    before = patch;
+                    slide += 1;
+                    id = 1;
+                },
+                Step::Drawing { rank, bytes } if rank <= kept => {
+                    id += 1;
+                    let frame = bytes + digits(id);
+                    total += before + frame;
+                    before += 2 * frame;
+                },
+                Step::Drawing { .. } => continue,
+            }
+            if super::history::over(total) {
+                return Err(slides + 1 - slide);
             }
         }
-        total
+        Ok(total)
     };
-    let all = history(count);
-    if !super::history::over(all) {
+    if let Ok(all) = history(count) {
         return Some((count, super::history::over(all + separate), 0));
     }
-    let kept = super::taken(count, &mut |index| {
-        !super::history::over(history(index + 1))
-    });
+    if let Err(skipped) = history(0) {
+        return Some((0, true, skipped));
+    }
+    let kept = super::taken(count, &mut |index| history(index + 1).is_ok());
     Some((kept, true, 0))
+}
+
+/// The named, unfilled rectangle the dump writes for plain single-line
+/// text. Its name forces the eager shape editor, as for a table.
+fn rectangle(props: &Props<'_>) -> Option<usize> {
+    let text = |key| props.get(Key::wire(key))?.as_text();
+    let name = text("name")?;
+    let line = text("text")?;
+    if props.len() != 9
+        || name.is_empty()
+        || name.contains(['\n', '\r', '\t'])
+        || line.is_empty()
+        || line.contains(['\n', '\r', '\x0b'])
+        || text("geometry")? != "rect"
+        || text("fill")? != "none"
+        || !matches!(props.get(Key::wire("wrap"))?, crate::PropValue::Bool(true))
+    {
+        return None;
+    }
+    // Fixed markup of named_text_shape_fragment without the shape ID.
+    let mut frame = 434 + escaped(name) + escaped(line);
+    for key in ["x", "y", "width", "height"] {
+        let n = Length::parse_in(text(key)?, LengthContext::Emu).ok()?.emu();
+        frame += digits(n.unsigned_abs() as usize) + usize::from(n < 0);
+    }
+    Some(frame)
 }
 
 fn digits(n: usize) -> usize {
@@ -132,7 +181,7 @@ fn escaped(text: &str) -> usize {
 }
 
 /// The independent plan contains only the header, blank slides, their
-/// names and grids. The slide add can set the name in the same
+/// names and drawings. The slide add can set the name in the same
 /// native edit, avoiding any separate source-backed name patch.
 pub(super) fn join_names(items: &mut Vec<BatchItem<'static>>) {
     for i in 1..items.len() {
@@ -328,6 +377,64 @@ mod tests {
                 assert_eq!(cost, slide_bytes(1) + 42 + 1442 + frame);
             }
         }
+    }
+
+    fn text_box(out: &mut Out, n: usize) {
+        let props = Props::from_wire([
+            ("name", "Text Box 2"),
+            ("x", "1cm"),
+            ("y", "1cm"),
+            ("width", "5cm"),
+            ("height", "1cm"),
+            ("fill", "none"),
+            ("geometry", "rect"),
+            ("text", "Hi"),
+        ])
+        .with(Key::wire("wrap"), true);
+        out.add(&format!("/slide[{n}]"), ElementKind::Shape, props);
+    }
+
+    #[test]
+    fn a_text_box_shares_the_slide_budget_with_the_grid() {
+        let mut out = Out::new(FileFormat::Pptx);
+        slide(&mut out, 1);
+        table(&mut out, 1, "a,b;c,d");
+        text_box(&mut out, 1);
+        assert_eq!(prefix(&out.items, &[0, 0, 1, 0], 1), Some((1, false, 0)));
+        let a = grid(out.items[2].props.as_ref().unwrap()).unwrap() + 1;
+        let b = rectangle(out.items[3].props.as_ref().unwrap()).unwrap() + 1;
+        let blank = create(FileFormat::Pptx).unwrap();
+        let first = slide_bytes(1) + 42 + 2 * 1442;
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let cost = |out: &Out| {
+                blank
+                    .batch(&out.items, mode)
+                    .unwrap()
+                    .diagnostics()
+                    .snapshot_bytes()
+            };
+            assert_eq!(cost(&out), first + 3 * a + b);
+            out.items.swap(2, 3);
+            assert_eq!(cost(&out), first + a + 3 * b);
+            out.items.swap(2, 3);
+        }
+    }
+
+    #[test]
+    fn a_slide_and_its_text_box_are_trimmed_together() {
+        let mut out = Out::new(FileFormat::Pptx);
+        out.items.push(crate::batch::dump::meta());
+        for n in 1..=690 {
+            slide(&mut out, n);
+            text_box(&mut out, n);
+        }
+        super::super::Tables::default().finish(&mut out);
+        assert_eq!(out.items.len(), 1 + 2 * 676);
+        assert_eq!(
+            out.items.last().unwrap().parent.as_deref(),
+            Some("/slide[676]")
+        );
+        assert!(out.warnings[0].message().contains("/slide[677]"));
     }
 
     #[test]
