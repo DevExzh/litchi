@@ -175,6 +175,17 @@ impl Parser<'_> {
 }
 
 impl Parser<'_> {
+    // Text and cell marks leave the parser state as it was. Between other
+    // tokens the formats have to be compared again.
+    fn known(&self, last: Option<(usize, u32)>) -> Option<u32> {
+        let (at, id) = last?;
+        self.tokens
+            .get(at..self.pos)?
+            .iter()
+            .all(|t| matches!(t, Token::Text(_) | Token::Control(ControlWord::TableCell)))
+            .then_some(id)
+    }
+
     pub(super) fn record_cell_run(&mut self, text: &[u8]) {
         let Some(state) = self.states.last() else {
             return;
@@ -189,12 +200,19 @@ impl Parser<'_> {
             Some(Token::Text(_) | Token::Control(ControlWord::Tab))
         )
         .then_some(self.pos);
+        let known = self
+            .text_provenance
+            .grid
+            .as_deref()
+            .and_then(|g| self.known(g.last_character));
         self.text_provenance.grid_mut().run(
             &state.formatting,
             self.current_cell_text.len(),
             text,
             self.text_origin,
             next,
+            known,
+            self.pos,
         );
     }
 
@@ -202,10 +220,15 @@ impl Parser<'_> {
         let state = self.states.last().ok_or_else(|| {
             crate::Error::ParserError("missing parser state at an RTF cell mark".into())
         })?;
+        let known = self
+            .text_provenance
+            .grid
+            .as_deref()
+            .and_then(|g| self.known(g.last_layout));
         Ok(self
             .text_provenance
             .grid_mut()
-            .paragraph(&state.paragraph, self.pos))
+            .paragraph(&state.paragraph, self.pos, known))
     }
 }
 
@@ -220,6 +243,9 @@ impl Parser<'_> {
         let Some(state) = self.states.last() else {
             return;
         };
+        let known = self.text_provenance.grid.as_deref().map_or([None; 3], |g| {
+            [g.last_character, g.last_layout, g.last_state].map(|last| self.known(last))
+        });
         let grid = self.text_provenance.grid_mut();
         let slot = grid.state(
             &state.paragraph,
@@ -227,6 +253,7 @@ impl Parser<'_> {
             state.unicode_skip,
             state.in_table,
             self.pos,
+            known,
         );
         let depth = self.states.len();
         match edge {

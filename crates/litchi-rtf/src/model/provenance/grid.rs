@@ -15,7 +15,10 @@ pub(crate) struct Grid {
     characters: Vec<Formatting>,
     layouts: Vec<Paragraph>,
     summaries: Vec<CellParagraphFormat>,
-    last_mark: Option<(usize, u32)>,
+    /// Parser position and value of the formats read last.
+    pub(crate) last_character: Option<(usize, u32)>,
+    pub(crate) last_layout: Option<(usize, u32)>,
+    pub(crate) last_state: Option<(usize, u32)>,
     #[cfg(test)]
     layout_lookups: usize,
     join_at: Option<usize>,
@@ -92,12 +95,15 @@ impl Grid {
         text: &[u8],
         token: usize,
         next: Option<usize>,
+        known: Option<u32>,
+        at: usize,
     ) {
         if text.is_empty() || text == b"\n" {
             return;
         }
         let end = (start + text.len()) as u32;
-        let format = intern(&mut self.characters, raw, PartialEq::eq);
+        let format = known.unwrap_or_else(|| intern(&mut self.characters, raw, PartialEq::eq));
+        self.last_character = Some((at, format));
         if next.is_some()
             && self.join_at == Some(token)
             && let Some(span) = self.runs.last_mut()
@@ -127,9 +133,14 @@ impl Grid {
         id
     }
 
-    pub(crate) fn paragraph(&mut self, raw: &Paragraph, token: usize) -> CellParagraphFormat {
-        let layout = self.layout(raw);
-        self.last_mark = Some((token, layout));
+    pub(crate) fn paragraph(
+        &mut self,
+        raw: &Paragraph,
+        token: usize,
+        known: Option<u32>,
+    ) -> CellParagraphFormat {
+        let layout = known.unwrap_or_else(|| self.layout(raw));
+        self.last_layout = Some((token, layout));
         self.paragraphs.push(Mark {
             layout,
             end: self.runs.len() as u32,
@@ -217,19 +228,26 @@ impl Grid {
         skip: i32,
         in_table: bool,
         token: usize,
+        known: [Option<u32>; 3],
     ) -> u32 {
-        // The same token ends the last paragraph and the cell.
-        let layout = match self.last_mark.take() {
-            Some((at, layout)) if at == token => layout,
-            _ => self.layout(layout),
-        };
+        if let Some(state) = known[2] {
+            self.last_state = Some((token, state));
+            return state;
+        }
+        let layout = known[1].unwrap_or_else(|| self.layout(layout));
+        let character =
+            known[0].unwrap_or_else(|| intern(&mut self.characters, fmt, PartialEq::eq));
+        self.last_layout = Some((token, layout));
+        self.last_character = Some((token, character));
         let state = State {
             layout,
-            character: intern(&mut self.characters, fmt, PartialEq::eq),
+            character,
             skip,
             in_table,
         };
-        intern(&mut self.states, &state, PartialEq::eq)
+        let id = intern(&mut self.states, &state, PartialEq::eq);
+        self.last_state = Some((token, id));
+        id
     }
 
     pub(crate) fn properties(&self, index: u32) -> Option<(&Paragraph, &Formatting, i32, bool)> {
@@ -305,4 +323,28 @@ fn a_cell_and_its_final_paragraph_share_one_layout_lookup() {
     let left = package.cell_paragraph(0, 0, 0, 0).unwrap();
     let right = package.cell_paragraph(0, 0, 1, 0).unwrap();
     assert_ne!(left.format().tab_stops(), right.format().tab_stops());
+}
+
+#[test]
+fn literal_cell_text_reuses_formats_until_a_control_or_group_changes_them() {
+    let row = r"\trowd\cellx1000\cellx2000\cellx3000\cellx4000\cellx5000\pard\intbl\b\qr A\cell B\cell {\b0 C}\cell D\cell\qc E\cell\row";
+    let package = crate::Package::from_bytes(format!(r"{{\rtf1{row}}}").as_bytes()).unwrap();
+    let grid = package.model().text_provenance().grid.as_ref().unwrap();
+    assert!(
+        grid.layout_lookups <= 6,
+        "{} layout comparisons",
+        grid.layout_lookups
+    );
+    for i in 0..5 {
+        let p = package.cell_paragraph(0, 0, i, 0).unwrap();
+        assert_eq!(p.run(0).unwrap().format().bold(), i != 2);
+        assert_eq!(
+            p.format().alignment(),
+            if i == 4 {
+                crate::Alignment::Center
+            } else {
+                crate::Alignment::Right
+            }
+        );
+    }
 }
