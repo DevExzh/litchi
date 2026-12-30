@@ -1,5 +1,8 @@
 //! How an inserted, removed or moved line affects direct formula arguments.
 
+#[doc(hidden)]
+pub mod readers;
+
 /// The sensitivity of a function to a change along one axis of the grid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Sensitivity {
