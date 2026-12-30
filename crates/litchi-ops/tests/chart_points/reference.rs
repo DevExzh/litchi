@@ -508,3 +508,31 @@ fn unsupported_line_forms_are_named_and_skipped() {
         }
     }
 }
+
+#[test]
+fn percent_scale_warning_keeps_the_line() {
+    let (file, path) = column(FileFormat::Xlsx);
+    for value in ["50", "0.5"] {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/Sheet1".into());
+        add.kind = Some("chart".into());
+        add.props = Some(Props::from_wire([
+            ("chartType", "percentStackedLine"),
+            ("data", "S:1,2"),
+            ("targetline", value),
+        ]));
+        let created = create(FileFormat::Xlsx).unwrap().apply(add).unwrap();
+        assert_eq!(created.value().warnings.len(), usize::from(value == "50"));
+        let command = set(
+            &path,
+            &[("RefLine", value), ("chartType", "columnPercentStacked")],
+        );
+        let edit = file.apply(command).unwrap();
+        assert_eq!(edit.value().warnings.len(), usize::from(value == "50"));
+        if let Some(w) = edit.value().warnings.first() {
+            assert!(w.message().contains("axis"));
+            assert_eq!(w.property_wire(), Some("RefLine"));
+        }
+        assert!(read_line(edit.file(), &path).starts_with(value));
+    }
+}

@@ -138,6 +138,9 @@ pub(super) fn parse(
             "a reference line needs a two-dimensional column, line or area plot",
         ));
     }
+    if value.abs() > 1. && variant.is_some_and(|v| v.grouping == super::Grouping::PercentStacked) {
+        super::defaults::notice(super::FormatKey::ReferenceLine);
+    }
     Ok(Some(Box::new(ReferenceLine {
         value,
         color,

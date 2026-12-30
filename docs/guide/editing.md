@@ -463,6 +463,8 @@ label or a label containing a colon, supply the fifth field as in
 
 Use a fixed color such as `blue`, `#F00`, `#RRGGBBAA` or `AARRGGBB`.
 A label can also precede the color. A chart accepts one target line.
+On a percent-stacked chart, use `0.5` for 50%. Values outside −1 to 1
+can stretch the axis and produce a warning.
 Use `none` to remove the line. The chart reports the line separately from
 its data series, so their numbers stay the same when you add or remove it.
 When you replace the data and categories, the line spans the new categories.
