@@ -8,7 +8,7 @@ use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::{PackURI, Part, constants::relationship_type as rt};
 use quick_xml::{NsReader, events::Event, name::Namespace, name::ResolveResult};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Error {
     /// Whether a source-only slide removal needs a patch spanning surviving parts.
@@ -50,10 +50,11 @@ impl Edit {
                 staged.working.get_part_mut(&root)?.set_blob(xml);
             }
         }
-        let next = self.slides.get(index + 1);
-        let successor = next.map(|s| &s.part_name);
-        let section = next
-            .filter(|s| Some(s.id) == section_first)
+        let successor = self.slides.get(index + 1).map(|s| &s.part_name);
+        let section = self
+            .slides
+            .iter()
+            .find(|s| Some(s.id) == section_first)
             .map(|s| &s.part_name);
         for (number, owner) in self.slides.iter().enumerate() {
             let part = self.working.get_part(&owner.part_name)?;
@@ -107,8 +108,8 @@ impl Edit {
                 &ids,
                 [successor, section],
                 &frames,
-                number,
-                index,
+                (number, index),
+                self.semantic_limits().shape().output_bytes(),
                 &mut warnings,
             )?;
             if !zooms.is_empty() {
@@ -131,7 +132,7 @@ fn remove_show_entries(
     let origin = ReaderOrigin::of(xml);
     let mut splice = Splice::default();
     let mut path = Vec::new();
-    let mut show = String::new();
+    let mut show = None;
     let mut nodes = 0;
     loop {
         let start = xml::position(&reader, origin)?;
@@ -154,7 +155,7 @@ fn remove_show_entries(
                     .copied()
                         == Some(name.as_ref());
                 if known && path.len() == 2 {
-                    show = link::attribute(&reader, &e, b"name", false)?.unwrap_or_default();
+                    show = link::attribute(&reader, &e, b"name", false)?;
                 }
                 if known
                     && path.len() == 4
@@ -165,10 +166,12 @@ fn remove_show_entries(
                         reader.read_to_end(e.name())?;
                     }
                     splice.replace(start..xml::position(&reader, origin)?, "");
-                    warnings.push(format!(
-                        "Removed slide {} from custom show {show:?}.",
-                        index + 1
-                    ));
+                    if let Some(show) = show.take() {
+                        warnings.push(format!(
+                            "Removed slide {} from custom show {show:?}.",
+                            index + 1
+                        ));
+                    }
                 } else if opens {
                     path.push(known);
                 }
@@ -192,15 +195,16 @@ fn change_jumps(
     ids: &BTreeSet<String>,
     [next, section]: [Option<&PackURI>; 2],
     frames: &[(std::ops::Range<usize>, &'static str)],
-    number: usize,
-    index: usize,
+    (number, index): (usize, usize),
+    limit: usize,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
-    let xml = part.blob();
+    let payload = part.blob_arc();
+    let xml = payload.as_slice();
     let origin = ReaderOrigin::of(xml);
     let mut reader = NsReader::from_reader(xml);
     let mut edits = Splice::default();
-    let mut retained = BTreeSet::new();
+    let mut retained = BTreeMap::new();
     let mut nodes = 0;
     let unsupported = || {
         Error::refused(
@@ -227,9 +231,9 @@ fn change_jumps(
                 quick_xml::XmlVersion::Implicit1_0,
                 reader.decoder(),
             )?;
-            if !ids.contains(id.as_ref()) {
+            let Some(id) = ids.get(id.as_ref()) else {
                 continue;
-            }
+            };
             let (ns, local) = reader.resolver().resolve_element(e.name());
             let drawing = matches!(
                 ns,
@@ -257,8 +261,10 @@ fn change_jumps(
                 Some((_, "section")) => ("section zoom", section),
                 _ => ("jump", next),
             };
+            let tag = &xml[start..xml::position(&reader, origin)?];
+            let span = unqualified_value(tag, attr.key.as_ref())
+                .ok_or_else(|| invalid("missing slide link ID"))?;
             let action = if destination.is_some() {
-                retained.insert(id.to_string());
                 "Redirected"
             } else {
                 "Disabled"
@@ -268,10 +274,24 @@ fn change_jumps(
                 number + 1,
                 index + 1
             ));
-            if destination.is_none() {
-                let tag = &xml[start..xml::position(&reader, origin)?];
-                let span = unqualified_value(tag, attr.key.as_ref())
-                    .ok_or_else(|| invalid("missing slide link ID"))?;
+            if let Some(target) = destination {
+                // One relationship can serve both a section preview and a
+                // regular jump. Split it only if their destinations diverge.
+                if *retained.entry(id).or_insert(target) != target {
+                    let reltype = part
+                        .rels()
+                        .get(id)
+                        .ok_or_else(unsupported)?
+                        .reltype()
+                        .to_owned();
+                    let path = target.relative_ref(part.partname().base_uri());
+                    let new = part.relate_to(&path, &reltype);
+                    edits.replace(
+                        start + span.start..start + span.end,
+                        super::links::escape_attribute(&new),
+                    );
+                }
+            } else {
                 edits.replace(start + span.start..start + span.end, "");
                 if let Some(span) = unqualified_value(tag, b"action") {
                     edits.replace(start + span.start..start + span.end, "ppaction://noaction");
@@ -280,10 +300,10 @@ fn change_jumps(
         }
     }
     if !edits.edits.is_empty() {
-        part.set_blob(edits.apply(xml, xml.len())?);
+        part.set_blob(edits.apply(xml, limit)?);
     }
     for id in ids {
-        if let Some(target) = next.filter(|_| retained.contains(id)) {
+        if let Some(target) = retained.get(id) {
             let path = target.relative_ref(part.partname().base_uri());
             part.rels_mut().retarget(id, path)?;
         } else {

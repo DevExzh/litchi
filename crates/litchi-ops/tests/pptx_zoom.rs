@@ -647,3 +647,32 @@ fn slide_creation_id_at_the_end_of_a_formatted_slide() {
             .is_err()
     );
 }
+
+#[test]
+fn emptying_a_zoom_section_disables_its_fallback_and_undo_restores_both_slides() {
+    let source = native();
+    let mut last = BatchItem::new("remove");
+    last.path = Some("/slide[7]".into());
+    let mut first = last.clone();
+    first.path = Some("/slide[6]".into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch([last.clone(), first.clone()], mode).unwrap();
+        let reopened = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(get(&reopened, "/section[3]", "slideCount"), "0");
+        assert_eq!(slide_xml(&reopened, 1).matches("hlinksldjump").count(), 1);
+        assert!(!slide_xml(&reopened, 3).contains("hlinksldjump"));
+        let undo = result.patch().inverse().apply(result.file()).unwrap();
+        assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn opaque_use_of_a_shared_jump_prevents_a_partial_deletion() {
+    let file = rewrite_slide(&native(), 3, |xml| {
+        xml.replace("</p:sld>",r#"<p:extLst><p:ext uri="urn:test"><x:ref xmlns:x="urn:test" r:id="rId3"/></p:ext></p:extLst></p:sld>"#)
+    });
+    let bytes = file.to_bytes().unwrap();
+    let e = file.remove("/slide[6]").unwrap_err();
+    assert!(e.message().contains("shares a slide jump"), "{e}");
+    assert!(file.to_bytes().unwrap() == bytes);
+}
