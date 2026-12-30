@@ -54,9 +54,10 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let reader = file.reader()?;
     let mut history = History::default();
     let mut losses = Losses::default();
-    if let Ok(document) = reader.live_document_ref() {
-        losses.document(document);
-    }
+    let print = reader
+        .live_document_ref()
+        .ok()
+        .filter(|doc| losses.document(doc));
     let first = out.items.len();
     if let Some(size) = file.replay_size()? {
         history.revision(&[], 0, Some(0));
@@ -242,15 +243,52 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         &mut losses,
         complete && tables_complete,
     );
-    // Keep the existing metadata command even when an optional merged
-    // table would take the last slot or exhaust replay history.
+    // Leave room for metadata and print settings before optional tables.
+    if !tables.has_merged() {
+        losses.warn(out);
+    }
+    // Print settings precede metadata so they need no property streams.
+    let position = out.items.len();
+    super::metadata::emit(out, source, history.total());
+    if let Some(doc) = print {
+        let mut omitted = false;
+        let metadata = out.items.get(position).and_then(|i| i.props.as_ref());
+        let count = metadata.map_or(0, Props::len);
+        match crate::format::ppt::metadata::replay_print(doc) {
+            Ok(Some(props)) if position + count < room && history.revision(&[], 0, Some(13)) => {
+                out.set("/", props);
+                out.items[position..].rotate_right(1);
+                // Metadata admits at most 1 MiB with a 32-fold allowance
+                // plus 256 KiB. Only try the replay near that combined bound.
+                let limit = SemanticLimits::default().max_snapshot_bytes();
+                if count != 0 && history.total().saturating_mul(2).saturating_add(33 << 20) > limit
+                {
+                    let mut ranks = vec![0; out.items.len()];
+                    ranks[position] = 1;
+                    super::trial::settle(
+                        FileFormat::Ppt,
+                        &mut out.items,
+                        &mut ranks,
+                        true,
+                        &|_, _| limit,
+                        &mut |_, _, _| omitted = true,
+                    );
+                }
+            },
+            Ok(None) => {},
+            _ => omitted = true,
+        }
+        if omitted {
+            losses::warning(
+                out,
+                Code::UnsupportedElement,
+                "PPT dump leaves out print settings that cannot be replayed".into(),
+            );
+        }
+    }
     if tables.has_merged() {
-        super::metadata::emit(out, source, history.total());
         tables.write_merged(out, &mut history, &mut losses);
         losses.warn(out);
-    } else {
-        losses.warn(out);
-        super::metadata::emit(out, source, history.total());
     }
     file.check_source()
 }

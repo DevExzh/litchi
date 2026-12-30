@@ -1264,8 +1264,8 @@ fn presentation_metadata_print_and_show_preferences_round_trip() {
             "created=2023-01-02T03:04:05Z",
             "modified=2023-02-03T04:05:06Z",
         ];
-        let updated = file.set("/", wire_entries(&settings[..])).unwrap();
-        let updated = reopen(&updated.set("/", wire_entries(&metadata[..])).unwrap());
+        let combined = [settings.as_slice(), metadata.as_slice()].concat();
+        let updated = reopen(&file.set("/", wire_entries(combined.as_slice())).unwrap());
         for assignment in settings.into_iter().chain(metadata) {
             let (key, want) = assignment.split_once('=').unwrap();
             assert_eq!(prop(&updated, "/", key).as_deref(), Some(want), "{key}");
@@ -1287,7 +1287,7 @@ fn presentation_metadata_print_and_show_preferences_round_trip() {
                 Some(long)
             );
         }
-        for assignments in [&settings[..], &metadata[..]] {
+        for assignments in [&settings[..], &metadata[..], &combined[..]] {
             assert_eq!(
                 updated
                     .set("/", wire_entries(assignments))
@@ -1298,7 +1298,7 @@ fn presentation_metadata_print_and_show_preferences_round_trip() {
             );
         }
         for assignments in [
-            ["title=Discard", "rtl=false"],
+            ["title=Discard", "firstSlideNum=10000"],
             ["show.loop=true", "firstSlideNum=10000"],
             ["rtl=false", "direction=rtl"],
         ] {
