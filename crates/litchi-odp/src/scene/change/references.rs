@@ -118,14 +118,7 @@ impl<'a> Planner<'a> {
         }
         // Most decks have no internal references. Only inspect candidate
         // attributes when the part can actually contain one.
-        if !self.xml.contains(":href")
-            && !self.xml.contains("target")
-            && !self.xml.contains("idref")
-            && !self.xml.contains(":begin")
-            && !self.xml.contains(":end")
-            && (targets.pages.is_empty() || !self.xml.contains(":settings"))
-            && (!removal || !(self.xml.contains("-shape") || self.xml.contains(":targetElement")))
-        {
+        if !carries_reference(self.xml) {
             return Ok(());
         }
         let mut deleted = Vec::new();
@@ -157,11 +150,10 @@ impl<'a> Planner<'a> {
         // A slide takes precedence over an identically named drawing
         // when resolving a fragment link. IDs still bind connectors.
         for name in self.scene.pages.iter().filter_map(|page| page.name()) {
-            if !targets.pages.contains_key(name) {
-                targets.names.remove(name);
-                if targets.ids.contains(name) {
-                    targets.names.insert(name, Some(name));
-                }
+            if !targets.pages.contains_key(name)
+                && (targets.ids.contains(name) || targets.names.contains_key(name))
+            {
+                targets.names.insert(name, Some(name));
             }
         }
         deleted.sort_unstable_by_key(|r| r.start);
@@ -243,27 +235,11 @@ impl<'a> Planner<'a> {
             }
             let mut unwrap = false;
             let mut drop_element = false;
-            if !removed.peek().is_some_and(|r| r.contains(&start))
-                && (raw.contains(":href")
-                    || raw.contains("target")
-                    || raw.contains("idref")
-                    || raw.contains(":begin")
-                    || raw.contains(":end")
-                    || !targets.pages.is_empty()
-                        && (raw.contains(":settings")
-                            || raw.contains(":pages")
-                            || raw.contains(":start-page"))
-                    || !targets.ids.is_empty()
-                        && (raw.contains("-shape") || raw.contains(":targetElement")))
-            {
+            if !removed.peek().is_some_and(|r| r.contains(&start)) && carries_reference(raw) {
                 let qname = tag.name();
                 let qname =
                     std::str::from_utf8(qname.as_ref()).map_err(|e| invalid(e.to_string()))?;
-                let attr = |uri, local| {
-                    scope
-                        .attribute(raw, uri, local)
-                        .map(|(key, text)| (key, parts::unescape(text.as_bytes())))
-                };
+                let attr = |uri, local| attribute(&scope, raw, uri, local);
                 // Producers can add reference attributes outside the modeled
                 // vocabulary. Leave those targets in place rather than guess
                 // whether deleting the attribute or its owner is safe.
@@ -283,7 +259,12 @@ impl<'a> Planner<'a> {
                             } else {
                                 token
                             };
-                            if targets.ids.contains(target) || targets.names.contains_key(target) {
+                            if targets.ids.contains(target)
+                                || targets
+                                    .names
+                                    .get(target)
+                                    .is_some_and(|next| *next != Some(target))
+                            {
                                 let reason = "unlink the unrecognized ODP target reference before changing its owner";
                                 return Err(
                                     if targets.names.get(target).is_some_and(Option::is_some) {
@@ -443,6 +424,35 @@ impl<'a> Planner<'a> {
         }
         Ok(())
     }
+}
+
+#[inline(never)]
+fn attribute<'a>(
+    scope: &Bindings<'_>,
+    raw: &'a str,
+    uri: &str,
+    local: &str,
+) -> Option<(&'a str, String)> {
+    scope
+        .attribute(raw, uri, local)
+        .map(|(key, text)| (key, parts::unescape(text.as_bytes())))
+}
+
+#[inline(never)]
+fn carries_reference(raw: &str) -> bool {
+    [
+        ":href",
+        "target",
+        "idref",
+        ":begin",
+        ":end",
+        "-shape",
+        ":pages",
+        ":start-page",
+        ":show",
+    ]
+    .iter()
+    .any(|needle| raw.contains(needle))
 }
 
 fn animation(scope: &Bindings<'_>, name: quick_xml::name::QName<'_>) -> bool {

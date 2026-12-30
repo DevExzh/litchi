@@ -215,22 +215,21 @@ impl Planner<'_> {
                         }
                         let default = |r: usize, c: usize| {
                             let row = parts::start_tag(self.xml, rows[r].range());
-                            row.into_iter()
-                                .chain(defaults.get(c).cloned())
+                            [row, defaults.get(c).cloned()]
+                                .into_iter()
+                                .flatten()
                                 .find_map(|tag| {
-                                    parts::raw_attributes(
-                                        &self.xml.as_bytes()[tag.start + 1..tag.end],
-                                    )
-                                    .find(|(key, value)| {
-                                        key.ends_with(b":default-cell-style-name")
-                                            && !value.is_empty()
-                                    })
-                                    .map(|(_, value)| value)
+                                    ns.attribute(&self.xml[tag], TABLENS, "default-cell-style-name")
+                                        .map(|(_, value)| value)
+                                        .filter(|v| !v.is_empty())
                                 })
                         };
                         let old = default(y, x);
                         if old != default(new_y, new_x) {
-                            changes.push((format!("{t}:style-name"), old.map(parts::unescape)));
+                            changes.push((
+                                format!("{t}:style-name"),
+                                old.map(|s| parts::unescape(s.as_bytes())),
+                            ));
                         }
                     }
                     let mut markup = tag.write(&changes, raw.ends_with("/>"), false);
