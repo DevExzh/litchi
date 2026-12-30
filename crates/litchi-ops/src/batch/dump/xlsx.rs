@@ -332,7 +332,7 @@ impl Sheets {
                 next.has_style() == col.has_style()
                     && next.best_fit() == col.best_fit()
                     && next.phonetic() == col.phonetic()
-                    && next.width() == col.width()
+                    && next.own_width() == col.own_width()
                     && next.hidden() == col.hidden()
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
@@ -340,7 +340,7 @@ impl Sheets {
             while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
                 last = next.index();
             }
-            if col.width().is_none()
+            if col.own_width().is_none()
                 && !col.hidden()
                 && !col.collapsed()
                 && col.outline().get() == 0
@@ -351,7 +351,7 @@ impl Sheets {
                 sheet: index,
                 first,
                 last,
-                width: col.width(),
+                width: col.own_width(),
                 level: col.outline().get(),
                 hidden: col.hidden(),
                 collapsed: col.collapsed(),

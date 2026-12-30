@@ -40,6 +40,20 @@ impl Width {
         }
         Self::new(value.min(255.0)).ok()
     }
+
+    /// The width of a column without its own, from the attributes of
+    /// `sheetFormatPr`. A `col` record has to state it: Excel hides the
+    /// columns of a record without a width.
+    pub(crate) fn sheet_default(base: Option<u8>, default: Option<f64>) -> Self {
+        default.and_then(Self::clamped).unwrap_or_else(|| {
+            // Excel adds 5 pixels of padding to the digits, 7 pixels each,
+            // and rounds the sum up to a multiple of 8 pixels.
+            let digits = u32::from(base.unwrap_or(8));
+            let pixels = (digits * 7 + 5).next_multiple_of(8);
+            let width = (f64::from(pixels) / 7.0 * 256.0).floor() / 256.0;
+            Self(width.min(255.0).to_bits())
+        })
+    }
 }
 
 /// Invalid `SpreadsheetML` column width.
@@ -111,6 +125,9 @@ bitflags! {
         const CUSTOM_WIDTH = 1 << 2;
         const PHONETIC = 1 << 3;
         const COLLAPSED = 1 << 4;
+        /// The record only states the standard width that columns without a
+        /// record have too. Set by the reader, never part of [`Props`].
+        const STANDARD_WIDTH = 1 << 5;
     }
 }
 
@@ -214,6 +231,26 @@ impl State {
     }
 }
 
+/// Mark the ranges that only state the standard width of the sheet.
+pub(crate) fn mark_standard_widths(
+    ranges: &mut [Stored],
+    defaults: Option<&crate::layout::Defaults>,
+) {
+    let standard = Width::sheet_default(None, None);
+    let is_standard = |defaults: &crate::layout::Defaults| {
+        defaults.width().is_none() && defaults.base_width() == 8
+    };
+    if !defaults.is_none_or(is_standard) {
+        return;
+    }
+    for range in ranges {
+        let properties = &mut range.properties;
+        if properties.width == Some(standard) && !properties.flags.contains(Flags::CUSTOM_WIDTH) {
+            properties.flags.insert(Flags::STANDARD_WIDTH);
+        }
+    }
+}
+
 /// One disjoint effective `SpreadsheetML` column-property range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stored {
@@ -265,6 +302,18 @@ impl<'a> Column<'a> {
         match self.stored {
             Some(column) => column.properties.flags.contains(Flags::HIDDEN),
             None => false,
+        }
+    }
+
+    /// Width the column has of its own.
+    ///
+    /// `None` also where the record only states the standard width that the
+    /// columns without a record have, which [`Self::width`] returns.
+    #[must_use]
+    pub const fn own_width(self) -> Option<Width> {
+        match self.stored {
+            Some(column) if column.properties.flags.contains(Flags::STANDARD_WIDTH) => None,
+            _ => self.width(),
         }
     }
 

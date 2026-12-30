@@ -171,7 +171,7 @@ fn column_split_preserves_both_sides_and_drops_row_spans() {
         true,
         2,
     );
-    assert!(after.contains(r#"<col max="2" min="1" width="20" hidden="1"/><col min="3" max="3"/><col max="10" min="4" width="20" hidden="1"/>"#),"{after}");
+    assert!(after.contains(r#"<col max="2" min="1" width="20" hidden="1"/><col min="3" max="3" width="9.140625"/><col max="10" min="4" width="20" hidden="1"/>"#),"{after}");
     assert!(!after.contains("spans") && after.contains("E1"));
     let wide = rewrite(
         r#"<cols><col min="1" max="16384" width="14"/></cols><sheetData/>"#,

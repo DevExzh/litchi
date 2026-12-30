@@ -86,6 +86,7 @@ fn scan(
     let objects = change.is_some_and(|(_, objects)| objects);
     let change = change.map(|(c, _)| c);
     let mut pending = change.filter(|_| shift.insert);
+    let mut default_width = crate::column::Width::sheet_default(None, None);
     let mut extent: Option<Rect> = None;
     let mut merge_cuts = Vec::new();
     #[inline(never)]
@@ -232,12 +233,12 @@ fn scan(
                     },
                     "sheetData" if shift.rows => {
                         if let Some(lines) = pending.take() {
-                            edits.insert(start, lines, prefix);
+                            edits.insert(start, lines, prefix, default_width);
                         }
                     },
                     "cols" if !shift.rows => {
                         if let Some(lines) = pending.take() {
-                            edits.insert(start, lines, prefix);
+                            edits.insert(start, lines, prefix, default_width);
                         }
                     },
                     "c" => {
@@ -553,6 +554,12 @@ fn scan(
                 "sheetProtection" if !matches!(attr.value(b"sheet")?, "0" | "false") => {
                     return Err("worksheet protection prevents shifting cells");
                 },
+                "sheetFormatPr" if depth == 1 => {
+                    default_width = crate::column::Width::sheet_default(
+                        attr.value(b"baseColWidth")?.parse().ok(),
+                        attr.value(b"defaultColWidth")?.parse().ok(),
+                    );
+                },
                 "sheetData" => {
                     if std::mem::replace(&mut data, true) || depth != 1 {
                         return Err(INVALID);
@@ -560,7 +567,7 @@ fn scan(
                     if let Some(change) = pending
                         && (!shift.rows || empty)
                     {
-                        let body = body::inserted(change, prefix);
+                        let body = body::inserted(change, prefix, default_width);
                         if shift.rows {
                             edits.push((end - 2..end, format!(">{body}</{prefix}sheetData>")));
                         } else {
@@ -599,7 +606,7 @@ fn scan(
                         if n >= shift.at
                             && let Some(lines) = pending.take()
                         {
-                            edits.insert(start, lines, prefix);
+                            edits.insert(start, lines, prefix, default_width);
                         }
                         match shift.point(n) {
                             None => remove = true,
@@ -678,7 +685,8 @@ fn scan(
                             return Err("cannot split a column with child content");
                         }
                         edits.number(hi.clone(), shift.at - 1);
-                        let mut added = body::inserted(pending.take().ok_or(INVALID)?, prefix);
+                        let mut added =
+                            body::inserted(pending.take().ok_or(INVALID)?, prefix, default_width);
                         if shift.at + 1 < shift.limit() {
                             let offset = |r: std::ops::Range<usize>| r.start - start..r.end - start;
                             let mut right = Edits::default();
@@ -693,7 +701,7 @@ fn scan(
                         if a >= shift.at
                             && let Some(line) = pending.take()
                         {
-                            edits.insert(start, line, prefix);
+                            edits.insert(start, line, prefix, default_width);
                         }
                         if let Some((first, last)) = shift.interval(a, b) {
                             if first >= shift.limit() {
