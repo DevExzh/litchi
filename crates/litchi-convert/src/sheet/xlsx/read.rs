@@ -187,6 +187,7 @@ fn read_workbook(
         formatted: HashMap::new(),
     };
     let source = package.workbook();
+    objects.set_full_calculation_on_load(source.full_calculation_on_load());
     match source.calculation_mode() {
         Ok(Some(mode)) => objects.set_calculation_mode(mode),
         Ok(None) => {},

@@ -541,7 +541,10 @@ impl File {
                         path: None,
                         changed,
                         #[cfg(feature = "ppt")]
-                        warnings: warnings::animations(edit, index, true).collect(),
+                        // PPT removals already published their patch. Text
+                        // edits still keep warnings in the pending run.
+                        warnings: warnings::animations(edit, index, verb != Verb::Remove || !changed)
+                            .collect(),
                         #[cfg(not(feature = "ppt"))]
                         warnings: Box::default(),
                         found: 0,

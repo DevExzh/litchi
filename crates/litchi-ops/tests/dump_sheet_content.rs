@@ -212,3 +212,32 @@ fn merged_cells_are_written_even_from_a_blank_first_cell() {
         }
     }
 }
+
+#[test]
+fn xlsb_warns_once_per_sheet_for_array_and_table_results() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let warnings = messages(&file);
+    for (kind, count) in [("array formula grouping", 2), ("what-if data tables", 1)] {
+        assert_eq!(warnings.iter().filter(|m| m.contains(kind)).count(), count);
+    }
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xlsb)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(
+            replay
+                .file()
+                .get("/sheet[1]/J5")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("9")
+        );
+    }
+}

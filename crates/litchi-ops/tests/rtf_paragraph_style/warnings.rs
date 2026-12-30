@@ -122,7 +122,7 @@ fn an_item_that_fails_at_publication_names_its_skipped_properties() {
 fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
     check(
-        br"{\rtf1\ansi\pard A{\field{\*\fldinst PAGE}{\fldrslt 1}}B\par}",
+        br"{\rtf1\ansi\pard A{\super *{\footnote * Note}}B\par}",
         P,
         align,
         ("TeXt", "new"),

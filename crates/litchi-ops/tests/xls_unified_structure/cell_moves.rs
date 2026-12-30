@@ -353,8 +353,36 @@ fn intact_shared_formulas_rebase_the_mixed_reference() {
         let expression = property(&book, path, "formula").unwrap();
         assert!(expression.contains(reference), "{path} {expression}");
     }
-    let error = source.apply(shift("/Data/B3", "down")).unwrap_err();
-    assert!(error.message().contains("shared formula"));
+    let deleted = source.apply(shift("/Data/B2:B3", "up")).unwrap();
+    let cleared = reopen(deleted.file());
+    for path in ["/Data/B2", "/Data/B3"] {
+        assert!(property(&cleared, path, "formula").is_none());
+    }
+    for (at, direction, first, last) in [
+        ("/Data/B3", "down", ("/Data/B2", "$A2"), ("/Data/B4", "$A3")),
+        ("/Data/A3", "down", ("/Data/B2", "$A2"), ("/Data/B3", "$A4")),
+        ("/Data/B2", "up", ("/Data/B2", "$A3"), ("/Data/B2", "$A3")),
+        ("/Data/A3", "up", ("/Data/B2", "$A2"), ("/Data/B3", "#REF!")),
+    ] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch([shift(at, direction)], mode).unwrap();
+            let book = reopen(commit.file());
+            for (path, reference) in [first, last] {
+                let expression = property(&book, path, "formula").unwrap();
+                assert!(expression.contains(reference), "{path} {expression}");
+            }
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source.to_bytes().unwrap()
+            );
+        }
+    }
 }
 
 fn with_rule(kind: &'static str, target: &str, expression: &str) -> File {
@@ -821,5 +849,57 @@ fn deleting_an_empty_axis_invalidates_position_results_and_replays() {
             restored.package().cell_values().unwrap().workbook_stream()
                 == book.cell_values().unwrap().workbook_stream()
         );
+    }
+}
+
+#[test]
+fn inserting_a_blank_line_preserves_the_shared_members_on_both_sides() {
+    let members =
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    let shared =
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/SharedFormulaTest.xls");
+    for (bytes, kind, index, before, after, expected) in [
+        (shared.as_slice(), "row", 4, "B5", "B6", "A$1*2"),
+        (shared.as_slice(), "column", 4, "E12", "F12", "$A11*2"),
+        (members.as_slice(), "row", 20, "D21", "D22", "ROW()*2"),
+    ] {
+        let book = open_owner(bytes, false);
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/sheet[1]".into());
+        add.kind = Some(kind.into());
+        add.index = Some(index);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let change = book
+                .batch([add.clone()], mode)
+                .unwrap_or_else(|e| panic!("{kind} {index} {}", e.message()));
+            let moved = reopen(change.file());
+            let cell = |at| format!("/sheet[1]/{at}");
+            assert_eq!(text(&moved, &cell(before)), "");
+            assert_eq!(
+                property(&moved, &cell(after), "formula").as_deref(),
+                Some(expected)
+            );
+            if before == "D21" {
+                assert_eq!(text(&moved, "/Sheet1/D20"), "40");
+                assert_eq!(text(&moved, "/Sheet1/D22"), "");
+            }
+            let restored = moved
+                .remove(format!("/sheet[1]/{kind}[{}]", index + 1).as_str())
+                .unwrap();
+            assert_eq!(
+                property(&restored, &cell(before), "formula").as_deref(),
+                Some(expected)
+            );
+            assert_eq!(
+                change
+                    .patch()
+                    .inverse()
+                    .apply(change.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
     }
 }

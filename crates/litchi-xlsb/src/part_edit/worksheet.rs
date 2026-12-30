@@ -173,6 +173,8 @@ pub(crate) struct Unit {
 #[derive(Debug, Clone)]
 pub(crate) struct SheetLayout {
     pub(crate) units: Vec<Unit>,
+    pub(crate) arrays: bool,
+    pub(crate) data_tables: bool,
     /// The offset of `BrtEndSheet`.
     pub(crate) end_sheet: usize,
 }
@@ -226,6 +228,7 @@ impl SheetLayout {
     pub(crate) fn scan_with_limits(data: &[u8], limits: crate::raw::Limits) -> Result<Self> {
         let mut records = Records::new(data, limits);
         let mut after_cells = false;
+        let (mut arrays, mut data_tables) = (false, false);
         let mut units = Vec::new();
         let mut stack: Vec<Kind> = Vec::new();
         let mut open: Option<(Kind, Option<Rank>, usize)> = None;
@@ -235,8 +238,11 @@ impl SheetLayout {
             let end = records.offset();
             let kind = record.kind();
             if !after_cells {
-                if kind == kind::END_SHEET_DATA {
-                    after_cells = true;
+                match kind {
+                    kind::END_SHEET_DATA => after_cells = true,
+                    kind::ARR_FMLA => arrays = true,
+                    kind::TABLE => data_tables = true,
+                    _ => {},
                 }
                 continue;
             }
@@ -266,6 +272,8 @@ impl SheetLayout {
             if kind == kind::END_SHEET {
                 return Ok(Self {
                     units,
+                    arrays,
+                    data_tables,
                     end_sheet: start,
                 });
             }

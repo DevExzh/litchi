@@ -458,3 +458,55 @@ fn libreoffice_background_reopens_with_its_new_picture_or_pattern() {
         same(&result, path, &[&format!("background={expected}")]);
     }
 }
+
+#[test]
+fn slide_fill_creates_only_the_missing_background_and_preserves_other_drawings() {
+    use litchi_ops::props::wire_entries;
+    let visual = "microsoft-office/powerpoint/powerpoint-visual-objects.ppt";
+    for (name, path) in [
+        ("ole/ppt/text-margins.ppt", "/slide[1]"),
+        ("ole/ppt/SampleShow.ppt", "/slide[1]"),
+        (visual, "/slide[5]"),
+    ] {
+        let deck = open(name);
+        assert!(!props(&deck, path).contains_key("background"));
+        same(&deck, path, &["background=none"]);
+        same(&deck, path, &["background=#FFFFFF"]);
+        let before = deck.to_bytes().unwrap();
+        let image = picture_fill();
+        for paint in ["#345678", "pattern:diagCross:#1144CC:#BBBBBB", &image] {
+            let fill = format!("background={paint}");
+            let mut args = [fill.as_str(), "background.alpha=40"];
+            let commit = deck
+                .edit(|tx| tx.set(path, wire_entries(&args[..])))
+                .unwrap();
+            let reopened = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+            let values = props(&reopened, path);
+            assert_eq!(
+                values["background"],
+                if paint == image { "image" } else { paint }
+            );
+            assert_eq!(values["background.alpha"], "40");
+            args.reverse();
+            same(&reopened, path, &args);
+            assert_eq!(deck.text().unwrap(), reopened.text().unwrap());
+            assert_eq!(
+                props(&deck, "/slideMaster[1]"),
+                props(&reopened, "/slideMaster[1]")
+            );
+            if paint == image && path == "/slide[1]" {
+                check_background(&reopened, |_, bytes| assert_eq!(bytes, PNG));
+            }
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&reopened)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+        }
+    }
+}

@@ -234,6 +234,31 @@ fn try_replays(
     false
 }
 
+/// Keep a contiguous optional suffix up to its first refused item. Only
+/// use this when each item commits separately in both modes and cannot
+/// affect the outcome of a preceding command. One trial then gives the
+/// exact boundary even if the history estimate is conservative.
+#[cfg(feature = "ppt")]
+pub(super) fn settle_prefix(
+    format: FileFormat,
+    items: &Items,
+    required: usize,
+    near: bool,
+) -> usize {
+    let end = items.len().min(SemanticLimits::default().max_operations());
+    if !near || end <= required {
+        return end.max(required);
+    }
+    let Ok(blank) = create(format) else {
+        return required;
+    };
+    match replay(&blank, &mut items[..end].iter(), BatchMode::Atomic) {
+        Ok(failed) => failed.first().copied().unwrap_or(end),
+        Err(at) => at.unwrap_or(required),
+    }
+    .max(required)
+}
+
 /// Keep the optional items of the first `kept` ranks.
 pub(super) fn cut(
     items: &mut Items,

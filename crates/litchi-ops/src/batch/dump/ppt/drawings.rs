@@ -321,7 +321,14 @@ impl Drawings {
 
     /// Adds the shapes, their links and then the connectors, as far as a
     /// replay has room for them.
-    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) -> bool {
+    pub(super) fn write(
+        self,
+        out: &mut Out,
+        history: &mut History,
+        losses: &mut Losses,
+        tables: &mut super::tables::Tables,
+    ) -> bool {
+        let mut last_bound = None;
         let mut links = Some(self.links);
         // Later items may refer to those that are left out.
         let mut full = false;
@@ -354,6 +361,18 @@ impl Drawings {
                     break;
                 }
                 for (slide, kind, props) in group {
+                    // Only an emitted endpoint creates a solver rule. An
+                    // omitted target can leave a formerly bound line free.
+                    if kind == "connector"
+                        && tables.has_merged()
+                        && last_bound != Some(slide)
+                        && ["from", "to"]
+                            .into_iter()
+                            .any(|key| props.get(crate::Key::wire(key)).is_some())
+                    {
+                        tables.connected(slide, losses);
+                        last_bound = Some(slide);
+                    }
                     let mut item = BatchItem::new("add");
                     item.parent = Some(format!("/slide[{slide}]").into());
                     item.kind = Some(kind.into());

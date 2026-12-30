@@ -1,8 +1,17 @@
 //! Parts owned by a removed sheet and Excel layout records on surviving sheets.
 
-use super::{HashSet, PackURI, Records, Result, canonical_sheet_removal_target, kind};
+use super::{
+    Error, HashSet, PackURI, Records, Result, Workbook, canonical_sheet_removal_target, kind,
+};
+use crate::package::connections::{self, ParameterType, ParameterValue};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Relationship};
+use std::borrow::Cow;
+
+const TABLE: &str = "application/vnd.ms-excel.table";
+const QUERY: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
+const STRICT_QUERY: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/queryTable";
 
 /// Follow only known edges. The caller checks all incoming relationships
 /// against the complete set before publishing any deletion.
@@ -21,6 +30,12 @@ pub(super) fn collect(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"
         },
         rt::DRAWING | rt::STRICT_DRAWING => ct::OFC_DRAWING,
+        rt::TABLE | rt::STRICT_TABLE => TABLE,
+        QUERY | STRICT_QUERY => {
+            return Err(unsupported(
+                "a standalone query may own a connection. Delete the query in Excel before removing its sheet",
+            ));
+        },
         _ => return Ok(false),
     };
     // An empty, relationship-free drawing is also safe to discard when
@@ -33,15 +48,26 @@ pub(super) fn collect(
         return Ok(false);
     }
     for edge in part.rels().iter().filter(|edge| !edge.is_external()) {
-        if expected != ct::OFC_DRAWING || !matches!(edge.reltype(), rt::CHART | rt::STRICT_CHART) {
+        let uri = canonical_sheet_removal_target(package, edge)?;
+        let child = package.get_part(&uri)?;
+        let known = match (expected, edge.reltype()) {
+            // A ListObject owns its query part. A query linked directly
+            // from a worksheet can also require deleting a connection.
+            (TABLE, QUERY | STRICT_QUERY) => {
+                child.content_type() == "application/vnd.ms-excel.queryTable"
+            },
+            (ct::OFC_DRAWING, rt::CHART | rt::STRICT_CHART) => {
+                child.content_type() == ct::DML_CHART
+            },
+            (ct::OFC_DRAWING | ct::OFC_VML_DRAWING, rt::IMAGE | rt::STRICT_IMAGE) => {
+                child.content_type().starts_with("image/")
+            },
+            _ => false,
+        };
+        if !known || !child.rels().is_empty() {
             return Ok(false);
         }
-        let chart = canonical_sheet_removal_target(package, edge)?;
-        let child = package.get_part(&chart)?;
-        if child.content_type() != ct::DML_CHART || !child.rels().is_empty() {
-            return Ok(false);
-        }
-        removed.insert(chart);
+        removed.insert(uri);
     }
     removed.insert(target);
     Ok(true)
@@ -64,4 +90,146 @@ pub(super) fn layout(records: &mut Records<'_>) -> Result<bool> {
             .next()
             .transpose()?
             .is_some_and(|end| end.kind() == kind::AC_END && end.payload().is_empty()))
+}
+
+/// Excel keeps workbook connections after dropping a query-backed table.
+/// A parameter formula or a surviving calculated column can still use a
+/// deleted sheet or name.
+pub(super) fn check_sources(
+    book: &Workbook,
+    removed: &HashSet<PackURI>,
+    tabs: &[bool],
+) -> Result<HashSet<u32>> {
+    let mut tables = HashSet::new();
+    for table in book.tables() {
+        if *tabs.get(table.sheet_index()).ok_or(Error::InvalidFormat(
+            "table sheet index exceeds the sheet catalog",
+        ))? {
+            tables.insert(table.table_id());
+        }
+    }
+    for part in book.package.iter_parts() {
+        let ty = part.content_type();
+        if ty.eq_ignore_ascii_case(crate::workbook::pivots::CACHE_TYPE) {
+            return Err(unsupported(
+                "a pivot cache may use this sheet. Change its source in Excel before deleting the sheet",
+            ));
+        }
+        if ty.eq_ignore_ascii_case(connections::package::CONNECTIONS_CONTENT_TYPE) {
+            check_connections(book, part.partname())?;
+        }
+        if !ty.eq_ignore_ascii_case(TABLE) || removed.contains(part.partname()) {
+            continue;
+        }
+        for item in Records::new(
+            book.package.get_part(part.partname())?.blob(),
+            book.raw_limits_value(),
+        ) {
+            if matches!(
+                item?.kind(),
+                kind::LIST_CC_FMLA | kind::LIST_TR_FMLA | kind::FRT_BEGIN
+            ) {
+                return Err(unsupported(
+                    "a table formula or extension may use this sheet. Check the table in Excel before deleting the sheet",
+                ));
+            }
+        }
+    }
+    Ok(tables)
+}
+
+fn check_connections(book: &Workbook, uri: &PackURI) -> Result<()> {
+    let sources = book.connections().ok_or_else(|| unsupported(
+        "the workbook cannot resolve its connections. Repair them in Excel before deleting the sheet",
+    ))?;
+    for parameter in sources
+        .connections
+        .iter()
+        .flat_map(|source| &source.parameters)
+    {
+        if !matches!(
+            parameter.parameter_type,
+            ParameterType::Prompt | ParameterType::Value
+        ) || matches!(parameter.value, Some(ParameterValue::CellFormula(_)))
+        {
+            return Err(unsupported(
+                "a connection parameter may read this sheet. Change its source in Excel before deleting the sheet",
+            ));
+        }
+    }
+    let mut records = Records::new(book.package.get_part(uri)?.blob(), book.raw_limits_value());
+    while let Some(item) = records.next() {
+        let kind = item?.kind();
+        if kind == kind::AC_BEGIN && layout(&mut records)? {
+            continue;
+        }
+        if !connections::codec::is_modeled_record(kind) {
+            return Err(unsupported(
+                "a connection extension may use this sheet. Check the connection in Excel before deleting the sheet",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unsupported(reason: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "remove_sheet",
+        reason,
+    )
+}
+
+pub(super) fn check_xml<'a>(
+    book: &Workbook,
+    tables: &HashSet<u32>,
+    content_type: &str,
+    bytes: &'a [u8],
+) -> Result<Cow<'a, [u8]>> {
+    let xml = xml_for_scan(bytes)?;
+    if !tables.is_empty()
+        && ["chart", "drawing", "controlproperties"]
+            .iter()
+            .any(|kind| content_type.contains(kind))
+        && xml.contains(&b'[')
+        && book.tables().iter().any(|table| {
+            tables.contains(&table.table_id())
+                && crate::sheet::settings::names_table(&xml, table.display_name())
+        })
+    {
+        return Err(unsupported(
+            "an XML part refers to a column of the table. Redirect the reference before deleting the sheet",
+        ));
+    }
+    Ok(xml)
+}
+
+/// Excel can store a Power Query DataMashup as UTF-16 custom XML. Only
+/// the dependency scan needs UTF-8. The package keeps the original bytes.
+fn xml_for_scan(data: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let units = match data {
+        [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..] => rest,
+        _ => return Ok(Cow::Borrowed(data)),
+    };
+    let (pairs, tail) = units.as_chunks::<2>();
+    if !tail.is_empty() {
+        return Err(Error::Encoding("truncated UTF-16 XML"));
+    }
+    let mut text = String::new();
+    text.try_reserve_exact(pairs.len().saturating_mul(3))
+        .map_err(|source| Error::Allocation {
+            resource: "XLSB sheet reference XML",
+            source,
+        })?;
+    let words = pairs.iter().map(|&bytes| {
+        if data[0] == 0xff {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        }
+    });
+    for ch in char::decode_utf16(words) {
+        text.push(ch.map_err(|_error| Error::Encoding("invalid UTF-16 XML"))?);
+    }
+    Ok(Cow::Owned(text.into_bytes()))
 }
