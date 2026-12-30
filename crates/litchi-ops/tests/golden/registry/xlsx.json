@@ -583,20 +583,20 @@
             "hidden",
             "veryHidden"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "freeze": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "zoom": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -610,14 +610,14 @@
         },
         "protect": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "printArea": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -631,14 +631,14 @@
         "header": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "footer": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -648,7 +648,7 @@
             "portrait",
             "landscape"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -725,43 +725,43 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "gridlines": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "headings": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "protection.formatCells": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "protection.insertRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "protection.sort": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "protection.autoFilter": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -771,7 +771,7 @@
             "min": 0.0,
             "max": 48.99999999999999
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -781,7 +781,7 @@
             "min": 0.0,
             "max": 48.99999999999999
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -791,7 +791,7 @@
             "min": 0.0,
             "max": 48.99999999999999
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -801,7 +801,7 @@
             "min": 0.0,
             "max": 48.99999999999999
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -811,7 +811,7 @@
             "min": 0.0,
             "max": 48.99999999999999
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -821,19 +821,19 @@
             "min": 0.0,
             "max": 48.99999999999999
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "printTitleRows": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "printTitleCols": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -841,6 +841,26 @@
           "type": "bool",
           "add": false,
           "set": true,
+          "get": false
+        },
+        "position": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "ifExists": {
+          "type": "enum",
+          "values": [
+            "error",
+            "skip"
+          ],
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -7344,15 +7364,6 @@
       "code": "unsupported_type",
       "followUp": "XLSX non-worksheet tab removal",
       "reason": "Chart, macro and dialog tabs cannot be removed as worksheets, so delete those tabs in Excel."
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "sheet",
-      "context": "officecli-sheet-input-conventions",
-      "code": "unsupported_property",
-      "followUp": "XLSX sheet creation property and replay conventions",
-      "reason": "Sheet creation cannot apply ifExists, so check existing names before adding a sheet."
     },
     {
       "subject": "view",

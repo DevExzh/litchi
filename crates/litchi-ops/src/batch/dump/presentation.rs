@@ -85,7 +85,17 @@ struct Written {
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     #[cfg(feature = "pptx")]
-    return additions::settle(out, root, format);
+    {
+        additions::settle(out, root, format)?;
+        if root
+            .as_pptx()
+            .is_some_and(|node| node.has_design_drawings())
+        {
+            warn(out,format,None,
+                "dump omits drawings on slide masters and layouts because replay uses the destination templates".into());
+        }
+        Ok(())
+    }
     #[cfg(not(feature = "pptx"))]
     slides(out, root, format, &Choice::default())
 }

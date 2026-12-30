@@ -154,7 +154,7 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         },
         #[cfg(feature = "xls")]
         FileFormat::Xls => {
-            let (history, book) = super::replay_cost::estimate(&out.items, 0);
+            let (history, book) = super::replay_cost::estimate(&out.items, 0, false);
             history
                 .saturating_add(book.saturating_mul(2))
                 .saturating_add(reserve)

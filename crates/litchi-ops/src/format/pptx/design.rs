@@ -1,0 +1,118 @@
+//! Resolve a drawing owner once and use it for relationships, native edits and paths.
+use super::Pptx;
+use super::node::{Item, TreeContainer};
+use super::stacking::{numbered, push};
+use super::structure::error;
+use crate::{Code, Result};
+use litchi_core::{Position, selector::Path};
+use litchi_pptx::shape::owned::Scene;
+
+impl TreeContainer {
+    pub(super) fn drawing_parent(item: &Item) -> Result<Self> {
+        match item {
+            Item::Slide(s) => Ok(Self::Slide(s.position)),
+            Item::Master(m) => Ok(Self::Master(m.position)),
+            Item::Layout(l) => Ok(Self::Layout {
+                master: l.master,
+                position: l.position,
+            }),
+            _ => Err(error(
+                Code::UnsupportedType,
+                "drawings require a slide, group, master or layout parent",
+            )),
+        }
+    }
+
+    pub(super) fn scene(self, file: &Pptx) -> Result<Scene> {
+        match self {
+            Self::Slide(s) => file.slide_scene(s as usize)?,
+            Self::Master(m) => file.master_scene(m as usize)?,
+            Self::Layout { master, position } => {
+                file.layout_scene(master as usize, position as usize)?
+            },
+            Self::Notes(_) => None,
+        }
+        .ok_or_else(|| error(Code::PathNotFound, "the drawing parent is missing"))
+    }
+
+    pub(super) fn select(self, edit: &mut litchi_pptx::opened::Edit) -> Result<usize> {
+        let (master, layout) = match self {
+            Self::Slide(s) => return Ok(s as usize),
+            Self::Master(m) => (m, None),
+            Self::Layout { master, position } => (master, Some(Position::new(position as usize))),
+            Self::Notes(_) => {
+                return Err(error(
+                    Code::UnsupportedType,
+                    "drawings cannot be added to speaker notes",
+                ));
+            },
+        };
+        Ok(edit.master_drawings(Position::new(master as usize), layout)?)
+    }
+
+    pub(super) fn path(self) -> Result<Path<'static>> {
+        let path = match self {
+            Self::Slide(s) => Path::from_steps([numbered("slide", s as usize)]),
+            Self::Master(m) => Path::from_steps([numbered("slidemaster", m as usize)]),
+            Self::Layout { master, position } => Path::from_steps([
+                numbered("slidemaster", master as usize),
+                numbered("slidelayout", position as usize),
+            ]),
+            Self::Notes(_) => {
+                return Err(error(Code::UnsupportedType, "expected a drawing parent"));
+            },
+        };
+        Ok(path)
+    }
+
+    pub(super) fn drawing(self, kind: &'static str, n: Position) -> Result<Path<'static>> {
+        let mut path = self.path()?;
+        push(&mut path, numbered(kind, n.get()))?;
+        Ok(path)
+    }
+}
+
+impl super::Node<'_> {
+    /// Replay creates the destination's masters and layouts. Look only for
+    /// drawings beyond the placeholder shapes, without building any scenes.
+    pub(crate) fn has_design_drawings(&self) -> bool {
+        use litchi_opc::constants::content_type::{PML_SLIDE_LAYOUT, PML_SLIDE_MASTER};
+        let design = |ty: &str| matches!(ty, PML_SLIDE_MASTER | PML_SLIDE_LAYOUT);
+        fn extra(xml: &[u8]) -> bool {
+            use memchr::memmem::{find, find_iter};
+            if [
+                b"nvPicPr".as_slice(),
+                b"nvCxnSpPr",
+                b"nvGraphicFramePr",
+                b"grpSp>",
+            ]
+            .iter()
+            .any(|tag| find(xml, tag).is_some())
+            {
+                return true;
+            }
+            let mut tags = find_iter(xml, b"nvSpPr");
+            while let Some(start) = tags.next() {
+                let Some(end) = tags.next() else {
+                    return true;
+                };
+                let body = &xml[start..end];
+                if find(body, b":ph").is_none() && find(body, b"<ph").is_none() {
+                    return true;
+                }
+            }
+            false
+        }
+        match &self.file().0.owner {
+            super::PptxOwner::Eager(pkg) => pkg.opc().is_ok_and(|pkg| {
+                pkg.iter_parts().any(|p| {
+                    design(p.content_type())
+                        && pkg.get_part(p.partname()).is_ok_and(|p| extra(p.blob()))
+                })
+            }),
+            super::PptxOwner::Source(p) => p.source_backed_package().iter_parts().any(|p| {
+                design(p.content_type()) && p.data().is_ok_and(|data| extra(data.as_bytes()))
+            }),
+        }
+    }
+}
