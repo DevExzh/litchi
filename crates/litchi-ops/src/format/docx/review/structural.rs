@@ -330,7 +330,7 @@ pub(super) fn apply(
     formats: &HashSet<usize>,
     accept: bool,
     mut edits: Edits,
-    budget: usize,
+    trial: &mut super::bulk::Trial,
 ) -> Result<Arc<Vec<u8>>> {
     if selected.is_empty() {
         return Ok(Arc::clone(xml));
@@ -364,7 +364,7 @@ pub(super) fn apply(
                 let para = index.parent(properties, "p", revision)?;
                 drops.push(node.range());
                 if accept == (revision == R::ParagraphMarkDelete) {
-                    merges.push((index.elements[para].start, revision, 0));
+                    merges.push((index.elements[para].start, revision, node.start));
                 }
             },
             R::RowInsert | R::RowDelete => {
@@ -527,11 +527,11 @@ pub(super) fn apply(
         }
     }
     let merged = surviving_paragraphs(merges, &edits);
-    let updated = splice(xml, edits, budget)?;
+    let updated = splice(xml, edits, trial.budget)?;
     if merged.is_empty() {
         Ok(updated)
     } else {
-        merge_paragraphs(&updated, &merged, budget)
+        merge_paragraphs(&updated, &merged, trial)
     }
 }
 
