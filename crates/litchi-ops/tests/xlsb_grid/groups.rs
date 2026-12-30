@@ -175,13 +175,22 @@ fn what_if_inputs_require_exact_outputs_and_keep_the_table() {
             }
         }
     }
-    let err = file
-        .set(
-            "/Sheet1/J4:J7",
-            props! {Key::wire("formula")=>"TABLE(,XFE1)"},
-        )
-        .unwrap_err();
-    assert_eq!(err.code(), Code::InvalidValue);
+    for value in ["TABLE(,XFE1)", "TABLE(,)", "TABLE(2,H5)"] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Sheet1/J4:J7".into());
+        item.props = Some(
+            Props::from_props(props! {Key::wire("FoRmUlA")=>value,Key::wire("bold")=>true})
+                .unwrap(),
+        );
+        let err = file.apply_with(item.clone(), &warn).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("FoRmUlA"));
+        let batch = file
+            .batch_with([item], &warn.mode(BatchMode::BestEffort))
+            .unwrap();
+        assert!(matches!(&batch.value()[0],ItemResult::Failed(e) if e.code()==Code::InvalidValue));
+        assert_eq!(batch.file().to_bytes().unwrap(), OWNERS);
+    }
 }
 
 #[test]

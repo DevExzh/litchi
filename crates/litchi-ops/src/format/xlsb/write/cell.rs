@@ -604,7 +604,7 @@ pub(super) fn assignment_error(error: litchi_xlsb::package::PackageError, key: &
 
 /// Excel displays the two input addresses as TABLE(row, column). This
 /// expression belongs to one output range, even for a single result.
-pub(super) fn table_arguments(text: &str) -> Option<&str> {
+pub(crate) fn table_arguments(text: &str) -> Option<&str> {
     let text = text.strip_prefix('=').unwrap_or(text).trim();
     if !text.get(..5)?.eq_ignore_ascii_case("TABLE") {
         return None;

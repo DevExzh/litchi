@@ -12,6 +12,7 @@ mod date;
 use crate::format::workbook::date::DateFormat;
 
 use cell::admit_cell_properties;
+pub(crate) use cell::table_arguments;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Write};
 use std::mem::size_of;
@@ -1385,7 +1386,7 @@ fn set_cells_with_limits(
     let inputs = assignments
         .formula
         .as_deref()
-        .and_then(cell::table_arguments)
+        .and_then(table_arguments)
         .map(cell::table_inputs)
         .transpose()?;
     if inputs.is_some() {

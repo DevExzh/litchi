@@ -225,7 +225,7 @@ impl Draft {
         // BrtTable stores the single input in the first slot for either orientation.
         let inputs = match (flags & 3, row, column) {
             (0, None, Some(input)) | (1, Some(input), None) => [Some(input), None],
-            (2 | 3, Some(r), Some(c)) => [Some(r), Some(c)],
+            (2 | 3, Some(r), Some(c)) if r != c => [Some(r), Some(c)],
             _ => {
                 return Err(unsupported(
                     "keep the row and column inputs of the existing what-if table",
