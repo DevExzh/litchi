@@ -1977,8 +1977,8 @@ const MALFORMED: &[(&str, Code, &str)] = &[
     ),
     (
         r#"{"command":"add","from":"/body/p[1]"}"#,
-        Code::UnsupportedCapability,
-        "add-from copying is not integrated",
+        Code::MissingArgument,
+        "add requires parent or path",
     ),
     (
         r#"{"command":"add","parent":"/body","type":"paragraph","index":0,"after":"/body/p[1]"}"#,

@@ -11,6 +11,34 @@ use super::{
 use std::ops::Range;
 
 impl Snapshot {
+    /// Resolve both ends of a copy in the original main story. The returned
+    /// position counts direct children of the copied kind before insertion.
+    ///
+    /// # Errors
+    /// Refuses a missing element, incompatible parent or split field.
+    pub fn copy_slot(
+        &self,
+        path: &ElementPath,
+        parent: &ElementPath,
+        anchor: super::ElementAnchor,
+    ) -> Result<(Range<usize>, usize, Position)> {
+        let (_, step) = path.split_last().ok_or_else(not_found)?;
+        let range = self.element_range(path)?;
+        let (children, local) = container_children(self, parent)?;
+        if !step.fits(local) {
+            return Err(not_found());
+        }
+        let child = super::child_index(&children, local, anchor)?;
+        let offset = children.insertion_offset(child).ok_or_else(not_found)?;
+        self.check_field_boundary(step.position(), range.start)?;
+        self.check_field_boundary(step.position(), offset)?;
+        Ok((
+            range,
+            offset,
+            Position::new(children.count_before(step.local(), child)),
+        ))
+    }
+
     /// The exact source range of a movable paragraph, or of one addressable
     /// run in it. The run position counts visible runs across inline wrappers.
     ///

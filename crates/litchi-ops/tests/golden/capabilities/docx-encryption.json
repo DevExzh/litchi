@@ -12232,10 +12232,10 @@
       "subject": "operation",
       "verb": "batch",
       "element": "document",
-      "context": "add-from",
+      "context": "add-from-related-content",
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
-      "reason": "A batch cannot copy a DOCX element with from, so add a new element with explicit properties."
+      "reason": "Copy drawings, ranges, notes, revisions and vertically merged rows in Word. Copy other rows within their table and blocks into the body."
     },
     {
       "subject": "view",

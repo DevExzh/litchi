@@ -1,6 +1,7 @@
 //! Structural verbs over the main story. Direct body edits use the leaf
 //! transaction. Nested edits use physical paths or parser-proven fragments.
 
+mod copy;
 mod fragments;
 mod overrides;
 
@@ -107,7 +108,7 @@ impl Docx {
         node: NewNode<'n>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
-        let result = self.add_inner(parent, node, false, limits.max_snapshot_bytes());
+        let result = self.add_inner(parent, node, false, limits);
         self.owner().finish(result)
     }
 
@@ -118,7 +119,7 @@ impl Docx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         self.owner()
-            .finish(self.add_inner(parent, node, true, limits.max_snapshot_bytes()))
+            .finish(self.add_inner(parent, node, true, limits))
     }
 
     fn add_inner<'p, 'n>(
@@ -126,13 +127,17 @@ impl Docx {
         parent: PathArg<'p>,
         node: NewNode<'n>,
         command_text: bool,
-        snapshot_budget: usize,
+        limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
+        let snapshot_budget = limits.max_snapshot_bytes();
         // Security and retention policy are checked before any property
         // conversion or source read.  Dropping this editor rolls back every
         // admission failure below.
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let parent = resolve_path(self, &parent)?;
+        if let Some(source) = node.copy_source() {
+            return self.copy_element(editor, &parent, source, &node, command_text, limits);
+        }
         if crate::format::chart::series_kind(node.kind_name()) {
             return self.add_series(editor, &parent, &node);
         }

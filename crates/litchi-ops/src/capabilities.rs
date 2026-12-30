@@ -2301,8 +2301,8 @@ static DOCX_BATCH_GAPS: [GapSpec; 3] = [
         "Only version 2 dump metadata is accepted, so use a version 2 dump or omit the metadata item.",
     ),
     batch_gap(
-        "add-from",
-        "A batch cannot copy a DOCX element with from, so add a new element with explicit properties.",
+        "add-from-related-content",
+        "Copy drawings, ranges, notes, revisions and vertically merged rows in Word. Copy other rows within their table and blocks into the body.",
     ),
 ];
 #[cfg(feature = "docx")]

@@ -128,3 +128,123 @@ fn move_rejects_conflicting_spellings_even_in_warning_mode() {
         );
     }
 }
+
+#[test]
+fn copies_follow_prior_edits_and_update_only_their_new_elements() {
+    let payload = r#"[
+        {"command":"set","path":"/body/p[2]/r[1]","props":{"bold":true}},
+        {"command":"add","parent":"/body","from":"/body/p[2]","before":"/body/p[1]","props":{"align":"center"}},
+        {"command":"add","parent":"/body/p[1]","from":"/body/p[1]/r[1]","index":0,"props":{"text":"start","NoSuchKey":true}},
+        {"command":"add","parent":"/body","from":"/body/p[1]","props":{"align":"center"}}
+    ]"#;
+    for eager in [true, false] {
+        let file = open(eager);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let commit = file.batch_with(items(payload), &opts).unwrap();
+            for (result, path) in
+                commit.value()[1..]
+                    .iter()
+                    .zip(["/body/p[1]", "/body/p[1]/r[1]", "/body/p[4]"])
+            {
+                assert!(applied(result).changed);
+                assert_eq!(applied(result).path.as_deref().unwrap().to_string(), path);
+            }
+            assert_eq!(
+                applied(&commit.value()[2]).warnings[0].property_wire(),
+                Some("NoSuchKey")
+            );
+            let updated = commit.file();
+            assert_eq!(text(updated), "start");
+            assert_eq!(content(updated, "/body/p[4]"), "startsecond");
+            assert_eq!(content(updated, "/body/p[3]"), "second");
+            assert_eq!(
+                layout_value(updated, "/body/p[1]/r[1]", "bold").as_deref(),
+                Some("true")
+            );
+            assert_eq!(layout_value(updated, "/body/p[3]", "align"), None);
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(updated)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn word_table_copies_have_independent_paragraph_ids() {
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.docx");
+    let file = litchi_ops::open_bytes(bytes.as_slice()).unwrap();
+    let input = items(
+        r#"[
+        {"command":"add","parent":"/body","from":"/body/tbl[1]"},
+        {"command":"add","parent":"/body/tbl[2]","from":"/body/tbl[2]/tr[1]","index":0}
+    ]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch(&input, mode).unwrap();
+        assert!(commit.value().iter().all(|r| applied(r).changed));
+        let file = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        for row in [
+            "/body/tbl[1]/tr[1]",
+            "/body/tbl[2]/tr[1]",
+            "/body/tbl[2]/tr[2]",
+        ] {
+            assert_eq!(content(&file, &format!("{row}/tc[1]/p[1]")), "Item");
+        }
+        let xml = super::main_document_xml(&file);
+        let mut ids = std::collections::HashSet::new();
+        for attr in xml.split("w14:paraId=\"").skip(1) {
+            assert!(
+                ids.insert(&attr[..8]),
+                "duplicate identifier {}",
+                &attr[..8]
+            );
+        }
+        assert!(
+            ids.len()
+                > super::main_document_xml(&litchi_ops::open_bytes(bytes.as_slice()).unwrap())
+                    .matches("w14:paraId=")
+                    .count()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes.as_slice()
+        );
+    }
+}
+
+#[test]
+fn failed_control_copy_does_not_consume_an_identifier() {
+    let file = open(false);
+    let input = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"sdt","props":{"text":"original"}},
+        {"command":"add","parent":"/body","from":"/body/sdt[1]","props":{"lock":"garbage"}},
+        {"command":"add","parent":"/body","from":"/body/sdt[1]","props":{"text":"copy"}},
+        {"command":"add","parent":"/body","type":"sdt","props":{"text":"last"}}
+    ]"#,
+    );
+    let commit = file.batch(&input, BatchMode::BestEffort).unwrap();
+    failed(&commit.value()[1], 1, Code::InvalidValue);
+    let result = commit.file();
+    for (index, expected) in [(1, "original"), (2, "copy"), (3, "last")] {
+        assert_eq!(
+            content(result, &format!("/body/sdt[@sdtId={index}]")),
+            expected
+        );
+    }
+}

@@ -173,7 +173,7 @@
     {"id": "delta-formula-contract", "keys": ["corpus:D8"], "disposition": "wontfix", "reason": "OfficeCLI's documented `formula` contract: no leading `=`"},
     {"id": "upstream-script-errors", "keys": ["corpus:U1", "corpus:U2"], "disposition": "out-of-scope", "reason": "errors in the upstream example scripts that OfficeCLI refuses too"},
     {"id": "harness-environment", "keys": ["corpus:H1"], "disposition": "out-of-scope", "reason": "the harness replays the scripts with the Python standard library only"},
-    {"id": "element-copy", "keys": ["corpus:G2"], "disposition": "deferred", "reason": "PPTX slides and top-level drawings support `add --from`. DOCX and XLSX copies remain deferred."},
+    {"id": "element-copy", "keys": ["corpus:G2"], "disposition": "deferred", "reason": "DOCX body paragraphs, tables and block controls, runs and rows support `add --from`, as do PPTX slides and top-level drawings. DOCX drawings, annotations and XLSX copies remain deferred."},
     {"id": "tracked-removal", "keys": ["corpus:G4"], "disposition": "deferred", "reason": "In DOCX, tracked removal is limited to body paragraphs and their runs."},
     {"id": "docx-level-direction", "keys": ["corpus:docx|set|level|warned|direction"], "disposition": "deferred-P1", "reason": "You can specify direction when adding a list level, but you cannot set it on an existing level."},
     {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include tracked table edits and formatting changes, run layout and cell merges that would remove other cells."},
