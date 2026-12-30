@@ -2182,7 +2182,7 @@ static XLSX_WRITE_GAPS: [GapSpec; 7] = [
         },
         code: Code::UnsupportedProperty,
         follow_up: "XLSX fill replacements that remove extended colors or stops",
-        reason: "A color or stop has extension data. Keep the fill kind and gradient stop positions when changing colors.",
+        reason: "If a fill color or gradient stop has extension data, keep the fill type and stop positions when changing colors.",
     },
     GapSpec {
         subject: Subject::Operation {
