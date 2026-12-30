@@ -259,8 +259,8 @@ impl<'a> Parser<'a> {
     /// Expects `self.pos` at the zone control word and consumes tokens through
     /// the group's closing brace. Math run text is stored in the typed zone
     /// tree only and never enters the body story (like field results).
-    pub(super) fn parse_math_zone_destination(&mut self, display: bool) -> crate::Result<()> {
-        self.read_equation(display, None)
+    pub(super) fn parse_math_zone_destination(&mut self) -> crate::Result<()> {
+        self.read_equation(None)
     }
 
     fn decode_zone(

@@ -16,10 +16,8 @@ impl Parser<'_> {
 
     pub(in super::super) fn is_story_math(&self) -> bool {
         matches!(
-            self.tokens.get(self.pos + 1),
-            Some(Token::Control(
-                ControlWord::MathZoneInline | ControlWord::MathZoneDisplay
-            ))
+            self.nested_control_word(),
+            Some(ControlWord::MathZoneInline | ControlWord::MathZoneDisplay)
         )
     }
 
@@ -27,18 +25,24 @@ impl Parser<'_> {
     /// writer's body event stream, including those in a shape's text.
     pub(in super::super) fn parse_story_math(&mut self, offset: usize) -> crate::Result<()> {
         self.pos += 1;
-        let display = matches!(
-            self.tokens.get(self.pos),
-            Some(Token::Control(ControlWord::MathZoneDisplay))
-        );
-        self.read_equation(display, Some(offset))
+        self.read_equation(Some(offset))
     }
 
-    pub(super) fn read_equation(
+    pub(in super::super) fn field_math(
         &mut self,
-        display: bool,
-        story: Option<usize>,
+        offset: usize,
+        deleted: bool,
     ) -> crate::Result<()> {
+        let saved = self.current_state()?.revision_type;
+        if deleted {
+            self.current_state_mut()?.revision_type = Some(crate::RevisionType::Deletion);
+        }
+        self.parse_story_math(offset)?;
+        self.current_state_mut()?.revision_type = saved;
+        Ok(())
+    }
+
+    pub(super) fn read_equation(&mut self, story: Option<usize>) -> crate::Result<()> {
         let start = self.pos;
         // A math group may contain destinations we intentionally skip,
         // including the fallback picture. Never hide protection in them.
@@ -75,6 +79,16 @@ impl Parser<'_> {
             base_size,
             ..Equation::default()
         });
+        if matches!(
+            self.tokens.get(start),
+            Some(Token::Control(ControlWord::IgnorableDestination))
+        ) {
+            self.pos += 1;
+        }
+        let display = matches!(
+            self.tokens.get(self.pos),
+            Some(Token::Control(ControlWord::MathZoneDisplay))
+        );
         let zone = match self.decode_zone(display, story.unwrap_or(self.body_text_len)) {
             Ok(zone) => zone,
             Err(

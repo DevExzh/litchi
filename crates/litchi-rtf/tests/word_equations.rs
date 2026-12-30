@@ -255,3 +255,31 @@ fn word_math_preserves_alphabets_and_relative_size() {
     let xml = file.equation_omml(4, 4096).unwrap();
     assert_eq!(xml.matches("<w:sz ").count(), 2);
 }
+
+#[test]
+fn math_in_field_results_is_separate_from_the_label() {
+    for code in ["REF mark", r#"HYPERLINK "https://example.org""#] {
+        let source = format!(
+            r"{{\rtf1 A{{\field{{\*\fldinst {code}}}{{\fldrslt lead {{\mmath{{\*\moMath{{\mr q}}}}}} trail}}}}B}}"
+        );
+        let file = Package::parse(&source).unwrap();
+        assert_eq!(file.equation_count(), 1);
+        assert_eq!(file.fields()[0].result, "lead  trail");
+        assert!(
+            file.equation_omml(0, 4096)
+                .unwrap()
+                .contains("<m:t>q</m:t>")
+        );
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+    }
+}
+
+#[test]
+fn deleted_field_math_stays_in_the_file_only() {
+    let source = r"{\rtf1{\field{\*\fldinst REF mark}{\fldrslt A{\deleted{\mmath{\mr gone}}}{\*\moMath{\mr yes}}B}}}";
+    let file = Package::parse(source).unwrap();
+    assert_eq!(file.equation_count(), 1);
+    assert!(file.equation_omml(0, 4096).unwrap().contains(">yes<"));
+    assert_eq!(file.fields()[0].result, "AB");
+    assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+}
