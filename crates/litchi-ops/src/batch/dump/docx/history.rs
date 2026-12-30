@@ -8,7 +8,7 @@
 //! once in the mode concerned.
 use super::super::{BatchItem, trial};
 use super::Selection;
-use crate::batch::execute::{BatchOp, Verb, admit};
+use crate::batch::execute::{BatchOp, Verb, admit, shared_appends};
 use crate::batch::{BatchMode, ItemResult};
 use crate::format::docx::append::{Item, cell::Cell};
 use crate::transaction::SemanticLimits;
@@ -151,8 +151,9 @@ pub(in crate::batch::dump) fn metadata_near(items: &[BatchItem<'static>], reserv
         return false;
     }
     let steps = steps(items);
-    let (_, separate) = separate(&steps);
-    separate.max(atomic(&steps)).saturating_add(overhead) > limit
+    let (_, alone) = separate(&steps);
+    atomic(&steps).saturating_add(overhead) > limit
+        || (alone.saturating_add(overhead) > limit && !shared_appends(items))
 }
 
 /// Charge the ordinary commands once. Commit each optional table only if
@@ -442,8 +443,9 @@ pub(super) fn fits_with_optional(
         atomic: together.saturating_add(extra) > limit,
         best_effort: alone.saturating_add(extra) > limit
             && least_separate(&steps) <= limit
-            && (together.saturating_add(extra) > limit
-                || !crate::batch::execute::one_append_group(&items[..ordinary])),
+            // If both writers take the same steps, the atomic bound
+            // (or its trial when uncertain) already answers for both.
+            && !shared_appends(&items[..ordinary]),
     };
     if !near.atomic && !near.best_effort {
         return true;
@@ -529,7 +531,9 @@ pub(super) fn frames_fit(items: &[BatchItem<'static>], ordinary: usize, stories:
     let (main, alone) = separate(&steps);
     let extra = import(main, items.len() - ordinary, stories);
     let together = atomic(&steps);
-    if alone.saturating_add(extra) <= limit && together.saturating_add(extra) <= limit {
+    if together.saturating_add(extra) <= limit
+        && (alone.saturating_add(extra) <= limit || shared_appends(&items[..ordinary]))
+    {
         return true;
     }
     if least_separate(&steps) > limit || trial::far(alone, limit) {

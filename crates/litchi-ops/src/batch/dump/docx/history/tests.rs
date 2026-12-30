@@ -136,6 +136,9 @@ fn check(items: &[BatchItem<'_>], what: &str) -> [usize; 6] {
     let (upper, least) = (atomic(&steps), least_separate(&steps));
     let ceiling = ceiling(items, items.len(), 0) - import(0, 0, 0);
     assert!(together <= upper, "{what}: atomic {together} > {upper}");
+    if shared_appends(items) {
+        assert!(alone <= upper, "{what}: grouped {alone} > {upper}");
+    }
     assert!(together <= alone, "{what}: {together} > {alone}");
     assert!(alone <= each, "{what}: separate {alone} > {each}");
     assert!(each <= ceiling, "{what}: ceiling {each} > {ceiling}");
@@ -330,4 +333,45 @@ fn one_frame_beside_plain_paragraphs_needs_no_trial() {
             .count(),
         1
     );
+}
+
+#[test]
+fn tables_between_paragraph_groups_leave_room_for_a_header_and_title() {
+    let mut commands = Vec::new();
+    for _ in 0..6 {
+        for _ in 0..40 {
+            commands.push(json!({"command":"add","parent":"/body","type":"paragraph",
+                "props":{"text":"word ".repeat(1000)}}));
+        }
+        commands.push(json!({"command":"add","parent":"/body","type":"table",
+            "props":{"rows":2,"cols":2,"data":"a,b;c,d"}}));
+    }
+    commands.push(json!({"command":"add","parent":"/","type":"header","props":{"text":"Report"}}));
+    let file = crate::create(FileFormat::Docx)
+        .unwrap()
+        .batch(&parse(&commands), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let titled = file
+        .set("/", crate::Props::from_wire([("title", "Report")]))
+        .unwrap();
+    for (source, title) in [(&file, false), (&titled, true)] {
+        REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert_eq!(REPLAYS.get(), 0);
+        let items = dump.items();
+        assert_eq!(items.last().unwrap().kind.as_deref(), Some("wordStories"));
+        assert_eq!(items.iter().filter(|i| is(i, &["table"])).count(), 6);
+        assert_eq!(
+            items.iter().any(|i| i.path.as_deref() == Some("/metadata")),
+            title
+        );
+        let ordinary = &items[..items.len() - 1 - usize::from(title)];
+        assert!(shared_appends(ordinary));
+        let [atomic, _, _, best, ..] = check(ordinary, "report");
+        assert_eq!(atomic, best);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            assert!(spent(items, mode) <= super::atomic(&steps(items)));
+        }
+    }
 }

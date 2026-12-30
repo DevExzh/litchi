@@ -163,13 +163,42 @@ pub(in crate::batch) fn replay_append(item: &BatchItem<'_>) -> bool {
         })
 }
 
-/// A dump consisting of a single bounded append run uses the same
-/// native writer in either mode.
-pub(in crate::batch) fn one_append_group(items: &[BatchItem<'_>]) -> bool {
-    let mut budget = crate::transaction::SemanticLimits::default().max_staged_bytes();
-    matches!(items, [meta, rest @ ..] if meta.dump_version == Some(2)
-        && rest.len() >= 2
-        && rest.iter().all(|i| replay_append(i) && super::buffer::fits(i, &mut budget)))
+/// Whether both modes can use the same append groups. Tables and styles
+/// finish a group in either mode. Atomic replay can also combine several
+/// runs at one cell paragraph, so keep those on the separate estimate.
+pub(in crate::batch) fn shared_appends(items: &[BatchItem<'_>]) -> bool {
+    let Some((meta, rest)) = items.split_first() else {
+        return false;
+    };
+    if meta.dump_version != Some(2) {
+        return false;
+    }
+    let limit = crate::transaction::SemanticLimits::default().max_staged_bytes();
+    let mut budget = limit;
+    let mut previous = None;
+    for item in rest {
+        if replay_append(item) {
+            if !super::buffer::fits(item, &mut budget) {
+                return false;
+            }
+        } else {
+            match (
+                item.command.as_str(),
+                item.kind.as_deref(),
+                item.parent.as_deref(),
+            ) {
+                ("add", Some("table"), Some("/body"))
+                | ("add", Some("style"), Some("/styles"))
+                | ("import", Some("wordStories"), _) => {},
+                ("add", Some("run"), Some(p))
+                    if p.starts_with("/body/tbl[") && Some(p) != previous => {},
+                _ => return false,
+            }
+            budget = limit;
+        }
+        previous = item.parent.as_deref();
+    }
+    true
 }
 
 pub(super) fn independent(item: &BatchItem<'_>, verb: Verb) -> bool {

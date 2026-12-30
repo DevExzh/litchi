@@ -25,7 +25,7 @@ mod doc;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "docx")]
-pub(super) use docx::{one_append_group, permits_stories, replay_append};
+pub(super) use docx::{permits_stories, replay_append, shared_appends};
 #[cfg(feature = "ppt")]
 mod ppt;
 #[cfg(feature = "doc")]
