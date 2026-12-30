@@ -159,9 +159,10 @@ In PPT, `border.*` can restyle existing divider lines only.
 Position the table with `x` and `y`. Set `colWidths=2in,1in` and
 `rowHeights=40pt,48pt` for individual sizes, or `rowHeight=40pt` for
 equal rows. An overall `width` or `height` divides that dimension evenly.
-Choose one sizing method per axis. PPT dumps restore table grids, text
-and merges after the other drawings. A warning identifies omissions,
-including tables with literal commas or semicolons in their cells.
+Choose one sizing method per axis. PPT dumps restore plain tables before
+pictures and merged tables afterward. This can change the order of
+overlapping tables. A warning identifies omissions, including tables
+with literal commas or semicolons in their cells.
 
 On a top-level native PPT table, inserting a row or column inside a
 merged cell extends it. A new row takes the following row’s height and
