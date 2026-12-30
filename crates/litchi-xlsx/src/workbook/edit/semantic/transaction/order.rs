@@ -97,6 +97,7 @@ fn plan(edit: &mut Edit) -> Result<&mut OrderPlan> {
             .map_err(|source| allocation("tab-order plan", source))?;
         positions.extend(0..len);
         edit.order = Some(OrderPlan {
+            swap: false,
             positions,
             moves: Vec::new(),
         });
@@ -104,4 +105,36 @@ fn plan(edit: &mut Edit) -> Result<&mut OrderPlan> {
     edit.order
         .as_mut()
         .ok_or_else(|| invalid("tab-order plan initialization failed"))
+}
+
+impl Edit {
+    /// Exchange the positions of two tabs without dropping either endpoint
+    /// of a 3-D reference. Missing source positions return `Ok(None)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for incompatible pending removals or an invalid order.
+    pub fn swap_tabs(&mut self, left: usize, right: usize) -> Result<Option<&mut Self>> {
+        super::guard::no_removal(self, "transaction")?;
+        if left >= self.base.len() || right >= self.base.len() {
+            return Ok(None);
+        }
+        if left == right {
+            return Ok(Some(self));
+        }
+        let order = plan(self)?;
+        let position = |id| {
+            order
+                .positions
+                .iter()
+                .position(|&tab| tab == id)
+                .ok_or_else(|| invalid("tab disappeared from the pending order"))
+        };
+        let (a, b) = (position(left)?, position(right)?);
+        move_to(self, left, b)?;
+        move_to(self, right, a)?;
+        // Adjacent exchanges have only one effective move in the patch.
+        plan(self)?.swap = true;
+        Ok(Some(self))
+    }
 }
