@@ -1,13 +1,26 @@
-//! Resolve sibling placements against the original paragraph.
+//! Resolve both endpoints against the original body before detaching a run.
 
 use super::{
-    Code, Commit, Error, FileFormat, LimitKind, Node, Placement, Position, Result, Rtf,
-    SemanticLimits, bound, native_edit, publish_format, run_add_position, run_sibling_position,
+    Code, Commit, Error, LimitKind, Node, Placement, Position, Result, Rtf, SemanticLimits, bound,
+    native_edit, paragraph_position, publish_format, resolve_exact,
 };
+use litchi_rtf::edit::RunDestination as To;
 
 pub(super) enum Destination<'a, 'b> {
     Move(&'a Placement<'b>),
     Swap(Node<'a>),
+}
+
+fn body_run(node: Node<'_>) -> Result<(Position, Position)> {
+    node.paragraph_position()
+        .zip(node.run_position())
+        .ok_or_else(|| {
+            Error::new(
+                Code::UnsupportedType,
+                "choose a body run for the RTF run placement",
+            )
+            .with_format(litchi_core::FileFormat::Rtf)
+        })
 }
 
 pub(super) fn reorder(
@@ -17,58 +30,43 @@ pub(super) fn reorder(
     dest: Destination<'_, '_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let paragraph = left
-        .paragraph_position()
-        .ok_or_else(|| Error::new(Code::UnsupportedType, "choose a body run"))?;
-    let first = from.get();
+    let (paragraph, _) = body_run(left)?;
     let mut bytes = left.native_run().map_or(0, |r| r.text().len());
-    let edit = native_edit(file, limits)?;
-    let end = matches!(
-        dest,
-        Destination::Move(Placement::End | Placement::Into(_, None))
-    );
-    let (to, swap) = match dest {
+    let mut targets = 1;
+    let (target, place) = match dest {
         Destination::Swap(right) => {
+            let (target, run) = body_run(right)?;
+            targets += usize::from((paragraph, from) != (target, run));
             bytes += right.native_run().map_or(0, |r| r.text().len());
-            (run_sibling_position(right, paragraph)?, true)
+            (target, To::Swap(run))
         },
-        Destination::Move(place) => {
-            let count = file
-                .package()
-                .body()
-                .paragraphs()
-                .nth(paragraph.get())
-                .ok_or_else(|| Error::new(Code::PathNotFound, "missing RTF paragraph"))?
-                .runs()
-                .count();
-            let slot = run_add_position(file, paragraph, count, Some(place))?;
-            let index = match place {
-                Placement::Before(_) | Placement::After(_) => slot - usize::from(first < slot),
-                Placement::End | Placement::Into(_, None) => count.saturating_sub(1),
-                _ => slot,
-            };
-            if index >= count {
-                return Err(Error::new(
-                    Code::OutOfRange,
-                    "choose an existing run index in this paragraph",
+        Destination::Move(place) => match place {
+            Placement::Into(path, slot) => {
+                let parent = paragraph_position(resolve_exact(file, path)?)?;
+                (Position::new(parent), slot.map_or(To::End, To::At))
+            },
+            Placement::Before(path) | Placement::After(path) => {
+                let (target, run) = body_run(resolve_exact(file, path)?)?;
+                (
+                    target,
+                    if matches!(place, Placement::After(_)) {
+                        To::After(run)
+                    } else {
+                        To::Before(run)
+                    },
                 )
-                .with_format(FileFormat::Rtf));
-            }
-            (index, false)
+            },
+            Placement::End => (paragraph, To::End),
+            Placement::Start => (paragraph, To::At(Position::new(0))),
+            Placement::Position(slot) => (paragraph, To::At(*slot)),
         },
     };
     bound(
         LimitKind::ExpandedTargets,
-        if swap && first != to { 2 } else { 1 },
+        targets,
         limits.max_expanded_targets(),
     )?;
     bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
-    let native = if swap {
-        edit.commit_run_swap(paragraph, from, Position::new(to))
-    } else if end {
-        edit.commit_run_move_to_end(paragraph, from)
-    } else {
-        edit.commit_run_move(paragraph, from, Position::new(to))
-    }?;
+    let native = native_edit(file, limits)?.commit_run_reorder(paragraph, from, target, place)?;
     publish_format(file, native, limits)
 }
