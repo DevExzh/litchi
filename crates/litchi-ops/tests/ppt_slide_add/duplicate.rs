@@ -172,7 +172,7 @@ fn a_modern_slide_copy_names_the_powerpoint_version_limit() {
 fn an_extra_body_on_a_copy_stays_below_the_title_and_existing_text() {
     use litchi_ppt::{Package, odraw};
     let file = eager(&fixture("ole/ppt/photo-album.ppt"));
-    for layout in ["blank", "titleOnly"] {
+    for layout in ["blank", "titleOnly", "titleBody", "twoObj"] {
         let node = NewNode::wire("slide")
             .prop(Key::wire("duplicateFrom"), 1)
             .prop(Key::wire("layout"), layout)

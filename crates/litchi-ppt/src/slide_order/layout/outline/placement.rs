@@ -18,7 +18,7 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> Result<Anchor> {
     }
 }
 
-/// A layout without a body slot may put the master's body over the title.
+/// The master can place a new body over the copied slide's title.
 /// Clear only boxes covering the first line, regardless of stacking order.
 pub(super) fn below_text(area: Anchor, boxes: &mut [Anchor]) -> Result<Anchor> {
     let mut top = area.top();

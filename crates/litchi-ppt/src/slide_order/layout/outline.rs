@@ -441,8 +441,7 @@ impl super::Transaction {
             PlaceholderContext::PresentationSlide,
             self.working.limits,
             &mut |shape| {
-                if matches!(geometry, Geometry::Blank | Geometry::TitleOnly)
-                    && shape.depth == 2
+                if shape.depth == 2
                     && blank::find_nested(shape.bytes, &[0xf00d])?.is_some()
                     && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
                 {
