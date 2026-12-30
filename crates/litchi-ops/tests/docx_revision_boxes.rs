@@ -255,3 +255,34 @@ fn filters_can_review_other_matches_beside_a_conflicting_box() {
         assert!(item.changed && item.warnings[0].message().contains("text box 2"));
     }
 }
+
+#[test]
+fn blocked_join_does_not_hide_other_changes_in_a_box() {
+    for (marker, verb, keep) in [("del", "accept", ">NEW<"), ("ins", "reject", ">OLD<")] {
+        let blocked = format!(
+            r#"<w:p><w:pPr><w:rPr><w:{marker} w:id="521" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>stay</w:t></w:r></w:p><w:sdt><w:sdtContent><w:p/><w:p/></w:sdtContent></w:sdt>"#
+        );
+        let file = replace(
+            &fixture("spacing"),
+            "<w:txbxContent>",
+            &format!("<w:txbxContent>{blocked}"),
+        );
+        let result = file.apply(action("/revision", verb)).unwrap();
+        assert!(result.value().changed);
+        assert_eq!(result.value().warnings.len(), 1);
+        assert!(result.value().warnings[0].message().contains("text box 1"));
+        let x = xml(result.file(), "document");
+        assert_eq!(x.matches(&blocked).count(), 2);
+        assert_eq!(x.matches(keep).count(), 2);
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}

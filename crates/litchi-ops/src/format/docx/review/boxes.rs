@@ -393,21 +393,50 @@ pub(super) fn settle(
             return Ok(());
         }
         let checkpoint = edits.len();
+        let mut pending = None;
         let result: Result<()> = (|| {
             if !paired {
                 return Err(unsupported(
                     "the text box has no unique DrawingML and VML pair",
                 ));
             }
-            let targets = pair(&copies[0], &copies[1], selected)?;
-            for (s, targets) in copies.iter().zip(targets) {
-                if targets.is_empty() {
+            let mut targets = pair(&copies[0], &copies[1], selected)?;
+            for (i, s) in copies.iter().enumerate() {
+                if targets[i].is_empty() {
                     continue;
                 }
                 trial.blocked.clear();
-                let xml = review
+                trial.collect = i == 0 && review.all && owners.is_empty();
+                let first = review
                     .doc
-                    .review_xml(&s.xml, limits, &targets, accept, trial)?;
+                    .review_xml(&s.xml, limits, &targets[i], accept, trial);
+                let retry = trial.collect && !trial.blocked.is_empty();
+                trial.collect = false;
+                let xml = match first {
+                    Err(error) if retry && error.code() == Code::UnsupportedCapability => {
+                        // Exclude the same unsafe chain on both sides. Its raw
+                        // offsets differ, even when the text is identical.
+                        let mut blocked = Selection::new();
+                        for (at, _) in trial.blocked.drain(..) {
+                            let Some(&kind) = targets[i].get(&at) else {
+                                return Err(error);
+                            };
+                            blocked.insert(s.original(at), kind);
+                        }
+                        let skip = pair(&copies[0], &copies[1], &blocked)?;
+                        for (set, excluded) in targets.iter_mut().zip(skip) {
+                            set.retain(|at, _| !excluded.contains_key(at));
+                        }
+                        pending = Some(error);
+                        if targets[i].is_empty() {
+                            continue;
+                        }
+                        review
+                            .doc
+                            .review_xml(&s.xml, limits, &targets[i], accept, trial)?
+                    },
+                    other => other?,
+                };
                 edits.push((s.span.clone(), xml[s.head..xml.len() - s.tail].to_vec()));
             }
             Ok(())
@@ -422,6 +451,8 @@ pub(super) fn settle(
                 selected.remove(at);
             }
             review.pending_box(part, number, e)?;
+        } else if let Some(error) = pending {
+            review.pending_box(part, number, error)?;
         }
         for s in copies {
             for at in inside(s) {
