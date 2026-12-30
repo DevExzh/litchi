@@ -390,31 +390,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parse one math object group; `self.pos` is at its opening brace.
-    pub(super) fn parse_math_object(
-        &mut self,
-        depth: usize,
-    ) -> crate::Result<crate::MathObject<'a>> {
-        ceiling::MATH_NESTING_DEPTH.check(depth)?;
-        let control = match self.tokens.get(self.pos + 1) {
-            Some(Token::Control(control)) => *control,
-            _ => {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF math object group must start with a control word".to_string(),
-                ));
-            },
-        };
-        if control == ControlWord::MathRun {
-            return self.parse_math_run(depth);
-        }
-        let Some(kind) = Self::math_structure_kind(&control) else {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math zone contains an unsupported object destination".to_string(),
-            ));
-        };
-        self.parse_math_structure(kind, depth)
-    }
-
     /// Parse a math structure group; `self.pos` is at its opening brace.
     pub(super) fn parse_math_structure(
         &mut self,

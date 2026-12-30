@@ -12,12 +12,22 @@ impl<'a> Parser<'a> {
         depth: usize,
     ) -> crate::Result<()> {
         ceiling::MATH_NESTING_DEPTH.check(depth)?;
-        if matches!(self.tokens.get(self.pos + 1), Some(Token::Control(control))
-            if *control == ControlWord::MathRun || Self::math_structure_kind(control).is_some())
-        {
-            ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
-            content.push(self.parse_math_object(depth)?);
-            return Ok(());
+        if let Some(Token::Control(control)) = self.tokens.get(self.pos + 1) {
+            if *control == ControlWord::MathRun {
+                ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
+                if let Some(run) = self.parse_math_run(depth)? {
+                    content.push(run);
+                }
+                return Ok(());
+            }
+            if let Some(kind) = Self::math_structure_kind(control) {
+                ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
+                let object = self.parse_math_structure(kind, depth)?;
+                if self.current_state()?.revision_type != Some(crate::RevisionType::Deletion) {
+                    content.push(object);
+                }
+                return Ok(());
+            }
         }
         self.expect_token(&Token::OpenBrace)?;
         let state = self.current_state()?.clone();
@@ -34,6 +44,9 @@ impl<'a> Parser<'a> {
                     let control = *control;
                     let state = self.current_state_mut()?;
                     match control {
+                        ControlWord::Deleted(on) => {
+                            state.revision_type = on.then_some(crate::RevisionType::Deletion);
+                        },
                         ControlWord::UnicodeSkip(skip) => state.unicode_skip = skip,
                         ControlWord::ColorForeground(color) => {
                             if let Ok(index) = u16::try_from(color) {
@@ -55,7 +68,11 @@ impl<'a> Parser<'a> {
                 // Word omits the mr destination when the run is a lone zero.
                 Some(Token::Text(text)) if text.as_ref() == "0" => {
                     ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
-                    content.push(self.finish_math_run("0".into(), None, false)?);
+                    let deleted =
+                        self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
+                    if let Some(zero) = self.finish_math_run("0".into(), None, false, deleted)? {
+                        content.push(zero);
+                    }
                     self.pos += 1;
                 },
                 Some(Token::Text(text)) if text.trim().is_empty() => self.pos += 1,
@@ -113,6 +130,12 @@ impl<'a> Parser<'a> {
                 | ControlWord::UnderlineHeavyWave
                 | ControlWord::UnderlineDoubleWave
                 | ControlWord::UnderlineColor(_)
+                | ControlWord::Revised(_)
+                | ControlWord::Deleted(_)
+                | ControlWord::RevisionAuthor(_)
+                | ControlWord::RevisionDate(_)
+                | ControlWord::DeletedRevisionAuthor(_)
+                | ControlWord::DeletedRevisionDate(_)
                 | ControlWord::Strike(_)
                 | ControlWord::DoubleStrike(_)
                 | ControlWord::BaselineUp(_)
@@ -146,10 +169,12 @@ impl<'a> Parser<'a> {
     ///
     /// Character formatting controls inside the run are passive and skipped;
     /// only the text, the `\mnor` flag, and `\mrPr` properties are retained.
-    pub(super) fn parse_math_run(&mut self, depth: usize) -> crate::Result<crate::MathObject<'a>> {
+    fn parse_math_run(&mut self, depth: usize) -> crate::Result<Option<crate::MathObject<'a>>> {
         self.pos += 2; // opening brace and run control
         let mut properties = None;
         let mut normal_text = false;
+        let mut deleted =
+            self.current_state()?.revision_type == Some(crate::RevisionType::Deletion);
         let mut text = String::new();
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
         let mut fallback_skip = 0usize;
@@ -173,6 +198,15 @@ impl<'a> Parser<'a> {
                     properties = Some(
                         self.parse_math_properties_group(crate::MathPropertiesKind::Run, depth)?,
                     );
+                },
+                Some(Token::Control(ControlWord::Deleted(on))) => {
+                    if !text.is_empty() {
+                        return Err(crate::Error::UnsupportedContent(
+                            "revision change within one math run",
+                        ));
+                    }
+                    deleted = *on;
+                    self.pos += 1;
                 },
                 Some(Token::Control(ControlWord::MathPropertyNormalText(_))) => {
                     normal_text = true;
@@ -198,7 +232,7 @@ impl<'a> Parser<'a> {
                 },
             }
         }
-        self.finish_math_run(text, properties, normal_text)
+        self.finish_math_run(text, properties, normal_text, deleted)
     }
 
     fn finish_math_run(
@@ -206,19 +240,25 @@ impl<'a> Parser<'a> {
         text: String,
         properties: Option<crate::MathProperties<'a>>,
         normal_text: bool,
-    ) -> crate::Result<crate::MathObject<'a>> {
+        deleted: bool,
+    ) -> crate::Result<Option<crate::MathObject<'a>>> {
         self.math_text_bytes = self.math_text_bytes.saturating_add(text.len());
         ceiling::AGGREGATE_MATH_TEXT_BYTES.check(self.math_text_bytes)?;
         let format = self.current_state()?.formatting;
         if let Some(equation) = self.text_provenance.equations.last_mut() {
-            equation
-                .runs
-                .push((format.color_ref, format.font_size.get()));
+            if deleted {
+                equation.has_deletion = true;
+                return Ok(None);
+            } else {
+                equation
+                    .runs
+                    .push((format.color_ref, format.font_size.get()));
+            }
         }
-        Ok(crate::MathObject::Run(crate::MathRun {
+        Ok(Some(crate::MathObject::Run(crate::MathRun {
             properties,
             normal_text,
             text: Cow::Owned(text),
-        }))
+        })))
     }
 }

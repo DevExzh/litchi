@@ -38,7 +38,8 @@ impl Parser<'_> {
         }
         let depth = self.states.len();
         let equations = &mut self.text_provenance.equations;
-        ceiling::MATH_ZONE_COUNT.check(equations.len() + 1)?;
+        ceiling::MATH_ZONE_COUNT
+            .check(equations.len() + self.text_provenance.deleted_equations + 1)?;
         equations.push(Equation::default());
         let zone = match self.decode_zone(display, story.unwrap_or(self.body_text_len)) {
             Ok(zone) => zone,
@@ -70,6 +71,20 @@ impl Parser<'_> {
             },
             Err(error) => return Err(error),
         };
+        // Deleted runs are retained in the source, never projected as current
+        // math. Keep their physical destinations in the count limit.
+        if self.current_state()?.revision_type == Some(crate::RevisionType::Deletion)
+            || self
+                .text_provenance
+                .equations
+                .last()
+                .is_some_and(|e| e.has_deletion && e.runs.is_empty())
+        {
+            self.text_provenance.equations.pop();
+            self.text_provenance.deleted_equations += 1;
+            self.pos = start;
+            return self.preserve_unknown_destination();
+        }
         let source = if story.is_some() {
             ZoneSource::Story(Box::new(zone.into_owned()))
         } else {

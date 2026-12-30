@@ -181,3 +181,23 @@ fn word_character_formats_wrap_math_without_changing_the_text() {
         assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
     }
 }
+
+#[test]
+fn word_tracked_math_shows_insertions_and_omits_deletions() {
+    let file = word("tracked.rtf");
+    assert_eq!(file.equation_count(), 3);
+    assert!(
+        file.equation_omml(0, 4096)
+            .unwrap()
+            .contains("<m:t>new</m:t>")
+    );
+    let xml = file.equation_omml(1, 4096).unwrap();
+    assert!(xml.contains("<m:t>b</m:t>") && !xml.contains("<m:t>c</m:t>"));
+    assert!(file.equation_omml(2, 4096).unwrap().contains("<m:f>"));
+    for owner in [r"\header", r"\footnote", ""] {
+        let source = format!(r"{{\rtf1 A{{{owner}{{\deleted{{\mmath{{\mr old}}}}}}}}B}}");
+        let doc = Package::parse(&source).unwrap();
+        assert_eq!(doc.equation_count(), 0, "{source}");
+        assert_eq!(doc.to_bytes().unwrap(), source.as_bytes());
+    }
+}
