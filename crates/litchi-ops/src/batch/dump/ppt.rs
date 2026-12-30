@@ -4,6 +4,7 @@
 mod drawings;
 mod history;
 mod losses;
+mod pictures;
 mod placeholder;
 mod tables;
 
@@ -15,7 +16,7 @@ use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
-use litchi_ppt::{Presentation, Slide};
+use litchi_ppt::{Presentation, Slide, odraw};
 use losses::{Kept, Loss, Losses};
 use placeholder::{Command, Placed, push};
 
@@ -68,6 +69,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let mut commands = Vec::new();
     let mut drawings = None;
     let mut tables = tables::Tables::default();
+    let mut pictures = pictures::Pictures::default();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
@@ -85,7 +87,15 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         losses.slide(&page);
-        let mut bodies = bodies(reader, &page, index, layout, replayed + 1, &mut losses)?;
+        let mut bodies = bodies(
+            reader,
+            &page,
+            index,
+            layout,
+            replayed + 1,
+            &mut losses,
+            &mut pictures,
+        )?;
         let [has_title, has_body] =
             [0, 1].map(|slot: usize| bodies[slot].as_ref().is_some_and(|b| b.text.is_some()));
         let added = [
@@ -118,12 +128,21 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         let mut has_drawings = false;
-        for shape in page.shapes()? {
+        let mut front = pictures.on_slide(replayed).then(Vec::new);
+        for (at, shape) in page.shapes()?.iter().enumerate() {
             if let ShapeEnum::Table(table) = shape {
-                tables.collect(replayed, table, &mut losses);
+                if tables.collect(replayed, table, &mut losses)
+                    && let Some(order) = &mut front
+                {
+                    order.push(Some(at));
+                }
             } else {
                 has_drawings |= drawings::supported(shape);
             }
+        }
+        // Tables are added after the other drawings, in source order.
+        if let Some(order) = &mut front {
+            order.reverse();
         }
         if has_drawings {
             let drawings = match &mut drawings {
@@ -139,7 +158,14 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 replayed,
                 &placeholders,
                 &mut losses,
+                front.as_mut(),
             )?;
+        } else if let Some(order) = &mut front {
+            let placeholders = drawings::placeholders(layout, added, &bodies);
+            order.extend(placeholders.iter().rev().map(|p| p.map(|p| p.source)));
+        }
+        if let Some(order) = front {
+            pictures.place(replayed, &order);
         }
         for (slot, body) in bodies.into_iter().enumerate() {
             let Some(mut body) = body else {
@@ -206,10 +232,15 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     for command in commands {
         keep(out, &mut history, &mut losses, command);
     }
-    if let Some(drawings) = drawings {
-        drawings.write(out, &mut history, &mut losses);
-    }
-    tables.write(out, &mut history, &mut losses);
+    let complete = drawings.is_none_or(|drawings| drawings.write(out, &mut history, &mut losses));
+    let tables_complete = tables.write(out, &mut history, &mut losses);
+    pictures.write(
+        reader,
+        out,
+        &mut history,
+        &mut losses,
+        complete && tables_complete,
+    );
     // Append the optional document edit last so it cannot displace a slide.
     if let Some(doc) = print {
         match crate::format::ppt::metadata::replay_print(doc) {
@@ -258,10 +289,31 @@ fn bodies(
     layout: Layout,
     slide: usize,
     losses: &mut Losses,
+    pictures: &mut pictures::Pictures,
 ) -> Result<[Option<Placed>; 2]> {
     let mut bodies: [Option<Placed>; 2] = [None, None];
     let drawing = page.officeart_drawing().ok().flatten();
+    let frames = std::cell::OnceCell::new();
+    let mut defaults = std::collections::HashMap::new();
     for (source, shape) in page.shapes()?.iter().enumerate() {
+        if slide != 0 && shape.as_picture().is_some() {
+            let native = frames.get_or_init(|| {
+                drawing
+                    .iter()
+                    .flat_map(|art| art.shapes())
+                    .map(|s| (s.id(), s))
+                    .collect::<std::collections::HashMap<_, _>>()
+            });
+            let style = native.get(&shape.id()).and_then(|&frame| {
+                let master = frame.props().get_int(odraw::prop::Id::ShapeMaster);
+                let defaults = defaults
+                    .entry(master)
+                    .or_insert_with(|| reader.drawing_defaults(page, frame.props()).ok());
+                defaults.as_ref().map(|d| (frame, d))
+            });
+            pictures.collect((slide, index + 1, source), shape, style);
+            continue;
+        }
         let ShapeEnum::Placeholder(p) = shape else {
             if !matches!(shape, ShapeEnum::Table(_)) && !drawings::supported(shape) {
                 losses.add(Loss::Shapes);

@@ -1,6 +1,15 @@
 //! Slide content, color schemes and master fills.
 use super::{Edit, NewSlide, Position, Result};
 
+/// The image of a new embedded picture frame.
+#[derive(Debug)]
+pub enum PictureSource {
+    /// A complete PNG, JPEG, BMP, TIFF, EMF or WMF file.
+    File(Vec<u8>),
+    /// A picture already embedded in the same presentation.
+    Stored(crate::writer::PictureId),
+}
+
 impl Edit {
     /// Change the drawing properties and sibling position of a group member.
     /// Each index in `members` selects a child of the previous group, starting
@@ -36,6 +45,21 @@ impl Edit {
                 Ok(())
             },
         )
+    }
+
+    /// Append a picture to a slide, reusing an identical stored image.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or malformed images, invalid anchors and drawings
+    /// without room for another shape.
+    pub fn append_picture(
+        &mut self,
+        slide: Position,
+        anchor: crate::Anchor,
+        source: PictureSource,
+    ) -> Result<super::Target> {
+        self.stage(1, |tx| tx.append_picture(slide, anchor, source))
     }
 
     /// Append a rectangular table to a slide. Coordinates, column widths and
