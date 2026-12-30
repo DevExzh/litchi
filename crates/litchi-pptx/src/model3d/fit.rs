@@ -204,6 +204,7 @@ impl Fit {
         let accessors = list(&doc, "accessors")?;
         let materials = list(&doc, "materials")?;
         let mut checked = vec![false; materials.len()];
+        let mut used_images = vec![false; list(&doc, "images")?.len()];
         let skins = list(&doc, "skins")?;
         let mut worlds = vec![None; if skins.is_empty() { 0 } else { nodes.len() }];
         let mut skinned = Vec::new();
@@ -268,7 +269,7 @@ impl Fit {
                             .get(i)
                             .ok_or_else(|| invalid("missing GLB material"))?;
                         if !std::mem::replace(&mut checked[i], true) {
-                            super::glb::textures(&doc, material)?;
+                            super::glb::textures(&doc, material, &mut used_images)?;
                         }
                     }
                     match part.get("mode").map(index).transpose()?.unwrap_or(4) {
@@ -290,6 +291,7 @@ impl Fit {
                 }
             }
         }
+        super::glb::images(&doc, bin, &used_images)?;
         // A joint can occur after its mesh. The union encloses every
         // weighted combination without decoding a vertex or weight stream.
         for (id, accessor) in skinned {

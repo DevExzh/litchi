@@ -306,7 +306,7 @@ impl Node<'_> {
         }
         *scene_loss |= !self
             .shape()?
-            .model3d_scene_matches(*pictures.fits_by_id.get(&src)?);
+            .model3d_scene_matches(pictures.model_fits[*pictures.fit_index.get(&src)?]);
         props.push(Key::wire("src"), pictures.publish(src));
         props.push(Key::wire("preview"), pictures.publish(image));
         Some(props)

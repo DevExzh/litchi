@@ -702,3 +702,110 @@ fn specular_glossiness_textures_need_a_drawable_source() {
     doc["textures"] = json!([{}]);
     add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
 }
+
+#[test]
+fn a_bad_inline_texture_does_not_hide_later_shared_models_on_replay() {
+    use litchi_opc::OpcPackage;
+    let (mut doc, b) = triangle();
+    doc["materials"][0]["emissiveTexture"] = json!({"index":0});
+    doc["textures"] = json!([{"source":0}]);
+    doc["images"] = json!([{"uri":PNG}]);
+    let original = add_glb(&new(), &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+    let file = original
+        .batch([model(), model()], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let name = package
+        .iter_parts()
+        .map(|p| p.partname().clone())
+        .find(|name| {
+            name.as_str().ends_with(".glb")
+                && package
+                    .get_part(name)
+                    .unwrap()
+                    .blob()
+                    .windows(8)
+                    .any(|b| b == b"iVBORw0K")
+        })
+        .unwrap();
+    let part = package.get_part_mut(&name).unwrap();
+    let mut payload = part.blob().to_vec();
+    let at = payload.windows(8).position(|b| b == b"iVBORw0K").unwrap();
+    payload[at..at + 8].fill(b'A');
+    part.set_blob(payload);
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    let dump = litchi_ops::open_bytes(bytes).unwrap().dump().unwrap();
+    let models: Vec<_> = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("model3d"))
+        .collect();
+    assert_eq!(models.len(), 2);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("model3d"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.file().query("model3d").unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn active_texture_signatures_are_checked_within_the_image_view() {
+    let (mut doc, mut b) = triangle();
+    doc["materials"][0]["emissiveTexture"] = json!({"index":0});
+    doc["textures"] = json!([{"source":0}]);
+    let blank = new();
+    let file = add_glb(&blank, GLB).unwrap();
+    let check = |doc: &Value, b: &[u8]| {
+        let data = source(&serde_json::to_vec(doc).unwrap(), b);
+        let e = add_glb(&blank, &data).unwrap_err();
+        assert!(e.message().contains("PNG or JPEG"), "{e}");
+        let e = file
+            .set(
+                FIRST,
+                Props::from_wire([("name", "ignored"), ("pAtH", data.as_str())]),
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), Code::InvalidValue);
+        assert_eq!(e.property_wire(), Some("pAtH"));
+    };
+    doc["images"] = json!([{"mimeType":"image/png","bufferView":0}]);
+    check(&doc, &b);
+    doc["images"] = json!([{"uri":"data:image/png;base64,YmFk"}]);
+    check(&doc, &b);
+    doc["images"] = json!([{"uri":PNG},{"bufferView":0,"mimeType":"image/png"}]);
+    add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+    doc["images"][0] = json!({"uri":"data:image/png,%89PNG%0D%0A%1A%0A"});
+    add_glb(&file, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+    doc["images"][0] = json!({"mimeType":"image/png","bufferView":3});
+    doc["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"byteOffset":92,"buffer":0,"byteLength":1}));
+    doc["buffers"][0]["byteLength"] = json!(104);
+    b[..4].copy_from_slice(&104u32.to_le_bytes());
+    b.extend(b"\x89PNG\r\n\x1a\n1234");
+    check(&doc, &b);
+    doc["bufferViews"][3]["byteLength"] = json!(12);
+    for sig in [
+        b"\x89PNG\r\n\x1a\n1234",
+        b"\xff\xd8\xff123456789",
+        b"GIF89a123456",
+        b"BM1234567890",
+        b"RIFF1234WEBP",
+    ] {
+        b[100..].copy_from_slice(sig);
+        add_glb(&blank, &source(&serde_json::to_vec(&doc).unwrap(), &b)).unwrap();
+    }
+    b[108..].copy_from_slice(b"WAVE");
+    check(&doc, &b);
+}

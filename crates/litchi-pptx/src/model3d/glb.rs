@@ -116,7 +116,7 @@ fn vertex_attributes(doc: &Value) -> Result<()> {
 
 // PowerPoint loads the core and legacy specular/glossiness textures.
 // Other extensions such as clearcoat and transmission may be ignored.
-pub(super) fn textures(doc: &Value, material: &Value) -> Result<()> {
+pub(super) fn textures(doc: &Value, material: &Value, used: &mut [bool]) -> Result<()> {
     let pbr = &material["pbrMetallicRoughness"];
     let legacy = &material["extensions"]["KHR_materials_pbrSpecularGlossiness"];
     for info in [
@@ -137,10 +137,62 @@ pub(super) fn textures(doc: &Value, material: &Value) -> Result<()> {
         let source = texture.get("source").ok_or_else(|| unsupported(
             "PowerPoint needs a texture source. Export the GLB with PNG or JPEG textures, including fallbacks for WebP or KTX2.",
         ))?;
-        if list(doc, "images")?.get(index(source)?).is_none() {
-            return Err(invalid(
-                "GLB texture references a missing image. Export with PNG or JPEG textures.",
-            ));
+        let slot = used.get_mut(index(source)?).ok_or_else(|| {
+            invalid("GLB texture references a missing image. Export with PNG or JPEG textures.")
+        })?;
+        *slot = true;
+    }
+    Ok(())
+}
+
+// Look only at a signature, once per referenced image. Do not decode
+// the full payload, even for inline textures shared by many materials.
+pub(super) fn images(doc: &Value, bin: &[u8], used: &[bool]) -> Result<()> {
+    use crate::authoring::PictureFormat::{self, Bmp, Gif, Jpeg, Png};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let bad = || invalid("Invalid GLB texture image. Export with PNG or JPEG textures.");
+    let views = list(doc, "bufferViews")?;
+    for (image, &active) in list(doc, "images")?.iter().zip(used) {
+        if !active {
+            continue;
+        }
+        let mut prefix = [0; 16];
+        let mut decoded = [0; 12];
+        let bytes = if let Some(uri) = image["uri"].as_str() {
+            let (header, data) = uri.split_once(',').ok_or_else(bad)?;
+            let mut data = data.bytes();
+            let mut n = 0;
+            for byte in &mut prefix {
+                let Some(b) = data.next() else { break };
+                *byte = if b == b'%' {
+                    let mut digit = || {
+                        data.next()
+                            .and_then(|v| char::from(v).to_digit(16))
+                            .ok_or_else(bad)
+                    };
+                    (digit()? * 16 + digit()?) as u8
+                } else {
+                    b
+                };
+                n += 1;
+            }
+            if header.ends_with(";base64") {
+                n = STANDARD
+                    .decode_slice(&prefix[..n], &mut decoded)
+                    .map_err(|_| bad())?;
+                &decoded[..n]
+            } else {
+                &prefix[..n]
+            }
+        } else {
+            // The view was range-checked against the BIN chunk in resources.
+            let view = views.get(index(&image["bufferView"])?).ok_or_else(bad)?;
+            let start = offset(view)?;
+            &bin[start..start + index(&view["byteLength"])?.min(12)]
+        };
+        let webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+        if !webp && !matches!(PictureFormat::sniff(bytes), Png | Jpeg | Gif | Bmp) {
+            return Err(bad());
         }
     }
     Ok(())

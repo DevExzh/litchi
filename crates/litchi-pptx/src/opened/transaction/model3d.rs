@@ -46,7 +46,12 @@ impl Edit {
 
 // Replaying a CID must not parse the mesh JSON for every instance. A weak
 // reference also invalidates the entry when the part changes its payload.
-pub(super) type Fits = std::collections::HashMap<PackURI, (std::sync::Weak<Vec<u8>>, Fit)>;
+#[derive(Clone, Default)]
+pub(super) struct Fits {
+    // Reuse the string index used for dump while keeping fit values contiguous.
+    index: std::collections::HashMap<String, usize>,
+    values: Vec<(std::sync::Weak<Vec<u8>>, Fit)>,
+}
 
 pub(super) fn fit(
     cache: &mut Option<Box<Fits>>,
@@ -64,13 +69,19 @@ pub(super) fn fit(
     let bytes = package.get_part(&name)?.blob_arc();
     let cache = cache.get_or_insert_with(Box::default);
     let payload = Arc::downgrade(&bytes);
-    if let Some((old, fit)) = cache.get(&name)
-        && old.ptr_eq(&payload)
-    {
+    if let Some(&i) = cache.index.get(name.as_str()) {
+        let (old, fit) = &mut cache.values[i];
+        if !old.ptr_eq(&payload) {
+            *fit = Fit::read(&bytes)?;
+            *old = payload;
+        }
         return Ok(*fit);
     }
     let fit = Fit::read(&bytes)?;
-    cache.insert(name, (payload, fit));
+    cache
+        .index
+        .insert(name.as_str().to_owned(), cache.values.len());
+    cache.values.push((payload, fit));
     Ok(fit)
 }
 

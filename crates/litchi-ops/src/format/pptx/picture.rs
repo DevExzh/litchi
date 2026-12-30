@@ -483,16 +483,19 @@ impl super::Node<'_> {
             super::model3d::media_id(bytes, ext)
         };
         if path.is_none() {
-            if model && !pictures.fits_by_id.contains_key(&hash) {
-                let fit = litchi_pptx::model3d::Fit::read(bytes).ok()?;
-                pictures.fits_by_id.insert(hash.clone(), fit);
-            }
             // Keep the payload pending until both resources of the frame are
             // known to be usable. No later frame can refer to a skipped one.
             if !pictures.sources.contains_key(&hash) {
                 if bytes.len() + pictures.bytes > SemanticLimits::default().max_snapshot_bytes() / 4
                 {
                     return None;
+                }
+                if model {
+                    let fit = litchi_pptx::model3d::Fit::read(bytes).ok()?;
+                    pictures
+                        .fit_index
+                        .insert(hash.clone(), pictures.model_fits.len());
+                    pictures.model_fits.push(fit);
                 }
                 pictures.bytes += bytes.len();
                 let mut src = format!("data:{mime};base64,");
@@ -528,7 +531,8 @@ const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 - 8192;
 /// parts containing the same bytes also share one picture on replay.
 #[derive(Default)]
 pub(crate) struct Pictures {
-    pub(super) fits_by_id: std::collections::HashMap<String, litchi_pptx::model3d::Fit>,
+    pub(super) fit_index: std::collections::HashMap<String, usize>,
+    pub(super) model_fits: Vec<litchi_pptx::model3d::Fit>,
     parts: std::collections::HashMap<String, String>,
     sources: std::collections::HashMap<String, String>,
     bytes: usize,
