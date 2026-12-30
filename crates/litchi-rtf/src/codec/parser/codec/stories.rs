@@ -290,7 +290,9 @@ impl<'a> Parser<'a> {
             .last()
             .map_or(0, |section| section.headers_footers.len());
         if self.text_provenance.story_rows > earlier_rows {
-            self.text_provenance.story_tables.push((section_index,story_index));
+            self.text_provenance
+                .story_tables
+                .push((section_index, story_index));
         }
         self.record_header_footer_sources(section_index, story_index, hf.paragraphs.len());
         self.sections
