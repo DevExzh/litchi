@@ -68,10 +68,12 @@ pub(in crate::format::doc) fn add(
         },
     };
     if at > count {
-        return Err(
-            Error::new(Code::OutOfRange, "cell index outside the DOC row")
-                .with_format(FileFormat::Doc),
-        );
+        let unit = if selected.is_none() { "column" } else { "cell" };
+        return Err(Error::new(
+            Code::OutOfRange,
+            format!("DOC {unit} index {at} is outside the allowed range 0 to {count}"),
+        )
+        .with_format(FileFormat::Doc));
     }
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     limit(
@@ -79,6 +81,16 @@ pub(in crate::format::doc) fn add(
         rows.len(),
         limits.max_expanded_targets(),
     )?;
+    // Warning recovery may drop an unsupported width. Detect a repeated
+    // assignment before either spelling can be skipped.
+    if let Some((key, _)) = node
+        .props()
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("width"))
+        .nth(1)
+    {
+        return Err(invalid("repeated DOC cell width", key.as_str()));
+    }
     let (mut width, mut value) = (None, None);
     for (key, v) in node.props().iter() {
         let name = key.as_str();
@@ -87,12 +99,18 @@ pub(in crate::format::doc) fn add(
             return Err(refused("a new DOC cell cannot use null"));
         }
         if name.eq_ignore_ascii_case("width") {
-            if width.is_some() {
-                return Err(invalid("repeated DOC cell width", name));
+            const RANGE: &str = "use a DOC cell width from 1 to 31680 twips";
+            if let Some(s) = v.as_text().map(str::trim)
+                && (s.eq_ignore_ascii_case("auto")
+                    || s.strip_suffix('%')
+                        .and_then(crate::format::word::table_percent)
+                        .is_some())
+            {
+                return Err(refused(RANGE));
             }
             width = Some((
                 name,
-                distance(v, "width").map_err(|e| e.with_property_wire(name.to_owned()))?,
+                distance(v, "width").map_err(|_| invalid(RANGE, name))?,
             ));
         } else if name.eq_ignore_ascii_case("text") {
             if value.is_some() {

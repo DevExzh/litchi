@@ -2018,21 +2018,23 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
             "border.bottom.color",
             "border.diagonal.color",
         ] {
-            let error = original
+            let colored = original
                 .set(
                     CELL_A1,
-                    Props::new()
-                        .with(litchi_ops::Key::wire("value"), "must not publish")
-                        .with(litchi_ops::Key::wire(key), "#102030"),
+                    Props::new().with(litchi_ops::Key::wire(key), "#102030"),
                 )
-                .expect_err("non-null color without a resulting line must refuse atomically");
-            assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
+                .unwrap();
+            let side = match key {
+                "border.color" | "border.all.color" => "border.left",
+                _ => key.strip_suffix(".color").unwrap(),
+            };
             assert_eq!(
-                original
-                    .to_bytes()
-                    .expect("unchanged absent-border policy owner"),
-                before,
-                "invalid {key} must not publish the payload"
+                cell_property(&colored, CELL_A1, side).as_deref(),
+                Some("thin")
+            );
+            assert_eq!(
+                cell_property(&colored, CELL_A1, &format!("{side}.color")).as_deref(),
+                Some("#102030")
             );
         }
 
@@ -5570,13 +5572,34 @@ fn gradient_fill_converts_patterns_source_and_eager_with_ordered_batches() {
         let gradient =
             cell_property(&original, CELL_C1, "fill").expect("source gradient projection");
 
-        let opaque_error = original
+        let extended = original
             .set(
                 CELL_A1,
                 Props::new().with(litchi_ops::Key::wire("fill"), gradient.as_str()),
             )
-            .expect_err("replacing opaque source pattern must refuse loss");
-        assert_eq!(opaque_error.code(), Code::UnsupportedCapability);
+            .unwrap();
+        let styles = String::from_utf8(styles_bytes(&extended)).unwrap();
+        for extra in [
+            r#"future:patternMarker="keep""#,
+            r#"<future:fillExtension marker="keep"/>"#,
+        ] {
+            assert_eq!(styles.matches(extra).count(), 2);
+        }
+        assert_eq!(
+            cell_property(&extended, CELL_A1, "fill"),
+            Some(gradient.clone())
+        );
+        assert_eq!(
+            extended
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), gradient.as_str())
+                )
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            extended.to_bytes().unwrap()
+        );
         assert_eq!(
             original
                 .to_bytes()
