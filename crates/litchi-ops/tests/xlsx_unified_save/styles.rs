@@ -273,3 +273,15 @@ fn clearing_all_edges_removes_a_lone_start_line() {
     );
     assert_eq!(property(&cleared, "border.left"), None);
 }
+
+#[test]
+fn logical_edges_take_precedence_for_both_lines_and_colors() {
+    let book = mixed_edges();
+    for side in ["border.left", "border.right"] {
+        assert_eq!(property(&book, side).as_deref(), Some("thin"));
+        assert_eq!(
+            property(&book, &format!("{side}.color")).as_deref(),
+            Some("#FF0000")
+        );
+    }
+}
