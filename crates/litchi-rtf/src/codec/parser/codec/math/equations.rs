@@ -29,18 +29,25 @@ impl Parser<'_> {
         story: Option<usize>,
     ) -> crate::Result<()> {
         let start = self.pos;
+        // A math group may contain destinations we intentionally skip,
+        // including the fallback picture. Never hide protection in them.
+        if super::super::group_has_protection(self.tokens, start.saturating_sub(1)) {
+            return Err(crate::Error::MalformedDocument(
+                "RTF protection controls cannot occur inside an equation".into(),
+            ));
+        }
         let depth = self.states.len();
         let equations = &mut self.text_provenance.equations;
         ceiling::MATH_ZONE_COUNT.check(equations.len() + 1)?;
         equations.push(Equation::default());
         let zone = match self.decode_zone(display, story.unwrap_or(self.body_text_len)) {
             Ok(zone) => zone,
-            Err(error) => {
-                if !self.unrecognized_math(&error)
-                    || super::super::group_has_protection(self.tokens, start.saturating_sub(1))
-                {
-                    return Err(error);
-                }
+            Err(
+                crate::Error::MalformedDocument(_)
+                | crate::Error::UnsupportedContent(_)
+                | crate::Error::UnsupportedCodePage(_)
+                | crate::Error::InvalidUnicode(_),
+            ) => {
                 // Only the temporary formatting scopes and the run styles
                 // can have changed. Discard both, keeping the whole group
                 // inert, including its picture, at the original anchor.
@@ -61,6 +68,7 @@ impl Parser<'_> {
                 }
                 return self.preserve_unknown_destination();
             },
+            Err(error) => return Err(error),
         };
         let source = if story.is_some() {
             ZoneSource::Story(Box::new(zone.into_owned()))
@@ -82,25 +90,5 @@ impl Parser<'_> {
             entry.source = source;
         }
         Ok(())
-    }
-
-    /// Keep extensions as opaque syntax. Malformed known structures,
-    /// protection controls and resource exhaustion remain errors.
-    fn unrecognized_math(&self, error: &crate::Error) -> bool {
-        match error {
-            crate::Error::UnsupportedContent(_) => true,
-            crate::Error::MalformedDocument(_) => match self.tokens.get(self.pos) {
-                Some(Token::Control(ControlWord::Unknown(..))) => true,
-                Some(Token::OpenBrace) => {
-                    matches!(self.nested_control_word(), Some(ControlWord::Unknown(..)))
-                },
-                Some(Token::Control(ControlWord::IgnorableDestination)) => matches!(
-                    self.tokens.get(self.pos + 1),
-                    Some(Token::Control(ControlWord::Unknown(..)))
-                ),
-                _ => false,
-            },
-            _ => false,
-        }
     }
 }

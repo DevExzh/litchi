@@ -113,3 +113,22 @@ fn matrix_projection_keeps_display_mode_and_column_alignment() {
     assert!(xml.starts_with("<m:oMathPara><m:oMath>"));
     assert!(xml.contains(r#"<m:count m:val="2"/><m:mcJc m:val="center"/>"#));
 }
+
+#[test]
+fn unexpected_known_controls_keep_the_entire_equation_opaque() {
+    for group in [
+        r"{\mmath{\*\moMath{\rtlch\par{\mr x}}}}",
+        r"{\mmath{\mr x{\field{\fldinst TEST}}}}",
+        r"{\mmath{\mf{\mden{\mr y}}}}",
+        r"{\mmath{\mr\bin2 ab}}",
+    ] {
+        let source = format!(r"{{\rtf1 A{group}B{{\mmath{{\mr y}}}}C}}");
+        let file = Package::parse(&source).unwrap();
+        assert_eq!(file.text(), "ABC");
+        assert_eq!(file.equation_count(), 2);
+        assert!(file.equation(0).is_none());
+        assert!(file.equation(1).is_some());
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+    }
+    assert!(Package::parse(r"{\rtf1{\mmath{\mr\password x}}}").is_err());
+}
