@@ -119,6 +119,8 @@ pub(crate) struct TextProvenance {
     pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
+    /// Field index and cell or row separators at byte offsets in its cache.
+    pub(crate) field_tables: Vec<(usize, Vec<(usize, char)>)>,
 }
 
 /// A visibility or deletion run. Offsets are UTF-8 bytes in the complete

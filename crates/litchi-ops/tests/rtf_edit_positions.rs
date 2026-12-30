@@ -212,3 +212,20 @@ fn text_before_a_row_is_in_its_first_cell_and_keeps_a_separate_source_range() {
         2
     );
 }
+
+#[test]
+fn field_table_text_stays_inside_its_result() {
+    let src = concat!(
+        r"{\rtf1 Before {\field{\*\fldinst HYPERLINK http://example.org/}{\fldrslt Start\par",
+        r"\trowd\cellx1200\cellx2400\pard\intbl Red\cell Blue\cell\row\pard End}} after\par Next\par}",
+    );
+    let file = open_bytes(src.as_bytes()).unwrap();
+    let expected = "Before Start\nRed\tBlue\nEnd after";
+    assert_eq!(
+        file.view(Mode::Text).unwrap(),
+        format!("{expected}\nNext\n")
+    );
+    let json = serde_json::to_value(file.view_json(Mode::Text).unwrap()).unwrap();
+    assert_eq!(json["elements"][0]["text"], expected);
+    assert_eq!(file.to_bytes().unwrap(), src.as_bytes());
+}
