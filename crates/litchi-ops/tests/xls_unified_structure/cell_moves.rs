@@ -353,8 +353,31 @@ fn intact_shared_formulas_rebase_the_mixed_reference() {
         let expression = property(&book, path, "formula").unwrap();
         assert!(expression.contains(reference), "{path} {expression}");
     }
-    let error = source.apply(shift("/Data/B3", "down")).unwrap_err();
-    assert!(error.message().contains("shared formula"));
+    for (at, direction, first, last) in [
+        ("/Data/B3", "down", ("/Data/B2", "$A2"), ("/Data/B4", "$A3")),
+        ("/Data/A3", "down", ("/Data/B2", "$A2"), ("/Data/B3", "$A4")),
+        ("/Data/B2", "up", ("/Data/B2", "$A3"), ("/Data/B2", "$A3")),
+        ("/Data/A3", "up", ("/Data/B2", "$A2"), ("/Data/B3", "#REF!")),
+    ] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch([shift(at, direction)], mode).unwrap();
+            let book = reopen(commit.file());
+            for (path, reference) in [first, last] {
+                let expression = property(&book, path, "formula").unwrap();
+                assert!(expression.contains(reference), "{path} {expression}");
+            }
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                source.to_bytes().unwrap()
+            );
+        }
+    }
 }
 
 fn with_rule(kind: &'static str, target: &str, expression: &str) -> File {

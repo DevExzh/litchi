@@ -12,7 +12,7 @@ pub(super) const ARRAY: u16 = 0x0221;
 pub(super) const TABLE: u16 = 0x0236;
 
 // Record header, fixed Formula fields, and a single PtgExp or PtgTbl.
-const MEMBER: usize = 4 + 22 + 5;
+pub(super) const MEMBER: usize = 4 + 22 + 5;
 
 pub(super) fn pointer(bytes: &[u8]) -> Option<(u16, Reference)> {
     let [op, lo, hi, column, 0] = *bytes.get(26..MEMBER)? else {
@@ -46,7 +46,7 @@ fn invalid() -> Error {
     )
 }
 
-fn owner(bytes: &[u8], kind: u16) -> Result<&[u8]> {
+pub(super) fn owner(bytes: &[u8], kind: u16) -> Result<&[u8]> {
     let raw = bytes.get(MEMBER..).ok_or_else(invalid)?;
     if raw.len() < 14 || read_u16_le_at(raw, 0)? != kind {
         return Err(invalid());
@@ -56,7 +56,7 @@ fn owner(bytes: &[u8], kind: u16) -> Result<&[u8]> {
         .ok_or_else(invalid)
 }
 
-fn range(owner: &[u8]) -> Result<CellRange> {
+pub(super) fn range(owner: &[u8]) -> Result<CellRange> {
     let first = Reference {
         row: read_u16_le_at(owner, 4)?,
         column: owner[8],

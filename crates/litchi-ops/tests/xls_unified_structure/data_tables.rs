@@ -438,3 +438,40 @@ fn trial_values_still_read_the_actual_input_and_ranges_follow_both_changes() {
         );
     }
 }
+
+#[test]
+fn deleting_all_outputs_with_a_shift_removes_only_the_selected_owner() {
+    for (range, key, other) in [
+        ("C4:C7", "C4", "J4"),
+        ("J4:J7", "J4", "M4"),
+        ("M4:P7", "M4", "J4"),
+    ] {
+        let source = open_owner(BOOK, false);
+        let address = format!("/Sheet1/{range}");
+        let mut item = BatchItem::new("remove");
+        item.path = Some(address.into());
+        item.props = Some(Props::new().with(Key::wire("shift"), "up"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch([item.clone()], mode).unwrap();
+            let output = reopen(commit.file());
+            assert_eq!(text(&output, &format!("/Sheet1/{key}")), "");
+            let peer = format!("/Sheet1/{other}");
+            assert_eq!(text(&output, &peer), text(&source, &peer));
+            let bytes = output.to_bytes().unwrap();
+            let reader = litchi_xls::raw::Reader::new(std::io::Cursor::new(bytes)).unwrap();
+            let sheet = reader.xls_worksheet(0).unwrap();
+            assert_eq!(sheet.array_formulas().len(), usize::from(key != "C4"));
+            assert_eq!(sheet.data_tables().len(), 1 + usize::from(key == "C4"));
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                BOOK
+            );
+        }
+    }
+}

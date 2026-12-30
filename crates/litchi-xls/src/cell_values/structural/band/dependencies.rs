@@ -149,6 +149,10 @@ impl Band {
             binary::read_u16_le_at(p, 2)?,
             p[5].into(),
         );
+        // The row rebuild drops the owner along with its anchor.
+        if self.deletes(a) {
+            return Ok(a);
+        }
         if self.touches(a) {
             if !self.whole(a) {
                 return Err(refused(if kind == ARRAY {
@@ -175,6 +179,7 @@ impl Band {
         tab: usize,
         target: std::ops::Range<usize>,
         limits: &SourceLimits,
+        splits: &mut shared::Splits,
     ) -> Result<(bool, results::Results)> {
         let xti = extern_sheets(workbook, records)?;
         let bounds = bound_sheets_in(workbook, records)?;
@@ -196,8 +201,24 @@ impl Band {
                 _ => {},
             }
             let local = depth == 1 && target.contains(&rec.start);
-            let p = &mut workbook[rec.start + 4..rec.end];
             let k = rec.kind;
+            let expanded_owner = local
+                && k == SHARED_FORMULA
+                && splits
+                    .cells
+                    .last()
+                    .is_some_and(|(range, _)| range.end == rec.end - target.start);
+            let expanded = if local && k == FORMULA {
+                splits.member(
+                    self,
+                    rec.start - target.start,
+                    &workbook[rec.start..],
+                    limits,
+                )?
+            } else {
+                None
+            };
+            let p = &mut workbook[rec.start + 4..rec.end];
             if depth == 1 {
                 results.begin(i, rec, p, self)?;
             }
@@ -252,6 +273,9 @@ impl Band {
                     if records.get(i + 1).is_some_and(|r| r.kind == CONTINUE) {
                         return Err(refused("shift cannot preserve a continued XLS formula"));
                     }
+                    if expanded_owner {
+                        continue;
+                    }
                     let old = (!changed).then(|| p.to_vec());
                     let group = if local && matches!(k, ARRAY | SHARED_FORMULA) {
                         Some(self.group(p, k)?)
@@ -261,7 +285,9 @@ impl Band {
                     let mut patch = |tokens: &mut [u8]| {
                         self.tokens(tokens, &xti, tab, local, k, group, &mut results)
                     };
-                    if k == FORMULA {
+                    if let Some(tokens) = expanded {
+                        patch(tokens)?;
+                    } else if k == FORMULA {
                         let len = formula_tokens(p)?.len();
                         let tokens = &mut p[22..22 + len];
                         if let Some((row, col)) = formula_anchor(tokens) {
