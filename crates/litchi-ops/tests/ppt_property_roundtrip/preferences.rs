@@ -61,7 +61,7 @@ fn metadata_and_print_options_share_one_reversible_edit() {
 fn partial_print_settings_replay_with_all_defaults() {
     use litchi_ops::BatchMode;
     let new = litchi_ops::create(FileFormat::Ppt).unwrap();
-    let file = set(&new, "/", &["print.frameSlides=true"]);
+    let file = set(&new, "/", &["title=Tea", "print.frameSlides=true"]);
     let dump = file.dump().unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let copy = new.batch(dump.items(), mode).unwrap();
