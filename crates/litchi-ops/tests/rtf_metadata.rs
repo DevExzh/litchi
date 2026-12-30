@@ -109,3 +109,28 @@ fn metadata_path_refuses_unowned_unknown_and_invalid_values() {
         assert_eq!(error.property_wire(), Some(key), "{key}");
     }
 }
+
+#[test]
+fn setting_the_reported_times_keeps_omitted_seconds() {
+    let input = br"{\rtf1\ansi{\info{\creatim\yr2025\mo5\dy7\hr9\min40}{\revtim\yr2025\mo5\dy7\hr10\min40}{\printim\yr2025\mo5\dy7\hr11\min40}}Body}";
+    let file = open_bytes(input).unwrap();
+    let props = file.get("/metadata").unwrap();
+    for prop in props.view().format().unwrap() {
+        let same = file
+            .set(
+                "/metadata",
+                props! {litchi_ops::Key::wire(prop.key())=>prop.to_string()},
+            )
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), input, "{}", prop.key());
+    }
+    let changed = file
+        .set(
+            "/metadata",
+            props! {litchi_ops::Key::wire("lastPrinted")=>"2025-05-07T10:40:00"},
+        )
+        .unwrap();
+    let values = metadata(&changed);
+    assert_eq!(values.last_printed, values.modified);
+    assert_ne!(changed.to_bytes().unwrap(), input);
+}

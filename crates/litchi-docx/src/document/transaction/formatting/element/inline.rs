@@ -121,8 +121,14 @@ impl<P: Clone> crate::document::Edit<P> {
         owner: &ElementPath,
         runs: &[super::NewRun],
     ) -> Result<Position> {
-        use super::ElementStep::{Cell, Paragraph};
-        if runs.is_empty() || !matches!(owner.steps(), [.., Cell(_), Paragraph(_)]) {
+        use super::ElementStep::{Cell, CustomXml, Paragraph};
+        let [parents @ .., Paragraph(_)] = owner.steps() else {
+            return Err(not_found());
+        };
+        // Custom XML appears only on the physical path. The enclosing cell
+        // still owns the visible paragraph and the entire append group.
+        let parent = parents.iter().rfind(|step| !matches!(step, CustomXml(_)));
+        if runs.is_empty() || !matches!(parent, Some(Cell(_))) {
             return Err(not_found());
         }
         let edit = self.inner_mut()?;

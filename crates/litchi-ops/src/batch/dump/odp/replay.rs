@@ -132,7 +132,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
 // both pairs at the final package size for those interleaved groups.
 // Only the stored packages count towards history. Using their uncompressed
 // size also covers inputs whose text or styles compress poorly.
-pub(super) fn bound(items: &[BatchItem<'static>]) -> usize {
+pub(in crate::batch::dump) fn bound(items: &[BatchItem<'static>]) -> usize {
     let mut package = 16_384usize;
     let mut paragraph = None;
     let mut pieces = 1;
