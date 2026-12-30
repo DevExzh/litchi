@@ -305,7 +305,7 @@ pub(crate) struct Alias {
     pub(crate) entry: usize,
 }
 
-#[cfg(any(test, feature = "docx", feature = "pptx"))]
+#[cfg(any(test, feature = "docx", feature = "ppt", feature = "pptx"))]
 impl Alias {
     /// Another name of the entry `target`, checked at compile time.
     pub(crate) const fn of<S>(entries: &[Entry<S>], name: &'static str, target: &str) -> Self {

@@ -377,6 +377,18 @@ pub(super) fn admit(
                                     "use none to clear a link",
                                 ));
                             }
+                            if let Some(object) = target.and_then(Node::object)
+                                && object.shared_link_members().is_some()
+                                && super::super::picture::link(file, object).as_deref() != Some(s)
+                            {
+                                if !s.eq_ignore_ascii_case("none") {
+                                    super::super::parts::shape_action(file.scene()?, s)?;
+                                }
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "this drawing shares a link with other drawings. Separate the link before editing its target",
+                                ));
+                            }
                             values.link = Some(s.to_owned());
                         }
                     },
