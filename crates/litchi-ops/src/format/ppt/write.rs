@@ -253,6 +253,11 @@ enum TargetIdentity {
         slide: usize,
         shape: u32,
     },
+    Column {
+        slide: usize,
+        shape: usize,
+        column: usize,
+    },
     Row {
         slide: usize,
         shape: usize,
@@ -1294,6 +1299,16 @@ fn append_node<'f>(
                     "nested PPT group run writes are not integrated",
                 ));
             },
+        },
+        Kind::Col => match (node.native_shape_target(), node.element_item()) {
+            (Some(target), Some(super::elements::Element::Column { column, .. })) => {
+                TargetIdentity::Column {
+                    slide: target.slide().get(),
+                    shape: target.shape().get(),
+                    column: *column,
+                }
+            },
+            _ => return Err(unsupported_target("nested table columns cannot be edited")),
         },
         Kind::Row => match (node.native_shape_target(), node.element_item()) {
             (Some(target), Some(super::elements::Element::Row { row, .. })) => {
@@ -2474,7 +2489,7 @@ fn stage_plans(
             },
             Plan::Ole(input) => input.stage(file, &mut edit, limits)?,
             Plan::Picture(..) => {},
-            Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
+            Plan::Element(action) => table::stage(action, &mut edit)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)

@@ -184,19 +184,124 @@ fn covered_seeds_name_the_caller_and_leave_other_properties_editable() {
 }
 
 #[test]
-fn an_embedded_powerpoint_grid_cannot_be_left_out_of_sync() {
+fn powerpoint_bands_share_the_display_grid_and_restore_exactly() {
     let source = fixture("microsoft-office/powerpoint/powerpoint-text-table.ppt");
-    let file = super::eager(&source);
     let table = "/slide[3]/table[1]";
-    for kind in ["tr", "col"] {
-        let err = file.add(table, NewNode::wire(kind)).unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability);
-        let err = file
-            .remove(format!("{table}/{kind}[2]").as_str())
-            .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability);
+    each_owner(&source, |file| {
+        for (kind, key, count) in [("tr", "rows", 4), ("col", "columns", 3)] {
+            for command in ["add", "remove"] {
+                let mut op = BatchItem::new(command);
+                let delta = if command == "add" {
+                    op.parent = Some(table.into());
+                    op.kind = Some(kind.into());
+                    op.index = Some(1);
+                    1
+                } else {
+                    op.path = Some(format!("{table}/{kind}[2]").into());
+                    -1
+                };
+                let changed = file.apply(&op).unwrap();
+                let deck = reopen(changed.file());
+                assert_eq!(prop(&deck, table, key), Some((count + delta).to_string()));
+                assert_eq!(text(&deck, "/slide[3]/table[1]/tr[1]/tc[1]"), "Item");
+                assert_eq!(
+                    changed
+                        .patch()
+                        .inverse()
+                        .apply(&deck)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    source
+                );
+                for mode in MODES {
+                    let saved = file.batch_with([&op], &Options::new().mode(mode)).unwrap();
+                    assert_eq!(saved.file().to_bytes().unwrap(), deck.to_bytes().unwrap());
+                    assert_eq!(
+                        saved
+                            .patch()
+                            .inverse()
+                            .apply(&deck)
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        source
+                    );
+                }
+            }
+        }
+    })
+}
+
+#[test]
+fn merge_split_and_size_on_native_and_imported_tables() {
+    let new = litchi_ops::create(FileFormat::Ppt)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "Item,Quantity,Total;Apples,3,4;X,Y,Z"),
+        )
+        .unwrap()
+        .file;
+    for (file, slide) in [
+        (new, 1),
+        (
+            super::eager(&fixture(
+                "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+            )),
+            3,
+        ),
+    ] {
+        let table = format!("/slide[{slide}]/table[1]");
+        let first = format!("{table}/tr[1]/tc[1]");
+        let sized = file
+            .set(
+                format!("{table}/tr[2]").as_str(),
+                props! {Key::wire("height")=>"54pt"},
+            )
+            .unwrap()
+            .set(
+                format!("{table}/col[2]").as_str(),
+                props! {Key::wire("width")=>"120pt"},
+            )
+            .unwrap();
+        let read = reopen(&sized);
+        for (target, key, size) in [("tr", "height", "54pt"), ("col", "width", "120pt")] {
+            let path = format!("{table}/{target}[2]");
+            assert_eq!(prop(&read, &path, key).as_deref(), Some(size));
+            let same = read
+                .set(path.as_str(), props! {Key::wire(key)=>size})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), read.to_bytes().unwrap());
+        }
+        let merged = read
+            .set(
+                first.as_str(),
+                props! {Key::wire("rowspan")=>2,Key::wire("colspan")=>2},
+            )
+            .unwrap();
+        let view = reopen(&merged);
+        assert_eq!(
+            text(&view, &first).replace('\r', "\n"),
+            "Item\nQuantity\nApples\n3"
+        );
+        let split = view
+            .set(
+                first.as_str(),
+                props! {Key::wire("colspan")=>1,Key::wire("rowspan")=>1},
+            )
+            .unwrap();
+        let out = reopen(&split);
+        assert_eq!(text(&out, &first), text(&view, &first));
+        assert_eq!(text(&out, &format!("{table}/tr[2]/tc[2]")), "");
+        assert_eq!(
+            text(&out, &format!("{table}/tr[2]/tc[3]")),
+            text(&file, &format!("{table}/tr[2]/tc[3]"))
+        );
     }
-    assert_eq!(file.to_bytes().unwrap(), source);
 }
 
 #[test]

@@ -2127,7 +2127,7 @@
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "c1": {
@@ -4976,7 +4976,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -4991,7 +4991,7 @@
           "type": "length",
           "unit": "emu",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "text": {
@@ -5372,7 +5372,7 @@
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Use a top-level table with a visible grid",
-      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
@@ -5381,16 +5381,7 @@
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Use a top-level table with a visible grid",
-      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips and keep a cell starting in every row and column."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "tc",
-      "context": "table-merge",
-      "code": "unsupported_capability",
-      "followUp": "Set rowspan and colspan on one top-left cell",
-      "reason": "Merging would discard covered cell contents, so clear those cells before merging."
+      "reason": "To remove across merged cells, use an ungrouped native table without rotation or flips."
     },
     {
       "subject": "operation",
