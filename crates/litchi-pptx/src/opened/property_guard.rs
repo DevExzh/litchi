@@ -1392,8 +1392,13 @@ pub(crate) fn picture_source(
     let blip = owner
         .descend(Presentation, b"blipFill")?
         .descend(Drawing, b"blip")?;
-    litchi_ooxml_common::picture::Blip::read(xml, start + blip.node.span.start)
-        .ok_or_else(|| invalid("the picture's image is not embedded"))
+    litchi_ooxml_common::picture::Blip::read(xml, start + blip.node.span.start).ok_or_else(|| {
+        Error::refused(
+            RefusalKind::UnsupportedProperty,
+            "src",
+            "cannot identify the embedded image, replace the picture instead",
+        )
+    })
 }
 
 /// Whether `resolved` names the relationships namespace, as spelled or once

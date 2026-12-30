@@ -338,9 +338,13 @@ impl super::Edit {
         let span = spans
             .get(ordinal.get())
             .ok_or_else(|| refusal(Refusal::RunNotFound))?;
-        let at = span.blip.as_ref().ok_or_else(invalid)?.start;
+        let at = span
+            .blip
+            .as_ref()
+            .ok_or_else(|| refusal(Refusal::UnmodelledProperty))?
+            .start;
         let source = litchi_ooxml_common::picture::Blip::read_in(self.main_xml(), start, at)
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| refusal(Refusal::UnmodelledProperty))?;
         Ok((before, source))
     }
 }

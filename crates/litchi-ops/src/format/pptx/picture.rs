@@ -275,7 +275,9 @@ impl Pptx {
                 match (setter, scalar) {
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Effect(key), value) => effects.stage(key, value)?,
-                    (PictureSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
+                    (PictureSetter::Src, Some(Scalar::Text(value))) => {
+                        src = Some((key.as_str(), value.to_owned()))
+                    },
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
                         alt = Some(Some(value.to_owned()));
@@ -324,8 +326,9 @@ impl Pptx {
             None
         };
         let resource = match &src {
-            Some(src) => {
-                let data = read_source(src, payload_limit)?;
+            Some((key, src)) => {
+                let data =
+                    read_source(src, payload_limit).map_err(|e| e.with_property_wire(*key))?;
                 let (content_type, extension) = classify(&data)
                     .or_else(|| litchi_ooxml_common::picture::svg_type(&data))
                     .ok_or_else(|| {
@@ -333,7 +336,7 @@ impl Pptx {
                             Code::UnsupportedCapability,
                             "the picture is not a PNG, JPEG, GIF, BMP, TIFF or SVG image",
                         )
-                        .with_property_wire("src")
+                        .with_property_wire(*key)
                     })?;
                 Some(litchi_pptx::media_parts::Resource::new(
                     format!("/ppt/media/image1.{extension}"),
@@ -361,8 +364,13 @@ impl Pptx {
         if let Some(alt) = &alt {
             operations += usize::from(edit.set_shape_description(slide, shape, alt.as_deref())?);
         }
-        if let Some(resource) = &resource {
-            operations += usize::from(edit.set_picture_image(slide, shape, resource)?);
+        if let (Some(resource), Some((key, _))) = (&resource, src) {
+            operations += usize::from(
+                edit.set_picture_image(slide, shape, resource)
+                    .map_err(|e| {
+                        super::write::property_error(super::write::native_error(e), key)
+                    })?,
+            );
         }
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);

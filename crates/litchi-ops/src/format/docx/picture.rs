@@ -231,7 +231,14 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
             .prepare(operation, value, |setter, value| {
                 let invalid = || Error::new(Code::InvalidValue, "invalid picture property value");
                 match (setter, value.ok_or_else(invalid)?) {
-                    (Setter::PictureSrc, Scalar::Text(s)) => p.src = Some(s.to_owned()),
+                    (Setter::PictureSrc, Scalar::Text(s)) => {
+                        if p.src.replace(s.to_owned()).is_some() {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "a picture source was assigned more than once",
+                            ));
+                        }
+                    },
                     (Setter::PictureWidth, Scalar::Length(n)) => p.width = Some(n.emu()),
                     (Setter::PictureHeight, Scalar::Length(n)) => p.height = Some(n.emu()),
                     (Setter::PictureAlt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
@@ -494,7 +501,22 @@ impl Docx {
             if !change.is_empty() {
                 eager
                     .set_picture_at(paragraph, *ordinal, change)
-                    .map_err(Error::from)?;
+                    .map_err(|e| {
+                        if let litchi_docx::document::Error::Refused {
+                            reason: litchi_docx::document::Refusal::UnmodelledProperty,
+                            ..
+                        } = e
+                            && let Some((key, _)) =
+                                props.iter().find(|(k, _)| k.eq_ignore_ascii_case("src"))
+                        {
+                            return error(
+                                Code::UnsupportedProperty,
+                                "cannot identify the embedded image, replace the picture instead",
+                            )
+                            .with_property_wire(key.as_str());
+                        }
+                        Error::from(e)
+                    })?;
             }
         }
         edit.commit(self).map(Ok)
