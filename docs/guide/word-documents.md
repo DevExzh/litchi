@@ -418,6 +418,12 @@ A pending change on a break or a section boundary can prevent removal.
 With `--unsupported warn`, if all tracking properties are skipped, the
 target stays in the document.
 
+Removing a body paragraph, run, table or row also removes pictures,
+charts, embedded files and notes that lose their last reference. Setting
+`text` can keep these objects in their runs. To delete a picture while
+keeping its paragraph, remove the picture directly, for example with
+`litchi remove draft.docx '/body/p[3]/picture[1]'`.
+
 While a deletion is pending, the package keeps its pictures and notes so
 you can reject it. Accepting the deletion removes pictures and notes that
 lose their last reference. Before converting a DOCX to binary DOC, settle

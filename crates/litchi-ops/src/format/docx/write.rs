@@ -1661,6 +1661,7 @@ impl WorkEdit {
     }
 
     pub(super) fn commit(self, source: &Docx) -> Result<Commit> {
+        let budget = both!(&self, |edit| edit.max_snapshot_bytes_value());
         let (file, patch, diagnostics) = match self {
             Self::Eager(edit) => {
                 let commit = if source.0.grouped {
@@ -1684,6 +1685,11 @@ impl WorkEdit {
         #[cfg(encrypted_ooxml)]
         if source.0.protection.is_some() && patch.is_noop() {
             return Ok(Commit::from_parts(source.clone(), patch, diagnostics));
+        }
+        if let Some(commit) =
+            source.release_removed_content(&patch, diagnostics.operations(), budget)?
+        {
+            return Ok(commit);
         }
         if let Some(blocks) = source
             .cached_body()

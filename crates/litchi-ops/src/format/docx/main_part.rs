@@ -130,6 +130,47 @@ impl Docx {
         )
     }
 
+    /// Native main-story edits usually publish their own result directly.
+    /// Reconcile only edits that can discard an anchor. A native graph
+    /// operation already maintains its own relationships and resources.
+    pub(super) fn release_removed_content(
+        &self,
+        patch: &litchi_docx::document::Patch,
+        operations: usize,
+        budget: Option<usize>,
+    ) -> Result<Option<Commit>> {
+        use litchi_docx::document::Operation;
+        let mut check = false;
+        for op in patch.operations() {
+            match op {
+                Operation::ChangeGraph { .. }
+                | Operation::InsertTransferredParagraph { .. }
+                | Operation::RemoveTransferredParagraph { .. } => return Ok(None),
+                Operation::RemoveParagraphFragment { xml, .. }
+                | Operation::RemoveElement { xml, .. }
+                | Operation::RemoveRun { xml, .. } => check |= released(xml, &[]),
+                Operation::ReplaceElement { before, after, .. } => check |= released(before, after),
+                // Direct text-slot edits retain non-text run children.
+                Operation::ReplaceCellText { .. } | Operation::ReplaceCellParagraphText { .. } => {
+                    check = true
+                },
+                _ => {},
+            }
+        }
+        if !check || !released(patch.source().xml_bytes(), patch.target().xml_bytes()) {
+            return Ok(None);
+        }
+        self.publish_parts(
+            patch.source().shared_xml()?,
+            patch.target().shared_xml()?,
+            operations,
+            false,
+            Vec::new(),
+            budget.unwrap_or(usize::MAX),
+        )
+        .map(Some)
+    }
+
     // Keep the OPC graph publication shared across the different edit closures.
     fn publish_parts(
         &self,
@@ -141,13 +182,13 @@ impl Docx {
         budget: usize,
     ) -> Result<Commit> {
         // Pending deletions still own their content. Promote a source
-        // only when review actually discards an object or note reference.
+        // only when an edit actually discards an object or note reference.
         let released_stories: Vec<_> = stories
             .iter()
             .filter(|part| released(&part.before, &part.after))
             .map(|part| &part.name)
             .collect();
-        let release = review && (released(&before, &after) || !released_stories.is_empty());
+        let release = released(&before, &after) || !released_stories.is_empty();
         let mut cleanup = None;
         let next = match self.owner() {
             DocxOwner::Source(package)
@@ -219,16 +260,29 @@ impl Docx {
 }
 
 fn released(before: &[u8], after: &[u8]) -> bool {
+    fn count(xml: &[u8], tag: &[u8]) -> usize {
+        memchr::memmem::find_iter(xml, tag)
+            .filter(|&at| {
+                at > 0
+                    && matches!(xml[at - 1], b':' | b'<')
+                    && xml
+                        .get(at + tag.len())
+                        .is_some_and(|c| c.is_ascii_whitespace() || matches!(c, b'/' | b'>'))
+            })
+            .count()
+    }
     [
         b"drawing".as_slice(),
         b"imagedata",
         b"object",
+        b"headerReference",
+        b"footerReference",
         b"footnoteReference",
         b"endnoteReference",
     ]
     .iter()
     .any(|tag| {
-        memchr::memmem::find_iter(before, tag).count()
-            > memchr::memmem::find_iter(after, tag).count()
+        let existing = count(before, tag);
+        existing > 0 && existing > count(after, tag)
     })
 }
