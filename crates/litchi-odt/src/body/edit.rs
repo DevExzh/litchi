@@ -276,6 +276,7 @@ struct NodeEdit {
     cell_paragraph: Option<String>,
     cell_value: Option<Box<value::CellValue>>,
     stale: bool,
+    copied_result: bool,
     cell_label: bool,
     update_headers: bool,
     update_merges: bool,
@@ -2069,6 +2070,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.refresh_results(body)?;
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();
+    let mut copied_results = Vec::new();
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2092,7 +2094,11 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             edit,
             expansion.as_deref(),
             &mut edits.styles,
-            &mut splices,
+            if edit.copied_result {
+                &mut copied_results
+            } else {
+                &mut splices
+            },
             &mut moves,
         )?;
         if let Some(label) = &edit.numbering {
@@ -2125,7 +2131,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
-    moves.repair(body, &node_edits, &mut splices)?;
+    moves.repair(body, &node_edits, &mut splices, copied_results)?;
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),

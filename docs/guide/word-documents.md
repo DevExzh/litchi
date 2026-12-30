@@ -942,6 +942,12 @@ to Writer syntax. Use existing, uncovered cells and omit the result cell
 from the range. Unsupported expressions, including OpenFormula syntax,
 are reported under `formula`.
 
+Changing an input clears dependent stored results and their displayed text
+until Writer recalculates them. Inserting, deleting or moving rows can
+change which cells a formula reads. Litchi clears the affected results
+but leaves the addresses in the formula unchanged. Review those references
+in Writer after changing rows.
+
 A different value replaces the previous formula unless you also supply
 `formula`. Dump warns when it can keep only the displayed text of a cell
 with a custom number format or when flattening merges prevents replay

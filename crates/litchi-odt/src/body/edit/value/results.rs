@@ -2,11 +2,12 @@
 //! uses the same range bucketing rule. Writer references are relative to
 //! a table identity and span stored Writer cells, not worksheet addresses.
 
+use super::super::{Fragment, Replacement};
 use super::{
     Body, BodyEdits, Kind, Node, NodeId, Ns, Result,
     formula::{Address, Area, Grid},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 type Bucket = (NodeId, [u32; 2], [usize; 2]);
 
@@ -58,6 +59,7 @@ fn owner(mut node: Node<'_>) -> Option<Node<'_>> {
             Kind::Body
             | Kind::Table
             | Kind::Row
+            | Kind::Bookmark
             | Kind::Annotation
             | Kind::Footnote
             | Kind::Endnote
@@ -76,8 +78,60 @@ impl BodyEdits {
         }
     }
 
+    // Compare the original row order with the order the splice writer
+    // will publish. A move stops shifting addresses at its second edge.
+    fn shifted(&self, body: Body<'_>) -> BTreeSet<(NodeId, usize)> {
+        let mut changed = BTreeSet::new();
+        for table in body.nodes().filter(|n| n.kind() == Kind::Table) {
+            let renamed = self.nodes.get(&table.id().0).is_some_and(|edit| {
+                matches!(edit.replacement, Some(Replacement::Remove))
+                    || edit.attributes.iter().any(|(ns, key, v)| {
+                        *ns == Ns::Table
+                            && *key == "name"
+                            && v.as_deref() != table.raw_attribute(*ns, key).as_deref()
+                    })
+            });
+            let mut before = table.content_range().start;
+            let mut offset = 0isize;
+            for (index, row) in table
+                .children()
+                .filter(|n| n.kind() == Kind::Row)
+                .enumerate()
+            {
+                for (_, items) in self.inserts.range(before..=row.range().start) {
+                    offset += items
+                        .iter()
+                        .filter(|f| matches!(f, Fragment::Row(_) | Fragment::Copy(_)))
+                        .count() as isize;
+                }
+                let replacement = self
+                    .nodes
+                    .get(&row.id().0)
+                    .and_then(|edit| edit.replacement.as_ref());
+                if renamed || replacement.is_some() || offset != 0 {
+                    changed.insert((table.id(), index));
+                }
+                if matches!(replacement, Some(Replacement::Remove)) {
+                    offset -= 1;
+                }
+                before = row.range().end;
+            }
+        }
+        changed
+    }
+
     pub(in crate::body::edit) fn refresh_results(&mut self, body: Body<'_>) -> Result<()> {
-        if self.inputs.is_empty() {
+        let structure = self.nodes.iter().any(|(&id, e)| {
+            (e.replacement.is_some() || !e.attributes.is_empty())
+                && body
+                    .node(NodeId(id))
+                    .is_some_and(|n| matches!(n.kind(), Kind::Row | Kind::Table))
+        }) || self
+            .inserts
+            .values()
+            .flatten()
+            .any(|f| matches!(f, Fragment::Row(_)));
+        if self.inputs.is_empty() && !structure {
             return Ok(());
         }
         // An edit of a paragraph or run supersedes the owning cell's scalar.
@@ -100,10 +154,16 @@ impl BodyEdits {
         {
             return Ok(());
         }
+        let shifted = if structure {
+            self.shifted(body)
+        } else {
+            BTreeSet::new()
+        };
         let grid = Grid::of(body);
         let mut readers = Readers::default();
         let mut stale = HashSet::new();
         let mut pending = Vec::new();
+        let mut changes = Vec::new();
         for cell in body.nodes().filter(|c| c.kind() == Kind::Cell) {
             let id = cell.id();
             let edit = self.nodes.get(&id.0);
@@ -125,7 +185,17 @@ impl BodyEdits {
                 if let Some((reference, _)) = token.split_once('>')
                     && let Some(area) = grid.area(at.table, reference)
                 {
-                    if grid.cell(area.first).is_some() && grid.cell(area.last).is_some() {
+                    if shifted
+                        .range(
+                            (area.first.table, area.first.row)..=(area.last.table, area.last.row),
+                        )
+                        .next()
+                        .is_some()
+                    {
+                        if stale.insert(id) {
+                            changes.push((usize::MAX, id));
+                        }
+                    } else if grid.cell(area.first).is_some() && grid.cell(area.last).is_some() {
                         readers.add(area, id);
                     }
                 }
@@ -136,6 +206,7 @@ impl BodyEdits {
             .iter()
             .map(|(&id, &order)| (order, id))
             .collect::<Vec<_>>();
+        edits.extend(changes);
         edits.sort_unstable();
         // Newer assignments of both expression and result supersede changes
         // to their inputs earlier in the batch. Visit newest changes first.
@@ -155,14 +226,13 @@ impl BodyEdits {
         }
         for id in stale {
             let cell = body.node(id).expect("indexed formula");
-            if std::iter::successors(cell.parent(), |n| n.parent()).any(|p| {
+            let copied = std::iter::successors(cell.parent(), |n| n.parent()).any(|p| {
                 self.nodes
                     .get(&p.id().0)
                     .is_some_and(|e| e.replacement.is_some())
-            }) {
-                continue;
-            }
+            });
             let edit = self.edit_mut(id);
+            edit.copied_result = copied;
             edit.kept = crate::body::kept::plan(cell)?;
             edit.text = Some(String::new());
             edit.stale = true;

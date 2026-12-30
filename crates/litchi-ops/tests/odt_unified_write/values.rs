@@ -434,3 +434,28 @@ fn writer_dependencies_see_the_order_of_changes_and_explicit_recaching() {
         .unwrap();
     check(&style, total, &[("value", "30")]);
 }
+
+#[test]
+fn writer_row_edits_clear_only_results_that_read_shifted_cells() {
+    let file = linked();
+    let first = super::ROW;
+    let insert = super::NewNode::wire("row").at(super::Placement::before(first).unwrap());
+    let edited = file.add(super::TABLE, insert).unwrap().file;
+    for path in [
+        "/body/tbl[1]/tr[3]/tc[1]",
+        "/body/tbl[1]/tr[3]/tc[2]",
+        "/body/tbl[2]/tr[1]/tc[1]",
+        "/body/tbl[2]/tr[1]/tc[2]",
+    ] {
+        assert_eq!(prop(&edited, path, "value"), None, "{path}");
+        assert_eq!(text(&edited, path), "");
+        assert!(prop(&edited, path, "formula").is_some());
+    }
+    let after = file.remove("/body/tbl[1]/tr[2]").unwrap();
+    assert_eq!(prop(&after, "/body/tbl[2]/tr[1]/tc[1]", "value"), None);
+    check(&after, "/body/tbl[2]/tr[1]/tc[2]", &[("value", "40")]);
+    let swapped = file.swap(first, "/body/tbl[1]/tr[2]").unwrap();
+    assert_eq!(prop(&swapped, CELL, "value"), None);
+    assert_eq!(text(&swapped, SECOND), "");
+    check(&swapped, "/body/tbl[1]/tr[2]/tc[1]", &[("value", "10")]);
+}
